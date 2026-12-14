@@ -396,11 +396,27 @@ public class StrategyRuntimeService {
         return "STRATEGY:" + runtime.instance.getId() + ":" + action + ":" + time.toEpochMilli();
     }
 
+    private static StrategyMarketDataCapability marketDataCapability(StrategyPlugin plugin) {
+        return StrategyMarketDataCapability.resolve(plugin);
+    }
+
+    private static StrategyPositionLifecyclePolicy positionLifecyclePolicy(StrategyPlugin plugin) {
+        return StrategyPositionLifecyclePolicy.resolve(plugin);
+    }
+
+    private static StrategyProtectionPolicy protectionPolicy(StrategyPlugin plugin) {
+        return StrategyProtectionPolicy.resolve(plugin);
+    }
+
+    private static StrategyPositionPerformancePolicy positionPerformancePolicy(StrategyPlugin plugin) {
+        return StrategyPositionPerformancePolicy.resolve(plugin);
+    }
+
     /**
      * 判断是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持插件默认启用。
      */
     private static boolean entryMaDirectionFilterEnabled(StrategyPlugin plugin, Map<String, Object> params) {
-        return plugin.requiresEntryMarketData(params);
+        return marketDataCapability(plugin).requiresEntryMarketData(params);
     }
 
     /**
@@ -1971,7 +1987,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
         synchronized (runtime) {
-            StrategyMarketDataRequirement requirement = runtime.plugin.marketDataRequirement(runtime.params);
+            StrategyMarketDataRequirement requirement = marketDataCapability(runtime.plugin).marketDataRequirement(runtime.params);
             boolean required = requirement.requiresData();
             runtime.entryMaEnabled = required;
             if (!required) {
@@ -2126,7 +2142,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
     private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
-        StrategyMarketDataRequirement requirement = runtime.plugin.marketDataRequirement(runtime.params);
+        StrategyMarketDataRequirement requirement = marketDataCapability(runtime.plugin).marketDataRequirement(runtime.params);
         if (!requirement.supportedByCurrentMarketProvider()) {
             return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
         }
@@ -2300,7 +2316,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         int currentHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
+                        if (protectionPolicy(runtime.plugin).supportsStepProtection(frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
                             syncPluginProtections(runtime, buildContext(runtime, event.price(), event));
                         }
                     }
@@ -3030,7 +3046,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** Runtime 启动或确认平仓后提前准备清理证明，避免等到开仓信号出现才启动交易所核验。 */
     private void warmEntryProtectionCleanupIfReady(ActiveRuntime runtime) {
-        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
+        if (!positionLifecyclePolicy(runtime.plugin).requiresEntryProtectionCleanup()) {
             return;
         }
         synchronized (runtime) {
@@ -3053,7 +3069,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 清理只在恢复线程执行；证明绑定旧周期、私有事件代次和租约代次，不把清理前的信号重放成开仓。 */
     private boolean entryProtectionReady(ActiveRuntime runtime) {
-        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
+        if (!positionLifecyclePolicy(runtime.plugin).requiresEntryProtectionCleanup()) {
             return true;
         }
         synchronized (runtime) {
@@ -3164,7 +3180,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 清理期间排队的行情不能作为清理完成后的新信号；时间口径与既有行情新鲜度门禁一致。 */
     private boolean entryProtectionReadyForEvent(ActiveRuntime runtime, StrategyContext context) {
-        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
+        if (!positionLifecyclePolicy(runtime.plugin).requiresEntryProtectionCleanup()) {
             return true;
         }
         if (!entryProtectionReady(runtime) || runtime.entryProtectionCleanupConfirmedAt == null
@@ -3301,7 +3317,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             decisionMaSnapshot.historyReady(), decisionMaSnapshot.streamReady(), decisionMaSnapshot.ma5(),
             decisionMaSnapshot.ma7(), decisionMaSnapshot.closedKlines(), decisionMaSnapshot.eventTime(),
             decisionMaSnapshot.receivedAt(), decisionMaSnapshot.lastClosedKlineOpenTime());
-        signal = runtime.plugin.evaluateEntry(context, runtime.params, marketData);
+        signal = marketDataCapability(runtime.plugin).evaluateEntry(context, runtime.params, marketData);
         long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
         long metricNow = System.currentTimeMillis();
         if (strategyEvaluationMs >= 50L) {
@@ -3410,7 +3426,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             BigDecimal firstCloseQuantity = null;
             try {
                 quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                firstCloseQuantity = runtime.plugin.initialTakeProfitTargetQuantity(quantity, runtime.params);
+                firstCloseQuantity = positionLifecyclePolicy(runtime.plugin).initialTakeProfitTargetQuantity(quantity, runtime.params);
                 if (firstCloseQuantity != null) {
                     org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
                 }
@@ -3604,7 +3620,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
             // kline_slope_rate 开仓成交后先检查本地镜像保护，避免提交已穿价的 Binance 条件单。
-            if (runtime.plugin.evaluateExitAfterOpen()) {
+            if (positionLifecyclePolicy(runtime.plugin).evaluateExitAfterOpen()) {
                 evaluateExit(runtime, openedContext);
             }
             if (!runtime.exitCoordinating.get()) {
@@ -4170,7 +4186,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         state.setLowestPriceSinceEntry(runtime.partialOpenProtectionVerified && state.getLowestPriceSinceEntry() != null
             ? state.getLowestPriceSinceEntry().min(state.getEntryPrice()) : state.getEntryPrice());
         runtime.position.setProtectionCycleKey(state.getPositionCycleKey());
-        BigDecimal target = runtime.plugin.initialTakeProfitTargetQuantity(state.getInitialPositionQty(), frozenParams(runtime));
+        BigDecimal target = positionLifecyclePolicy(runtime.plugin).initialTakeProfitTargetQuantity(state.getInitialPositionQty(), frozenParams(runtime));
         if (target != null) {
             if (runtime.protectionRule != null) {
                 target = org.dromara.quant.exchange.QuantityNormalizer.quantity(target, runtime.protectionRule, "MARKET");
@@ -4186,17 +4202,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 判断保护状态是否已有不可逆成交事实，避免再按旧周期覆盖。
      */
     private boolean hasFrozenProtectionFacts(ActiveRuntime runtime) {
-        return !runtime.plugin.requiresFrozenProtectionFacts() || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
+        return !positionLifecyclePolicy(runtime.plugin).requiresFrozenProtectionFacts() || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
     }
 
     /**
      * 三层止损并存；插件仍只负责自身信号，不访问交易所。
      */
     private List<ProtectionSignal> protectionSignals(ActiveRuntime runtime, StrategyContext context, Map<String, Object> params) {
-        List<ProtectionSignal> signals = new ArrayList<>(runtime.plugin.evaluateProtection(context, params));
-        if (runtime.plugin.supportsSymbolStopLossProtection(params) && runtime.state != null && runtime.state.getFrozenSymbolStopLossRatio() != null) {
+        List<ProtectionSignal> signals = new ArrayList<>(protectionPolicy(runtime.plugin).evaluateProtection(context, params));
+        if (protectionPolicy(runtime.plugin).supportsSymbolStopLossProtection(params) && runtime.state != null && runtime.state.getFrozenSymbolStopLossRatio() != null) {
             signals.add(new ProtectionSignal("SYMBOL_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtime.state.getFrozenSymbolStopLossRatio().negate(), context.leverage(), params),
+protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.direction(), runtime.state.getFrozenSymbolStopLossRatio().negate(), context.leverage(), params),
 "交易对绑定止损"));
         }
         return signals;
@@ -4206,7 +4222,7 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
      * 本地按与 Binance 相同的规范化触发价格判断，方向和杠杆均来自开仓冻结事实。
      */
     private List<ExitSignal> protectionExits(ActiveRuntime runtime, StrategyContext context) {
-        if (!runtime.plugin.requiresFrozenProtectionFacts()) {
+        if (!positionLifecyclePolicy(runtime.plugin).requiresFrozenProtectionFacts()) {
             return runtime.plugin.evaluateExit(context, frozenParams(runtime));
         }
         if (!hasFrozenProtectionFacts(runtime)) {
@@ -4216,15 +4232,15 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
         BigDecimal hard = resolveHardStopRatio(runtime);
         if (hard != null) {
             signals.addFirst(new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-             runtime.plugin.usesUnifiedProtection(frozenParams(runtime)) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
-                : runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), frozenParams(runtime)), "固定硬止损"));
+             protectionPolicy(runtime.plugin).usesUnifiedProtection(frozenParams(runtime)) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
+                : protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), frozenParams(runtime)), "固定硬止损"));
         }
         for (ProtectionSignal signal : signals) {
             BigDecimal trigger = runtime.protectionRule == null ? signal.triggerPrice()
                 : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(), runtime.protectionRule, context.direction(), signal.orderType());
             boolean shortPosition = "SHORT".equalsIgnoreCase(context.direction());
             boolean profit = "TAKE_PROFIT_MARKET".equals(signal.orderType());
-            BigDecimal triggerPrice = runtime.plugin.usesMarkPriceProtection(frozenParams(runtime)) ? context.markPrice() : context.currentPrice();
+            BigDecimal triggerPrice = protectionPolicy(runtime.plugin).usesMarkPriceProtection(frozenParams(runtime)) ? context.markPrice() : context.currentPrice();
             if (triggerPrice == null) {
                 continue;
             }
@@ -4232,8 +4248,8 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
             if (!triggered) {
                 continue;
             }
-            String type = runtime.plugin.protectionExitType(signal.type());
-            boolean firstTakeProfit = runtime.plugin.isFirstTakeProfitProtection(signal);
+            String type = protectionPolicy(runtime.plugin).protectionExitType(signal.type());
+            boolean firstTakeProfit = protectionPolicy(runtime.plugin).isFirstTakeProfitProtection(signal);
             ExitSignal.QuantityBase quantityBase = signal.quantityBase() == ProtectionSignal.QuantityBase.INITIAL
                 ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT;
             return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger,
@@ -4688,7 +4704,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
  runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
-runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
+runtime.market.previousKlineOpenPrice(marketDataCapability(runtime.plugin).referenceKlineLookbackBars(runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
            event.eventTime(), position == null ? BigDecimal.ZERO : position.getQuantity(), runtime.state == null || runtime.state.getInitialPositionQty() == null ?
             (position == null ? BigDecimal.ZERO : position.getQuantity()) : runtime.state.getInitialPositionQty(), position == null ? BigDecimal.ZERO : position.getMargin(),
              leverage, runtime.state == null ? null : runtime.state.getHighestPriceSinceEntry(), runtime.state == null ? null : runtime.state.getLowestPriceSinceEntry(),
@@ -4701,10 +4717,10 @@ runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(
      */
     private Map<String, Object> frozenParams(ActiveRuntime runtime) {
         if (runtime.state == null || runtime.state.getStrategyParamsSnapshot() == null || runtime.state.getStrategyParamsSnapshot().isBlank()) {
-            return runtime.plugin.legacyPositionParams(runtime.params);
+            return positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params);
         }
         Map<String, Object> frozen = parseParams(runtime.state.getStrategyParamsSnapshot());
-        runtime.plugin.protectionPolicyVersion(frozen);
+        positionLifecyclePolicy(runtime.plugin).protectionPolicyVersion(frozen);
         return frozen;
     }
 
@@ -4732,9 +4748,9 @@ runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(
         runtime.maximumReturnRatePersistencePending = false;
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage())), 16, RoundingMode.HALF_UP));
-        Map<String, Object> snapshotParams = runtime.plugin.snapshotPositionParams(runtime.params);
+        Map<String, Object> snapshotParams = positionLifecyclePolicy(runtime.plugin).snapshotPositionParams(runtime.params);
         state.setStrategyParamsSnapshot(writeParams(snapshotParams));
-        BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
+        BigDecimal frozenStopLossRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio == null ? resolveHardStopRatio(runtime) : frozenStopLossRatio);
         state.setPendingAction("OPEN");
         state.setPendingIdempotencyKey(idempotencyKey);
@@ -6502,7 +6518,7 @@ runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(
                     : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
                 StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
                     runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, confirmedAt));
-                if (runtime.plugin.evaluateExitAfterOpen()) {
+                if (positionLifecyclePolicy(runtime.plugin).evaluateExitAfterOpen()) {
                     evaluateExit(runtime, openedContext);
                 }
                 if (!runtime.exitCoordinating.get()) {
@@ -6677,7 +6693,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         state.setInitialPositionQty(runtime.position.getQuantity());
         state.setInitialMargin(runtime.position.getMargin());
         state.setFrozenStopLossRatio(resolveHardStopRatio(runtime));
-        state.setStrategyParamsSnapshot(writeParams(runtime.plugin.legacyPositionParams(runtime.params)));
+        state.setStrategyParamsSnapshot(writeParams(positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params)));
         state.setOtherRecoveryRequired(true);
         state.setOtherUnsafeRecovery(true);
         state.setRecoveryRequired(true);
@@ -6736,7 +6752,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             BeanUtils.copyProperties(runtime.position, snapshot);
                             snapshot.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
                             Map<String, Object> protectionParams = frozenParams(runtime);
-                            Integer protectionPolicyVersion = runtime.plugin.protectionPolicyVersion(protectionParams);
+                            Integer protectionPolicyVersion = positionLifecyclePolicy(runtime.plugin).protectionPolicyVersion(protectionParams);
                             snapshot.setProtectionPolicyVersion(protectionPolicyVersion);
                             if (runtime.state != null && runtime.state.getFrozenLeverage() != null) {
                                 snapshot.setLeverage(runtime.state.getFrozenLeverage());
@@ -6747,7 +6763,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             if (snapshot.getProtectionPolicyVersion() != null && snapshot.getProtectionPolicyVersion() >= 2 && hardStopRatio != null
                                 && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0) {
                                 if (runtime.state.getStopLossPrice() == null) {
-                                    BigDecimal stop = runtime.plugin.protectionPrice(snapshot.getEntryPrice(), snapshot.getPositionSide(),
+                                    BigDecimal stop = protectionPolicy(runtime.plugin).protectionPrice(snapshot.getEntryPrice(), snapshot.getPositionSide(),
                                         hardStopRatio.negate(), snapshot.getLeverage(), protectionParams);
                                     runtime.state.setStopLossPrice(runtime.protectionRule == null ? stop
                                         : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(stop, runtime.protectionRule, snapshot.getPositionSide(), "STOP_MARKET"));
@@ -6861,7 +6877,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                             }
                             // 仅支持阶梯保护的策略才核实 STEP_TP，避免读取其他策略持仓周期中的遗留阶梯状态。
-                            if (runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
+                            if (protectionPolicy(runtime.plugin).supportsStepProtection(frozenParams(runtime))) {
                                 try {
                                     confirmedStep = protectionOrderService.confirmedStep(work.credentialId(), work.position());
                                 } catch (RuntimeException ex) {
@@ -6896,7 +6912,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         scheduleHardStopFailureExit(runtime, work.position(), work.state());
                                     }
                                 }
-                                if (runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
+                                if (protectionPolicy(runtime.plugin).supportsStepProtection(frozenParams(runtime))) {
                                     int previousStep = runtime.state.getConfirmedProtectionStep() == null ? 0 : runtime.state.getConfirmedProtectionStep();
                                     int highestStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
                                     if (confirmedStep > previousStep || confirmedStep > highestStep) {
@@ -7391,8 +7407,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             changed = true;
             priceExtremaChanged = true;
         }
-        if (hasFrozenProtectionFacts(runtime) && runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
-            int reached = runtime.plugin.reachedProtectionStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
+        if (hasFrozenProtectionFacts(runtime) && protectionPolicy(runtime.plugin).supportsStepProtection(frozenParams(runtime))) {
+            int reached = protectionPolicy(runtime.plugin).reachedProtectionStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
              runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozenParams(runtime));
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
                 runtime.state.setHighestStep(reached);
@@ -7511,7 +7527,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         BigDecimal ladderMaximumReturnRate = null;
         if (state.getEntryPrice() != null && state.getEntryPrice().signum() > 0 && favorablePrice != null
             && state.getFrozenLeverage() != null && state.getFrozenLeverage() > 0) {
-            BigDecimal performanceReturnRate = runtime.plugin.positionPerformanceReturnRate(
+            BigDecimal performanceReturnRate = positionPerformancePolicy(runtime.plugin).positionPerformanceReturnRate(
                 state.getDirection(), favorablePrice, state.getEntryPrice(), state.getFrozenLeverage());
             ladderMaximumReturnRate = performanceReturnRate == null ? null
                 : performanceReturnRate.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
@@ -7572,7 +7588,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         // 2. 冻结字段缺失时，优先从本持仓周期的参数快照恢复，不能使用修改后的当前策略参数覆盖。
         if (runtime.position != null && runtime.state != null) {
-            BigDecimal snapshotStopLossRatio = runtime.plugin.frozenStopLossRatio(frozenParams(runtime));
+            BigDecimal snapshotStopLossRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
             if (snapshotStopLossRatio != null && snapshotStopLossRatio.signum() > 0) {
                 return snapshotStopLossRatio;
             }
@@ -8197,7 +8213,7 @@ StrategyPlugin plugin, Map<String, Object> params) {
             this.plugin = plugin;
             this.params = params;
             MarketRuntime initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
-             plugin.referenceKlineLookbackBars(params));
+             marketDataCapability(plugin).referenceKlineLookbackBars(params));
             this.market.previousClosedClose = initial.previousClosedClose;
             this.market.previousKlineOpen = initial.previousKlineOpen;
             this.market.secondPreviousKlineOpen = initial.secondPreviousKlineOpen;
