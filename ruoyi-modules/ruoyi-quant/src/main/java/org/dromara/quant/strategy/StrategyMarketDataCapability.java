@@ -6,11 +6,9 @@ import java.util.Optional;
 /**
  * 可选的策略行情数据能力；不需要附加行情的策略无需实现。
  */
-public interface StrategyMarketDataCapability extends StrategyPlugin {
-    StrategyMarketDataCapability NONE = new StrategyMarketDataCapability() {};
-
+public interface StrategyMarketDataCapability {
     static StrategyMarketDataCapability resolve(StrategyPlugin plugin) {
-        return plugin instanceof StrategyMarketDataCapability capability ? capability : NONE;
+        return plugin instanceof StrategyMarketDataCapability capability ? capability : null;
     }
 
     default int referenceKlineLookbackBars(Map<String, Object> params) {
@@ -25,8 +23,6 @@ public interface StrategyMarketDataCapability extends StrategyPlugin {
         return false;
     }
 
-    default Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
-                                                  StrategyMarketDataSnapshot marketData) {
-        return evaluateEntry(context, params);
-    }
+    Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
+                                        StrategyMarketDataSnapshot marketData);
 }
