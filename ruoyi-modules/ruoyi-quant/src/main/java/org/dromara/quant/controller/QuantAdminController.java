@@ -32,7 +32,9 @@ import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
-import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+import org.dromara.quant.strategy.StrategyPlugin;
+import org.dromara.quant.strategy.StrategyPluginRegistry;
+import org.dromara.quant.strategy.StrategyPositionPerformancePolicy;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -64,6 +66,7 @@ public class QuantAdminController {
     private final QuantNotificationMapper notificationMapper;
     private final QuantStrategyService strategyService;
     private final StrategyRuntimeLeaseMapper runtimeLeaseMapper;
+    private final StrategyPluginRegistry pluginRegistry;
 
     private static Map<String, Object> map() {
         return new LinkedHashMap<>();
@@ -233,12 +236,17 @@ public class QuantAdminController {
             java.math.BigDecimal favorablePrice = "SHORT".equalsIgnoreCase(item.getDirection())
                 ? item.getLowestPriceSinceEntry() : item.getHighestPriceSinceEntry();
             java.math.BigDecimal ladderMaximumReturnRate = null;
-            if (strategy != null && KlineSlopeRateStrategy.CODE.equalsIgnoreCase(strategy.getPluginCode())
+            StrategyPlugin plugin = strategy == null ? null
+                : pluginRegistry.find(strategy.getPluginCode()).orElse(null);
+            if (plugin instanceof StrategyPositionPerformancePolicy performancePolicy
                 && item.getEntryPrice() != null && item.getEntryPrice().signum() > 0 && favorablePrice != null
                 && item.getFrozenLeverage() != null && item.getFrozenLeverage() > 0) {
-                ladderMaximumReturnRate = KlineSlopeRateStrategy.leveragedReturn(
-                    item.getDirection(), favorablePrice, item.getEntryPrice(), item.getFrozenLeverage())
-                    .max(java.math.BigDecimal.ZERO).multiply(java.math.BigDecimal.valueOf(100));
+                java.math.BigDecimal returnRate = performancePolicy.positionPerformanceReturnRate(
+                    item.getDirection(), favorablePrice, item.getEntryPrice(), item.getFrozenLeverage());
+                if (returnRate != null) {
+                    ladderMaximumReturnRate = returnRate.max(java.math.BigDecimal.ZERO)
+                        .multiply(java.math.BigDecimal.valueOf(100));
+                }
             }
             row.put("ladderMaximumReturnRate", ladderMaximumReturnRate);
             row.put("highestStep", item.getHighestStep());
