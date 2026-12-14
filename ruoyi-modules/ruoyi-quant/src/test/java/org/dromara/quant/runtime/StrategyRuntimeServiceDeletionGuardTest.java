@@ -49,6 +49,16 @@ class StrategyRuntimeServiceDeletionGuardTest {
     }
 
     @Test
+    void unresolvedExtensionFactsAreCheckedOnlyForTheOwningPlugin() {
+        when(runtimeExtensionCoordinator.unresolvedInstanceIds("dual_hedge_slope")).thenReturn(Set.of(10L));
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), "dual_hedge_slope"));
+
+        org.mockito.Mockito.verify(runtimeExtensionCoordinator).unresolvedInstanceIds("dual_hedge_slope");
+        org.mockito.Mockito.verify(runtimeExtensionCoordinator, org.mockito.Mockito.never()).unresolvedInstanceIds();
+    }
+
+    @Test
     void unresolvedProtectionOrderPreventsStrategyDeletion() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
