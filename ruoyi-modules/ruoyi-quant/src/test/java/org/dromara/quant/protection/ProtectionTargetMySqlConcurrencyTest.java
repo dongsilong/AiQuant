@@ -175,7 +175,7 @@ public class ProtectionTargetMySqlConcurrencyTest {
                 assertTrue(nodeB.waitFor(10, TimeUnit.SECONDS));
                 assertEquals(0, nodeB.exitValue());
                 try (var input = new java.io.OutputStreamWriter(nodeA.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8)) {
-                    input.write("\\n");
+                    input.write("\n");
                     input.flush();
                 }
                 assertEquals("RELEASED", readLine(nodeAOutput));
@@ -200,8 +200,8 @@ public class ProtectionTargetMySqlConcurrencyTest {
     private static Process startNodeProcess(String mode, String url, String username, String password,
                                             QuantPosition position) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        String java = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        ProcessBuilder process = new ProcessBuilder(java, "-cp", classpath,
+        String javaExecutable = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder process = new ProcessBuilder(javaExecutable, "-cp", classpath,
             ProtectionTargetMySqlConcurrencyTest.class.getName(), mode,
             position.getId().toString(), position.getPositionSide(), position.getProtectionCycleKey());
         process.environment().put("AIQUANT_MYSQL_URL", url);
