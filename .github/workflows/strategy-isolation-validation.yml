@@ -1918,7 +1918,7 @@ jobs:
           test &&
           bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false -DskipTests=false
-          -Dtest=StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest
+          -Dtest=StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
