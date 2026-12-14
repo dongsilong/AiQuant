@@ -66,6 +66,24 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void legacyProtectionOwnershipMapperRequiresExactCycleAndCredential() throws Exception {
+        var configuration = new org.apache.ibatis.session.Configuration();
+        var resource = new org.springframework.core.io.ClassPathResource("mapper/quant/QuantProtectionOrderMapper.xml");
+        try (var input = resource.getInputStream()) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration, resource.toString(),
+                configuration.getSqlFragments()).parse();
+        }
+        var sql = configuration.getMappedStatement(
+            "org.dromara.quant.protection.mapper.QuantProtectionOrderMapper.countUnresolvedLegacyOrdersForInstances")
+            .getBoundSql(java.util.Map.of("statuses", List.of("NEW"), "instanceIds", java.util.Set.of(10L))).getSql();
+
+        assertTrue(sql.contains("p.position_cycle_key = s.position_cycle_key"));
+        assertTrue(sql.contains("i.credential_id = p.credential_id"));
+        assertTrue(sql.contains("p.strategy_instance_id IS NULL"));
+        assertTrue(sql.contains("s.instance_id IN"));
+    }
+
+    @Test
     void unresolvedLegacyProtectionOrdersAreAttributedByExactPositionCycle() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnresolvedLegacyOrdersForInstances(java.util.Set.of(10L),
