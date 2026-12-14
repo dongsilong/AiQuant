@@ -187,6 +187,9 @@ class ProtectionTargetMySqlConcurrencyTest {
             }
             return true;
         } catch (IllegalStateException leaseUnavailable) {
+            if (!"保护目标正在同步，等待原目标恢复".equals(leaseUnavailable.getMessage())) {
+                throw leaseUnavailable;
+            }
             attempted.countDown();
             return false;
         }
