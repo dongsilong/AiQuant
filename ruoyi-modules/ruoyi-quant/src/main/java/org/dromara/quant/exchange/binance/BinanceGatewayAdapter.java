@@ -934,7 +934,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         Long end = range == null || range.to() == null ? null : range.to().toEpochMilli();
         IncomeType type = incomeType == null || incomeType.isBlank() ? null : IncomeType.fromValue(incomeType);
         GetIncomeHistoryResponse data = signedRead(credential, RestRequestScheduler.Kind.BACKGROUND,
-            client -> client.getIncomeHistory(symbol, type, start, end, null, limit == null ? 1000L : limit, RECV_WINDOW_MILLIS).getData());
+            client -> client.getIncomeHistory(symbol, type, start, end, limit == null ? 1000L : limit, RECV_WINDOW_MILLIS).getData());
         if (data == null) {
             throw new IllegalStateException("Binance 收入历史响应缺少数据载荷，无法确认数据完整性");
         }
