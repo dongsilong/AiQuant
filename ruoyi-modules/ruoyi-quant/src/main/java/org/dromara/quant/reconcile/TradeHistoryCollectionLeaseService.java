@@ -38,7 +38,7 @@ public class TradeHistoryCollectionLeaseService {
         }
         Long epoch = mapper.currentEpoch(credentialId, symbol, owner);
         if (epoch == null) {
-            mapper.release(credentialId, symbol, owner, 0L);
+            mapper.releaseByOwner(credentialId, symbol, owner);
             return null;
         }
         return new Lease(credentialId, symbol, owner, epoch);
