@@ -98,27 +98,38 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
-    void springRegistryDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
-        DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
-            mock(StrategyRuntimeLeaseService.class),
-            mock(TradeExecutionApplicationService.class),
-            mock(TradingPreparationService.class),
-            mock(QuantStrategySymbolMapper.class),
-            mock(QuantSymbolMapper.class),
-            mock(DualHedgeSignalSession.class),
-            mock(DualHedgeEntryRoundFactory.class),
-            mock(DualHedgeOpenReservationConsumer.class),
-            mock(DualHedgePositionMonitorSession.class),
-            mock(QuantStrategyHedgeRoundService.class),
-            mock(DualHedgeRuntimeRecoveryCoordinator.class),
-            mock(DualHedgeRuntimeAdmissionFactsService.class));
-
+    void springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
         try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
-            applicationContext.registerBean("dualHedgeStrategyRuntimePlugin",
-                DualHedgeStrategyRuntimePlugin.class, () -> plugin);
+            applicationContext.registerBean(StrategyRuntimeLeaseService.class,
+                () -> mock(StrategyRuntimeLeaseService.class));
+            applicationContext.registerBean(TradeExecutionApplicationService.class,
+                () -> mock(TradeExecutionApplicationService.class));
+            applicationContext.registerBean(TradingPreparationService.class,
+                () -> mock(TradingPreparationService.class));
+            applicationContext.registerBean(QuantStrategySymbolMapper.class,
+                () -> mock(QuantStrategySymbolMapper.class));
+            applicationContext.registerBean(QuantSymbolMapper.class,
+                () -> mock(QuantSymbolMapper.class));
+            applicationContext.registerBean(DualHedgeSignalSession.class,
+                () -> mock(DualHedgeSignalSession.class));
+            applicationContext.registerBean(DualHedgeEntryRoundFactory.class,
+                () -> mock(DualHedgeEntryRoundFactory.class));
+            applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,
+                () -> mock(DualHedgeOpenReservationConsumer.class));
+            applicationContext.registerBean(DualHedgePositionMonitorSession.class,
+                () -> mock(DualHedgePositionMonitorSession.class));
+            applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
+                () -> mock(QuantStrategyHedgeRoundService.class));
+            applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
+                () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
+            applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,
+                () -> mock(DualHedgeRuntimeAdmissionFactsService.class));
             applicationContext.registerBean(StrategyPluginRegistry.class);
+            applicationContext.scan("org.dromara.quant.strategy.dualhedge");
             applicationContext.refresh();
 
+            DualHedgeStrategyRuntimePlugin plugin =
+                applicationContext.getBean(DualHedgeStrategyRuntimePlugin.class);
             StrategyPluginRegistry registry = applicationContext.getBean(StrategyPluginRegistry.class);
             assertSame(plugin, registry.require(DualHedgeSlopeSignalEvaluator.CODE));
             assertTrue(registry.runtimeExtensions().contains(plugin));
