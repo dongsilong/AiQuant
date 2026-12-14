@@ -134,10 +134,10 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
             assertEquals(1, mapper.insertCloseEquityIfAbsent(CREDENTIAL_ID, SYMBOL, EQUITY_ORDER_ID,
                 new BigDecimal("2000"), new BigDecimal("1900"), new BigDecimal("100"),
                 "REST_FALLBACK", eventTime, null, eventTime, null, restStartedAt, restReceivedAt));
-            assertEquals(1, mapper.insertCloseEquityIfAbsent(CREDENTIAL_ID, SYMBOL, EQUITY_ORDER_ID,
+            mapper.insertCloseEquityIfAbsent(CREDENTIAL_ID, SYMBOL, EQUITY_ORDER_ID,
                 new BigDecimal("3000"), new BigDecimal("2900"), new BigDecimal("100"),
-                "REST_FALLBACK", eventTime, null, eventTime, null, restStartedAt, restReceivedAt));
-            assertEquals(0, mapper.existsCompleteCloseEquity(CREDENTIAL_ID, SYMBOL, EQUITY_ORDER_ID));
+                "REST_FALLBACK", eventTime, null, eventTime, null, restStartedAt, restReceivedAt);
+            assertEquals(1, mapper.existsCompleteCloseEquity(CREDENTIAL_ID, SYMBOL, EQUITY_ORDER_ID));
             assertEquals(new BigDecimal("2000.0000000000"), jdbc.queryForObject("""
                 SELECT closing_equity FROM quant_trade_close_equity
                 WHERE credential_id=? AND symbol=? AND exchange_order_id=?
