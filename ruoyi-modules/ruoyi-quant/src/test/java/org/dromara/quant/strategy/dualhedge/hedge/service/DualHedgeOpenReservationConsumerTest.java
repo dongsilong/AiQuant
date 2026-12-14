@@ -1,9 +1,9 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -40,7 +40,7 @@ class DualHedgeOpenReservationConsumerTest {
         assertThrows(IllegalStateException.class,
             () -> consumer.consume(11L, new StrategyRuntimeInstanceContext(7L, 8L, 9L), 3L, preparation()));
 
-        verify(execution, never()).requireCredential(anyLong());
+        verify(execution, never()).requireRuntimeCredential(anyLong());
         verifyNoInteractions(opening, balances, positions);
     }
 
@@ -48,8 +48,8 @@ class DualHedgeOpenReservationConsumerTest {
     void dispatchesBothClaimedLegsWithTheOriginalComputeEpochAndFrozenRule() {
         QuantStrategyHedgeRound round = round("OPENING");
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round);
-        QuantCredential credential = credential();
-        when(execution.requireCredential(8L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = credential();
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(execution.openReservedByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(),
             any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
             any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
@@ -85,8 +85,8 @@ class DualHedgeOpenReservationConsumerTest {
     void recordsDefiniteSingleLegFailureAndStillDispatchesTheOtherLeg() {
         QuantStrategyHedgeRound round = round("OPENING");
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round, round);
-        QuantCredential credential = credential();
-        when(execution.requireCredential(8L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = credential();
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
             eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
@@ -157,8 +157,8 @@ class DualHedgeOpenReservationConsumerTest {
     @Test
     void doesNotResubmitWhenTheExecutionLedgerNoLongerAllowsReservedClaim() {
         when(rounds.findById(11L)).thenReturn(round("OPENING"));
-        QuantCredential credential = credential();
-        when(execution.requireCredential(8L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = credential();
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(opening.claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString()))
             .thenThrow(new IllegalStateException("execution is PENDING/UNKNOWN"));
 
@@ -200,13 +200,8 @@ class DualHedgeOpenReservationConsumerTest {
         return round;
     }
 
-    private static QuantCredential credential() {
-        QuantCredential credential = new QuantCredential();
-        credential.setId(8L);
-        credential.setRunMode("TESTNET");
-        credential.setStatus("0");
-        credential.setCredentialRuntimeVersion(3L);
-        return credential;
+    private static RuntimeCredentialSnapshot credential() {
+        return new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 3L);
     }
 
     private static RuntimeTradingPreparationSnapshot preparation() {
