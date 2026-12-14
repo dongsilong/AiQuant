@@ -10,6 +10,7 @@ import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -1194,7 +1195,7 @@ class StrategyRuntimeSafetyTest {
     void confirmedStepOnlyAdvancesAfterSuccessfulCurrentCycleProtection() throws Exception {
         Fixture f = fixture();
         try {
-            when(f.plugin.supportsStepProtection(anyMap())).thenReturn(true);
+            when(((StrategyProtectionPolicy) f.plugin).supportsStepProtection(anyMap())).thenReturn(true);
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setHighestStep(5);
             state.setConfirmedProtectionStep(2);
@@ -1428,7 +1429,7 @@ class StrategyRuntimeSafetyTest {
             var requested = (java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionRequested");
             StrategyContext context = ReflectionTestUtils.invokeMethod(f.service, "buildContext", f.runtime, new BigDecimal("100"), new ExchangeGateway.MarketEvent("TRADE",
                 "BTCUSDT", "1m", new BigDecimal("100"), null, Instant.now()));
-            when(f.plugin.evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
+            when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
                 ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("99"), "test")));
             ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
             assertTrue(requested.getAndSet(false));
@@ -1437,7 +1438,7 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "lastProtectionRequestNanos", System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(16));
             ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
             assertTrue(requested.getAndSet(false));
-            when(f.plugin.evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
+            when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
                 ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("100"), "test")));
             ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
             assertTrue(requested.get());
@@ -3625,7 +3626,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
-            when(f.plugin.evaluateProtection(any(), anyMap())).thenThrow(new IllegalStateException("invalid protection parameter"));
+            when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenThrow(new IllegalStateException("invalid protection parameter"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
@@ -4688,9 +4689,9 @@ class StrategyRuntimeSafetyTest {
         credential.setRunMode("LIVE");
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
-        var plugin = mock(StrategyPlugin.class);
+        var plugin = mock(StrategyPlugin.class, withSettings().extraInterfaces(StrategyProtectionPolicy.class));
         when(plugin.evaluateExit(any(), anyMap())).thenReturn(List.of());
-        when(plugin.evaluateProtection(any(), anyMap())).thenReturn(List.of());
+        when(((StrategyProtectionPolicy) plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of());
         Class<?> runtimeClass =
             Arrays.stream(StrategyRuntimeService.class.getDeclaredClasses()).filter(type -> type.getSimpleName().equals("ActiveRuntime")).findFirst().orElseThrow();
         var runtimeConstructor = runtimeClass.getDeclaredConstructors()[0];
