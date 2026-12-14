@@ -306,4 +306,45 @@ class StrategyPackageDependencyBoundaryTest {
             "公共保护服务必须实现策略保护 SPI");
     }
 
+    @Test
+    void runtimeExecutionUsesPublicDecisionAndNotificationCapabilities() throws IOException {
+        Path runtime = Path.of("src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java");
+        String runtimeSource = Files.readString(runtime);
+        assertTrue(runtimeSource.contains("StrategyDecisionLogCapability decisionLogs"),
+            "策略运行时必须通过公共决策日志能力写入事件");
+        assertTrue(runtimeSource.contains("StrategyTradeNotificationCapability notificationService"),
+            "策略运行时必须通过公共交易通知能力发布生命周期事件");
+
+        Path execution = Path.of("src/main/java/org/dromara/quant/execution/TradeExecutionApplicationService.java");
+        String executionSource = Files.readString(execution);
+        assertTrue(executionSource.contains("StrategyDecisionLogCapability decisionLogs"),
+            "统一交易执行服务必须通过公共决策日志能力记录人工交易");
+        assertTrue(executionSource.contains("StrategyTradeNotificationCapability notificationService"),
+            "统一交易执行服务必须通过公共通知能力发布人工交易事件");
+
+        Path protection = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
+        assertTrue(Files.readString(protection).contains("StrategyDecisionLogCapability decisionLogs"),
+            "公共保护单服务必须通过公共日志能力记录保护事实");
+
+        Path decisionService = Path.of("src/main/java/org/dromara/quant/decision/TradeDecisionLogService.java");
+        assertTrue(Files.readString(decisionService).contains("implements org.dromara.quant.decision.spi.StrategyDecisionLogCapability"),
+            "异步决策日志服务必须实现公共日志能力");
+        Path notificationService = Path.of("src/main/java/org/dromara/quant/notification/QuantTradeNotificationService.java");
+        assertTrue(Files.readString(notificationService).contains("implements StrategyTradeNotificationCapability"),
+            "通知 Outbox 服务必须实现公共通知能力");
+
+        String decisionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/decision/spi/StrategyDecisionLogCapability.java"));
+        for (String operation : List.of("record(", "order(", "protection(")) {
+            assertTrue(decisionContract.contains(operation), operation + " 必须公开在公共决策日志契约中");
+        }
+        String notificationContract = Files.readString(Path.of("src/main/java/org/dromara/quant/notification/spi/StrategyTradeNotificationCapability.java"));
+        for (String operation : List.of(
+            "notifyOpen(", "notifyClosePaper(", "notifyCloseByOrder(",
+            "notifyCloseByProtectionOrders(", "notifyCloseByStrategyOrder(",
+            "notifyPositionReconciliation(", "notifyLiveBlocked("
+        )) {
+            assertTrue(notificationContract.contains(operation), operation + " 必须公开在公共交易通知契约中");
+        }
+    }
+
 }
