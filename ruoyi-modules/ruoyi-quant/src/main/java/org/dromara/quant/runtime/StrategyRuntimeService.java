@@ -25,7 +25,7 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.UserDataStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
-import org.dromara.quant.notification.QuantTradeNotificationService;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -187,7 +187,7 @@ public class StrategyRuntimeService {
     /**
      * 交易通知服务。
      */
-    private final QuantTradeNotificationService notificationService;
+    private final StrategyTradeNotificationCapability notificationService;
     /**
      * 用于执行需要数据库原子语义的 SQL 操作。
      */
@@ -211,7 +211,7 @@ public class StrategyRuntimeService {
      */
     private final Map<Long, Long> nextExposureDiagnosticLogAt = new ConcurrentHashMap<>();
     @Autowired
-    private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
+    private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     @Autowired
     private StrategyPositionPerformanceHub positionPerformanceHub;
 
