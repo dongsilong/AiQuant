@@ -523,6 +523,28 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void unknownCloseIsNotReleasedByMySqlRecovery() {
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, target_quantity,
+                 idempotency_key, client_order_id, execution_status,
+                 exchange_order_id, exchange_order_status, paper_settled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 5,
+                    'close-key-transaction', 'close-client-transaction', 'UNKNOWN',
+                    NULL, NULL, '0', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL);
+
+        assertFalse(coordinator.recoverDefinitelyFailed(ROUND_ID, "LONG"));
+
+        assertPositionState("EXIT_PENDING", new BigDecimal("10"));
+        assertRoundState("CLOSING", "CLOSING", 4);
+        assertEquals("UNKNOWN", jdbc.queryForObject(
+            "SELECT execution_status FROM quant_execution_record WHERE id=?", String.class, EXECUTION_ID));
+    }
+
+    @Test
     void realVerifierRejectsUnknownExecutionWithoutSettlingPosition() {
         insertVerifierFacts("UNKNOWN");
 
