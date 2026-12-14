@@ -47,6 +47,16 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     private static final long CONFLICTING_EVENT_ID = 998877665544330012L;
     private static final long PARTIAL_EVENT_ID = 998877665544330013L;
     private static final long UNMATCHED_EVENT_ID = 998877665544330014L;
+    private static final long UNRESOLVED_INSTANCE_ID = 998877665544330015L;
+    private static final long UNRESOLVED_PENDING_ID = 998877665544330016L;
+    private static final long UNRESOLVED_PARTIAL_ID = 998877665544330017L;
+    private static final long RESOLVED_FAILED_ID = 998877665544330018L;
+    private static final long RESOLVED_FILLED_ID = 998877665544330019L;
+    private static final long OTHER_INSTANCE_ID = 998877665544330020L;
+    private static final long OPEN_ROUND_ID = 998877665544330021L;
+    private static final long RECOVERY_ROUND_ID = 998877665544330022L;
+    private static final long ABORT_ROUND_ID = 998877665544330023L;
+    private static final long TRANSITION_ROUND_ID = 998877665544330024L;
     private static final String SYMBOL = "XMLQUERYBTC";
 
     private JdbcTemplate jdbc;
@@ -243,8 +253,8 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
             assertEquals(UNRESOLVED_PENDING_ID, locked.getId());
 
             var unresolved = mapper.findUnresolvedByStrategyInstance(UNRESOLVED_INSTANCE_ID);
-            assertEquals(List.of(UNRESOLVED_PENDING_ID, UNRESOLVED_PARTIAL_ID),
-                unresolved.stream().map(record -> record.getId()).toList());
+            assertTrue(unresolved.stream().map(record -> record.getId()).toList()
+                .equals(List.of(UNRESOLVED_PENDING_ID, UNRESOLVED_PARTIAL_ID)));
         }
     }
 
