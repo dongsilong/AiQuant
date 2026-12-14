@@ -138,6 +138,64 @@ class StrategyRuntimeExtensionCoordinatorTest {
 
 
     @Test
+    void retainOnlyKeepsUndiscoveredContextsWhilePersistentFactsRemain() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of(10L));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+
+        coordinator.retainOnly(java.util.Set.of());
+
+        verify(extension).retainOnly(java.util.Set.of());
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+    }
+
+    @Test
+    void retainOnlyReleasesUndiscoveredContextsAfterPersistentFactsAreResolved() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of());
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+
+        coordinator.retainOnly(java.util.Set.of());
+
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(extension, 10L));
+    }
+
+    @Test
+    void retainOnlyKeepsUndiscoveredContextsWhenPersistentFactQueryFails() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenThrow(new IllegalStateException("fact query failed"));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+
+        coordinator.retainOnly(java.util.Set.of());
+
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+    }
+
+    @Test
     void computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks() {
         StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
