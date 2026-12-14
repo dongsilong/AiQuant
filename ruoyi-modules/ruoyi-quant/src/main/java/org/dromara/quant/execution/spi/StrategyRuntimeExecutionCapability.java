@@ -17,6 +17,28 @@ import java.util.List;
  */
 public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradingAccess {
 
+    /** 普通策略通过统一风控、容量占位和执行账本发起开仓。 */
+    ExecutionResult openByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey, Instant eventTime,
+        Long credentialRuntimeVersion, Long computeEpoch
+    );
+
+    /** 普通策略通过统一持仓身份、风控和执行账本发起平仓。 */
+    ExecutionResult closeByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, String idempotencyKey,
+        Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
+        Long positionId, String positionCycleKey
+    );
+
+    /** 撤销已确认身份的策略待处理订单。 */
+    ExecutionResult cancelByRuntime(
+        Long credentialId, String symbol, Long orderId, String clientOrderId, String idempotencyKey
+    );
+
+
     /**
      * 根据已校验的策略开仓事实构建执行预留命令。凭证转换和密钥封装留在公共执行层。
      */
