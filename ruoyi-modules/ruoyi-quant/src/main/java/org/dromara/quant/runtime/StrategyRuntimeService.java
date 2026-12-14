@@ -2108,14 +2108,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         Thread.ofVirtual().name("quant-entry-ma-recovery").start(() -> {
             try {
+                onMarketEvent(runtime, candidate, candidate);
                 synchronized (runtime) {
-                    if (!runtime.closed && runtime.latestDecisionMarketEvent == candidate) {
-                        onMarketEvent(runtime, candidate);
-                        if (runtime.latestMaBlockedEntryEvent == candidate
-                            && marketEventFreshnessFailure(runtime, candidate) == null) {
-                            // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
-                            runtime.lastEntryMaRecoveryEvaluationEvent = null;
-                        }
+                    if (!runtime.closed && runtime.latestDecisionMarketEvent == candidate
+                        && runtime.latestMaBlockedEntryEvent == candidate
+                        && marketEventFreshnessFailure(runtime, candidate) == null) {
+                        // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
+                        runtime.lastEntryMaRecoveryEvaluationEvent = null;
                     }
                 }
             } finally {
@@ -2194,6 +2193,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 处理实时行情事件并驱动策略计算。
      */
     private void onMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        onMarketEvent(runtime, event, null);
+    }
+
+    /**
+     * 恢复评估可指定预期决策事件，在 Runtime 锁内完成版本校验，避免持锁调用整个行情处理流程。
+     */
+    private void onMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event,
+                               ExchangeGateway.MarketEvent expectedDecisionEvent) {
         if (runtime == null || event == null) {
             return;
         }
@@ -2208,7 +2215,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
-                if (runtime.closed) {
+                if (runtime.closed || expectedDecisionEvent != null && runtime.latestDecisionMarketEvent != expectedDecisionEvent) {
                     return;
                 }
                 String lockFreshnessFailure = marketEventFreshnessFailure(runtime, event);
@@ -4229,6 +4236,19 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
     }
 
     /**
+     * 活跃 Runtime 的保护同步/退出任务必须与关闭流程串行获取租约，避免关闭后异步续期重新取得租约。
+     */
+    private boolean acquireRuntimeLeaseForActiveWork(ActiveRuntime runtime) {
+        runtime.leaseOperationLock.lock();
+        try {
+            return !runtime.closed && leaseService.acquireOrRenew(runtime.instance.getId(),
+                runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+        } finally {
+            runtime.leaseOperationLock.unlock();
+        }
+    }
+
+    /**
      * 根据当前持仓和实时价格计算退出信号。
      */
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context) {
@@ -4258,9 +4278,16 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
                     try {
                         while (renewing.get()) {
                             Thread.sleep(5000);
-                            if (renewing.get() && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
-                                leaseHeld.set(false);
-                                break;
+                            runtime.leaseOperationLock.lock();
+                            try {
+                                if (renewing.get() && !runtime.closed
+                                    && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                                        runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                    leaseHeld.set(false);
+                                    break;
+                                }
+                            } finally {
+                                runtime.leaseOperationLock.unlock();
                             }
                         }
                     } catch (InterruptedException ex) {
@@ -4288,7 +4315,7 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
                             return;
                         }
                     }
-                    if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                    if (!leaseHeld.get() || !acquireRuntimeLeaseForActiveWork(runtime)) {
                         return;
                     }
                     // 触发事实已经锁定；确认窗口中即便价格反弹仍完成该保护意图，不追用旧信号开仓。
@@ -4396,7 +4423,7 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
         Instant klineOpenTime = context.klineOpenTime() == null ? Instant.ofEpochMilli(System.currentTimeMillis()) : context.klineOpenTime();
         String idempotencyKey = nextExitAttemptKey(runtime, exit.type(), klineOpenTime);
-        if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+        if (!leaseHeld.get() || !acquireRuntimeLeaseForActiveWork(runtime)) {
             throw new IllegalStateException("退出前租约失效，等待恢复");
         }
         QuantStrategyPositionState state = preparePendingStateForExit(runtime, exit.type(), quantity, klineOpenTime, idempotencyKey);
@@ -6772,7 +6799,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         if (runtime.closed || !leaseHeld.get()) {
                             break;
                         }
-                        if (!leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                        if (!acquireRuntimeLeaseForActiveWork(runtime)) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
                             break;
@@ -6785,7 +6812,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         if (!renewing.get()) {
                                             break;
                                         }
-                                        if (!leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                        if (!acquireRuntimeLeaseForActiveWork(runtime)) {
                                             leaseHeld.set(false);
                                             runtime.marketHealthy = false;
                                             break;
@@ -6828,8 +6855,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 if (work.signalFailure() != null) {
                                     throw work.signalFailure();
                                 }
-                                if (work.dynamic() && !runtime.closed && leaseHeld.get() && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(),
-                                 work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                if (work.dynamic() && !runtime.closed && leaseHeld.get() && acquireRuntimeLeaseForActiveWork(runtime)) {
                                     // 硬止损价可能已冻结；跨类型覆盖必须由保护服务精确核实实际委托，不能用重算价格提前过滤。
                                     List<ProtectionSignal> exchangeSignals = deduplicateExchangeProtectionSignals(work.signals(), work.position(), work.initialQuantity(),
                                      null, runtime.protectionRule, work.state() != null && work.state().getFrozenLeverage() != null ?
@@ -6859,7 +6885,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                             }
                         }
-                        if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                        if (!leaseHeld.get() || !acquireRuntimeLeaseForActiveWork(runtime)) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
                             break;
