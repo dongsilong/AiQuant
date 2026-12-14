@@ -3,7 +3,7 @@ package org.dromara.quant.strategy.dualhedge;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
+import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
