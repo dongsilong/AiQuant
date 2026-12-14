@@ -3,8 +3,8 @@ package org.dromara.quant.strategy.dualhedge;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
-import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
@@ -346,7 +346,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             handle.nextPreparationRequestAtNanos = now + TimeUnit.SECONDS.toNanos(5);
             executionService.prepareOpenForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
         }
-        TradingPreparationService.Prepared prepared =
+        RuntimeTradingPreparationSnapshot prepared =
             executionService.requireReadyForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
         executionService.requireCurrentPreparationForRuntime(credential.getId(), handle.symbol, prepared);
 
@@ -360,7 +360,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         return true;
     }
 
-    private void dispatchPendingOpenRounds(RuntimeHandle handle, TradingPreparationService.Prepared prepared) {
+    private void dispatchPendingOpenRounds(RuntimeHandle handle, RuntimeTradingPreparationSnapshot prepared) {
         handle.context.requireCurrentEntryLease();
         handle.context.requireCurrentComputeEpoch();
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.getId())) {
@@ -393,7 +393,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 return;
             }
             QuantStrategyHedgeRound round;
-            TradingPreparationService.Prepared prepared;
+            RuntimeTradingPreparationSnapshot prepared;
             try {
                 handle.context.requireCurrentEntryLease();
                 prepared = executionService.requireReadyForRuntime(
