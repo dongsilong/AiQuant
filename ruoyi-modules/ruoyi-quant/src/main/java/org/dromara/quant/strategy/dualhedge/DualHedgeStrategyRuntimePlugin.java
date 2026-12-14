@@ -14,11 +14,11 @@ import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
-import org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactory;
-import org.dromara.quant.strategy.hedge.service.DualHedgeOpenReservationConsumer;
-import org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
-import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
+import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.springframework.stereotype.Service;
 
