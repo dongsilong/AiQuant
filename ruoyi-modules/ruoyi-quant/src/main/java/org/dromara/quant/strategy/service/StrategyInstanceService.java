@@ -101,12 +101,12 @@ public class StrategyInstanceService {
     /**
      * 删除策略定义前拒绝仍有未平仓持仓、待确认执行或扩展恢复事实的实例。
      */
-    public void assertNoOpenPositionFacts(Long strategyId) {
+    public void assertNoOpenPositionFacts(Long strategyId, String pluginCode) {
         List<QuantStrategyInstance> instances = instanceMapper.selectList(
             new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
         Set<Long> instanceIds = instances.stream().map(QuantStrategyInstance::getId)
             .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
-        if (runtimeService.hasUnresolvedPositionFacts(instanceIds)) {
+        if (runtimeService.hasUnresolvedPositionFacts(instanceIds, pluginCode)) {
             throw new ServiceException("策略仍存在未平仓持仓或未决执行/恢复事实，禁止删除；请先完成平仓和恢复");
         }
     }
