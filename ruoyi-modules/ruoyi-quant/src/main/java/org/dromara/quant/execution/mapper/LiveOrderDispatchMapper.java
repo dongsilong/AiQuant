@@ -63,6 +63,9 @@ public interface LiveOrderDispatchMapper {
      * The guard remains held until exact recovery; it is not a Binance-side fence.
      */
 
+    int validRuntimeLease(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                           @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
+
     int claimWithLease(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("instanceId") Long instanceId,
                        @Param("epoch") Long epoch);
 
