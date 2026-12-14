@@ -187,10 +187,12 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
                         UTC_TIMESTAMP(3), 'old-worker', DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 1 MINUTE),
                         'previous failure')
                 """, TASK_NOTIFICATION_ID, CREDENTIAL_ID, snapshotRecipient());
+            session.clearCache();
             assertFalse(mapper.selectRecentCloseSnapshotCredentialIds().contains(CREDENTIAL_ID));
             assertTrue(mapper.selectRecentCloseSnapshotCandidates(CREDENTIAL_ID).isEmpty());
 
             jdbc.update("UPDATE quant_notification SET status='FAILED' WHERE id=?", TASK_NOTIFICATION_ID);
+            session.clearCache();
             assertTrue(mapper.selectRecentCloseSnapshotCredentialIds().contains(CREDENTIAL_ID));
             assertEquals(1, mapper.reactivateIncompleteCloseSnapshotTask(CREDENTIAL_ID, SYMBOL, CLOSE_ORDER_ID));
             var task = jdbc.queryForMap("""
