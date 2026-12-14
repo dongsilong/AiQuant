@@ -7,7 +7,6 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
-import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -72,13 +71,13 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     private final PaperTradingService paperTradingService;
     private final TradingPreparationService preparationService;
     @Autowired
-    private TradeDecisionLogService decisionLogs;
+    private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     @Autowired
     private AccountPositionCache positionCache;
     @Autowired
     private OpenCapacityService openCapacityService;
     @Autowired
-    private org.dromara.quant.notification.QuantTradeNotificationService notificationService;
+    private org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notificationService;
 
     /**
      * 由用户手工发起统一平仓执行。
