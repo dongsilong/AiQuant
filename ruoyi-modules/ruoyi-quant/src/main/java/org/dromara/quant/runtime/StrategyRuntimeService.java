@@ -3475,7 +3475,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 executionService.releaseClosedOpenReservationsForRuntime(runtime.credential.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(),
                  runtime.credential.getRunMode());
             } catch (RuntimeException ex) {
-                logEntryDecision(runtime, context, "CLOSED_RESERVATION_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+                logEntryDecision(runtime, context, "CLOSED_RESERVATION_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex));
                 log.warn("策略开仓等待历史预留核实 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
                 return;
             }
@@ -3493,7 +3493,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 availableBalance = openCapacityService.availableBalance(runtime.credential.getId(), balanceSnapshot);
                 preparationService.requireReady(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, effectiveMarginMode(runtime));
             } catch (RuntimeException ex) {
-                logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+                logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex));
                 log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
                 if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
                     notifyPreparationBlocked(runtime, ex.getMessage());
@@ -3548,7 +3548,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return;
             }
         } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex));
             return;
         }
 
@@ -3614,7 +3614,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey);
         } catch (RuntimeException ex) {
             recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
-                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false);
+                org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), null, false);
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
             throw ex;
         }
@@ -3752,7 +3752,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.instance.setLastError(reason);
             instanceMapper.updateById(runtime.instance);
             recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
- , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false);
+ , org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), executionResult, false);
             log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status.value(), reason);
             if (!"FAILED".equals(status.value())) {
                 requestReconciliation(runtime);
@@ -3993,7 +3993,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         try {
-            String logReason = org.dromara.quant.decision.TradeDecisionLogService.withPlannedQuantityAndNotional(reason, operation, quantity,
+            String logReason = org.dromara.quant.decision.TradeDecisionLogSupport.withPlannedQuantityAndNotional(reason, operation, quantity,
                 context == null ? null : context.currentPrice());
             decisionLogs.record(decisionSnapshot(runtime, context).eventKey(org.dromara.quant.decision.TradeDecisionLogRepository.executionKey(runtime.credential.getId(),
  executionKey)).recordType("EXECUTION").operation(operation).direction(direction).quantity(quantity).margin(margin).status(paperFill ? "FILLED" : status).reasonCode(reasonCode).reason(logReason).idempotencyKey(executionKey).orderId(result == null ? null : result.orderId()).clientOrderId(result == null ? null : result.clientOrderId()).tradeTime(paperFill ? Instant.now() : null).build());
@@ -4614,7 +4614,7 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
         } catch (RuntimeException ex) {
             QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
-                , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false);
+                , org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), executionResult, false);
             if (executionResult == null && "FAILED".equals(status.value())) {
                 state.setStatus("OPEN");
                 clearPending(state);
