@@ -542,6 +542,18 @@ class LiveOrderDispatcherTest {
                 () -> f.first().begin(1L, "BTCUSDT", "open-during-cleanup", "OPEN", "open-cid", null, null));
             assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
                 () -> f.first().begin(1L, "BTCUSDT", "foreign-cancel", "PROTECT_CANCEL", "foreign-algo", null, null));
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.first().begin(1L, "BTCUSDT", "foreign-create", "PROTECT_CREATE", "foreign-create-algo", null, null));
+            try (var replacementScope = cleanup.activateForProtectionReplacement()) {
+                assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                    () -> f.first().begin(1L, "BTCUSDT", "open-during-replacement", "OPEN", "replacement-open-cid", null, null));
+                var create = f.first().begin(1L, "BTCUSDT", "owned-create", "PROTECT_CREATE", "owned-create-algo", null, null);
+                assertEquals("PROTECT_CREATE", f.mapper().activeDispatch(1L, "BTCUSDT").get("operationType"));
+                assertEquals(1, f.mapper().release(1L, "BTCUSDT", create.key()));
+                var replacementCancel = f.first().begin(1L, "BTCUSDT", "replacement-cancel", "PROTECT_CANCEL", "replacement-algo", null, null);
+                assertEquals("PROTECT_CANCEL", f.mapper().activeDispatch(1L, "BTCUSDT").get("operationType"));
+                assertEquals(1, f.mapper().release(1L, "BTCUSDT", replacementCancel.key()));
+            }
             var cancel = f.first().begin(1L, "BTCUSDT", "owned-cancel", "PROTECT_CANCEL", "owned-algo", null, null);
             assertEquals("PROTECT_CANCEL", f.mapper().activeDispatch(1L, "BTCUSDT").get("operationType"));
             assertEquals(1, f.mapper().release(1L, "BTCUSDT", cancel.key()));
