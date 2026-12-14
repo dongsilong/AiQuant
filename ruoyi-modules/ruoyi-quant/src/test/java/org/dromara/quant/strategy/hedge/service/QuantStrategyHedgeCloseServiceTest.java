@@ -121,6 +121,33 @@ class QuantStrategyHedgeCloseServiceTest {
     }
 
     @Test
+    void rejectsReusingPreviouslyConfirmedCloseIdentityAfterPartialSettlement() {
+        var completed = new QuantExecutionRecord();
+        completed.setCredentialId(3L);
+        completed.setStrategyId(4L);
+        completed.setStrategyInstanceId(2L);
+        completed.setSymbol("BTCUSDT");
+        completed.setTargetQuantity(new BigDecimal("0.5"));
+        completed.setIdempotencyKey("close-long");
+        completed.setClientOrderId("client-long");
+        completed.setPositionId(101L);
+        completed.setPositionCycleKey("long-cycle");
+        completed.setOperationType("CLOSE");
+        completed.setExecutionStatus("CONFIRMED");
+        completed.setExchangeOrderId(900L);
+        when(executionRecordService.tryCreateReservedHedgeClose(anyLong(), anyLong(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyLong(), anyString())).thenReturn(null);
+        when(executionRecordService.findForUpdate(3L, "close-long")).thenReturn(completed);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round());
+
+        assertThrows(IllegalStateException.class, () -> service.beginLegClose(1L, "LONG", 101L,
+            "long-cycle", new BigDecimal("0.5"), "close-long", "client-long"));
+
+        verifyNoInteractions(stateService);
+        verify(roundMapper, never()).beginLongLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void rejectsMismatchedPositionBeforeReservingClose() {
         when(roundMapper.findByIdForUpdate(1L)).thenReturn(round());
 
