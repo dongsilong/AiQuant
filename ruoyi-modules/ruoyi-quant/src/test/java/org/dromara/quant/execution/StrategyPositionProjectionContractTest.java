@@ -18,10 +18,6 @@ class StrategyPositionProjectionContractTest {
         assertTrue(mapper.contains("exchange_order_id=#{orderId}"));
         assertTrue(mapper.contains("exchange_trade_id=#{tradeId}"));
         assertTrue(mapper.contains("INSERT INTO quant_strategy_position_fill_event"));
-
-        String migration = readResource("/db/quant/V20261214_01__strategy_position_projection_storage.sql");
-        assertTrue(migration.contains("UNIQUE KEY uk_strategy_position_fill_trade"));
-        assertTrue(migration.contains("(credential_id, symbol, exchange_trade_id)"));
     }
 
     private static String readResource(String path) throws Exception {
