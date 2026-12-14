@@ -296,6 +296,12 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(runtimePreparation.contains("record RuntimeTradingPreparationSnapshot("),
             "公共交易准备结果必须通过独立稳定 DTO 暴露");
 
+        String runtimeTradingAccess = Files.readString(Path.of("src/main/java/org/dromara/quant/execution/spi/StrategyRuntimeTradingAccess.java"));
+        assertTrue(runtimeTradingAccess.contains("RuntimeCredentialSnapshot requireRuntimeCredential("),
+            "策略账户访问契约只能返回非敏感凭证快照");
+        assertFalse(runtimeTradingAccess.contains("QuantCredential"),
+            "策略账户访问契约不得暴露凭证实体");
+
         Path runtimeCredential = Path.of("src/main/java/org/dromara/quant/execution/spi/RuntimeCredentialSnapshot.java");
         String runtimeCredentialSource = Files.readString(runtimeCredential);
         assertTrue(runtimeCredentialSource.contains("record RuntimeCredentialSnapshot("),
@@ -307,7 +313,8 @@ class StrategyPackageDependencyBoundaryTest {
         for (String strategyFile : List.of(
             "dualhedge/DualHedgeStrategyRuntimePlugin.java",
             "dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java",
-            "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java"
+            "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java",
+            "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java"
         )) {
             assertFalse(Files.readString(strategySource.resolve(strategyFile)).contains("QuantCredential"),
                 strategyFile + " 不得读取含密钥的凭证实体");
