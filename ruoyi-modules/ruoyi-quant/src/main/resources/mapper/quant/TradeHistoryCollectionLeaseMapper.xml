@@ -24,4 +24,8 @@ FOR UPDATE]]></select>
 SET lease_until=NOW(6)
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND owner_token=#{owner} AND lease_epoch=#{epoch} AND lease_until>NOW(6)]]></update>
+    <update id="releaseByOwner" timeout="3"><![CDATA[UPDATE quant_trade_history_collection_lease
+SET lease_until=NOW(6)
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND owner_token=#{owner} AND lease_until>NOW(6)]]></update>
 </mapper>
