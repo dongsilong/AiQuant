@@ -8,6 +8,7 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
+import org.dromara.quant.exchange.ExchangeCredentialFactory;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.AccountPositionCache;
@@ -361,6 +362,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     /**
      * 只读取可信缓存，在覆盖旧 CLOSED 状态之前清理已确认关闭的开仓预留。
      */
+    @Override
     public void releaseClosedOpenReservationsForRuntime(Long credentialId, Long instanceId, String symbol, String runMode) {
         var positions = "PAPER".equalsIgnoreCase(runMode) ? java.util.List.<ExchangeGateway.PositionSnapshot>of() : positionCache.requirePositions(credentialId);
         openCapacityService.releaseClosedForInstance(credentialId, instanceId, symbol, positions);
@@ -422,6 +424,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     /**
      * 只读重试准入校验，复用可信缓存及容量规则，不产生交易请求或账本记录。
      */
+    @Override
     public void requireOpenCapacityForRuntime(Long credentialId, Long strategyId, Long instanceId, String symbol, String side, BigDecimal quantity, BigDecimal price,
                                               int leverage, String marginMode, String runMode, org.dromara.quant.market.AccountBalanceSnapshot balance) {
         var positions = "PAPER".equalsIgnoreCase(runMode) ? null : positionCache.requirePositions(credentialId);
@@ -568,7 +571,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
      * 把数据库凭证实体转换为 ExchangeGateway 内部凭证模型。
      */
     public ExchangeGateway.Credential toCredential(QuantCredential credential) {
-        return new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+        return ExchangeCredentialFactory.from(credential);
     }
 
     /**
