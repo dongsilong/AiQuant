@@ -1,6 +1,9 @@
 package org.dromara.quant.protection.spi;
 
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.strategy.ProtectionSignal;
+
+import java.util.List;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 
 import java.math.BigDecimal;
@@ -14,6 +17,14 @@ public interface StrategyProtectionCapability {
 
     QuantProtectionOrder ensureMarginHardStop(
         Long credentialId, QuantPosition position, BigDecimal marginLossRatio, boolean live
+    );
+
+    /**
+     * 根据策略生成的 TP/SL 目标统一同步交易所保护单；旧保护、新保护和恢复核验均由公共服务处理。
+     */
+    void syncStrategyProtections(
+        Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity,
+        List<ProtectionSignal> desiredSignals, boolean live
     );
 
     boolean isHardStopWorking(Long credentialId, QuantPosition position);
