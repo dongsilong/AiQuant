@@ -13,15 +13,24 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND position_cycle_key=#{cycleK
   AND strategy_id IS NULL AND strategy_instance_id IS NULL]]></update>
     <select id="countUnresolvedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
 FROM quant_protection_order p
-WHERE p.strategy_instance_id IS NULL
-  AND p.status IN
+WHERE p.status IN
 ]]>
         <foreach collection="statuses" item="status" open="(" separator="," close=")">
             #{status}
         </foreach>
         <![CDATA[
   AND (
-      p.strategy_id IN (
+      p.strategy_instance_id IN (
+          SELECT target.id
+          FROM quant_strategy_instance target
+          WHERE target.id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+      )
+      OR p.strategy_id IN (
           SELECT target.strategy_id
           FROM quant_strategy_instance target
           WHERE target.id IN
@@ -31,22 +40,19 @@ WHERE p.strategy_instance_id IS NULL
         </foreach>
         <![CDATA[
       )
-      OR (
-          p.strategy_id IS NULL
-          AND EXISTS (
-              SELECT 1
-              FROM quant_strategy_position_state s
-              JOIN quant_strategy_instance i ON i.id=s.instance_id AND i.credential_id=p.credential_id
-              WHERE s.position_id=p.position_id
-                AND s.position_cycle_key=p.position_cycle_key
-                AND s.direction=p.position_side
-                AND s.instance_id IN
+      OR EXISTS (
+          SELECT 1
+          FROM quant_strategy_position_state s
+          JOIN quant_strategy_instance i ON i.id=s.instance_id AND i.credential_id=p.credential_id
+          WHERE s.position_id=p.position_id
+            AND s.position_cycle_key=p.position_cycle_key
+            AND s.direction=p.position_side
+            AND s.instance_id IN
 ]]>
         <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
             #{instanceId}
         </foreach>
         <![CDATA[
-          )
       )
   )</select>
     <select id="countUnattributedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
