@@ -28,7 +28,7 @@ import java.util.Set;
 /**
  * 双向策略 OPEN RESERVED 消费者。
  *
- * <p>只消费已持久化的轮次和冻结参数快照；交易所请求统一经过 TradeExecutionApplicationService。</p>
+ * <p>只消费已持久化的轮次和冻结参数快照；交易所执行统一通过公共策略 SPI 提交。</p>
  */
 @Slf4j
 @Service
@@ -75,7 +75,7 @@ public class DualHedgeOpenReservationConsumer {
         if (discardStaleComputeEpoch(round, frozen, computeEpoch)) {
             return;
         }
-        requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
             || round.getSignalEventTime() == null
@@ -88,9 +88,9 @@ public class DualHedgeOpenReservationConsumer {
         preparationService.requireCurrent(round.getCredentialId(), round.getSymbol(), preparation);
 
         BigDecimal quantity = frozen.quantityPerLeg();
-        OpenPositionCommand longCommand = command(round, preparation, frozen, quantity,
+        OpenPositionCommand longCommand = command(round, credential, preparation, frozen, quantity,
             "BUY", "LONG", round.getLongIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
-        OpenPositionCommand shortCommand = command(round, preparation, frozen, quantity,
+        OpenPositionCommand shortCommand = command(round, credential, preparation, frozen, quantity,
             "SELL", "SHORT", round.getShortIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
 
         if (reserve) {
@@ -307,7 +307,7 @@ public class DualHedgeOpenReservationConsumer {
         return credential;
     }
 
-    private OpenPositionCommand command(QuantStrategyHedgeRound round,
+    private OpenPositionCommand command(QuantStrategyHedgeRound round, QuantCredential credential,
                                         TradingPreparationService.Prepared preparation,
                                         FrozenExecutionSnapshot frozen, BigDecimal quantity,
                                         String side, String positionSide, String idempotencyKey,
@@ -316,7 +316,7 @@ public class DualHedgeOpenReservationConsumer {
             || quantity.compareTo(frozen.quantityPerLeg()) != 0) {
             throw new IllegalStateException("双向开仓腿数量或幂等身份无效");
         }
-        return executionService.buildOpenReservedCommand(round.getCredentialId(), round.getStrategyId(),
+        return executionService.buildOpenReservedCommand(credential, round.getStrategyId(),
             round.getInstanceId(), round.getSymbol(), side, positionSide, quantity, round.getReferencePrice(),
             round.getLeverage(), frozen.marginMode(), idempotencyKey, preparation.rule(),
             credentialRuntimeVersion, computeEpoch,
