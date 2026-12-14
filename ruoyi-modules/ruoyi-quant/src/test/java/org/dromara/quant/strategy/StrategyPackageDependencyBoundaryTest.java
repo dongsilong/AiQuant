@@ -324,7 +324,12 @@ class StrategyPackageDependencyBoundaryTest {
         String protectionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/protection/spi/StrategyProtectionCapability.java"));
         for (String operation : List.of(
             "ensureMarginHardStop(", "syncStrategyProtections(",
-            "isHardStopWorking(", "isSingleHardStopWorking("
+            "isHardStopWorking(", "isSingleHardStopWorking(",
+            "hasUnresolvedOrdersForStrategy(", "hasUnresolvedOrdersForInstances(",
+            "recoverDispatchBeforeStrategyStart(", "prepareEntryProtectionCleanup(",
+            "prepareLocalExit(", "quiesceCycleProtections(", "firstTakeProfitExecutedQuantity(",
+            "confirmedFillSince(", "confirmedStep(", "cancelActiveProtectionOrders(",
+            "cancelActiveProtectionOrdersForSymbol("
         )) {
             assertTrue(protectionContract.contains(operation), operation + " 必须公开在策略保护契约中");
         }
@@ -345,6 +350,10 @@ class StrategyPackageDependencyBoundaryTest {
             "公共运行时必须通过执行能力接口调用交易执行");
         assertFalse(runtimeSource.contains("TradeExecutionApplicationService"),
             "公共运行时不得依赖统一交易执行应用服务实现");
+        assertTrue(runtimeSource.contains("StrategyProtectionCapability protectionOrderService"),
+            "公共运行时必须通过保护能力接口管理止盈止损和恢复");
+        assertFalse(runtimeSource.contains("ProtectionOrderService"),
+            "公共运行时不得依赖保护单服务实现");
         assertTrue(runtimeSource.contains("ExchangeCredentialFactory.from("),
             "交易所凭证转换应由公共交易所适配工厂承担");
         assertFalse(runtimeSource.contains("TradeDecisionLogService"),
