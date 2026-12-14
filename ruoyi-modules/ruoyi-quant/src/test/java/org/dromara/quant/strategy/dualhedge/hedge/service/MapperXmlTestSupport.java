@@ -21,7 +21,11 @@ final class MapperXmlTestSupport {
             new XMLMapperBuilder(input, configuration, resource.toString(),
                 configuration.getSqlFragments()).parse();
         }
-        return configuration.getMappedStatement(NAMESPACE + "." + id)
-            .getBoundSql(Map.of()).getSql();
+        var boundSql = configuration.getMappedStatement(NAMESPACE + "." + id).getBoundSql(Map.of());
+        String sql = boundSql.getSql();
+        for (var mapping : boundSql.getParameterMappings()) {
+            sql = sql.replaceFirst("\\?", java.util.regex.Matcher.quoteReplacement("#{" + mapping.getProperty() + "}"));
+        }
+        return sql;
     }
 }
