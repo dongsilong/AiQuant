@@ -24,7 +24,7 @@ class StrategyFillReplayServiceTest {
     private final StrategyFillReplayService replay = new StrategyFillReplayService(orders, mapper, projector);
 
     private ExchangeGateway.TradeSnapshot trade(long id) {
-        return new ExchangeGateway.TradeSnapshot("BTCUSDT", id, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z").plusSeconds(id), "USDT");
+        return new ExchangeGateway.TradeSnapshot("BTCUSDT", id, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z").plusSeconds(id), "USDT", "LONG");
     }
 
     private QuantOrder verifiedOrder() {
@@ -133,6 +133,21 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void missingExchangeHedgeSideIsQuarantined() {
+        var legacyFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 4L, 99L, "BUY",
+            BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+            Instant.parse("2026-10-14T02:00:03Z"), "USDT");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+
+        var result = replay.replay(1L, "BTCUSDT", List.of(legacyFill), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(4L), result.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
     }
 
