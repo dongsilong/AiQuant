@@ -646,8 +646,14 @@ public class LiveOrderDispatcher {
             check();
             int released = transaction.execute(status -> mapper.releaseEntryProtectionCleanup(credentialId, symbol, owner));
             if (released != 1) {
-                lost.set(true);
-                throw new IllegalStateException("开仓前保护清理已完成核验，但门禁所有权释放失败");
+                if (!Long.valueOf(1).equals(mapper.countOwnedEntryProtectionCleanup(credentialId, symbol, owner))) {
+                    lost.set(true);
+                    throw new IllegalStateException("开仓前保护清理门禁所有权已丢失，禁止释放");
+                }
+                if (mapper.activeDispatch(credentialId, symbol) != null) {
+                    throw new IllegalStateException("保护单派发仍未完成，禁止释放清理门禁");
+                }
+                throw new IllegalStateException("开仓前保护清理门禁释放失败，当前租约仍有效");
             }
         }
 
