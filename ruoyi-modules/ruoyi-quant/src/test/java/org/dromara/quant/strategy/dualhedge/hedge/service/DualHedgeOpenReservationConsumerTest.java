@@ -96,12 +96,12 @@ class DualHedgeOpenReservationConsumerTest {
             eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
             eq("short-open"), eq("short-open"))).thenReturn(claim("SHORT", "short-open", "short-token"));
-        when(execution.openReservedByRuntime(argThat(record -> "long-open".equals(record.getIdempotencyKey())),
+        when(execution.openReservedByRuntime(argThat(record -> record != null && "long-open".equals(record.getIdempotencyKey())),
             eq("LONG"), eq("long-token"), any(BigDecimal.class), anyInt(), anyString(),
             any(Long.class), any(Long.class), any(java.time.Instant.class),
             any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenThrow(new IllegalStateException("exchange rejected before send"));
-        when(execution.openReservedByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
+        when(execution.openReservedByRuntime(argThat(record -> record != null && "short-open".equals(record.getIdempotencyKey())),
             eq("SHORT"), eq("short-token"), any(BigDecimal.class), anyInt(), anyString(),
             any(Long.class), any(Long.class), any(java.time.Instant.class),
             any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
