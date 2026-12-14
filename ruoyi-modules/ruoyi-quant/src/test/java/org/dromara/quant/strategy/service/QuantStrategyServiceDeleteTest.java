@@ -75,6 +75,7 @@ class QuantStrategyServiceDeleteTest {
         QuantStrategy strategy = new QuantStrategy();
         strategy.setId(10L);
         strategy.setStatus("0");
+        strategy.setPluginCode("kline_slope_rate");
         when(mapper.selectById(10L)).thenReturn(strategy);
         when(mapper.deleteByIds(List.of(10L))).thenReturn(1);
 
