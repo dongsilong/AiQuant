@@ -91,7 +91,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         } catch (RuntimeException ex) {
             String logStatus =
                 ex instanceof org.dromara.common.core.exception.ServiceException || ex instanceof IllegalArgumentException || ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException || ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException ? "FAILED" : "UNKNOWN";
-            recordManualClose(request, credential, logStatus, org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, null, false);
+            recordManualClose(request, credential, logStatus, org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), null, null, false);
             throw ex;
         }
     }
