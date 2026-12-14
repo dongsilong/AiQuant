@@ -271,6 +271,8 @@ class StrategyPackageDependencyBoundaryTest {
             assertTrue(contract.contains(operation), operation + " 必须公开在策略执行契约中");
         }
         String tradingAccess = Files.readString(Path.of("src/main/java/org/dromara/quant/execution/spi/StrategyRuntimeTradingAccess.java"));
+        assertFalse(tradingAccess.contains("TradingPreparationService"),
+            "稳定交易准备契约不得暴露准备服务实现类型");
         for (String operation : List.of(
             "prepareOpenForRuntime(", "requireReadyForRuntime(", "requireCurrentPreparationForRuntime("
         )) {
@@ -278,8 +280,8 @@ class StrategyPackageDependencyBoundaryTest {
         }
 
         String runtimePlugin = Files.readString(strategyRoot.resolve("dualhedge/DualHedgeStrategyRuntimePlugin.java"));
-        assertFalse(runtimePlugin.contains("private final TradingPreparationService"),
-            "策略 Runtime 不得直接注入交易准备服务实现");
+        assertFalse(runtimePlugin.contains("TradingPreparationService"),
+            "策略 Runtime 不得依赖交易准备服务实现或其内部类型");
         String openConsumer = Files.readString(strategyRoot.resolve("dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java"));
         assertFalse(openConsumer.contains("TradingPreparationService"),
             "策略开仓消费者不得依赖交易准备服务实现或其内部类型");
