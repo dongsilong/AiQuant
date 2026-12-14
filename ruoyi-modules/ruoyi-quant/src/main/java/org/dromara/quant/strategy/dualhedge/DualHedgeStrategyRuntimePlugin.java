@@ -3,7 +3,7 @@ package org.dromara.quant.strategy.dualhedge;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -45,7 +45,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         Map.of("entryAngleDegrees", BigDecimal.valueOf(45), "marginRatio", new BigDecimal("0.10")));
 
     private final StrategyRuntimeLeaseService leaseService;
-    private final TradeExecutionApplicationService executionService;
+    private final StrategyRuntimeTradingAccess executionService;
     private final TradingPreparationService preparationService;
     private final QuantStrategySymbolMapper strategySymbolMapper;
     private final QuantSymbolMapper symbolMapper;
