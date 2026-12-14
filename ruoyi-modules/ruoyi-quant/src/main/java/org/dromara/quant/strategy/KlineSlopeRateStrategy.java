@@ -27,7 +27,7 @@ import java.util.Optional;
  */
 @Slf4j
 @Component
-public final class KlineSlopeRateStrategy implements StrategyPlugin {
+public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategySlopeTelemetry {
     private static final long SLOPE_LOG_INTERVAL_MILLIS = 5_000L;
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> NEXT_SLOPE_LOG_AT = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> NEXT_MA_DIRECTION_LOG_AT = new java.util.concurrent.ConcurrentHashMap<>();
@@ -134,9 +134,6 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     public boolean isFirstTakeProfitProtection(ProtectionSignal signal) {
         return signal != null && PROTECTION_FIRST_TP.equals(signal.type());
     }
-
-    @Override
-    public boolean supportsSlopeTelemetry() { return true; }
 
     @Override
     public StrategySlopeEvaluation evaluateSlope(StrategyContext context, Map<String, Object> params) {
