@@ -154,6 +154,8 @@ WHERE id=#{id} AND operation_type='CLOSE' AND execution_status='CONFIRMED'
         LIMIT #{limit}
     </select>
     <select id="strandedRecoveredDispatches" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT e.id, e.credential_id AS credentialId,
+       e.strategy_id AS strategyId,
+       e.strategy_instance_id AS strategyInstanceId,
        e.symbol, e.idempotency_key AS idempotencyKey,
        e.client_order_id AS clientOrderId,
        e.exchange_order_id AS exchangeOrderId,
