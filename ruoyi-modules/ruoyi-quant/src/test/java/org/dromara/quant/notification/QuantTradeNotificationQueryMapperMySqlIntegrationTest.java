@@ -10,6 +10,7 @@ import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
 import org.dromara.quant.notification.mapper.QuantTradeNotificationQueryMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,10 +69,12 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         configuration.setEnvironment(
             new Environment("quant-notification-query-mysql-test", new JdbcTransactionFactory(), dataSource));
         configuration.addMapper(QuantCredentialMapper.class);
+        configuration.addMapper(QuantExecutionRecordMapper.class);
         configuration.addMapper(QuantFinancialEventMapper.class);
         configuration.addMapper(QuantTradeNotificationQueryMapper.class);
         for (String resource : List.of(
             "mapper/quant/QuantCredentialMapper.xml",
+            "mapper/quant/QuantExecutionRecordMapper.xml",
             "mapper/quant/QuantFinancialEventMapper.xml",
             "mapper/quant/QuantTradeNotificationQueryMapper.xml")) {
             try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
@@ -215,6 +218,32 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     }
 
     @Test
+    void executesExecutionRecordLockAndUnresolvedQueriesAgainstMySql() {
+        LocalDateTime oldest = LocalDateTime.now().minusMinutes(3);
+        LocalDateTime newest = LocalDateTime.now().minusMinutes(2);
+        insertExecutionRecord(UNRESOLVED_PENDING_ID, UNRESOLVED_INSTANCE_ID,
+            "xml-query-unresolved-pending", "PENDING", null, oldest);
+        insertExecutionRecord(UNRESOLVED_PARTIAL_ID, UNRESOLVED_INSTANCE_ID,
+            "xml-query-unresolved-partial", "CONFIRMED", "PARTIALLY_FILLED", newest);
+        insertExecutionRecord(RESOLVED_FAILED_ID, UNRESOLVED_INSTANCE_ID,
+            "xml-query-resolved-failed", "FAILED", null, LocalDateTime.now().minusMinutes(1));
+        insertExecutionRecord(RESOLVED_FILLED_ID, UNRESOLVED_INSTANCE_ID,
+            "xml-query-resolved-filled", "CONFIRMED", "FILLED", LocalDateTime.now());
+        insertExecutionRecord(OTHER_INSTANCE_ID, OTHER_INSTANCE_ID,
+            "xml-query-other-instance", "PENDING", null, oldest);
+
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(QuantExecutionRecordMapper.class);
+            var locked = mapper.findForUpdate(CREDENTIAL_ID, "xml-query-unresolved-pending");
+            assertEquals(UNRESOLVED_PENDING_ID, locked.getId());
+
+            var unresolved = mapper.findUnresolvedByStrategyInstance(UNRESOLVED_INSTANCE_ID);
+            assertEquals(List.of(UNRESOLVED_PENDING_ID, UNRESOLVED_PARTIAL_ID),
+                unresolved.stream().map(record -> record.getId()).toList());
+        }
+    }
+
+    @Test
     void backfillsOnlyExactNonConflictingFinancialEventOwnership() {
         jdbc.update("""
             INSERT INTO quant_trade
@@ -307,6 +336,19 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
             assertEquals(0, mapper.existsVerifiedCloseOrder(CREDENTIAL_ID, SYMBOL, CLOSE_ORDER_ID + 99L,
                 "xml-query-absent-client"));
         }
+    }
+
+    private void insertExecutionRecord(long id, long instanceId, String idempotencyKey,
+                                       String executionStatus, String exchangeOrderStatus,
+                                       LocalDateTime createdAt) {
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_instance_id, operation_type, symbol,
+                 idempotency_key, client_order_id, execution_status, exchange_order_status,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?)
+            """, id, CREDENTIAL_ID, instanceId, SYMBOL, idempotencyKey,
+            "client-" + idempotencyKey, executionStatus, exchangeOrderStatus, createdAt, createdAt);
     }
 
     private void insertFinancialEvent(long id, Long strategyId, Long instanceId,
