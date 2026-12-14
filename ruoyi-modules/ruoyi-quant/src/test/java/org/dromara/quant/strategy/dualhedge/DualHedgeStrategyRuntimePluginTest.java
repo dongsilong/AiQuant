@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.LiveOrderDispatcher;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -58,10 +58,8 @@ class DualHedgeStrategyRuntimePluginTest {
         when(marketStreamHub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
             .thenReturn(subscription);
 
-        QuantCredential credential = mock(QuantCredential.class);
-        when(credential.getCredentialRuntimeVersion()).thenReturn(1L);
-        when(credential.getRunMode()).thenReturn("TESTNET");
-        when(executionService.requireCredential(22L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
+        when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
 
         QuantStrategy strategy = mock(QuantStrategy.class);
         when(strategy.getId()).thenReturn(22L);
