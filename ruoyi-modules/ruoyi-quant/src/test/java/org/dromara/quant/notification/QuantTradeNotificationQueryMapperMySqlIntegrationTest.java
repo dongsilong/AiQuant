@@ -1,10 +1,13 @@
 package org.dromara.quant.notification;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactory;
-import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
@@ -57,6 +60,11 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         deleteFixtures();
 
         var configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        var globalConfig = new GlobalConfig();
+        globalConfig.setDbConfig(new GlobalConfig.DbConfig());
+        globalConfig.setIdentifierGenerator(new DefaultIdentifierGenerator());
+        GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
         configuration.setEnvironment(
             new Environment("quant-notification-query-mysql-test", new JdbcTransactionFactory(), dataSource));
         configuration.addMapper(QuantCredentialMapper.class);
@@ -73,7 +81,7 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
                 new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
             }
         }
-        sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+        sessionFactory = new MybatisSqlSessionFactoryBuilder().build(configuration);
 
         jdbc.update("""
             INSERT INTO quant_credential (id, user_id, account_name)
