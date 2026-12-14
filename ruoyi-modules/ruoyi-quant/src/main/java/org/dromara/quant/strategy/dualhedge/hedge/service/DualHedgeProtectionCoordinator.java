@@ -5,7 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
-import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.strategy.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
 
@@ -25,7 +25,7 @@ public class DualHedgeProtectionCoordinator {
     }
 
     private final DualHedgeProtectionPositionResolver positionResolver;
-    private final ProtectionOrderService protectionOrderService;
+    private final StrategyProtectionCapability protectionOrderService;
     private final StrategyPositionStateService positionStateService;
     private final StrategyRuntimeTradingAccess executionApplicationService;
 
