@@ -476,6 +476,7 @@ CREATE TABLE `quant_execution_record`  (
   `strategy_id` bigint NULL DEFAULT NULL COMMENT '来源策略ID，手工执行可为空',
   `strategy_instance_id` bigint NULL DEFAULT NULL COMMENT '来源策略实例ID，手工执行可为空',
   `operation_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'OPEN/CLOSE/CANCEL',
+  `run_mode` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '创建执行记录时的运行模式；历史未知记录为空',
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
   `idempotency_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '幂等键',
   `client_order_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '客户端订单ID',
@@ -492,7 +493,8 @@ CREATE TABLE `quant_execution_record`  (
   UNIQUE INDEX `uk_quant_execution_idempotency`(`credential_id` ASC, `idempotency_key` ASC) USING BTREE,
   INDEX `idx_quant_execution_status`(`execution_status` ASC, `updated_at` ASC) USING BTREE,
   INDEX `idx_quant_execution_pending`(`execution_status` ASC, `created_at` ASC) USING BTREE,
-  INDEX `idx_quant_execution_strategy_instance`(`strategy_instance_id` ASC, `created_at` ASC) USING BTREE
+  INDEX `idx_quant_execution_strategy_instance`(`strategy_instance_id` ASC, `created_at` ASC) USING BTREE,
+  INDEX `idx_quant_execution_trade_lease_guard`(`credential_id` ASC, `symbol` ASC, `execution_status` ASC, `exchange_order_status` ASC, `strategy_instance_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '统一交易执行幂等账本' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
@@ -3695,13 +3697,19 @@ CREATE TABLE `quant_order`  (
   `post_fill_wallet_balance` decimal(32, 16) NULL DEFAULT NULL COMMENT '成交后核实的钱包余额',
   `post_fill_balance_at` datetime NULL DEFAULT NULL COMMENT '成交后余额核实时间UTC',
   `post_fill_balance_requested_at` datetime NULL DEFAULT NULL COMMENT '最近一次成交后余额核实尝试时间UTC',
+  `exchange_created_at` datetime(3) NULL DEFAULT NULL COMMENT '交易所订单创建时间（UTC）',
+  `fill_history_verified_quantity` decimal(36, 18) NULL DEFAULT NULL COMMENT '最近一次已完整采集并持久化的订单成交数量',
+  `fill_history_verified_trade_count` int NULL DEFAULT NULL COMMENT '最近一次已完整采集并持久化的订单成交笔数',
+  `fill_history_verified_at` datetime NULL DEFAULT NULL COMMENT '订单成交历史完整性核验时间（UTC）',
+  `fill_history_verification_attempted_at` datetime NULL DEFAULT NULL COMMENT '最近一次订单级成交历史核验尝试时间（UTC）',
   `idempotency_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '幂等键',
   `created_at` datetime NOT NULL COMMENT '创建时间',
   `updated_at` datetime NOT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_quant_order_idempotency`(`credential_id` ASC, `idempotency_key` ASC) USING BTREE,
   UNIQUE INDEX `uk_quant_order_client`(`credential_id` ASC, `client_order_id` ASC) USING BTREE,
-  INDEX `idx_quant_order_strategy_instance`(`strategy_instance_id` ASC, `created_at` ASC) USING BTREE
+  INDEX `idx_quant_order_strategy_instance`(`strategy_instance_id` ASC, `created_at` ASC) USING BTREE,
+  INDEX `idx_quant_order_fill_verification`(`credential_id` ASC, `symbol` ASC, `status` ASC, `exchange_created_at` ASC, `exchange_order_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '量化订单表' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
