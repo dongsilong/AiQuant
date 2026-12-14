@@ -194,6 +194,14 @@ class StrategyPositionProjectionMySqlIntegrationTest {
             SELECT commission_asset FROM quant_strategy_position_fill_event
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 50));
+        assertEquals(0, new BigDecimal("0.00005").compareTo(jdbc.queryForObject("""
+            SELECT commission FROM quant_strategy_position_fill_event
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, BigDecimal.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 60));
+        assertEquals("BNB", jdbc.queryForObject("""
+            SELECT commission_asset FROM quant_strategy_position_fill_event
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 60));
     }
 
     private void projectFill(StrategyPositionProjectionService service, long orderId, long tradeId, String role,
@@ -206,7 +214,7 @@ class StrategyPositionProjectionMySqlIntegrationTest {
                  position_side,fill_role,position_cycle_key,exchange_side,client_order_id)
             VALUES (?,?,?,?,?,'LONG',?,?,?,?)
             """, CREDENTIAL_ID, SYMBOL, orderId, STRATEGY_ID, INSTANCE_ID, role,
-            "mysql-projection-cycle-" + orderId, exchangeSide, clientOrderId);
+            "cycle-" + orderId, exchangeSide, clientOrderId);
         QuantOrder verifiedOrder = new QuantOrder();
         verifiedOrder.setCredentialId(CREDENTIAL_ID);
         verifiedOrder.setStrategyId(STRATEGY_ID);
