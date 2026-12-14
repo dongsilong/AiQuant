@@ -48,6 +48,26 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void nonExtensionPluginHasNoExtensionRecoveryFacts() {
+        StrategyPlugin plugin = mock(StrategyPlugin.class);
+        when(plugin.descriptor()).thenReturn(new StrategyDescriptor("ordinary_plugin", "1", "test"));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(),
+            coordinator.unresolvedInstanceIds("ordinary_plugin"));
+    }
+
+    @Test
+    void missingPluginCannotSilentlyPassStrategyDeletionRecoveryCheck() {
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> coordinator.unresolvedInstanceIds("removed_plugin"));
+    }
+
+    @Test
     void startupFailureOfOneExtensionDoesNotBlockAnotherStrategy() {
         StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
         StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
