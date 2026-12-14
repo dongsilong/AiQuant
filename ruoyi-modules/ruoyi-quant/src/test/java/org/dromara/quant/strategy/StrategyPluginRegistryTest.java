@@ -2,6 +2,8 @@ package org.dromara.quant.strategy;
 
 import org.junit.jupiter.api.Test;
 
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;
+
 import java.util.List;
 import java.util.Map;
 
