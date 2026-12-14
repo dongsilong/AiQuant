@@ -150,7 +150,7 @@ public class QuantStrategyService {
             if ("1".equals(strategy.getStatus())) {
                 throw new ServiceException("运行中的策略必须先停止，才能删除");
             }
-            instanceService.assertNoOpenPositionFacts(id);
+            instanceService.assertNoOpenPositionFacts(id, strategy.getPluginCode());
             instanceService.stop(id);
         }
         return mapper.deleteByIds(ids) > 0;
