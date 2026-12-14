@@ -70,11 +70,14 @@ public class StrategyRuntimeExtensionCoordinator {
             throw new IllegalArgumentException("独立策略 Runtime 必须提供有效实例 ID");
         }
         RuntimeKey key = new RuntimeKey(extension, instance.getId());
-        closeContexts((existing, context) -> existing.extension() == extension
-            && existing.instanceId().equals(instance.getId())
-            && (!java.util.Objects.equals(context.credentialId(), instance.getCredentialId())
-                || !java.util.Objects.equals(context.strategySymbolId(), instance.getStrategySymbolId())));
-        boolean existingContext = instanceContexts.containsKey(key);
+        StrategyRuntimeInstanceContext existing = instanceContexts.get(key);
+        if (existing != null
+            && (!java.util.Objects.equals(existing.credentialId(), instance.getCredentialId())
+                || !java.util.Objects.equals(existing.strategySymbolId(), instance.getStrategySymbolId()))) {
+            throw new IllegalStateException("独立策略实例身份发生变化，但旧身份仍由 Runtime 上下文管理；必须先完成旧持仓责任交接 instanceId="
+                + instance.getId() + " pluginCode=" + extension.descriptor().code());
+        }
+        boolean existingContext = existing != null;
         StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
@@ -192,12 +195,18 @@ public class StrategyRuntimeExtensionCoordinator {
 
     public void invalidateCredential(Long credentialId) {
         forEach(extension -> {
+            extension.invalidateCredential(credentialId);
+            Set<Long> unresolved;
             try {
-                extension.invalidateCredential(credentialId);
-            } finally {
-                closeContexts((key, context) -> key.extension() == extension
-                    && java.util.Objects.equals(context.credentialId(), credentialId));
+                unresolved = extension.unresolvedInstanceIds();
+            } catch (RuntimeException ex) {
+                log.error("无法确认凭证失效后是否仍有未完成持仓事实，保留Runtime上下文 credentialId={} pluginCode={}",
+                    credentialId, extension.descriptor().code(), ex);
+                return;
             }
+            closeContexts((key, context) -> key.extension() == extension
+                && java.util.Objects.equals(context.credentialId(), credentialId)
+                && !unresolved.contains(key.instanceId()));
         });
     }
 
