@@ -26,6 +26,15 @@ class StrategyPluginRegistryTest {
     }
 
     @Test
+    void findReturnsEmptyForUnknownPluginCode() {
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
+
+        assertTrue(registry.find("missing_strategy").isEmpty());
+        assertEquals(KlineSlopeRateStrategy.CODE, registry.find(KlineSlopeRateStrategy.CODE)
+            .orElseThrow().descriptor().code());
+    }
+
+    @Test
     void rejectsUnknownPluginCodeWithoutFallback() {
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
 
