@@ -433,12 +433,14 @@ class QuantStrategyHedgeRoundServiceTest {
 
         assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
-        assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'DEGRADED'"));
-        assertTrue(settleLongSql.contains("short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
-        assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'OPEN'"));
-        assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'DEGRADED'"));
-        assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'OPEN'"));
-        assertTrue(settleShortSql.contains("long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'"));
+        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'"));
+        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'"));
+        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'"));
+        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
     }
 
     @Test
