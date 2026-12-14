@@ -107,7 +107,7 @@ public class DualHedgeCloseReservationConsumer {
                     continue;
                 }
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> positions =
-                    executionService.queryPositionsForRuntime(record.getCredentialId());
+                    executionService.queryPositionsForRuntime(credential);
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> matches = positions.stream()
                     .filter(position -> record.getSymbol().equalsIgnoreCase(position.symbol())
                         && claimed.legKey().equalsIgnoreCase(position.side())
