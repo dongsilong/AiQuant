@@ -105,6 +105,62 @@ class StrategyRuntimeExtensionCoordinatorTest {
         org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(extension, 10L));
     }
 
+
+    @Test
+    void computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        doAnswer(invocation -> {
+            StrategyRuntimeInstanceContext context = invocation.getArgument(4);
+            if (!context.hasEntryLease()) {
+                context.registerEntryLease(new StrategyRuntimeInstanceContext.EntryLease() {
+                    @Override
+                    public boolean renew() {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean isValid() {
+                        return false;
+                    }
+
+                    @Override
+                    public void requireCurrent() {
+                        throw new IllegalStateException("compute lease lost");
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                });
+            }
+            return true;
+        }).when(extension).ensureRuntime(any(), any(), anyMap(), any(), any());
+
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        StrategyRuntimeExtension.RuntimeAdmission managementOnly =
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true);
+        StrategyRuntimeExtension.RuntimeAdmission entryEnabled =
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), entryEnabled));
+        coordinator.renewActiveRuntimeLeases();
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), entryEnabled));
+
+        verify(extension, times(1)).onComputeLeaseLost(10L);
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+        coordinator.reconcileManagedPositions();
+        verify(extension).reconcileManagedPositions(10L);
+    }
+
     @Test
     void recoveryHookRejectsInvalidInstanceBeforeCallingExtension() {
         StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
