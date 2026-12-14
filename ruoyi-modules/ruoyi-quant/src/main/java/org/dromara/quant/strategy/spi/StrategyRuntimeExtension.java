@@ -96,6 +96,11 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
         return Set.of();
     }
 
+    /** 按策略定义身份检查该扩展持久化的未完成恢复事实。 */
+    default boolean hasUnresolvedFactsForStrategy(Long strategyId) {
+        return false;
+    }
+
     /** 核对运行中凭证的生命周期版本。 */
     default void refreshCredentialVersions() {
     }

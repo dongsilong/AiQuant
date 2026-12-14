@@ -35,6 +35,16 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void exposesUnresolvedRoundOwnershipByStrategyIdAfterInstanceDeletion() {
+        when(rounds.hasUnresolvedRoundsForStrategy(20L)).thenReturn(true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasUnresolvedRoundsForStrategy(20L));
+
+        verify(rounds).hasUnresolvedRoundsForStrategy(20L);
+        verifyNoMoreInteractions(rounds);
+    }
+
+    @Test
     void degradedRoundProtectsOnlyTheRemainingOpenLeg() {
         QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));

@@ -107,6 +107,16 @@ class StrategyRuntimeServiceDeletionGuardTest {
     }
 
     @Test
+    void unresolvedStrategyExtensionFactsBlockDeletionEvenWhenInstanceRowsAreMissing() {
+        when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of());
+        when(protectionOrderService.hasUnresolvedOrdersForStrategy(20L)).thenReturn(false);
+        when(runtimeExtensionCoordinator.hasUnresolvedFactsForStrategy("dual_hedge_slope", 20L))
+            .thenReturn(true);
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "dual_hedge_slope", 20L));
+    }
+
+    @Test
     void resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(stateService.findUnclosed()).thenReturn(List.of());

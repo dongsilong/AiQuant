@@ -49,6 +49,21 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void strategyLevelRecoveryFactLookupDelegatesOnlyToOwningExtension() {
+        StrategyRuntimeExtension target = mock(StrategyRuntimeExtension.class);
+        when(target.descriptor()).thenReturn(new StrategyDescriptor("target_plugin", "1", "test"));
+        when(target.hasUnresolvedFactsForStrategy(20L)).thenReturn(true);
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(target)));
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.hasUnresolvedFactsForStrategy("target_plugin", 20L));
+
+        verify(target).hasUnresolvedFactsForStrategy(20L);
+        verify(target, never()).unresolvedInstanceIds();
+    }
+
+    @Test
     void nonExtensionPluginHasNoExtensionRecoveryFacts() {
         StrategyPlugin plugin = mock(StrategyPlugin.class);
         when(plugin.descriptor()).thenReturn(new StrategyDescriptor("ordinary_plugin", "1", "test"));

@@ -44,6 +44,11 @@ SELECT DISTINCT instance_id FROM quant_strategy_hedge_round
         WHERE status IN ('SIGNAL_READY', 'OPENING', 'DEGRADED', 'OPEN', 'CLOSING')
           AND instance_id IS NOT NULL
 ]]></select>
+    <select id="countUnresolvedByStrategy" resultType="long"><![CDATA[
+SELECT COUNT(*) FROM quant_strategy_hedge_round
+        WHERE strategy_id = #{strategyId}
+          AND status IN ('SIGNAL_READY', 'OPENING', 'DEGRADED', 'OPEN', 'CLOSING')
+]]></select>
     <update id="abortFailedOpening"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET status='ABORTED', version=version+1, updated_at=#{updatedAt}

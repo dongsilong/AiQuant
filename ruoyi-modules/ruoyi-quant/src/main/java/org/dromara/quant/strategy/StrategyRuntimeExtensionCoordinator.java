@@ -160,6 +160,17 @@ public class StrategyRuntimeExtensionCoordinator {
         return Set.copyOf(extension.unresolvedInstanceIds());
     }
 
+    /** 按策略定义身份检查扩展持久化事实，覆盖实例记录缺失后的孤立恢复责任。 */
+    public boolean hasUnresolvedFactsForStrategy(String pluginCode, Long strategyId) {
+        if (pluginCode == null || pluginCode.isBlank() || strategyId == null) {
+            throw new IllegalArgumentException("策略恢复事实检查必须提供插件编码和策略 ID");
+        }
+        StrategyPlugin plugin = pluginRegistry.find(pluginCode)
+            .orElseThrow(() -> new IllegalStateException("策略插件未注册，无法确认策略恢复事实 pluginCode=" + pluginCode));
+        return plugin instanceof StrategyRuntimeExtension extension
+            && extension.hasUnresolvedFactsForStrategy(strategyId);
+    }
+
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
         return forEach(extension -> {
             if (extension != owner) {

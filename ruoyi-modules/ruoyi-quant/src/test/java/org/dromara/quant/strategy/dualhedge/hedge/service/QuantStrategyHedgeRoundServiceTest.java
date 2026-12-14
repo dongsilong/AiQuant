@@ -74,6 +74,31 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void detectsUnresolvedRoundsByStrategyIdWithoutInstanceLookup() {
+        when(mapper.countUnresolvedByStrategy(20L)).thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedRoundsForStrategy(20L));
+        assertFalse(service.hasUnresolvedRoundsForStrategy(null));
+
+        verify(mapper).countUnresolvedByStrategy(20L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void strategyLevelUnresolvedRoundQueryUsesOnlyNonterminalStatuses() throws Exception {
+        var sql = MapperXmlTestSupport.statement("countUnresolvedByStrategy");
+
+        assertTrue(sql.contains("WHERE strategy_id = #{strategyId}"));
+        assertTrue(sql.contains("'SIGNAL_READY'"));
+        assertTrue(sql.contains("'OPENING'"));
+        assertTrue(sql.contains("'DEGRADED'"));
+        assertTrue(sql.contains("'OPEN'"));
+        assertTrue(sql.contains("'CLOSING'"));
+        assertFalse(sql.contains("'CLOSED'"));
+        assertFalse(sql.contains("'ABORTED'"));
+    }
+
+    @Test
     void unresolvedInstanceDiscoveryUsesOnlyNonterminalRoundStatuses() throws Exception {
         var sql = MapperXmlTestSupport.statement("findUnresolvedInstanceIds");
 

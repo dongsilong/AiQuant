@@ -32,6 +32,9 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     /** 查询仍有未完成双腿轮次的实例；供Runtime进程重启后重新发现持仓管理责任。 */
     java.util.Set<Long> findUnresolvedInstanceIds();
 
+    /** 统计指定策略仍需恢复的非终态轮次，不依赖实例表记录。 */
+    long countUnresolvedByStrategy(@Param("strategyId") Long strategyId);
+
     /** 只有双腿均确定未发送且没有交易所订单/持仓时才允许结束失败轮次。 */
     int abortFailedOpening(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
                            @Param("updatedAt") LocalDateTime updatedAt);

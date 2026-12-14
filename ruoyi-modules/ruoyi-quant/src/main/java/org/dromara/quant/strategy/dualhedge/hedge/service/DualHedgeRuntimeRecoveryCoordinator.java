@@ -69,6 +69,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         return roundService.findUnresolvedInstanceIds();
     }
 
+    /** 策略实例记录缺失后，仍按轮次持久化的 strategy_id 检查恢复责任。 */
+    public boolean hasUnresolvedRoundsForStrategy(Long strategyId) {
+        return roundService.hasUnresolvedRoundsForStrategy(strategyId);
+    }
+
     /**
      * 持仓监督周期入口：只管理已确认OPEN的腿，不依赖COMPUTE租约，也不创建新开仓。
      * 平仓结算后重新读取轮次，避免使用过期的腿状态。

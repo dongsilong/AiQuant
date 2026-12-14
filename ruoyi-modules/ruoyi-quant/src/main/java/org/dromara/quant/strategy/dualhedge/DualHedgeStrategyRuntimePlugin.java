@@ -471,6 +471,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     }
 
     @Override
+    public boolean hasUnresolvedFactsForStrategy(Long strategyId) {
+        return recoveryCoordinator.hasUnresolvedRoundsForStrategy(strategyId);
+    }
+
+    @Override
     public void stopInstance(Long instanceId) {
         RuntimeHandle handle = runtimes.get(instanceId);
         if (handle != null) {

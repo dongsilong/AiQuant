@@ -100,6 +100,11 @@ public class QuantStrategyHedgeRoundService {
         return Set.copyOf(mapper.findUnresolvedInstanceIds());
     }
 
+    /** 按策略定义身份发现未结束轮次，实例记录缺失时仍保留恢复责任。 */
+    public boolean hasUnresolvedRoundsForStrategy(Long strategyId) {
+        return strategyId != null && mapper.countUnresolvedByStrategy(strategyId) > 0;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound create(QuantStrategyHedgeRound round) {
         if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()

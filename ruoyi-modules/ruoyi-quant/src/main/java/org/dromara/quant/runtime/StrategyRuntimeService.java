@@ -940,7 +940,8 @@ public class StrategyRuntimeService {
             return true;
         }
         return !executionRecordService.findUnresolvedByStrategy(strategyId).isEmpty()
-            || protectionOrderService.hasUnresolvedOrdersForStrategy(strategyId);
+            || protectionOrderService.hasUnresolvedOrdersForStrategy(strategyId)
+            || runtimeExtensionCoordinator.hasUnresolvedFactsForStrategy(pluginCode, strategyId);
     }
 
     private boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, Set<Long> unresolvedExtensionInstances) {
