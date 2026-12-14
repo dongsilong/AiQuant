@@ -148,6 +148,40 @@ class QuantStrategyHedgeCloseServiceTest {
     }
 
     @Test
+    void rejectsReusingPendingUnknownAndClaimedCloseReservations() {
+        when(executionRecordService.tryCreateReservedHedgeClose(anyLong(), anyLong(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyLong(), anyString())).thenReturn(null);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round());
+
+        for (String status : new String[] {"PENDING", "UNKNOWN", "RESERVED"}) {
+            var existing = new QuantExecutionRecord();
+            existing.setCredentialId(3L);
+            existing.setStrategyId(4L);
+            existing.setStrategyInstanceId(2L);
+            existing.setSymbol("BTCUSDT");
+            existing.setTargetQuantity(BigDecimal.ONE);
+            existing.setIdempotencyKey("close-long");
+            existing.setClientOrderId("client-long");
+            existing.setPositionId(101L);
+            existing.setPositionCycleKey("long-cycle");
+            existing.setOperationType("CLOSE");
+            existing.setExecutionStatus(status);
+            if ("RESERVED".equals(status)) {
+                existing.setClaimToken("active-claim");
+                existing.setClaimUntil(LocalDateTime.now().plusMinutes(1));
+            }
+            when(executionRecordService.findForUpdate(3L, "close-long")).thenReturn(existing);
+
+            assertThrows(IllegalStateException.class, () -> service.beginLegClose(1L, "LONG", 101L,
+                "long-cycle", BigDecimal.ONE, "close-long", "client-long"));
+        }
+
+        verifyNoInteractions(stateService);
+        verify(roundMapper, never()).beginLongLegClose(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper, never()).beginShortLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void rejectsMismatchedPositionBeforeReservingClose() {
         when(roundMapper.findByIdForUpdate(1L)).thenReturn(round());
 
