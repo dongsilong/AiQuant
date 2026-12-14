@@ -27,6 +27,12 @@ class StrategyRuntimeServiceDeletionGuardTest {
     private ExecutionRecordService executionRecordService;
     @Mock
     private org.dromara.quant.protection.ProtectionOrderService protectionOrderService;
+    @Mock
+    private org.dromara.quant.protection.mapper.QuantProtectionOrderMapper protectionOrderMapper;
+    @Mock
+    private org.dromara.quant.exchange.ExchangeGateway exchangeGateway;
+    @Mock
+    private org.dromara.quant.execution.TradeExecutionApplicationService tradeExecutionApplicationService;
     @InjectMocks
     private StrategyRuntimeService service;
 
@@ -48,6 +54,25 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
 
         assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
+    }
+
+    @Test
+    void activeProtectionOrderQueryDetectsUnresolvedInstanceOwnership() {
+        when(protectionOrderMapper.selectCount(any())).thenReturn(1L);
+        var service = new org.dromara.quant.protection.ProtectionOrderService(
+            exchangeGateway, protectionOrderMapper, tradeExecutionApplicationService);
+
+        assertTrue(service.hasUnresolvedOrdersForInstances(Set.of(10L)));
+        org.mockito.Mockito.verify(protectionOrderMapper).selectCount(any());
+    }
+
+    @Test
+    void emptyInstanceSetDoesNotQueryProtectionOrders() {
+        var service = new org.dromara.quant.protection.ProtectionOrderService(
+            exchangeGateway, protectionOrderMapper, tradeExecutionApplicationService);
+
+        assertFalse(service.hasUnresolvedOrdersForInstances(Set.of()));
+        org.mockito.Mockito.verify(protectionOrderMapper, org.mockito.Mockito.never()).selectCount(any());
     }
 
     @Test
