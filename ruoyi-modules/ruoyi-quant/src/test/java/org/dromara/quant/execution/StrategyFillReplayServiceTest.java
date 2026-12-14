@@ -107,6 +107,21 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void mismatchedExchangeHedgeSideQuarantinesBeforeProjection() {
+        var wrongHedgeSide = new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 99L, "BUY",
+            BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+            Instant.parse("2026-10-14T02:00:00Z"), "USDT", "SHORT");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+
+        var result = replay.replay(1L, "BTCUSDT", List.of(wrongHedgeSide), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(1L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
