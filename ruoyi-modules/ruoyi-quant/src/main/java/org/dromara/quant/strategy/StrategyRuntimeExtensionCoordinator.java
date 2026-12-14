@@ -150,13 +150,12 @@ public class StrategyRuntimeExtensionCoordinator {
         if (pluginCode == null || pluginCode.isBlank()) {
             throw new IllegalArgumentException("策略插件编码不能为空");
         }
-        Set<Long> instanceIds = new java.util.HashSet<>();
-        for (StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
-            if (pluginCode.equals(extension.descriptor().code())) {
-                instanceIds.addAll(extension.unresolvedInstanceIds());
-            }
+        StrategyPlugin plugin = pluginRegistry.find(pluginCode)
+            .orElseThrow(() -> new IllegalStateException("策略插件未注册，无法确认策略恢复事实 pluginCode=" + pluginCode));
+        if (!(plugin instanceof StrategyRuntimeExtension extension)) {
+            return Set.of();
         }
-        return Set.copyOf(instanceIds);
+        return Set.copyOf(extension.unresolvedInstanceIds());
     }
 
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
