@@ -69,8 +69,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0",
         "quant_live_user_stream_lease|PRIMARY|0|credential_id|BTREE|YES|0");
 
-    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol|0", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time|0",
-        "quant_execution_record|credential_id,idempotency_key|0", "quant_open_capacity|credential_id,idempotency_key|0", "quant_strategy_position_state|instance_id|0",
+    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id|0", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time|0",
+        "quant_execution_record|credential_id,idempotency_key|0", "quant_open_capacity|credential_id,idempotency_key|0", "quant_strategy_position_state|instance_id,leg_key|0",
         "quant_protection_target|target_key|0", "quant_live_dispatch_guard|credential_id,symbol|0", "quant_order_dispatch_ticket|credential_id,idempotency_key|0",
         "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id|0", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id|0",
         "quant_strategy_fill_sync_cursor|credential_id,symbol|0", "quant_financial_event|credential_id,event_identity_key|0", "quant_financial_event_sync_cursor|credential_id|0",
