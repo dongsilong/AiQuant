@@ -246,7 +246,7 @@ class QuantTradeNotificationServiceTest {
         doThrow(new IllegalStateException("temporary message bus failure"))
             .when(messageService).publishMessage(anyList(), any());
 
-        assertDoesNotThrow(() -> service.notifyClosePaper(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+        assertDoesNotThrow(() -> service.notifyClosePaper(null, (QuantCredential) null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             BigDecimal.valueOf(11), BigDecimal.ONE, "USDT", BigDecimal.valueOf(101), BigDecimal.valueOf(90), BigDecimal.ZERO,
             new BigDecimal("8"), "STOP", "test"));
 
