@@ -18,11 +18,13 @@ import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitM
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
-import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeCloseReservationConsumer;
 import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.stereotype.Component;
 
 import java.util.Map;
 
@@ -122,8 +124,6 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(DualHedgeEntryRoundFactory.class));
             applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,
                 () -> mock(DualHedgeOpenReservationConsumer.class));
-            applicationContext.registerBean(DualHedgeCloseReservationConsumer.class,
-                () -> mock(DualHedgeCloseReservationConsumer.class));
             applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
                 () -> mock(QuantStrategyHedgeRoundService.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
@@ -131,7 +131,10 @@ class DualHedgeStrategyRuntimePluginTest {
             applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,
                 () -> mock(DualHedgeRuntimeAdmissionFactsService.class));
             applicationContext.registerBean(StrategyPluginRegistry.class);
-            applicationContext.scan("org.dromara.quant.strategy.dualhedge");
+            assertTrue(DualHedgeStrategyRuntimePlugin.class.isAnnotationPresent(Component.class));
+            ClassPathBeanDefinitionScanner scanner = new ClassPathBeanDefinitionScanner(applicationContext, false);
+            scanner.addIncludeFilter(new AssignableTypeFilter(DualHedgeStrategyRuntimePlugin.class));
+            scanner.scan("org.dromara.quant.strategy.dualhedge");
             applicationContext.refresh();
 
             DualHedgeStrategyRuntimePlugin plugin =
