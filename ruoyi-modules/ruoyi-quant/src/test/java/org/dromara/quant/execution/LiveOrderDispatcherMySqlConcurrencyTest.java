@@ -111,6 +111,105 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
         }
     }
 
+
+    @Test
+    void unknownDispatchBlocksOtherJvmUntilExactExchangeRecovery() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_unknown_dispatch_nodes_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        Process nodeA = null;
+        Process nodeB = null;
+        Process nodeC = null;
+        try {
+            JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
+            createSchema(jdbc);
+
+            nodeA = startNodeProcess("hold-unknown", databaseUrl, username, password);
+            var nodeAOutput = new BufferedReader(new InputStreamReader(nodeA.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("UNKNOWN_HELD", readLine(nodeAOutput),
+                "节点 A 必须先持久化 UNKNOWN 并继续持有账户交易对派发槽");
+            assertEquals("UNKNOWN", jdbc.queryForObject("""
+                SELECT t.dispatch_status
+                FROM quant_live_dispatch_guard g
+                JOIN quant_order_dispatch_ticket t
+                  ON t.credential_id=g.credential_id AND t.symbol=g.symbol
+                 AND t.idempotency_key=g.active_dispatch_key
+                WHERE g.credential_id=1 AND g.symbol='ETHUSDT'
+                """, String.class));
+
+            nodeB = startNodeProcess("open-during-unknown", databaseUrl, username, password);
+            var nodeBOutput = new BufferedReader(new InputStreamReader(nodeB.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("DENIED", readLine(nodeBOutput),
+                "节点 A 的 UNKNOWN 结果未核实时，节点 B 不得取得 OPEN 派发槽");
+            assertTrue(nodeB.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, nodeB.exitValue());
+            assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM quant_order_dispatch_ticket
+                WHERE credential_id=1 AND symbol='ETHUSDT'
+                """, Long.class), "被 UNKNOWN 门禁阻断的节点不得新增票据");
+            assertEquals("unknown-original", jdbc.queryForObject("""
+                SELECT active_dispatch_key FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='ETHUSDT'
+                """, String.class));
+
+            nodeC = startNodeProcess("recover-unknown-and-open", databaseUrl, username, password);
+            var nodeCOutput = new BufferedReader(new InputStreamReader(nodeC.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("OPEN_ALLOWED_AFTER_RECOVERY", readLine(nodeCOutput),
+                "节点 C 只有精确恢复原交易所订单事实后才能取得新的 OPEN 派发槽");
+            assertTrue(nodeC.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, nodeC.exitValue());
+            assertEquals("RECOVERED", jdbc.queryForObject("""
+                SELECT dispatch_status FROM quant_order_dispatch_ticket
+                WHERE credential_id=1 AND symbol='ETHUSDT' AND idempotency_key='unknown-original'
+                """, String.class));
+            assertEquals(987654321L, jdbc.queryForObject("""
+                SELECT exchange_order_id FROM quant_order_dispatch_ticket
+                WHERE credential_id=1 AND symbol='ETHUSDT' AND idempotency_key='unknown-original'
+                """, Long.class));
+            assertEquals("FAILED_NOT_SENT", jdbc.queryForObject("""
+                SELECT dispatch_status FROM quant_order_dispatch_ticket
+                WHERE credential_id=1 AND symbol='ETHUSDT' AND idempotency_key='open-after-unknown-recovery'
+                """, String.class));
+            assertNull(jdbc.queryForObject("""
+                SELECT active_dispatch_key FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='ETHUSDT'
+                """, String.class));
+
+            try (var input = new OutputStreamWriter(nodeA.getOutputStream(), StandardCharsets.UTF_8)) {
+                input.write("\\n");
+                input.flush();
+            }
+            assertEquals("UNKNOWN_PROCESS_EXIT", readLine(nodeAOutput));
+            assertTrue(nodeA.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, nodeA.exitValue());
+        } finally {
+            if (nodeA != null && nodeA.isAlive()) {
+                nodeA.destroyForcibly();
+            }
+            if (nodeB != null && nodeB.isAlive()) {
+                nodeB.destroyForcibly();
+            }
+            if (nodeC != null && nodeC.isAlive()) {
+                nodeC.destroyForcibly();
+            }
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
     private static void createSchema(JdbcTemplate jdbc) {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
@@ -197,6 +296,37 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 System.out.println("OPEN_ACQUIRED_AFTER_RELEASE");
                 System.out.flush();
                 dispatcher.notSent(ticket);
+            }
+            case "hold-unknown" -> {
+                var ticket = dispatcher.begin(1L, "ETHUSDT", "unknown-original",
+                    "OPEN", "client-open-unknown", null, null);
+                dispatcher.unknown(ticket);
+                System.out.println("UNKNOWN_HELD");
+                System.out.flush();
+                if (System.in.read() < 0) {
+                    throw new IllegalStateException("Parent process closed unknown node input");
+                }
+                System.out.println("UNKNOWN_PROCESS_EXIT");
+            }
+            case "open-during-unknown" -> {
+                try {
+                    var ticket = dispatcher.begin(1L, "ETHUSDT", "open-before-unknown-recovery",
+                        "OPEN", "client-open-before-unknown-recovery", null, null);
+                    dispatcher.notSent(ticket);
+                    System.out.println("UNEXPECTED_OPEN_ALLOWED");
+                } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
+                    System.out.println("DENIED");
+                }
+            }
+            case "recover-unknown-and-open" -> {
+                if (!dispatcher.recoveredFromExchange(1L, "ETHUSDT", "unknown-original",
+                    "client-open-unknown", 987654321L)) {
+                    throw new IllegalStateException("Exact UNKNOWN ticket could not be recovered");
+                }
+                var ticket = dispatcher.begin(1L, "ETHUSDT", "open-after-unknown-recovery",
+                    "OPEN", "client-open-after-unknown-recovery", null, null);
+                dispatcher.notSent(ticket);
+                System.out.println("OPEN_ALLOWED_AFTER_RECOVERY");
             }
             default -> throw new IllegalArgumentException("Unknown node process mode: " + args[0]);
         }
