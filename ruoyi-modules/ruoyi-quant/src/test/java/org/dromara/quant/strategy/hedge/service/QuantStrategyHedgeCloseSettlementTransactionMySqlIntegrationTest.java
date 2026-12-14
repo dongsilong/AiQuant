@@ -460,6 +460,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
                 version=version+1, updated_at=UTC_TIMESTAMP(3)
             WHERE id=? AND status='DEGRADED' AND short_leg_status='OPEN'
             """, ROUND_ID));
+        assertEquals(1, jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET status='EXIT_PENDING', pending_action='CLOSE',
+                pending_idempotency_key='short-close-key-transaction-final',
+                pending_client_order_id='short-close-client-transaction-final',
+                version=version+1, updated_at=UTC_TIMESTAMP(3)
+            WHERE id=? AND status='EXIT_PENDING' AND position_qty=10
+            """, SHORT_POSITION_STATE_ID));
         jdbc.update("""
             INSERT INTO quant_execution_record
                 (id, credential_id, strategy_id, strategy_instance_id, position_id,
