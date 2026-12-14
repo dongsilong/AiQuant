@@ -13,7 +13,6 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
 import org.dromara.quant.notification.mapper.QuantTradeNotificationQueryMapper;
-import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -31,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
-@EnabledIfEnvironmentVariable(named = "QUANT_NOTIFICATION_QUERY_MYSQL_URL", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "QUANT_MAPPER_INTEGRATION_MYSQL_URL", matches = ".+")
 class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     private static final long CREDENTIAL_ID = 998877665544330001L;
     private static final long USER_ID = 998877665544330002L;
@@ -53,10 +52,6 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     private static final long RESOLVED_FAILED_ID = 998877665544330018L;
     private static final long RESOLVED_FILLED_ID = 998877665544330019L;
     private static final long OTHER_INSTANCE_ID = 998877665544330020L;
-    private static final long OPEN_ROUND_ID = 998877665544330021L;
-    private static final long RECOVERY_ROUND_ID = 998877665544330022L;
-    private static final long ABORT_ROUND_ID = 998877665544330023L;
-    private static final long TRANSITION_ROUND_ID = 998877665544330024L;
     private static final String SYMBOL = "XMLQUERYBTC";
 
     private JdbcTemplate jdbc;
@@ -65,9 +60,9 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     @BeforeEach
     void setUp() throws Exception {
         var dataSource = new DriverManagerDataSource(
-            System.getenv("QUANT_NOTIFICATION_QUERY_MYSQL_URL"),
-            System.getenv("QUANT_NOTIFICATION_QUERY_MYSQL_USER"),
-            System.getenv("QUANT_NOTIFICATION_QUERY_MYSQL_PASSWORD"));
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_URL"),
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_USER"),
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_PASSWORD"));
         jdbc = new JdbcTemplate(dataSource);
         deleteFixtures();
 
@@ -82,13 +77,11 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         configuration.addMapper(QuantCredentialMapper.class);
         configuration.addMapper(QuantExecutionRecordMapper.class);
         configuration.addMapper(QuantFinancialEventMapper.class);
-        configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
         configuration.addMapper(QuantTradeNotificationQueryMapper.class);
         for (String resource : List.of(
             "mapper/quant/QuantCredentialMapper.xml",
             "mapper/quant/QuantExecutionRecordMapper.xml",
             "mapper/quant/QuantFinancialEventMapper.xml",
-            "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml",
             "mapper/quant/QuantTradeNotificationQueryMapper.xml")) {
             try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
                 if (input == null) {
@@ -301,55 +294,6 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         assertNull(unmatched.get("strategy_instance_id"));
     }
 
-    @Test
-    void executesHedgeRoundQueriesAndLegStateCasStatementsAgainstMySql() {
-        insertRound(OPEN_ROUND_ID, "xml-query-hedge-open", 92001L, "XMLQUERYHEDGEA",
-            "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED",
-            "round-long-open-key", "round-short-open-key",
-            "round-long-open-client", "round-short-open-client", null, null);
-        insertRound(RECOVERY_ROUND_ID, "xml-query-hedge-recovery", 92002L, "XMLQUERYHEDGEB",
-            "DEGRADED", "UNKNOWN", "UNKNOWN",
-            "round-long-recovery-key", "round-short-recovery-key",
-            "round-long-recovery-client", "round-short-recovery-client", 711L, 712L);
-        insertRound(ABORT_ROUND_ID, "xml-query-hedge-abort", 92003L, "XMLQUERYHEDGEC",
-            "DEGRADED", "FAILED", "FAILED", null, null, null, null, null, null);
-        insertRound(TRANSITION_ROUND_ID, "xml-query-hedge-transition", 92004L, "XMLQUERYHEDGED",
-            "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
-
-        try (var session = sessionFactory.openSession(true)) {
-            var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
-            assertEquals(OPEN_ROUND_ID, mapper.findByIdForUpdate(OPEN_ROUND_ID).getId());
-            assertEquals(OPEN_ROUND_ID,
-                mapper.selectByHedgeRoundKey("xml-query-hedge-open").getId());
-            assertTrue(mapper.findByExecutionIdentityForUpdate(CREDENTIAL_ID, "round-long-open-key")
-                .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
-            assertTrue(mapper.findUnfinishedByInstance(92001L)
-                .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
-            assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
-                List.of(92001L, 92002L, 92003L, 92004L)));
-
-            LocalDateTime now = LocalDateTime.now();
-            assertEquals(1, mapper.beginOpeningDispatch(OPEN_ROUND_ID, 0, now));
-            assertEquals(1, mapper.attachLongExecutionOrder(OPEN_ROUND_ID, 601L,
-                "round-long-open-key", "round-long-open-client", 1, now));
-            assertEquals(1, mapper.attachShortExecutionOrder(OPEN_ROUND_ID, 602L,
-                "round-short-open-key", "round-short-open-client", 2, now));
-            assertEquals(1, mapper.updateLongLegStatus(OPEN_ROUND_ID, "OPEN", 3, now));
-            assertEquals(1, mapper.updateShortLegStatus(OPEN_ROUND_ID, "OPEN", 4, now));
-            assertEquals(1, mapper.attachLongPosition(OPEN_ROUND_ID, 701L, 601L, 5, now));
-            assertEquals(1, mapper.attachShortPosition(OPEN_ROUND_ID, 702L, 602L, 6, now));
-            assertEquals(1, mapper.beginLongLegClose(OPEN_ROUND_ID, 701L, 7, now));
-            assertEquals(1, mapper.beginShortLegClose(OPEN_ROUND_ID, 702L, 8, now));
-            assertEquals(1, mapper.settleLongLegClose(OPEN_ROUND_ID, 701L, "CLOSED", 9, now));
-            assertEquals(1, mapper.settleShortLegClose(OPEN_ROUND_ID, 702L, "CLOSED", 10, now));
-
-            assertEquals(1, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 711L, 0, now));
-            assertEquals(1, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 1, now));
-            assertEquals(1, mapper.abortFailedOpening(ABORT_ROUND_ID, 0, now));
-            assertEquals(1, mapper.transitionStatus(TRANSITION_ROUND_ID,
-                "SIGNAL_READY", "DEGRADED", 0, now));
-        }
-    }
 
     @Test
     void detectsEveryPersistedCloseOrderIdentitySource() {
@@ -460,19 +404,7 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     }
 
     private void deleteFixtures() {
-        jdbc.update("DELETE FROM quant_strategy_pre_dispatch_intent WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_order_dispatch_ticket WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_execution_record WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?)",
-            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID);
-        jdbc.update("DELETE FROM quant_financial_event WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_trade_cycle_fill WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
-        jdbc.update("DELETE FROM quant_trade_cycle WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
-        jdbc.update("DELETE FROM quant_trade_close_equity WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
-        jdbc.update("DELETE FROM quant_notification WHERE id IN (?, ?)", TASK_NOTIFICATION_ID, ERROR_NOTIFICATION_ID);
-        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_strategy_pre_dispatch_intent WHERE credential_id=?", CREDE);
         jdbc.update("DELETE FROM sys_user_role WHERE user_id IN (?, ?)", USER_ID, DISABLED_USER_ID);
         jdbc.update("DELETE FROM sys_role WHERE role_id=?", ROLE_ID);
         jdbc.update("DELETE FROM sys_user WHERE user_id IN (?, ?)", USER_ID, DISABLED_USER_ID);

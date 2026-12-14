@@ -1,0 +1,134 @@
+package org.dromara.quant.strategy.dualhedge.hedge.mapper;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MAPPER_INTEGRATION_MYSQL_URL", matches = ".+")
+class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
+    private static final long CREDENTIAL_ID = 998877665544330001L;
+    private static final long OPEN_ROUND_ID = 998877665544330021L;
+    private static final long RECOVERY_ROUND_ID = 998877665544330022L;
+    private static final long ABORT_ROUND_ID = 998877665544330023L;
+    private static final long TRANSITION_ROUND_ID = 998877665544330024L;
+
+    private JdbcTemplate jdbc;
+    private SqlSessionFactory sessionFactory;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        var dataSource = new DriverManagerDataSource(
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_URL"),
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_USER"),
+            System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_PASSWORD"));
+        jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?)",
+            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID);
+
+        var configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        var globalConfig = new GlobalConfig();
+        globalConfig.setDbConfig(new GlobalConfig.DbConfig());
+        globalConfig.setIdentifierGenerator(new DefaultIdentifierGenerator());
+        GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
+        configuration.setEnvironment(
+            new Environment("quant-hedge-round-mysql-test", new JdbcTransactionFactory(), dataSource));
+        configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        String resource = "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml";
+        try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+            if (input == null) {
+                throw new IllegalStateException("未找到 Mapper XML：" + resource);
+            }
+            new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        sessionFactory = new MybatisSqlSessionFactoryBuilder().build(configuration);
+    }
+
+    @Test
+    void executesHedgeRoundQueriesAndLegStateCasStatementsAgainstMySql() {
+        insertRound(OPEN_ROUND_ID, "xml-query-hedge-open", 92001L, "XMLQUERYHEDGEA",
+            "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED",
+            "round-long-open-key", "round-short-open-key",
+            "round-long-open-client", "round-short-open-client", null, null);
+        insertRound(RECOVERY_ROUND_ID, "xml-query-hedge-recovery", 92002L, "XMLQUERYHEDGEB",
+            "DEGRADED", "UNKNOWN", "UNKNOWN",
+            "round-long-recovery-key", "round-short-recovery-key",
+            "round-long-recovery-client", "round-short-recovery-client", 711L, 712L);
+        insertRound(ABORT_ROUND_ID, "xml-query-hedge-abort", 92003L, "XMLQUERYHEDGEC",
+            "DEGRADED", "FAILED", "FAILED", null, null, null, null, null, null);
+        insertRound(TRANSITION_ROUND_ID, "xml-query-hedge-transition", 92004L, "XMLQUERYHEDGED",
+            "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
+    
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
+            assertEquals(OPEN_ROUND_ID, mapper.findByIdForUpdate(OPEN_ROUND_ID).getId());
+            assertEquals(OPEN_ROUND_ID,
+                mapper.selectByHedgeRoundKey("xml-query-hedge-open").getId());
+            assertTrue(mapper.findByExecutionIdentityForUpdate(CREDENTIAL_ID, "round-long-open-key")
+                .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
+            assertTrue(mapper.findUnfinishedByInstance(92001L)
+                .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
+            assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
+                List.of(92001L, 92002L, 92003L, 92004L)));
+    
+            LocalDateTime now = LocalDateTime.now();
+            assertEquals(1, mapper.beginOpeningDispatch(OPEN_ROUND_ID, 0, now));
+            assertEquals(1, mapper.attachLongExecutionOrder(OPEN_ROUND_ID, 601L,
+                "round-long-open-key", "round-long-open-client", 1, now));
+            assertEquals(1, mapper.attachShortExecutionOrder(OPEN_ROUND_ID, 602L,
+                "round-short-open-key", "round-short-open-client", 2, now));
+            assertEquals(1, mapper.updateLongLegStatus(OPEN_ROUND_ID, "OPEN", 3, now));
+            assertEquals(1, mapper.updateShortLegStatus(OPEN_ROUND_ID, "OPEN", 4, now));
+            assertEquals(1, mapper.attachLongPosition(OPEN_ROUND_ID, 701L, 601L, 5, now));
+            assertEquals(1, mapper.attachShortPosition(OPEN_ROUND_ID, 702L, 602L, 6, now));
+            assertEquals(1, mapper.beginLongLegClose(OPEN_ROUND_ID, 701L, 7, now));
+            assertEquals(1, mapper.beginShortLegClose(OPEN_ROUND_ID, 702L, 8, now));
+            assertEquals(1, mapper.settleLongLegClose(OPEN_ROUND_ID, 701L, "CLOSED", 9, now));
+            assertEquals(1, mapper.settleShortLegClose(OPEN_ROUND_ID, 702L, "CLOSED", 10, now));
+    
+            assertEquals(1, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 711L, 0, now));
+            assertEquals(1, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 1, now));
+            assertEquals(1, mapper.abortFailedOpening(ABORT_ROUND_ID, 0, now));
+            assertEquals(1, mapper.transitionStatus(TRANSITION_ROUND_ID,
+                "SIGNAL_READY", "DEGRADED", 0, now));
+        }
+    }
+
+    private void insertRound(long id, String roundKey, long instanceId, String symbol,
+                              String status, String longStatus, String shortStatus,
+                              String longKey, String shortKey,
+                              String longClientId, String shortClientId,
+                              Long longOrderId, Long shortOrderId) {
+        jdbc.update("""
+            INSERT INTO quant_strategy_hedge_round
+                (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
+                 entry_kline_open_time, status, entry_equity_snapshot,
+                 long_leg_status, short_leg_status, long_idempotency_key, short_idempotency_key,
+                 long_client_order_id, short_client_order_id, long_order_id, short_order_id,
+                 created_at, updated_at, version)
+            VALUES (?, ?, 9001, ?, ?, ?, UTC_TIMESTAMP(), ?, 1000,
+                    ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), 0)
+            """, id, roundKey, instanceId, CREDENTIAL_ID, symbol, status,
+            longStatus, shortStatus, longKey, shortKey, longClientId, shortClientId,
+            longOrderId, shortOrderId);
+    }
+}
