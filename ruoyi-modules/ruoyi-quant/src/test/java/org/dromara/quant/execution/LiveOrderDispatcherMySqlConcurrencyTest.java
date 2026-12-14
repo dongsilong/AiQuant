@@ -327,6 +327,95 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
 
 
     @Test
+    void twoCleanupLeasesForSameAccountSymbolHaveExactlyOneWinnerAcrossIndependentJvmProcesses() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_cleanup_race_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        try {
+            JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
+            createSchema(jdbc);
+
+            for (String symbol : java.util.List.of("AVAXUSDT", "DOTUSDT", "ATOMUSDT", "NEARUSDT", "APTUSDT")) {
+                Process cleanupNodeA = null;
+                Process cleanupNodeB = null;
+                try {
+                    cleanupNodeA = startRaceNodeProcess("race-cleanup", databaseUrl, username, password, symbol);
+                    cleanupNodeB = startRaceNodeProcess("race-cleanup", databaseUrl, username, password, symbol);
+                    var cleanupOutputA = new BufferedReader(new InputStreamReader(cleanupNodeA.getInputStream(), StandardCharsets.UTF_8));
+                    var cleanupOutputB = new BufferedReader(new InputStreamReader(cleanupNodeB.getInputStream(), StandardCharsets.UTF_8));
+                    assertEquals("READY_CLEANUP", readLine(cleanupOutputA), "清理节点 A 必须先就绪 symbol=" + symbol);
+                    assertEquals("READY_CLEANUP", readLine(cleanupOutputB), "清理节点 B 必须先就绪 symbol=" + symbol);
+
+                    Process finalCleanupNodeA = cleanupNodeA;
+                    Process finalCleanupNodeB = cleanupNodeB;
+                    CompletableFuture<Void> cleanupStartA = CompletableFuture.runAsync(() -> sendSignal(finalCleanupNodeA));
+                    CompletableFuture<Void> cleanupStartB = CompletableFuture.runAsync(() -> sendSignal(finalCleanupNodeB));
+                    CompletableFuture.allOf(cleanupStartA, cleanupStartB).get(5, TimeUnit.SECONDS);
+
+                    String cleanupResultA = readLine(cleanupOutputA);
+                    String cleanupResultB = readLine(cleanupOutputB);
+                    boolean cleanupAWon = "CLEANUP_WON".equals(cleanupResultA);
+                    boolean cleanupBWon = "CLEANUP_WON".equals(cleanupResultB);
+                    assertNotEquals(cleanupAWon, cleanupBWon,
+                        "同一 MySQL 账户交易对的两个清理节点必须恰好一个取得租约 symbol=" + symbol
+                            + " resultA=" + cleanupResultA + " resultB=" + cleanupResultB);
+                    assertTrue(cleanupAWon || "CLEANUP_LOST".equals(cleanupResultA),
+                        "清理节点 A 返回未知竞争结果 symbol=" + symbol + " result=" + cleanupResultA);
+                    assertTrue(cleanupBWon || "CLEANUP_LOST".equals(cleanupResultB),
+                        "清理节点 B 返回未知竞争结果 symbol=" + symbol + " result=" + cleanupResultB);
+
+                    assertEquals(1L, jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM quant_live_dispatch_guard
+                        WHERE credential_id=1 AND symbol=?
+                          AND cleanup_owner_token IS NOT NULL
+                          AND cleanup_lease_until>CURRENT_TIMESTAMP
+                          AND active_dispatch_key IS NULL
+                        """, Long.class, symbol),
+                        "两个节点竞争后数据库只能保留一个有效清理租约 symbol=" + symbol);
+
+                    Process winner = cleanupAWon ? cleanupNodeA : cleanupNodeB;
+                    BufferedReader winnerOutput = cleanupAWon ? cleanupOutputA : cleanupOutputB;
+                    sendSignal(winner);
+                    assertEquals("CLEANUP_RELEASED", readLine(winnerOutput));
+                    assertTrue(cleanupNodeA.waitFor(10, TimeUnit.SECONDS));
+                    assertEquals(0, cleanupNodeA.exitValue());
+                    assertTrue(cleanupNodeB.waitFor(10, TimeUnit.SECONDS));
+                    assertEquals(0, cleanupNodeB.exitValue());
+                    assertEquals(0L, jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM quant_live_dispatch_guard
+                        WHERE credential_id=1 AND symbol=?
+                          AND (cleanup_owner_token IS NOT NULL OR cleanup_lease_until IS NOT NULL)
+                        """, Long.class, symbol),
+                        "获胜清理节点释放后账户交易对租约必须回到空闲状态 symbol=" + symbol);
+                } finally {
+                    if (cleanupNodeA != null && cleanupNodeA.isAlive()) {
+                        cleanupNodeA.destroyForcibly();
+                    }
+                    if (cleanupNodeB != null && cleanupNodeB.isAlive()) {
+                        cleanupNodeB.destroyForcibly();
+                    }
+                }
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
+    @Test
     void activeCleanupLeaseHeartbeatPreventsCrossJvmTakeover() throws Exception {
         String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
         String username = System.getenv("AIQUANT_MYSQL_USERNAME");
