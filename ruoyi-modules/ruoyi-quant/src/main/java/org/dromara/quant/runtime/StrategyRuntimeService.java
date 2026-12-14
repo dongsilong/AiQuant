@@ -400,6 +400,28 @@ public class StrategyRuntimeService {
         return StrategyMarketDataCapability.resolve(plugin);
     }
 
+    private static StrategyMarketDataRequirement marketDataRequirement(StrategyPlugin plugin, Map<String, Object> params) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability == null ? StrategyMarketDataRequirement.NONE : capability.marketDataRequirement(params);
+    }
+
+    private static int referenceKlineLookbackBars(StrategyPlugin plugin, Map<String, Object> params) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability == null ? 0 : capability.referenceKlineLookbackBars(params);
+    }
+
+    private static boolean requiresEntryMarketData(StrategyPlugin plugin, Map<String, Object> params) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability != null && capability.requiresEntryMarketData(params);
+    }
+
+    private static Optional<EntrySignal> evaluateEntry(StrategyPlugin plugin, StrategyContext context,
+                                                        Map<String, Object> params, StrategyMarketDataSnapshot marketData) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability == null ? plugin.evaluateEntry(context, params)
+            : capability.evaluateEntry(context, params, marketData);
+    }
+
     private static StrategyPositionLifecyclePolicy positionLifecyclePolicy(StrategyPlugin plugin) {
         return StrategyPositionLifecyclePolicy.resolve(plugin);
     }
@@ -416,7 +438,7 @@ public class StrategyRuntimeService {
      * 判断是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持插件默认启用。
      */
     private static boolean entryMaDirectionFilterEnabled(StrategyPlugin plugin, Map<String, Object> params) {
-        return marketDataCapability(plugin).requiresEntryMarketData(params);
+        return requiresEntryMarketData(plugin, params);
     }
 
     /**
@@ -1987,7 +2009,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
         synchronized (runtime) {
-            StrategyMarketDataRequirement requirement = marketDataCapability(runtime.plugin).marketDataRequirement(runtime.params);
+            StrategyMarketDataRequirement requirement = marketDataRequirement(runtime.plugin, runtime.params);
             boolean required = requirement.requiresData();
             runtime.entryMaEnabled = required;
             if (!required) {
@@ -2142,7 +2164,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
     private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
-        StrategyMarketDataRequirement requirement = marketDataCapability(runtime.plugin).marketDataRequirement(runtime.params);
+        StrategyMarketDataRequirement requirement = marketDataRequirement(runtime.plugin, runtime.params);
         if (!requirement.supportedByCurrentMarketProvider()) {
             return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
         }
@@ -3317,7 +3339,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             decisionMaSnapshot.historyReady(), decisionMaSnapshot.streamReady(), decisionMaSnapshot.ma5(),
             decisionMaSnapshot.ma7(), decisionMaSnapshot.closedKlines(), decisionMaSnapshot.eventTime(),
             decisionMaSnapshot.receivedAt(), decisionMaSnapshot.lastClosedKlineOpenTime());
-        signal = marketDataCapability(runtime.plugin).evaluateEntry(context, runtime.params, marketData);
+        signal = evaluateEntry(runtime.plugin, context, runtime.params, marketData);
         long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
         long metricNow = System.currentTimeMillis();
         if (strategyEvaluationMs >= 50L) {
@@ -3843,8 +3865,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
-    private static StrategySlopeTelemetry slopeTelemetry(StrategyPlugin plugin) {
-        return plugin instanceof StrategySlopeTelemetry telemetry ? telemetry : null;
+    private static StrategySlopeTelemetryCapability slopeTelemetry(StrategyPlugin plugin) {
+        return plugin instanceof StrategySlopeTelemetryCapability telemetry ? telemetry : null;
     }
 
     private static boolean supportsSlopeTelemetry(StrategyPlugin plugin) {
@@ -3853,7 +3875,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     private static StrategySlopeEvaluation evaluateSlope(StrategyPlugin plugin, StrategyContext context,
                                                           Map<String, Object> params) {
-        StrategySlopeTelemetry telemetry = slopeTelemetry(plugin);
+        StrategySlopeTelemetryCapability telemetry = slopeTelemetry(plugin);
         return telemetry == null || context == null ? null : telemetry.evaluateSlope(context, params);
     }
 
@@ -4704,7 +4726,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
  runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
-runtime.market.previousKlineOpenPrice(marketDataCapability(runtime.plugin).referenceKlineLookbackBars(runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
+runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin, runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
            event.eventTime(), position == null ? BigDecimal.ZERO : position.getQuantity(), runtime.state == null || runtime.state.getInitialPositionQty() == null ?
             (position == null ? BigDecimal.ZERO : position.getQuantity()) : runtime.state.getInitialPositionQty(), position == null ? BigDecimal.ZERO : position.getMargin(),
              leverage, runtime.state == null ? null : runtime.state.getHighestPriceSinceEntry(), runtime.state == null ? null : runtime.state.getLowestPriceSinceEntry(),
@@ -8213,7 +8235,7 @@ StrategyPlugin plugin, Map<String, Object> params) {
             this.plugin = plugin;
             this.params = params;
             MarketRuntime initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
-             marketDataCapability(plugin).referenceKlineLookbackBars(params));
+             referenceKlineLookbackBars(plugin, params));
             this.market.previousClosedClose = initial.previousClosedClose;
             this.market.previousKlineOpen = initial.previousKlineOpen;
             this.market.secondPreviousKlineOpen = initial.secondPreviousKlineOpen;
