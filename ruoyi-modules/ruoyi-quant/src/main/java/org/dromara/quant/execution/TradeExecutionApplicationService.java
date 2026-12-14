@@ -443,6 +443,18 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
+    public TradingPreparationService.Prepared requireReadyForRuntime(
+        Long credentialId, String symbol, int leverage, String marginMode) {
+        return preparationService.requireReady(credentialId, symbol, leverage, marginMode);
+    }
+
+    @Override
+    public void requireCurrentPreparationForRuntime(
+        Long credentialId, String symbol, TradingPreparationService.Prepared prepared) {
+        preparationService.requireCurrent(credentialId, symbol, prepared);
+    }
+
+    @Override
     public OpenPositionCommand buildOpenReservedCommand(
         QuantCredential credential, Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
