@@ -79,7 +79,8 @@ public class StrategyRuntimeExtensionCoordinator {
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
-            if (accepted && admission.allowNewEntries() && !context.canOpenEntries()) {
+            if (accepted && admission.allowNewEntries() && !context.canOpenEntries()
+                && context.markComputeLeaseLossNotified()) {
                 if (!existingContext) {
                     throw new IllegalStateException("独立策略扩展首次接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
                         + instance.getId());
