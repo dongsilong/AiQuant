@@ -31,6 +31,37 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void startupFailureOfOneExtensionDoesNotBlockAnotherStrategy() {
+        StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
+        when(failing.descriptor()).thenReturn(new StrategyDescriptor("failing_startup", "1", "test"));
+        when(healthy.descriptor()).thenReturn(new StrategyDescriptor("healthy_startup", "1", "test"));
+        when(failing.supportsPositionManagement()).thenReturn(true);
+        when(healthy.supportsPositionManagement()).thenReturn(true);
+        doThrow(new IllegalStateException("startup failed"))
+            .when(failing).ensureRuntime(any(), any(), anyMap(), any(), any());
+        when(healthy.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
+        QuantStrategy strategy = new QuantStrategy();
+        StrategyRuntimeExtension.RuntimeAdmission managementOnly =
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true);
+        QuantStrategyInstance failedInstance = new QuantStrategyInstance();
+        failedInstance.setId(10L);
+        QuantStrategyInstance healthyInstance = new QuantStrategyInstance();
+        healthyInstance.setId(20L);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly));
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(failing, 10L));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly));
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(healthy, 20L));
+        verify(failing).stopInstance(10L);
+    }
+
+    @Test
     void managedPositionReconciliationIsScopedToActiveInstancesAndIsolatesFailures() {
         StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
         StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
