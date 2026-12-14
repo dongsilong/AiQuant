@@ -2718,9 +2718,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /**
      * 交易所统一网关。
      */
-    public static class ProtectionExecutionPendingException extends IllegalStateException {
+    public static class ProtectionExecutionPendingException extends org.dromara.quant.protection.ProtectionExecutionPendingException {
         public ProtectionExecutionPendingException() {
-            this("保护单正在触发/已成交，等待持仓及成交对账");
+            super("保护单正在触发/已成交，等待持仓及成交对账");
         }
 
         protected ProtectionExecutionPendingException(String message) {
