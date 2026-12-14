@@ -26,6 +26,34 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
         Long credentialRuntimeVersion, Long computeEpoch
     );
 
+    default ExecutionResult openByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey
+    ) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, price, leverage, marginMode, idempotencyKey, null, null, null);
+    }
+
+    default ExecutionResult openByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey, Instant eventTime
+    ) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, price, leverage, marginMode, idempotencyKey, eventTime, null, null);
+    }
+
+    default ExecutionResult openByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey, Instant eventTime,
+        Long credentialRuntimeVersion
+    ) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, price, leverage, marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, null);
+    }
+
     /** 普通策略通过统一持仓身份、风控和执行账本发起平仓。 */
     ExecutionResult closeByRuntime(
         Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
@@ -33,6 +61,41 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
         Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
         Long positionId, String positionCycleKey
     );
+
+    default ExecutionResult closeByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, String idempotencyKey
+    ) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, idempotencyKey, null, null, null, null, null);
+    }
+
+    default ExecutionResult closeByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, String idempotencyKey,
+        Long credentialRuntimeVersion
+    ) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, idempotencyKey, credentialRuntimeVersion, null, null, null, null);
+    }
+
+    default ExecutionResult closeByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, String idempotencyKey,
+        Long credentialRuntimeVersion, BigDecimal paperClosePrice
+    ) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, idempotencyKey, credentialRuntimeVersion, paperClosePrice, null, null, null);
+    }
+
+    default ExecutionResult closeByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, String idempotencyKey,
+        Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId
+    ) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide,
+            quantity, idempotencyKey, credentialRuntimeVersion, paperClosePrice, paperPositionId, null, null);
+    }
 
     /** 撤销已确认身份的策略待处理订单。 */
     ExecutionResult cancelByRuntime(
