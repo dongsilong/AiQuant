@@ -316,7 +316,7 @@ class StrategyPackageDependencyBoundaryTest {
             "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java",
             "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java"
         )) {
-            assertFalse(Files.readString(strategySource.resolve(strategyFile)).contains("QuantCredential"),
+            assertFalse(Files.readString(strategyRoot.resolve(strategyFile)).contains("QuantCredential"),
                 strategyFile + " 不得读取含密钥的凭证实体");
         }
 

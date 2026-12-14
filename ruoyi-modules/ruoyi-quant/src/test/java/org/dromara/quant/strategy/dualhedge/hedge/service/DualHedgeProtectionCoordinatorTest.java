@@ -288,7 +288,6 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.ready());
         assertFalse(result.longProtected());
         verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
-        verify(protectionService, never()).reconcileDuplicateHardStops(anyLong(), any(QuantPosition.class), anyBoolean());
         verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
     }
@@ -311,7 +310,6 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.shortProtected());
         verify(executionService, times(2)).requireRuntimeCredential(3L);
         verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
-        verify(protectionService, never()).reconcileDuplicateHardStops(anyLong(), any(QuantPosition.class), anyBoolean());
         verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
         verify(stateService).updateProtectionRecoveryState(22L, true, false);

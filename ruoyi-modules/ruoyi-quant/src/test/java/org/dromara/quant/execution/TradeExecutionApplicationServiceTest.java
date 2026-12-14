@@ -126,7 +126,8 @@ class TradeExecutionApplicationServiceTest {
         verify(capacity).reserveBoth(captor.capture(), org.mockito.ArgumentMatchers.eq(new BigDecimal("50.0")),
             captor.capture(), org.mockito.ArgumentMatchers.eq(new BigDecimal("50.0")),
             org.mockito.ArgumentMatchers.same(positions), org.mockito.ArgumentMatchers.same(balance),
-            org.mockito.ArgumentMatchers.same(prepared));
+            org.mockito.ArgumentMatchers.eq(new org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot(
+                prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos())));
         assertEquals("LONG", captor.getAllValues().get(0).positionSide());
         assertEquals("SHORT", captor.getAllValues().get(1).positionSide());
         assertEquals("dual-long-key", captor.getAllValues().get(0).idempotencyKey());
