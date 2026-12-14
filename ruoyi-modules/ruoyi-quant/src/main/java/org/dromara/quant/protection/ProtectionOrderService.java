@@ -2680,7 +2680,8 @@ public class ProtectionOrderService {
             .in(QuantProtectionOrder::getStrategyInstanceId, instanceIds)
             .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
         return count != null && count > 0
-            || mapper.countUnresolvedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0;
+            || mapper.countUnresolvedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0
+            || mapper.countUnattributedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0;
     }
 
     /**
