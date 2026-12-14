@@ -28,7 +28,10 @@ public class LiveOrderDispatcher {
     private final LiveOrderDispatchMapper mapper;
     private final TransactionTemplate transaction;
     private volatile ApplicationEventPublisher eventPublisher;
-    private final ThreadLocal<String> entryProtectionCleanupOwner = new ThreadLocal<>();
+    private final ThreadLocal<EntryProtectionCleanupAuthorization> entryProtectionCleanupOwner = new ThreadLocal<>();
+
+    private record EntryProtectionCleanupAuthorization(String owner, java.util.Set<String> operations) {
+    }
 
     public LiveOrderDispatcher(LiveOrderDispatchMapper mapper, PlatformTransactionManager manager) {
         this.mapper = Objects.requireNonNull(mapper);
@@ -207,7 +210,10 @@ public class LiveOrderDispatcher {
         try {
             return transaction.execute(status -> {
                 mapper.ensureGuard(credentialId, normalized);
-                String cleanupOwner = "PROTECT_CANCEL".equalsIgnoreCase(operation) ? entryProtectionCleanupOwner.get() : null;
+                EntryProtectionCleanupAuthorization cleanupAuthorization = entryProtectionCleanupOwner.get();
+                String cleanupOwner = cleanupAuthorization != null
+                    && cleanupAuthorization.operations().contains(operation.toUpperCase(Locale.ROOT))
+                    ? cleanupAuthorization.owner() : null;
                 int claimed;
                 if (cleanupOwner != null) {
                     claimed = instanceId == null
@@ -618,11 +624,20 @@ public class LiveOrderDispatcher {
             }
         }
 
-        /** 在当前清理线程中授权精确的 PROTECT_CANCEL 派发。 */
+        /** 在当前清理线程中仅授权精确的 PROTECT_CANCEL 派发。 */
         public EntryProtectionCleanupScope activate() {
+            return activate(java.util.Set.of("PROTECT_CANCEL"));
+        }
+
+        /** 系统止损替换期间，授权同一租约下精确的保护单创建与撤销。 */
+        public EntryProtectionCleanupScope activateForProtectionReplacement() {
+            return activate(java.util.Set.of("PROTECT_CREATE", "PROTECT_CANCEL"));
+        }
+
+        private EntryProtectionCleanupScope activate(java.util.Set<String> operations) {
             check();
-            String previous = entryProtectionCleanupOwner.get();
-            entryProtectionCleanupOwner.set(owner);
+            EntryProtectionCleanupAuthorization previous = entryProtectionCleanupOwner.get();
+            entryProtectionCleanupOwner.set(new EntryProtectionCleanupAuthorization(owner, operations));
             return new EntryProtectionCleanupScope(owner, previous);
         }
 
@@ -647,10 +662,10 @@ public class LiveOrderDispatcher {
     /** 当前线程的清理派发授权范围。 */
     public final class EntryProtectionCleanupScope implements AutoCloseable {
         private final String owner;
-        private final String previous;
+        private final EntryProtectionCleanupAuthorization previous;
         private boolean closed;
 
-        private EntryProtectionCleanupScope(String owner, String previous) {
+        private EntryProtectionCleanupScope(String owner, EntryProtectionCleanupAuthorization previous) {
             this.owner = owner;
             this.previous = previous;
         }
@@ -661,7 +676,8 @@ public class LiveOrderDispatcher {
                 return;
             }
             closed = true;
-            if (Objects.equals(entryProtectionCleanupOwner.get(), owner)) {
+            EntryProtectionCleanupAuthorization current = entryProtectionCleanupOwner.get();
+            if (current != null && Objects.equals(current.owner(), owner)) {
                 if (previous == null) {
                     entryProtectionCleanupOwner.remove();
                 } else {
