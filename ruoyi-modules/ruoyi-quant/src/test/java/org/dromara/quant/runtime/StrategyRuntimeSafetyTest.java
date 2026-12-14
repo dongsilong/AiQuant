@@ -1,5 +1,7 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
+
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;

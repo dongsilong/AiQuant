@@ -1,5 +1,10 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
+import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
+import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;
+import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
+
 import org.junit.jupiter.api.Test;
 
 import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;

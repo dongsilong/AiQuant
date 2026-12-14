@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
+
 import org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy;
 import org.junit.jupiter.api.Test;
 
