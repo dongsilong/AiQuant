@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
@@ -49,8 +49,8 @@ public class DualHedgeProtectionCoordinator {
             DualHedgeProtectionPositionResolver.ProtectionPosition facts =
                 positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
             QuantPosition position = facts.position();
-            QuantCredential credential = executionApplicationService.requireCredential(position.getCredentialId());
-            String runMode = credential == null ? null : credential.getRunMode();
+            RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
+            String runMode = credential == null ? null : credential.runMode();
             boolean confirmed = ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
                 && protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
             positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
@@ -74,8 +74,8 @@ public class DualHedgeProtectionCoordinator {
             positionResolver.requireProtectionPosition(roundId, legKey);
         QuantPosition position = facts.position();
         try {
-            QuantCredential credential = executionApplicationService.requireCredential(position.getCredentialId());
-            String runMode = credential == null ? null : credential.getRunMode();
+            RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
+            String runMode = credential == null ? null : credential.runMode();
             if (!("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
                 throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
             }
