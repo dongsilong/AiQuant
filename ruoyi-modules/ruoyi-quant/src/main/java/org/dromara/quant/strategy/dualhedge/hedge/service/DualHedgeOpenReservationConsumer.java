@@ -39,7 +39,6 @@ public class DualHedgeOpenReservationConsumer {
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
     private final StrategyRuntimeExecutionCapability executionService;
     private final ExecutionRecordService executionRecordService;
-    private final TradingPreparationService preparationService;
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
 
@@ -85,7 +84,7 @@ public class DualHedgeOpenReservationConsumer {
             || !"TRADING".equalsIgnoreCase(preparation.rule().status())) {
             throw new IllegalStateException("双向开仓冻结规则、杠杆、价格或 Hedge Mode 已变化，拒绝派发");
         }
-        preparationService.requireCurrent(round.getCredentialId(), round.getSymbol(), preparation);
+        executionService.requireCurrentPreparationForRuntime(round.getCredentialId(), round.getSymbol(), preparation);
 
         BigDecimal quantity = frozen.quantityPerLeg();
         OpenPositionCommand longCommand = command(round, credential, preparation, frozen, quantity,
