@@ -10,7 +10,7 @@ import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
-import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.risk.RiskDecisionService;
@@ -172,7 +172,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var credential = new ExchangeGateway.Credential(null, null, null, "PAPER");
         var longCommand = command(credential, rule, "BUY", "LONG", LONG_KEY);
         var shortCommand = command(credential, rule, "SELL", "SHORT", SHORT_KEY);
-        var preparation = new TradingPreparationService.Prepared(
+        var preparation = new RuntimeTradingPreparationSnapshot(
             new ExchangeGateway.PositionMode(true), rule, Long.MAX_VALUE);
 
         assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
