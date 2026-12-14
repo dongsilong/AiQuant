@@ -86,7 +86,7 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 "节点 A 完成清理并释放租约后，节点 C 应能取得同一交易对派发槽");
             assertTrue(nodeC.waitFor(10, TimeUnit.SECONDS));
             assertEquals(0, nodeC.exitValue());
-            assertEquals("NOT_SENT", jdbc.queryForObject("""
+            assertEquals("FAILED_NOT_SENT", jdbc.queryForObject("""
                 SELECT dispatch_status FROM quant_order_dispatch_ticket
                 WHERE credential_id=1 AND symbol='BTCUSDT' AND idempotency_key='open-after-cleanup'
                 """, String.class));
