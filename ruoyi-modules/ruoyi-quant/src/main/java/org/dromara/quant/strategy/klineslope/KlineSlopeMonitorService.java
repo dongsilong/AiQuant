@@ -1,6 +1,5 @@
 package org.dromara.quant.strategy.klineslope;
 
-import org.dromara.quant.strategy.*;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PreDestroy;
