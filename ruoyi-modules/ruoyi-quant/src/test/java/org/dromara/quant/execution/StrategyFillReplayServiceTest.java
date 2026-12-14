@@ -33,13 +33,16 @@ class StrategyFillReplayServiceTest {
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(99L);
         order.setClientOrderId("client-99");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
+        order.setReduceOnly(false);
         order.setStrategyId(20L);
         order.setStrategyInstanceId(30L);
         return order;
     }
 
     private Map<String, Object> verifiedOrigin() {
-        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN", "client_order_id", "client-99");
+        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99");
     }
 
     @Test
