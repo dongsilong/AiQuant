@@ -393,27 +393,43 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
-    void flatSnapshotClosesOnlyCleanOpenState() {
+    void flatSnapshotClosesCleanOpenStatesAcrossSingleAndHedgeLegs() {
         var cleanOpen = state("OPEN", null, false, false);
+        var longOpen = state("OPEN", null, false, false);
+        longOpen.setId(2L);
+        longOpen.setLegKey("LONG");
+        var shortOpen = state("OPEN", null, false, false);
+        shortOpen.setId(3L);
+        shortOpen.setLegKey("SHORT");
         var opening = state("OPEN_PENDING", "OPEN", false, false);
         var recovery = state("OPEN", null, true, false);
         var cleanup = state("PROTECTION_CLEANUP", null, false, false);
-        when(mapper.selectList(any())).thenReturn(List.of(cleanOpen, opening, recovery, cleanup));
+        for (var state : List.of(cleanOpen, longOpen, shortOpen, opening, recovery, cleanup)) {
+            state.setPositionId(7L);
+        }
+        when(mapper.selectList(any())).thenReturn(List.of(cleanOpen, longOpen, shortOpen, opening, recovery, cleanup));
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
-        when(mapper.updateOtherRecoveryState(1L, true, true)).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(anyLong(), eq(true), eq(true))).thenReturn(1);
 
         service.markClosedByPositionId(7L);
 
         assertEquals("CLOSED", cleanOpen.getStatus());
-        assertEquals(BigDecimal.ZERO, cleanOpen.getPositionQty());
-        assertEquals(true, cleanOpen.getRecoveryRequired(), "snapshot closure must wait for a durable close-candle fence");
-        assertEquals(true, cleanOpen.getUnsafeRecovery(), "entries must remain blocked until the close candle is fenced and protections are checked");
-        verify(mapper).updateOtherRecoveryState(1L, true, true);
+        assertEquals("CLOSED", longOpen.getStatus());
+        assertEquals("CLOSED", shortOpen.getStatus());
+        for (var closed : List.of(cleanOpen, longOpen, shortOpen)) {
+            assertEquals(BigDecimal.ZERO, closed.getPositionQty());
+            assertEquals(true, closed.getRecoveryRequired(), "snapshot closure must wait for a durable close-candle fence");
+            assertEquals(true, closed.getUnsafeRecovery(), "entries must remain blocked until the close candle is fenced and protections are checked");
+            verify(mapper).updateById(closed);
+        }
         assertEquals("OPEN_PENDING", opening.getStatus());
         assertEquals("OPEN", opening.getPendingAction());
         assertEquals("OPEN", recovery.getStatus());
         assertEquals("PROTECTION_CLEANUP", cleanup.getStatus());
-        verify(mapper, times(1)).updateById(cleanOpen);
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        assertFalse(query.getValue().getSqlSegment().contains("leg_key"),
+            "position identity must close the linked SINGLE, LONG and SHORT states");
     }
 
     @Test
