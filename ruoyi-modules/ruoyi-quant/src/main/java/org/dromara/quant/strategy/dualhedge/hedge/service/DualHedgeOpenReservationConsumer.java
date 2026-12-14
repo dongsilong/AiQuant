@@ -8,7 +8,7 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.OpenPositionCommand;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
@@ -37,7 +37,7 @@ public class DualHedgeOpenReservationConsumer {
 
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
-    private final TradeExecutionApplicationService executionService;
+    private final StrategyRuntimeExecutionCapability executionService;
     private final ExecutionRecordService executionRecordService;
     private final TradingPreparationService preparationService;
     private final AccountBalanceCache balanceCache;
@@ -75,7 +75,7 @@ public class DualHedgeOpenReservationConsumer {
         if (discardStaleComputeEpoch(round, frozen, computeEpoch)) {
             return;
         }
-        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+        requireDispatchCredential(round, expectedCredentialRuntimeVersion);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
             || round.getSignalEventTime() == null
@@ -88,9 +88,9 @@ public class DualHedgeOpenReservationConsumer {
         preparationService.requireCurrent(round.getCredentialId(), round.getSymbol(), preparation);
 
         BigDecimal quantity = frozen.quantityPerLeg();
-        OpenPositionCommand longCommand = command(round, credential, preparation, frozen, quantity,
+        OpenPositionCommand longCommand = command(round, preparation, frozen, quantity,
             "BUY", "LONG", round.getLongIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
-        OpenPositionCommand shortCommand = command(round, credential, preparation, frozen, quantity,
+        OpenPositionCommand shortCommand = command(round, preparation, frozen, quantity,
             "SELL", "SHORT", round.getShortIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
 
         if (reserve) {
@@ -307,7 +307,7 @@ public class DualHedgeOpenReservationConsumer {
         return credential;
     }
 
-    private OpenPositionCommand command(QuantStrategyHedgeRound round, QuantCredential credential,
+    private OpenPositionCommand command(QuantStrategyHedgeRound round,
                                         TradingPreparationService.Prepared preparation,
                                         FrozenExecutionSnapshot frozen, BigDecimal quantity,
                                         String side, String positionSide, String idempotencyKey,
@@ -316,13 +316,12 @@ public class DualHedgeOpenReservationConsumer {
             || quantity.compareTo(frozen.quantityPerLeg()) != 0) {
             throw new IllegalStateException("双向开仓腿数量或幂等身份无效");
         }
-        return new OpenPositionCommand(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
-            executionService.toCredential(credential), round.getSymbol(), side, "MARKET", quantity,
-            round.getReferencePrice(), positionSide, idempotencyKey, credential.getRunMode(),
-            preparation.rule(), round.getLeverage(), frozen.marginMode(), null,
-            quantity.multiply(round.getReferencePrice()), null,
+        return executionService.buildOpenReservedCommand(round.getCredentialId(), round.getStrategyId(),
+            round.getInstanceId(), round.getSymbol(), side, positionSide, quantity, round.getReferencePrice(),
+            round.getLeverage(), frozen.marginMode(), idempotencyKey, preparation.rule(),
+            credentialRuntimeVersion, computeEpoch,
             round.getSignalEventTime() == null ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC),
-            credentialRuntimeVersion, computeEpoch, frozen.rule());
+            frozen.rule());
     }
 
     private FrozenExecutionSnapshot readFrozenSnapshot(QuantStrategyHedgeRound round) {
