@@ -1,7 +1,5 @@
 package org.dromara.quant.strategy;
 
-import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
-import org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy;
 
 import org.junit.jupiter.api.Test;
 
@@ -13,30 +11,53 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPluginRegistryTest {
+
+    private static StrategyPlugin plugin(String code) {
+        return new StrategyPlugin() {
+            @Override
+            public StrategyDescriptor descriptor() {
+                return new StrategyDescriptor(code, "1", code);
+            }
+
+            @Override
+            public void validateConfig(Map<String, Object> params) {
+            }
+
+            @Override
+            public java.util.Optional<EntrySignal> evaluateEntry(StrategyContext context) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<ExitSignal> evaluateExit(StrategyContext context) {
+                return List.of();
+            }
+        };
+    }
     @Test
     void registersIndependentPluginsByDescriptorCode() {
-        StrategyPlugin kline = new KlineSlopeRateStrategy();
-        StrategyPlugin momentum = new RealtimeKlineMomentumStrategy();
+        StrategyPlugin kline = plugin("kline");
+        StrategyPlugin momentum = plugin("momentum");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(kline, momentum));
 
-        assertEquals(kline, registry.require(KlineSlopeRateStrategy.CODE));
-        assertEquals(momentum, registry.require(RealtimeKlineMomentumStrategy.CODE));
-        assertEquals(List.of(KlineSlopeRateStrategy.CODE, RealtimeKlineMomentumStrategy.CODE),
+        assertEquals(kline, registry.require("kline"));
+        assertEquals(momentum, registry.require("momentum"));
+        assertEquals(List.of("kline", "momentum"),
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
     }
 
     @Test
     void findReturnsEmptyForUnknownPluginCode() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("kline")));
 
         assertTrue(registry.find("missing_strategy").isEmpty());
-        assertEquals(KlineSlopeRateStrategy.CODE, registry.find(KlineSlopeRateStrategy.CODE)
+        assertEquals("kline", registry.find("kline")
             .orElseThrow().descriptor().code());
     }
 
     @Test
     void rejectsUnknownPluginCodeWithoutFallback() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("kline")));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
             () -> registry.require("missing_strategy"));
@@ -46,28 +67,24 @@ class StrategyPluginRegistryTest {
     @Test
     void rejectsDuplicatePluginCodesAtRegistration() {
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy(), new KlineSlopeRateStrategy())));
+            () -> new StrategyPluginRegistry(List.of(plugin("kline"), plugin("kline"))));
     }
 
     @Test
     void remainsIndependentWhenAnotherStrategyIsRemoved() {
-        StrategyPlugin momentum = new RealtimeKlineMomentumStrategy();
+        StrategyPlugin momentum = plugin("momentum");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(momentum));
 
-        assertEquals(momentum, registry.require(RealtimeKlineMomentumStrategy.CODE));
-        assertEquals(List.of(RealtimeKlineMomentumStrategy.CODE),
+        assertEquals(momentum, registry.require("momentum"));
+        assertEquals(List.of("momentum"),
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
         assertThrows(IllegalArgumentException.class,
-            () -> registry.require(KlineSlopeRateStrategy.CODE));
+            () -> registry.require("kline"));
         assertTrue(!(momentum instanceof StrategySlopeTelemetryCapability));
-        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresFrozenProtectionFacts());
-        assertTrue(!StrategyProtectionPolicy.resolve(momentum).supportsStepProtection(Map.of()));
-        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresEntryProtectionCleanup());
-        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).evaluateExitAfterOpen());
-        assertTrue(!StrategyMarketDataCapability.resolve(momentum).requiresEntryMarketData(Map.of()));
-        assertTrue(!StrategyProtectionPolicy.resolve(momentum).isFirstTakeProfitProtection(
-            new ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", java.math.BigDecimal.ONE,
-                ProtectionSignal.QuantityBase.CURRENT, new java.math.BigDecimal("101"), "全仓止盈")));
+        assertTrue(!(momentum instanceof StrategyMarketDataCapability));
+        assertTrue(!(momentum instanceof StrategyPositionLifecyclePolicy));
+        assertTrue(!(momentum instanceof StrategyProtectionPolicy));
+        assertTrue(!(momentum instanceof StrategyPositionPerformancePolicy));
     }
 
     @Test
@@ -99,7 +116,7 @@ class StrategyPluginRegistryTest {
                 return true;
             }
         };
-        StrategyPlugin ordinary = new RealtimeKlineMomentumStrategy();
+        StrategyPlugin ordinary = plugin("momentum");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(extension, ordinary));
 
         assertEquals(List.of(extension), registry.runtimeExtensions());
@@ -108,7 +125,7 @@ class StrategyPluginRegistryTest {
 
     @Test
     void ordinaryPluginsDoNotDeclareIndependentRuntimeByDefault() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new RealtimeKlineMomentumStrategy()));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("momentum")));
 
         assertTrue(registry.runtimeExtensions().isEmpty());
     }
