@@ -112,14 +112,12 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(QuantSymbolMapper.class));
             applicationContext.registerBean(MarketStreamHub.class,
                 () -> mock(MarketStreamHub.class));
-            applicationContext.registerBean(DualHedgeSignalSession.class,
-                () -> mock(DualHedgeSignalSession.class));
+            applicationContext.registerBean(DualHedgePositionExitMonitor.class,
+                () -> mock(DualHedgePositionExitMonitor.class));
             applicationContext.registerBean(DualHedgeEntryRoundFactory.class,
                 () -> mock(DualHedgeEntryRoundFactory.class));
             applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,
                 () -> mock(DualHedgeOpenReservationConsumer.class));
-            applicationContext.registerBean(DualHedgePositionMonitorSession.class,
-                () -> mock(DualHedgePositionMonitorSession.class));
             applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
                 () -> mock(QuantStrategyHedgeRoundService.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
