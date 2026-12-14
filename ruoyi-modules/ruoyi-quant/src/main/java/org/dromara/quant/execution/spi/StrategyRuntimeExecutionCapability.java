@@ -4,6 +4,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.market.AccountBalanceSnapshot;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -63,6 +64,18 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
     ExecutionResult closeReservedByRuntime(
         QuantExecutionRecord reservation, String direction, String claimToken,
         Long credentialRuntimeVersion, BigDecimal paperClosePrice
+    );
+
+    /** 关闭持仓后释放已确认关闭实例的旧开仓容量预留。 */
+    void releaseClosedOpenReservationsForRuntime(
+        Long credentialId, Long instanceId, String symbol, String runMode
+    );
+
+    /** 只读重试开仓容量校验，不派发订单或创建执行事实。 */
+    void requireOpenCapacityForRuntime(
+        Long credentialId, Long strategyId, Long instanceId, String symbol, String side,
+        BigDecimal quantity, BigDecimal price, int leverage, String marginMode, String runMode,
+        AccountBalanceSnapshot balance
     );
 
     /** 通过公共凭证校验和账户持仓快照合并服务读取全量持仓，不向策略暴露交易所密钥对象。 */
