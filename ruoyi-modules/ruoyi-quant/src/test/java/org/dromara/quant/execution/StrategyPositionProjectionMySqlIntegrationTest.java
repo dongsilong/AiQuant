@@ -163,6 +163,64 @@ class StrategyPositionProjectionMySqlIntegrationTest {
         assertEquals(0, count("quant_strategy_position_fill_event"));
     }
 
+    @Test
+    void mixedCommissionAssetsRemainInFillFactsWithoutBlockingLaterCycles() {
+        var service = new StrategyPositionProjectionService(mapper, transactionManager);
+        projectFill(service, ORDER_ID, TRADE_ID, "OPEN", "BUY", false, "USDT", "1", "100", "0.010",
+            "2026-12-07T00:00:00Z");
+        projectFill(service, ORDER_ID + 10, TRADE_ID + 10, "CLOSE", "SELL", true, "USDT", "1", "110", "0.010",
+            "2026-12-07T00:00:01Z");
+        projectFill(service, ORDER_ID + 20, TRADE_ID + 20, "OPEN", "BUY", false, "BNB", "0.5", "120", "0.0001",
+            "2026-12-07T00:00:02Z");
+
+        Map<String, Object> inventory = jdbc.queryForMap("""
+            SELECT open_quantity,commissions,commission_asset,cycle_number
+            FROM quant_strategy_position_inventory
+            WHERE credential_id=? AND symbol=? AND strategy_instance_id=? AND position_side='LONG'
+            """, CREDENTIAL_ID, SYMBOL, INSTANCE_ID);
+        assertEquals(0, new BigDecimal("0.5").compareTo((BigDecimal) inventory.get("open_quantity")));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) inventory.get("commissions")));
+        assertEquals("MIXED", inventory.get("commission_asset"));
+        assertEquals(2L, ((Number) inventory.get("cycle_number")).longValue());
+        assertEquals(3, count("quant_strategy_position_fill_event"));
+        assertEquals(0, new BigDecimal("0.010").compareTo(jdbc.queryForObject("""
+            SELECT commission FROM quant_strategy_position_fill_event
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, BigDecimal.class, CREDENTIAL_ID, SYMBOL, TRADE_ID)));
+        assertEquals("BNB", jdbc.queryForObject("""
+            SELECT commission_asset FROM quant_strategy_position_fill_event
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 20));
+    }
+
+    private void projectFill(StrategyPositionProjectionService service, long orderId, long tradeId, String role,
+                            String exchangeSide, boolean reduceOnly, String feeAsset, String quantity, String price,
+                            String fee, String time) {
+        String clientOrderId = CLIENT_ORDER_ID + "-" + orderId;
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+                 position_side,fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (?,?,?,?,?,'LONG',?,?,?,?)
+            """, CREDENTIAL_ID, SYMBOL, orderId, STRATEGY_ID, INSTANCE_ID, role,
+            "mysql-projection-cycle-" + orderId, exchangeSide, clientOrderId);
+        QuantOrder verifiedOrder = new QuantOrder();
+        verifiedOrder.setCredentialId(CREDENTIAL_ID);
+        verifiedOrder.setStrategyId(STRATEGY_ID);
+        verifiedOrder.setStrategyInstanceId(INSTANCE_ID);
+        verifiedOrder.setSymbol(SYMBOL);
+        verifiedOrder.setExchangeOrderId(orderId);
+        verifiedOrder.setClientOrderId(clientOrderId);
+        verifiedOrder.setPositionSide("LONG");
+        verifiedOrder.setSide(exchangeSide);
+        verifiedOrder.setReduceOnly(reduceOnly);
+        ExchangeGateway.TradeSnapshot snapshot = new ExchangeGateway.TradeSnapshot(SYMBOL, tradeId, orderId, exchangeSide,
+            new BigDecimal(quantity), new BigDecimal(price), new BigDecimal(fee), BigDecimal.ZERO,
+            Instant.parse(time), feeAsset, "LONG");
+        service.project(CREDENTIAL_ID, verifiedOrder, snapshot, StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.valueOf(role));
+    }
+
     private StrategyPositionProjectionMapper proxy(MapperInvocation invocation) {
         return (StrategyPositionProjectionMapper) Proxy.newProxyInstance(
             StrategyPositionProjectionMapper.class.getClassLoader(),
@@ -191,8 +249,8 @@ class StrategyPositionProjectionMySqlIntegrationTest {
             CREDENTIAL_ID, SYMBOL);
         jdbc.update("DELETE FROM quant_strategy_position_inventory WHERE credential_id=? AND symbol=?",
             CREDENTIAL_ID, SYMBOL);
-        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
-            CREDENTIAL_ID, SYMBOL, ORDER_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=?",
+            CREDENTIAL_ID, SYMBOL);
     }
 
     private static void await(CountDownLatch latch) {
