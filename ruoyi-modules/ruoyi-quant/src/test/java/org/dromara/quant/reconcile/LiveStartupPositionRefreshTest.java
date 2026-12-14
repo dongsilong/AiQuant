@@ -18,7 +18,8 @@ import static org.mockito.Mockito.*;
 class LiveStartupPositionRefreshTest {
     private final QuantCredentialMapper credentials = mock(QuantCredentialMapper.class);
     private final TradingReconciliationService reconciliation = mock(TradingReconciliationService.class);
-    private final LiveStartupPositionRefresh startup = new LiveStartupPositionRefresh(credentials, reconciliation);
+    private final LiveUserStreamLeaseService leaseService = mock(LiveUserStreamLeaseService.class);
+    private final LiveStartupPositionRefresh startup = new LiveStartupPositionRefresh(credentials, reconciliation, leaseService);
 
     private static QuantCredential credential(long id, String mode) {
         var c = new QuantCredential();
@@ -41,11 +42,12 @@ class LiveStartupPositionRefreshTest {
     }
 
     @Test
-    void startupRefreshesLiveAndTestnetEvenWhenNoPeriodicSchedulerRuns() {
+    void startupRefreshesOwnedLiveAndTestnetEvenWhenNoPeriodicSchedulerRuns() {
         var paper = credential(1L, "PAPER");
         var live = credential(2L, "LIVE");
         var testnet = credential(3L, "TESTNET");
         when(credentials.selectList(any())).thenReturn(List.of(paper, live, testnet));
+        when(leaseService.ownsCurrentLease(2L)).thenReturn(true);
         startup.run(new DefaultApplicationArguments());
         verify(reconciliation).refreshPositionsOnly(live);
         verify(reconciliation).refreshPositionsOnly(testnet);
@@ -53,9 +55,21 @@ class LiveStartupPositionRefreshTest {
     }
 
     @Test
+    void startupSkipsLiveSnapshotWhenAnotherNodeOwnsTheLease() {
+        var live = credential(2L, "LIVE");
+        var testnet = credential(3L, "TESTNET");
+        when(credentials.selectList(any())).thenReturn(List.of(live, testnet));
+        when(leaseService.ownsCurrentLease(2L)).thenReturn(false);
+        assertDoesNotThrow(() -> startup.run(new DefaultApplicationArguments()));
+        verify(reconciliation, never()).refreshPositionsOnly(live);
+        verify(reconciliation).refreshPositionsOnly(testnet);
+    }
+
+    @Test
     void startupRetriesSupersededSnapshotUntilFreshRestCommitSucceeds() {
         var live = credential(2L, "LIVE");
         when(credentials.selectList(any())).thenReturn(List.of(live));
+        when(leaseService.ownsCurrentLease(2L)).thenReturn(true);
         doThrow(new TradingReconciliationService.SnapshotSupersededException()).doNothing().when(reconciliation).refreshPositionsOnly(live);
         assertDoesNotThrow(() -> startup.run(new DefaultApplicationArguments()));
         verify(reconciliation, times(2)).refreshPositionsOnly(live);
@@ -65,15 +79,17 @@ class LiveStartupPositionRefreshTest {
     void startupStillFailsClosedAfterRepeatedAccountEventInvalidation() {
         var live = credential(2L, "LIVE");
         when(credentials.selectList(any())).thenReturn(List.of(live));
+        when(leaseService.ownsCurrentLease(2L)).thenReturn(true);
         doThrow(new TradingReconciliationService.SnapshotSupersededException()).when(reconciliation).refreshPositionsOnly(live);
         assertThrows(IllegalStateException.class, () -> startup.run(new DefaultApplicationArguments()));
         verify(reconciliation, times(5)).refreshPositionsOnly(live);
     }
 
     @Test
-    void startupFailsClosedIfAnyAuthenticatedSnapshotFails() {
+    void startupFailsClosedIfAnyOwnedAuthenticatedSnapshotFails() {
         var live = credential(2L, "LIVE");
         when(credentials.selectList(any())).thenReturn(List.of(live));
+        when(leaseService.ownsCurrentLease(2L)).thenReturn(true);
         doThrow(new IllegalStateException("REST unavailable")).when(reconciliation).refreshPositionsOnly(live);
         assertThrows(IllegalStateException.class, () -> startup.run(new DefaultApplicationArguments()));
     }
