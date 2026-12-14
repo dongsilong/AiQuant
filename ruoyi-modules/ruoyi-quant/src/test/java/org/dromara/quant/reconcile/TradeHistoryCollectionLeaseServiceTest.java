@@ -47,6 +47,21 @@ class TradeHistoryCollectionLeaseServiceTest {
     }
 
     @Test
+    void releasesTheOwnedLeaseWhenReadingItsEpochFails() {
+        var mapper = mock(TradeHistoryCollectionLeaseMapper.class);
+        var failure = new IllegalStateException("temporary database error");
+        when(mapper.acquire(eq(9L), eq("DOGEUSDT"), anyString(), eq(90))).thenReturn(1);
+        when(mapper.currentEpoch(eq(9L), eq("DOGEUSDT"), anyString())).thenThrow(failure);
+        when(mapper.releaseByOwner(eq(9L), eq("DOGEUSDT"), anyString())).thenReturn(1);
+        var service = new TradeHistoryCollectionLeaseService(mapper);
+
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> service.acquire(9L, "DOGEUSDT")));
+
+        verify(mapper).releaseByOwner(eq(9L), eq("DOGEUSDT"), anyString());
+        service.shutdown();
+    }
+
+    @Test
     void refusesCommitWhenTheLeaseEpochWasTakenOver() {
         var mapper = mock(TradeHistoryCollectionLeaseMapper.class);
         when(mapper.acquire(eq(9L), eq("ETHUSDT"), anyString(), eq(90))).thenReturn(1);
