@@ -175,11 +175,18 @@ public class StrategyRuntimeExtensionCoordinator {
 
     public void retainOnly(Set<Long> discoveredInstanceIds) {
         forEach(extension -> {
+            extension.retainOnly(discoveredInstanceIds);
+            Set<Long> unresolved;
             try {
-                extension.retainOnly(discoveredInstanceIds);
-            } finally {
-                closeContexts((key, context) -> key.extension() == extension && !discoveredInstanceIds.contains(key.instanceId()));
+                unresolved = extension.unresolvedInstanceIds();
+            } catch (RuntimeException ex) {
+                log.error("无法确认独立策略实例是否仍有未完成持仓事实，保留未发现实例的Runtime上下文 pluginCode={}",
+                    extension.descriptor().code(), ex);
+                return;
             }
+            closeContexts((key, context) -> key.extension() == extension
+                && !discoveredInstanceIds.contains(key.instanceId())
+                && !unresolved.contains(key.instanceId()));
         });
     }
 
