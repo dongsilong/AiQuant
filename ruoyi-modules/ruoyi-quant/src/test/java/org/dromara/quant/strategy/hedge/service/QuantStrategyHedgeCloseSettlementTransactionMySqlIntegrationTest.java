@@ -248,6 +248,20 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void rejectsExecutedQuantityMismatchAndRollsBackPositionAndRoundTogether() {
+        when(verifier.verify(ROUND_ID, "LONG")).thenReturn(
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
+                "close-key-transaction", "close-client-transaction", 3, 700L,
+                new BigDecimal("5"), new BigDecimal("4")));
+
+        assertThrows(IllegalStateException.class, () -> coordinator.settle(ROUND_ID, "LONG"));
+
+        assertPositionState("EXIT_PENDING", new BigDecimal("10"));
+        assertRoundState("CLOSING", "CLOSING", 4);
+    }
+
+    @Test
     void realVerifierSettlesPartialCloseFromMySqlExecutionOrderIntentAndFillFacts() {
         insertVerifierFacts("CONFIRMED");
         assertEquals(List.of(ORDER_ID), orderIntents.findCloseOrderIdsByCycle(
