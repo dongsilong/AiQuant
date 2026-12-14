@@ -325,6 +325,88 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
     }
 
 
+
+    @Test
+    void activeCleanupLeaseHeartbeatPreventsCrossJvmTakeover() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_cleanup_heartbeat_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        Process ownerNode = null;
+        Process contenderNode = null;
+        try {
+            JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
+            createSchema(jdbc);
+            ownerNode = startNodeProcess("hold-cleanup-heartbeat", databaseUrl, username, password);
+            var ownerOutput = new BufferedReader(new InputStreamReader(ownerNode.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("CLEANUP_HEARTBEAT_ACQUIRED", readLine(ownerOutput));
+            String owner = jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class);
+            java.sql.Timestamp initialLeaseUntil = jdbc.queryForObject("""
+                SELECT cleanup_lease_until FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, java.sql.Timestamp.class);
+            assertNotNull(owner);
+            assertNotNull(initialLeaseUntil);
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(16);
+            java.sql.Timestamp renewedLeaseUntil = initialLeaseUntil;
+            while (System.nanoTime() < deadline && !renewedLeaseUntil.after(initialLeaseUntil)) {
+                Thread.sleep(200);
+                renewedLeaseUntil = jdbc.queryForObject("""
+                    SELECT cleanup_lease_until FROM quant_live_dispatch_guard
+                    WHERE credential_id=1 AND symbol='SOLUSDT'
+                    """, java.sql.Timestamp.class);
+            }
+            assertTrue(renewedLeaseUntil.after(initialLeaseUntil),
+                "活动节点心跳应在租约到期前续期数据库租约");
+
+            contenderNode = startNodeProcess("takeover-cleanup", databaseUrl, username, password);
+            var contenderOutput = new BufferedReader(new InputStreamReader(contenderNode.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("CLEANUP_TAKEOVER_DENIED", readLine(contenderOutput),
+                "活动租约有效时，独立 JVM 节点不得接管");
+            assertTrue(contenderNode.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, contenderNode.exitValue());
+            assertEquals(owner, jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class), "续期后 owner token 必须保持不变");
+
+            sendSignal(ownerNode);
+            assertEquals("CLEANUP_HEARTBEAT_RELEASED", readLine(ownerOutput));
+            assertTrue(ownerNode.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, ownerNode.exitValue());
+            assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                  AND (cleanup_owner_token IS NOT NULL OR cleanup_lease_until IS NOT NULL)
+                """, Long.class), "原 owner 完成后应释放租约");
+        } finally {
+            if (ownerNode != null && ownerNode.isAlive()) {
+                ownerNode.destroyForcibly();
+            }
+            if (contenderNode != null && contenderNode.isAlive()) {
+                contenderNode.destroyForcibly();
+            }
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
     @Test
     void expiredCleanupLeaseCanBeTakenOverAndStaleOwnerCannotMutateNewLeaseAcrossJvmProcesses() throws Exception {
         String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
@@ -568,6 +650,22 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                     "OPEN", "client-open-after-unknown-recovery", null, null);
                 dispatcher.notSent(ticket);
                 System.out.println("OPEN_ALLOWED_AFTER_RECOVERY");
+            }
+
+            case "hold-cleanup-heartbeat" -> {
+                try (var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "SOLUSDT")) {
+                    if (lease == null) {
+                        throw new IllegalStateException("Heartbeat cleanup node could not acquire lease");
+                    }
+                    System.out.println("CLEANUP_HEARTBEAT_ACQUIRED");
+                    System.out.flush();
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed heartbeat cleanup node input");
+                    }
+                    lease.check();
+                    lease.complete();
+                }
+                System.out.println("CLEANUP_HEARTBEAT_RELEASED");
             }
             case "hold-cleanup-crash" -> {
                 try (var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "SOLUSDT")) {
