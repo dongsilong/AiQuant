@@ -126,6 +126,18 @@ class DualHedgeProtectionPositionResolverTest {
             () -> resolver.requirePosition(1L, "LONG"));
     }
 
+    @Test
+    void rejectsProtectionWhenLocalPositionQuantityHasNotCaughtUpWithSettledLegQuantity() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "long-cycle"));
+        QuantPosition stalePosition = position("LONG");
+        stalePosition.setQuantity(new BigDecimal("2.00"));
+        when(positionMapper.selectById(101L)).thenReturn(stalePosition);
+
+        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPosition(1L, "LONG"));
+    }
+
     private QuantStrategyHedgeRound round() {
         var round = new QuantStrategyHedgeRound();
         round.setId(1L);
