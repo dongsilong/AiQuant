@@ -467,9 +467,11 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
-    public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId) {
-        QuantCredential credential = requireCredential(credentialId);
-        return accountPositionSnapshotQuery.query(credentialId, toCredential(credential));
+    public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(QuantCredential credential) {
+        if (credential == null || credential.getId() == null) {
+            throw new IllegalArgumentException("策略持仓查询缺少有效凭证");
+        }
+        return accountPositionSnapshotQuery.query(credential.getId(), toCredential(credential));
     }
 
     /**
