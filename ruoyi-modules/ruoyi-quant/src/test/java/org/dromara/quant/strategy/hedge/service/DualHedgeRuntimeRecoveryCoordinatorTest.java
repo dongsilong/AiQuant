@@ -1,8 +1,8 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
