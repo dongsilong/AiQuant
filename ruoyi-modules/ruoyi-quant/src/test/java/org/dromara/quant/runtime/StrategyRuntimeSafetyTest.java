@@ -1931,7 +1931,7 @@ class StrategyRuntimeSafetyTest {
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(901L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "FILLED",
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
@@ -1983,7 +1983,7 @@ class StrategyRuntimeSafetyTest {
             assertEquals(BigDecimal.ONE, state.getPositionQty());
             assertTrue(state.getOtherRecoveryRequired());
             assertTrue(state.getOtherUnsafeRecovery());
-            verify((org.dromara.quant.notification.QuantTradeNotificationService)
+            verify((org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService"), never())
                 .notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         } finally {
@@ -2015,7 +2015,7 @@ class StrategyRuntimeSafetyTest {
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(902L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "CANCELED",
                 new BigDecimal("100"), new BigDecimal("0.5"), BigDecimal.ZERO, Instant.now());
@@ -2068,7 +2068,7 @@ class StrategyRuntimeSafetyTest {
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(903L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(fill);
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
 
             ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
@@ -2154,7 +2154,7 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
             when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
                 ReflectionTestUtils.getField(f.service, "stateService");
@@ -2257,7 +2257,7 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
             when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
                 ReflectionTestUtils.getField(f.service, "stateService");
@@ -2339,7 +2339,7 @@ class StrategyRuntimeSafetyTest {
             when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "strategy-close-client", "SELL", "MARKET", status,
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
 
             ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, order, List.of());
@@ -3347,7 +3347,7 @@ class StrategyRuntimeSafetyTest {
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService) ReflectionTestUtils.getField(f.service, "notificationService");
+            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(f.service, "notificationService");
             doAnswer(invocation -> {
                 entered.countDown();
                 release.await(2, java.util.concurrent.TimeUnit.SECONDS);
