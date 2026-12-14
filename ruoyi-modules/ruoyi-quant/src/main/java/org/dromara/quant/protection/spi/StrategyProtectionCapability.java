@@ -3,7 +3,9 @@ package org.dromara.quant.protection.spi;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.strategy.ProtectionSignal;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 
 import java.math.BigDecimal;
@@ -33,4 +35,30 @@ public interface StrategyProtectionCapability {
     boolean reconcileDuplicateHardStops(Long credentialId, QuantPosition position, boolean live);
 
     boolean isSingleHardStopWorking(Long credentialId, QuantPosition position);
+
+    boolean hasUnresolvedOrdersForStrategy(Long strategyId);
+
+    boolean hasUnresolvedOrdersForInstances(Set<Long> instanceIds);
+
+    boolean recoverDispatchBeforeStrategyStart(Long credentialId, String symbol);
+
+    boolean prepareEntryProtectionCleanup(Long credentialId, String symbol, boolean live);
+
+    boolean prepareLocalExit(Long credentialId, QuantPosition position, String protectionType);
+
+    boolean quiesceCycleProtections(Long credentialId, QuantPosition position);
+
+    BigDecimal firstTakeProfitExecutedQuantity(Long credentialId, QuantPosition position);
+
+    org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill confirmedFillSince(
+        Long credentialId, QuantPosition position, LocalDateTime previousUpdatedAt, BigDecimal expectedQuantity
+    );
+
+    int confirmedStep(Long credentialId, QuantPosition position);
+
+    boolean cancelActiveProtectionOrders(Long credentialId, Long positionId, boolean live);
+
+    boolean cancelActiveProtectionOrders(Long credentialId, Long positionId, String cycleKey, boolean live);
+
+    boolean cancelActiveProtectionOrdersForSymbol(Long credentialId, String symbol, boolean live);
 }
