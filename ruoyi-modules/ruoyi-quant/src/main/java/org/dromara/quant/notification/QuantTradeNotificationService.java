@@ -14,6 +14,7 @@ import org.dromara.quant.execution.CloseNotificationEvent;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.domain.QuantNotification;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.notification.mapper.QuantNotificationMapper;
 import org.dromara.quant.notification.mapper.QuantTradeNotificationQueryMapper;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
@@ -50,7 +51,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
-public class QuantTradeNotificationService {
+public class QuantTradeNotificationService implements StrategyTradeNotificationCapability {
     private static final ZoneId NOTIFICATION_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter NOTIFICATION_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String SNAPSHOT_TASK_PREFIX = "SNAPSHOT:";
