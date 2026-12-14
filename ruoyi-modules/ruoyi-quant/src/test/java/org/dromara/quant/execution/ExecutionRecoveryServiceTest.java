@@ -974,7 +974,9 @@ class ExecutionRecoveryServiceTest {
         var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 123L, "client-stranded-open",
             "BUY", "MARKET", "FILLED", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(123L), eq("client-stranded-open"))).thenReturn(exact);
-        when(crashRecovery.restore(record, exact)).thenReturn(new org.dromara.quant.order.domain.QuantOrder());
+        var restoredOrder = new org.dromara.quant.order.domain.QuantOrder();
+        restoredOrder.setId(1L);
+        when(crashRecovery.restore(record, exact)).thenReturn(restoredOrder);
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.setLiveOrderDispatcher(dispatcher);
