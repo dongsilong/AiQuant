@@ -13,10 +13,10 @@ import java.math.BigDecimal;
  */
 @Service
 @Slf4j
-public class TradeDecisionLogService {
+public class TradeDecisionLogService implements org.dromara.quant.decision.spi.StrategyDecisionLogCapability {
     private final TradeDecisionWriter writer;
 
-    public TradeDecisionLogService(TradeDecisionLogRepository repository, org.dromara.quant.notification.QuantTradeNotificationService notifications) {
+    public TradeDecisionLogService(TradeDecisionLogRepository repository, org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notifications) {
         writer = new TradeDecisionWriter(10_000, repository::writeBatch, count -> {
             log.error("开平仓决策日志记录丢失，累计丢失={}，请检查日志队列和数据库", count);
             notifications.notifyDecisionLogLoss(count);
