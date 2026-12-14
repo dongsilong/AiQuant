@@ -444,13 +444,13 @@ public class TradeExecutionApplicationService implements org.dromara.quant.strat
 
     @Override
     public OpenPositionCommand buildOpenReservedCommand(
-        Long credentialId, Long strategyId, Long instanceId, String symbol,
+        QuantCredential credential, Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
         int leverage, String marginMode, String idempotencyKey,
         ExchangeGateway.SymbolRule symbolRule, Long credentialRuntimeVersion,
         Long computeEpoch, java.time.Instant eventTime,
         OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
-        if (credentialId == null || strategyId == null || instanceId == null
+        if (credential == null || credential.getId() == null || strategyId == null || instanceId == null
             || symbol == null || symbol.isBlank()
             || !("BUY".equalsIgnoreCase(side) || "SELL".equalsIgnoreCase(side))
             || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
@@ -460,8 +460,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.strat
             || symbolRule == null || computeEpoch == null || computeEpoch <= 0) {
             throw new IllegalArgumentException("策略开仓预留命令上下文不完整");
         }
-        QuantCredential credential = requireCredential(credentialId);
-        return new OpenPositionCommand(credentialId, strategyId, instanceId, toCredential(credential),
+        return new OpenPositionCommand(credential.getId(), strategyId, instanceId, toCredential(credential),
             symbol, side, "MARKET", quantity, price, positionSide, idempotencyKey, credential.getRunMode(),
             symbolRule, leverage, marginMode, null, quantity.multiply(price), null, eventTime,
             credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
