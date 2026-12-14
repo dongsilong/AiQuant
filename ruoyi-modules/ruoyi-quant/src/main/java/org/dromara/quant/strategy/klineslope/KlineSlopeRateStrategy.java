@@ -11,6 +11,7 @@ import org.dromara.quant.strategy.StrategyMarketDataSnapshot;
 import org.dromara.quant.strategy.StrategyPositionLifecyclePolicy;
 import org.dromara.quant.strategy.StrategyPositionPerformancePolicy;
 import org.dromara.quant.strategy.StrategyProtectionPolicy;
+import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.StrategySlopeEvaluation;
 import org.dromara.quant.strategy.StrategySlopeTelemetryCapability;
 
