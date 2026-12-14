@@ -8,7 +8,7 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
-import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.domain.QuantStrategy;
