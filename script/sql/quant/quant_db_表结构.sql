@@ -1176,7 +1176,7 @@ CREATE TABLE `quant_strategy_position_inventory` (
   `cost_basis` decimal(32, 12) NOT NULL DEFAULT 0,
   `realized_pnl` decimal(32, 12) NOT NULL DEFAULT 0,
   `commissions` decimal(32, 12) NOT NULL DEFAULT 0,
-  `commission_asset` varchar(20) DEFAULT NULL,
+  `commission_asset` varchar(20) DEFAULT NULL COMMENT '单一资产代码；MIXED 表示存在多种手续费资产，此时 commissions 为 0，逐笔金额以成交事实表为准',
   `cycle_number` bigint NOT NULL DEFAULT 0,
   `cycle_id` bigint DEFAULT NULL,
   `last_trade_time` datetime(6) DEFAULT NULL,
