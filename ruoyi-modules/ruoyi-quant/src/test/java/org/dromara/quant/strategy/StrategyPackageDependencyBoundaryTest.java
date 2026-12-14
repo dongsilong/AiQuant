@@ -266,6 +266,7 @@ class StrategyPackageDependencyBoundaryTest {
         String contract = Files.readString(executionContract);
         for (String operation : List.of(
             "openByRuntime(", "closeByRuntime(", "cancelByRuntime(",
+            "releaseClosedOpenReservationsForRuntime(", "requireOpenCapacityForRuntime(",
             "buildOpenReservedCommand(", "openReservedByRuntime(",
             "closeReservedByRuntime(", "queryPositionsForRuntime("
         )) {
@@ -340,6 +341,12 @@ class StrategyPackageDependencyBoundaryTest {
             "策略运行时必须通过公共决策日志能力写入事件");
         assertTrue(runtimeSource.contains("StrategyTradeNotificationCapability notificationService"),
             "策略运行时必须通过公共交易通知能力发布生命周期事件");
+        assertTrue(runtimeSource.contains("StrategyRuntimeExecutionCapability executionService"),
+            "公共运行时必须通过执行能力接口调用交易执行");
+        assertFalse(runtimeSource.contains("TradeExecutionApplicationService"),
+            "公共运行时不得依赖统一交易执行应用服务实现");
+        assertTrue(runtimeSource.contains("ExchangeCredentialFactory.from("),
+            "交易所凭证转换应由公共交易所适配工厂承担");
         assertFalse(runtimeSource.contains("TradeDecisionLogService"),
             "策略运行时不得依赖决策日志服务实现或其静态工具方法");
         assertFalse(runtimeSource.contains("QuantTradeNotificationService"),
