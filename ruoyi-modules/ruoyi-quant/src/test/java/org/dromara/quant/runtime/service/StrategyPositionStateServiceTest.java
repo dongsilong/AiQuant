@@ -431,7 +431,7 @@ class StrategyPositionStateServiceTest {
             eq(8), eq("close-long"), eq("client-long"), eq(new BigDecimal("6")), eq("CLOSE"), eq(BigDecimal.ZERO), eq(false), any())).thenReturn(1);
 
         var settled = service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
-            "close-long", "client-long", new BigDecimal("6"));
+            "close-long", "client-long", new BigDecimal("6"), "CLOSE", new BigDecimal("4"));
 
         assertSame(state, settled);
         assertEquals("OPEN", state.getStatus());
@@ -457,7 +457,7 @@ class StrategyPositionStateServiceTest {
             eq(2), eq("close-short"), eq("client-short"), eq(BigDecimal.ZERO), eq("CLOSE"), eq(BigDecimal.ZERO), eq(false), any())).thenReturn(1);
 
         service.settleConfirmedHedgeLegClose(2L, "SHORT", 78L, "short-cycle",
-            "close-short", "client-short", BigDecimal.ZERO);
+            "close-short", "client-short", BigDecimal.ZERO, "CLOSE", new BigDecimal("3"));
 
         assertEquals("CLOSED", state.getStatus());
         assertEquals(BigDecimal.ZERO, state.getPositionQty());
