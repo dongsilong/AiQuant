@@ -15,6 +15,7 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND position_cycle_key=#{cycleK
 FROM quant_protection_order p
 JOIN quant_strategy_position_state s ON s.position_id=p.position_id
   AND s.position_cycle_key=p.position_cycle_key
+JOIN quant_strategy_instance i ON i.id=s.instance_id AND i.credential_id=p.credential_id
 WHERE p.strategy_instance_id IS NULL
   AND p.strategy_id IS NULL
   AND p.position_id IS NOT NULL
