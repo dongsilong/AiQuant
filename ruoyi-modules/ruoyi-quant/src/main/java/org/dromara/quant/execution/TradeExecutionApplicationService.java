@@ -21,6 +21,7 @@ import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.risk.RiskDecisionService;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -443,15 +444,23 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
-    public TradingPreparationService.Prepared requireReadyForRuntime(
+    public RuntimeTradingPreparationSnapshot requireReadyForRuntime(
         Long credentialId, String symbol, int leverage, String marginMode) {
-        return preparationService.requireReady(credentialId, symbol, leverage, marginMode);
+        TradingPreparationService.Prepared prepared =
+            preparationService.requireReady(credentialId, symbol, leverage, marginMode);
+        return new RuntimeTradingPreparationSnapshot(
+            prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos());
     }
 
     @Override
     public void requireCurrentPreparationForRuntime(
-        Long credentialId, String symbol, TradingPreparationService.Prepared prepared) {
-        preparationService.requireCurrent(credentialId, symbol, prepared);
+        Long credentialId, String symbol, RuntimeTradingPreparationSnapshot prepared) {
+        if (prepared == null) {
+            throw new IllegalArgumentException("交易准备快照不能为空");
+        }
+        preparationService.requireCurrent(credentialId, symbol,
+            new TradingPreparationService.Prepared(
+                prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos()));
     }
 
     @Override
