@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.core.type.filter.AssignableTypeFilter;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
 import java.util.Map;
 
@@ -131,7 +131,7 @@ class DualHedgeStrategyRuntimePluginTest {
             applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,
                 () -> mock(DualHedgeRuntimeAdmissionFactsService.class));
             applicationContext.registerBean(StrategyPluginRegistry.class);
-            assertTrue(DualHedgeStrategyRuntimePlugin.class.isAnnotationPresent(Component.class));
+            assertTrue(DualHedgeStrategyRuntimePlugin.class.isAnnotationPresent(Service.class));
             ClassPathBeanDefinitionScanner scanner = new ClassPathBeanDefinitionScanner(applicationContext, false);
             scanner.addIncludeFilter(new AssignableTypeFilter(DualHedgeStrategyRuntimePlugin.class));
             scanner.scan("org.dromara.quant.strategy.dualhedge");
