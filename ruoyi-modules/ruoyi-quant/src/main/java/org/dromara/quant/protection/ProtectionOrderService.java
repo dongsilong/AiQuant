@@ -59,7 +59,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     private final ProtectionTargetCoordinator targets;
     private final ThreadLocal<ProtectionTargetCoordinator.Lease> targetLease = new ThreadLocal<>();
     @Autowired
-    private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
+    private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     private volatile LiveOrderDispatcher liveOrderDispatcher;
     private volatile QuantPositionMapper positionMapper;
     @Autowired
