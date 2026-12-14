@@ -1,6 +1,12 @@
 package org.dromara.quant.strategy;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.stereotype.Component;
+import org.springframework.util.ClassUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPackageDependencyBoundaryTest {
+
+    private static String withoutComments(String source) {
+        return source.replaceAll("(?s)/\\*.*?\\*/", "")
+            .replaceAll("(?m)^\\s*//.*$", "");
+    }
 
     private static final Set<String> COMMON_STRATEGY_PACKAGES = Set.of("controller", "domain", "mapper", "service", "spi");
 
@@ -146,7 +157,7 @@ class StrategyPackageDependencyBoundaryTest {
             try (Stream<Path> files = Files.walk(strategy.getValue())) {
                 files.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
                     try {
-                        String source = Files.readString(file);
+                        String source = withoutComments(Files.readString(file));
                         for (String otherPrefix : otherPrefixes) {
                             if (source.contains(otherPrefix)) {
                                 violations.add(strategySource.relativize(file) + " -> " + otherPrefix);
@@ -187,6 +198,28 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(source.contains("StrategyRuntimeTradingAccess"), "双向策略必须通过策略 SPI 获取公共交易准备能力");
         assertFalse(source.contains("org.dromara.quant.execution.TradeExecutionApplicationService"),
             "策略运行时不得直接依赖公共交易应用服务实现");
+    }
+
+    @Test
+    void concreteStrategyPluginsAreDiscoverableSpringComponents() throws ClassNotFoundException {
+        ClassPathScanningCandidateComponentProvider scanner =
+            new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AssignableTypeFilter(StrategyPlugin.class));
+
+        Set<BeanDefinition> candidates = scanner.findCandidateComponents("org.dromara.quant.strategy");
+        List<String> missingComponentStereotype = new ArrayList<>();
+        for (BeanDefinition candidate : candidates) {
+            Class<?> pluginType = ClassUtils.forName(
+                candidate.getBeanClassName(), getClass().getClassLoader());
+            if (!AnnotatedElementUtils.hasAnnotation(pluginType, Component.class)) {
+                missingComponentStereotype.add(candidate.getBeanClassName());
+            }
+        }
+
+        assertFalse(candidates.isEmpty(), "策略包必须至少包含一个可发现的 StrategyPlugin 实现");
+        assertTrue(missingComponentStereotype.isEmpty(),
+            () -> "策略插件必须使用 Spring 组件注解，以支持新增策略自动注册："
+                + String.join("; ", missingComponentStereotype));
     }
 
 }
