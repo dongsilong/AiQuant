@@ -2051,6 +2051,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      * 清理同一持仓周期的重复硬止损。先逐张核验交易所事实，再保留最严格的一张；
      * 其余订单必须确认未成交并取得撤单终态，任何未知或触发状态均保持阻断。
      */
+    @Override
     public boolean reconcileDuplicateHardStops(Long credentialId, QuantPosition position, boolean live) {
         if (credentialId == null || position == null || position.getId() == null
             || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
