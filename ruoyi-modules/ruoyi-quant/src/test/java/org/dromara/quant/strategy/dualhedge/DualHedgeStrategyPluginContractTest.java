@@ -5,7 +5,7 @@ import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
-import org.dromara.quant.strategy.spi.StrategyRuntimeExtensionCoordinator;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
