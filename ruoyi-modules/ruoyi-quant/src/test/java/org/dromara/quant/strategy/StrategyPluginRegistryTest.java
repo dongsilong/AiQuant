@@ -47,14 +47,15 @@ class StrategyPluginRegistryTest {
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
         assertThrows(IllegalArgumentException.class,
             () -> registry.require(KlineSlopeRateStrategy.CODE));
-        assertTrue(!momentum.supportsSlopeTelemetry());
-        assertTrue(!momentum.requiresFrozenProtectionFacts());
-        assertTrue(!momentum.supportsStepProtection(Map.of()));
-        assertTrue(!momentum.requiresEntryProtectionCleanup());
-        assertTrue(!momentum.evaluateExitAfterOpen());
-        assertTrue(!momentum.requiresEntryMarketData(Map.of()));
-        assertTrue(!momentum.isFirstTakeProfitProtection(new ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET",
-            java.math.BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, new java.math.BigDecimal("101"), "全仓止盈")));
+        assertTrue(!(momentum instanceof StrategySlopeTelemetry));
+        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresFrozenProtectionFacts());
+        assertTrue(!StrategyProtectionPolicy.resolve(momentum).supportsStepProtection(Map.of()));
+        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresEntryProtectionCleanup());
+        assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).evaluateExitAfterOpen());
+        assertTrue(!StrategyMarketDataCapability.resolve(momentum).requiresEntryMarketData(Map.of()));
+        assertTrue(!StrategyProtectionPolicy.resolve(momentum).isFirstTakeProfitProtection(
+            new ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", java.math.BigDecimal.ONE,
+                ProtectionSignal.QuantityBase.CURRENT, new java.math.BigDecimal("101"), "全仓止盈")));
     }
 
     @Test
