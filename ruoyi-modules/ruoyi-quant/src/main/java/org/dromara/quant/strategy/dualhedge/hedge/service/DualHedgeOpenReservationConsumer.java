@@ -3,11 +3,11 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.market.AccountBalanceCache;
@@ -74,7 +74,7 @@ public class DualHedgeOpenReservationConsumer {
         if (discardStaleComputeEpoch(round, frozen, computeEpoch)) {
             return;
         }
-        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+        RuntimeCredentialSnapshot credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
             || round.getSignalEventTime() == null
@@ -296,17 +296,17 @@ public class DualHedgeOpenReservationConsumer {
         }
     }
 
-    private QuantCredential requireDispatchCredential(QuantStrategyHedgeRound round, Long expectedVersion) {
-        QuantCredential credential = executionService.requireCredential(round.getCredentialId());
-        if (!Objects.equals(credential.getCredentialRuntimeVersion(), expectedVersion)
-            || !("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))
-            || !"0".equals(credential.getStatus())) {
+    private RuntimeCredentialSnapshot requireDispatchCredential(QuantStrategyHedgeRound round, Long expectedVersion) {
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(round.getCredentialId());
+        if (!Objects.equals(credential.credentialRuntimeVersion(), expectedVersion)
+            || !("LIVE".equalsIgnoreCase(credential.runMode()) || "TESTNET".equalsIgnoreCase(credential.runMode()))
+            || !"0".equals(credential.status())) {
             throw new IllegalStateException("双向策略凭证运行版本、状态或运行模式已变化，拒绝开仓");
         }
         return credential;
     }
 
-    private OpenPositionCommand command(QuantStrategyHedgeRound round, QuantCredential credential,
+    private OpenPositionCommand command(QuantStrategyHedgeRound round, RuntimeCredentialSnapshot credential,
                                         RuntimeTradingPreparationSnapshot preparation,
                                         FrozenExecutionSnapshot frozen, BigDecimal quantity,
                                         String side, String positionSide, String idempotencyKey,
@@ -315,7 +315,7 @@ public class DualHedgeOpenReservationConsumer {
             || quantity.compareTo(frozen.quantityPerLeg()) != 0) {
             throw new IllegalStateException("双向开仓腿数量或幂等身份无效");
         }
-        return executionService.buildOpenReservedCommand(credential, round.getStrategyId(),
+        return executionService.buildOpenReservedCommand(credential.credentialId(), round.getStrategyId(),
             round.getInstanceId(), round.getSymbol(), side, positionSide, quantity, round.getReferencePrice(),
             round.getLeverage(), frozen.marginMode(), idempotencyKey, preparation.rule(),
             credentialRuntimeVersion, computeEpoch,
