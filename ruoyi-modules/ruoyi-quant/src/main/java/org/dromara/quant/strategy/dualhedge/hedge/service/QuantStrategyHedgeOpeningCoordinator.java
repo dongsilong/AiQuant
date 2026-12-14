@@ -2,8 +2,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.OpenCapacityService;
@@ -43,7 +43,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
                                         OpenPositionCommand shortCommand, BigDecimal shortNotional,
                                         List<ExchangeGateway.PositionSnapshot> freshPositions,
                                         AccountBalanceSnapshot balance,
-                                        TradingPreparationService.Prepared preparation) {
+                                        RuntimeTradingPreparationSnapshot preparation) {
         if (roundId == null || expectedVersion == null || expectedVersion < 0
             || longCommand == null || shortCommand == null) {
             throw new IllegalArgumentException("双腿开仓共同事务参数无效");
