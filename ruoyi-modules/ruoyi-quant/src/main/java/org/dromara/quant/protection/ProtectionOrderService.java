@@ -761,6 +761,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      * 同步策略保护单：STEP_TP 由已达到的最高阶梯独立驱动，不依赖首次止盈成交状态。
      * 只有目标发生变化才撤旧挂新，高频实时价不会持续打 REST。
      */
+    @Override
     public void syncStrategyProtections(Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity, List<ProtectionSignal> desiredSignals, boolean live) {
         syncStrategyProtections(credentialId, position, initialPositionQuantity, desiredSignals, null, live);
     }
