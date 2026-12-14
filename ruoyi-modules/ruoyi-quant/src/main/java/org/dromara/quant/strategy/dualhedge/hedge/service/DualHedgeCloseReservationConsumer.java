@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
