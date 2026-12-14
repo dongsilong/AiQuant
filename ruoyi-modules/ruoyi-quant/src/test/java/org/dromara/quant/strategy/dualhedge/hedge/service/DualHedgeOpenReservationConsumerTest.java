@@ -10,7 +10,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
-import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
