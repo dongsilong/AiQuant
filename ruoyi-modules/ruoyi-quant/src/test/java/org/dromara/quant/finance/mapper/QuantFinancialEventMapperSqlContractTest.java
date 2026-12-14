@@ -1,7 +1,10 @@
 package org.dromara.quant.finance.mapper;
 
-import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,11 +13,21 @@ class QuantFinancialEventMapperSqlContractTest {
 
     @Test
     void attributionBackfillUsesOnlyExactFillIdentityAndNeverOverwritesKnownOwners() throws Exception {
-        var method = QuantFinancialEventMapper.class.getMethod("backfillStrategyAttributionFromExactTrades", Long.class);
-        Update update = method.getAnnotation(Update.class);
-        assertNotNull(update);
+        String xml;
+        try (InputStream input = getClass().getResourceAsStream("/mapper/quant/QuantFinancialEventMapper.xml")) {
+            assertNotNull(input, "QuantFinancialEventMapper XML must be on the classpath");
+            xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
 
-        String sql = String.join(" ", update.value()).replaceAll("\\s+", " ").toLowerCase();
+        var matcher = Pattern.compile("<update\\s+id=\"backfillStrategyAttributionFromExactTrades\"[^>]*>(.*?)</update>",
+                Pattern.DOTALL).matcher(xml);
+        assertTrue(matcher.find(), "The attribution backfill statement must be defined in XML");
+
+        String sql = matcher.group(1)
+                .replace("<![CDATA[", " ")
+                .replace("]]>", " ")
+                .replaceAll("\\s+", " ")
+                .toLowerCase();
         assertTrue(sql.contains("e.credential_id = #{credentialid}"));
         assertTrue(sql.contains("t.credential_id = e.credential_id"));
         assertTrue(sql.contains("t.symbol = e.symbol"));
