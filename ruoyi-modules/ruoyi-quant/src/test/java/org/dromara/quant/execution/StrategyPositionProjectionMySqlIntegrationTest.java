@@ -173,17 +173,19 @@ class StrategyPositionProjectionMySqlIntegrationTest {
             "2026-12-07T00:00:01Z");
         projectFill(service, ORDER_ID + 50, TRADE_ID + 50, "OPEN", "BUY", false, "BNB", "0.5", "120", "0.0001",
             "2026-12-07T00:00:02Z");
+        projectFill(service, ORDER_ID + 60, TRADE_ID + 60, "OPEN", "BUY", false, "BNB", "0.25", "121", "0.00005",
+            "2026-12-07T00:00:03Z");
 
         Map<String, Object> inventory = jdbc.queryForMap("""
             SELECT open_quantity,commissions,commission_asset,cycle_number
             FROM quant_strategy_position_inventory
             WHERE credential_id=? AND symbol=? AND strategy_instance_id=? AND position_side='LONG'
             """, CREDENTIAL_ID, SYMBOL, INSTANCE_ID);
-        assertEquals(0, new BigDecimal("0.5").compareTo((BigDecimal) inventory.get("open_quantity")));
+        assertEquals(0, new BigDecimal("0.75").compareTo((BigDecimal) inventory.get("open_quantity")));
         assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) inventory.get("commissions")));
         assertEquals("MIXED", inventory.get("commission_asset"));
         assertEquals(2L, ((Number) inventory.get("cycle_number")).longValue());
-        assertEquals(3, count("quant_strategy_position_fill_event"));
+        assertEquals(4, count("quant_strategy_position_fill_event"));
         assertEquals(0, new BigDecimal("0.010").compareTo(jdbc.queryForObject("""
             SELECT commission FROM quant_strategy_position_fill_event
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
