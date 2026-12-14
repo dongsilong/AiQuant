@@ -25,6 +25,8 @@ class StrategyRuntimeServiceDeletionGuardTest {
     private StrategyPositionStateService stateService;
     @Mock
     private ExecutionRecordService executionRecordService;
+    @Mock
+    private org.dromara.quant.protection.ProtectionOrderService protectionOrderService;
     @InjectMocks
     private StrategyRuntimeService service;
 
@@ -40,9 +42,19 @@ class StrategyRuntimeServiceDeletionGuardTest {
     }
 
     @Test
+    void unresolvedProtectionOrderPreventsStrategyDeletion() {
+        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
+        when(stateService.findUnclosed()).thenReturn(List.of());
+        when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
+    }
+
+    @Test
     void resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(stateService.findUnclosed()).thenReturn(List.of());
+        when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(false);
         when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of());
 
         assertFalse(service.hasUnresolvedPositionFacts(Set.of(10L)));
