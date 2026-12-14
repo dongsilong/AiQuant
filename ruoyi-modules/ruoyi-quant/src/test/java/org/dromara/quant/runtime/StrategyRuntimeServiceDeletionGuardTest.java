@@ -1,0 +1,50 @@
+package org.dromara.quant.runtime;
+
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class StrategyRuntimeServiceDeletionGuardTest {
+    @Mock
+    private StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
+    @Mock
+    private StrategyPositionStateService stateService;
+    @Mock
+    private ExecutionRecordService executionRecordService;
+    @InjectMocks
+    private StrategyRuntimeService service;
+
+    @Test
+    void unresolvedPersistedExecutionPreventsStrategyDeletion() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(99L);
+        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
+        when(stateService.findUnclosed()).thenReturn(List.of());
+        when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of(record));
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
+    }
+
+    @Test
+    void resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted() {
+        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
+        when(stateService.findUnclosed()).thenReturn(List.of());
+        when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of());
+
+        assertFalse(service.hasUnresolvedPositionFacts(Set.of(10L)));
+    }
+}
