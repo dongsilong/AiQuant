@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -33,6 +34,11 @@ public class StrategyPluginRegistry {
             throw new IllegalArgumentException("未注册策略插件: " + code);
         }
         return plugin;
+    }
+
+    /** 查找已注册插件；查询型调用不因未知插件编码中断公共接口。 */
+    public Optional<StrategyPlugin> find(String code) {
+        return Optional.ofNullable(code == null ? null : plugins.get(code));
     }
 
     /**
