@@ -77,7 +77,7 @@ class ProtectionOrderServiceTest {
             "org.dromara.quant.protection.mapper.QuantProtectionOrderMapper.countUnresolvedLegacyOrdersForInstances")
             .getBoundSql(java.util.Map.of("statuses", List.of("NEW"), "instanceIds", java.util.Set.of(10L))).getSql();
 
-        assertTrue(sql.contains("s.position_id = p.position_id"));
+        assertTrue(sql.contains("s.position_id=p.position_id"));
         assertTrue(sql.contains("p.position_cycle_key = s.position_cycle_key"));
         assertTrue(sql.contains("i.credential_id = p.credential_id"));
         assertTrue(sql.contains("p.strategy_instance_id IS NULL"));
