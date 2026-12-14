@@ -180,4 +180,11 @@ WHERE id=#{fact.id} AND credential_id=#{fact.credentialId}
        OR status=#{fact.status})
   AND (#{fact.status} IS NULL OR status IS NULL OR status NOT IN ('PARTIALLY_FILLED','PENDING_CANCEL')
        OR #{fact.status} NOT IN ('NEW','PENDING_NEW'))]]></update>
+    <select id="findByExchangeOrderForUpdate" resultType="org.dromara.quant.order.domain.QuantOrder"><![CDATA[
+SELECT * FROM quant_order
+        WHERE credential_id = #{credentialId}
+          AND symbol = #{symbol}
+          AND exchange_order_id = #{exchangeOrderId}
+        FOR UPDATE
+]]></select>
 </mapper>

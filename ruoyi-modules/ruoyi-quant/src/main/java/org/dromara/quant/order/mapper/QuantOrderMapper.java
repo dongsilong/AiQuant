@@ -10,13 +10,6 @@ import org.dromara.quant.order.domain.QuantOrder;
 public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder> {
 
     /** Lock one exact exchange order fact inside the caller transaction. */
-    @org.apache.ibatis.annotations.Select("""
-        SELECT * FROM quant_order
-        WHERE credential_id = #{credentialId}
-          AND symbol = #{symbol}
-          AND exchange_order_id = #{exchangeOrderId}
-        FOR UPDATE
-        """)
     QuantOrder findByExchangeOrderForUpdate(@Param("credentialId") Long credentialId,
                                             @Param("symbol") String symbol,
                                             @Param("exchangeOrderId") Long exchangeOrderId);

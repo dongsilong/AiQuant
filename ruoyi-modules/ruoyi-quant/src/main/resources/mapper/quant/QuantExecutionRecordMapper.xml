@@ -174,4 +174,20 @@ WHERE e.execution_status='RECOVERED'
   AND t.operation_type IN ('OPEN','CLOSE','CANCEL')
 ORDER BY g.updated_at ASC
 LIMIT 100]]></select>
+    <select id="findForUpdate" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord"><![CDATA[
+SELECT * FROM quant_execution_record
+        WHERE credential_id = #{credentialId} AND idempotency_key = #{idempotencyKey}
+        FOR UPDATE
+]]></select>
+    <select id="findUnresolvedByStrategyInstance" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord"><![CDATA[
+SELECT * FROM quant_execution_record
+        WHERE strategy_instance_id = #{instanceId}
+          AND (
+              execution_status IN ('RESERVED', 'PENDING', 'UNKNOWN')
+              OR (execution_status = 'CONFIRMED'
+                  AND (exchange_order_status IS NULL
+                       OR exchange_order_status IN ('NEW', 'ACCEPTED', 'PARTIALLY_FILLED')))
+          )
+        ORDER BY created_at ASC, id ASC
+]]></select>
 </mapper>
