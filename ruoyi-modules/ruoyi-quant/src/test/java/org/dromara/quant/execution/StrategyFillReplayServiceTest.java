@@ -52,6 +52,18 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void malformedExchangeSideFailsAtReplayBoundaryBeforeDatabaseAccess() {
+        var malformed = new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 99L, null,
+            BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+            Instant.parse("2026-10-14T02:00:00Z"), "USDT");
+
+        assertThrows(IllegalStateException.class,
+            () -> replay.replay(1L, "BTCUSDT", List.of(malformed), true));
+
+        verifyNoInteractions(mapper, orders, projector);
+    }
+
+    @Test
     void duplicateTradeIdsFailBeforeAnyAttributionOrProjection() {
         assertThrows(IllegalStateException.class, () -> replay.replay(1L, "BTCUSDT", List.of(trade(1), trade(1)), true));
         verifyNoInteractions(mapper, orders, projector);
