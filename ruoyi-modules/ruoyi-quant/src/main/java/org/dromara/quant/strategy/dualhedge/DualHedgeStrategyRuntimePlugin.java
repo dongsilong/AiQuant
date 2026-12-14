@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -97,8 +97,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             reconcileStaleRounds(active.context, instance.getId());
             return;
         }
-        QuantCredential credential = executionService.requireCredential(instance.getCredentialId());
-        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(instance.getCredentialId());
+        Long credentialVersion = credential.credentialRuntimeVersion();
         if (credentialVersion == null || credentialVersion <= 0) {
             return;
         }
@@ -111,7 +111,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             return;
         }
         StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
-            instance.getId(), strategy.getId(), credential.getId(),
+            instance.getId(), strategy.getId(), credential.credentialId(),
             symbol.getSymbol().toUpperCase(java.util.Locale.ROOT), credentialVersion);
         if (lease == null) {
             return;
@@ -215,8 +215,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
      * 该路径不启动行情会话、不请求交易准备，也不派发订单。
      */
     private void reconcileStaleOpenRounds(RuntimeHandle handle) {
-        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
-        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
+        Long credentialVersion = credential.credentialRuntimeVersion();
         if (credentialVersion == null || credentialVersion <= 0) {
             return;
         }
@@ -236,7 +236,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 handle.computeLease.closeCurrent();
             }
             StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
-                handle.instance.getId(), handle.strategy.getId(), credential.getId(),
+                handle.instance.getId(), handle.strategy.getId(), credential.credentialId(),
                 normalizedSymbol, credentialVersion);
             if (lease == null) {
                 return;
@@ -264,10 +264,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (!positionMonitorSession.hasOpenPositions(handle.instance.getId())) {
             return;
         }
-        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
-        if (credential.getRunMode() == null
-            || !( "LIVE".equalsIgnoreCase(credential.getRunMode())
-                || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
+        if (credential.runMode() == null
+            || !( "LIVE".equalsIgnoreCase(credential.runMode())
+                || "TESTNET".equalsIgnoreCase(credential.runMode()))) {
             return;
         }
         QuantStrategySymbol binding = strategySymbolMapper.selectById(handle.instance.getStrategySymbolId());
@@ -278,7 +278,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
             return;
         }
-        handle.runMode = credential.getRunMode().toUpperCase(java.util.Locale.ROOT);
+        handle.runMode = credential.runMode().toUpperCase(java.util.Locale.ROOT);
         handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
         handle.positionMonitorStarted = positionMonitorSession.start(
             handle.context, handle.strategy.getId(), handle.instance.getCredentialId(),
@@ -286,11 +286,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     }
 
     private boolean ensureEntryRuntime(RuntimeHandle handle) {
-        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
-        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
+        Long credentialVersion = credential.credentialRuntimeVersion();
         if (credentialVersion == null || credentialVersion <= 0
-            || !("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))
-            || !"0".equals(credential.getStatus())) {
+            || !("LIVE".equalsIgnoreCase(credential.runMode()) || "TESTNET".equalsIgnoreCase(credential.runMode()))
+            || !"0".equals(credential.status())) {
             throw new IllegalStateException("双向策略仅允许有效 LIVE/TESTNET 凭证，且凭证运行版本必须有效");
         }
         if (handle.credentialRuntimeVersion != null
@@ -321,13 +321,13 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         handle.credentialRuntimeVersion = credentialVersion;
         handle.strategySymbol = binding;
         handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
-        handle.runMode = credential.getRunMode().toUpperCase(java.util.Locale.ROOT);
+        handle.runMode = credential.runMode().toUpperCase(java.util.Locale.ROOT);
         handle.leverage = leverage;
         handle.marginMode = marginMode;
 
         if (handle.computeLease == null) {
             StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
-                handle.instance.getId(), handle.strategy.getId(), credential.getId(), handle.symbol, credentialVersion);
+                handle.instance.getId(), handle.strategy.getId(), credential.credentialId(), handle.symbol, credentialVersion);
             if (lease == null) {
                 return true;
             }
@@ -344,11 +344,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         long now = System.nanoTime();
         if (now >= handle.nextPreparationRequestAtNanos) {
             handle.nextPreparationRequestAtNanos = now + TimeUnit.SECONDS.toNanos(5);
-            executionService.prepareOpenForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
+            executionService.prepareOpenForRuntime(credential.credentialId(), handle.symbol, leverage, marginMode);
         }
         RuntimeTradingPreparationSnapshot prepared =
-            executionService.requireReadyForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
-        executionService.requireCurrentPreparationForRuntime(credential.getId(), handle.symbol, prepared);
+            executionService.requireReadyForRuntime(credential.credentialId(), handle.symbol, leverage, marginMode);
+        executionService.requireCurrentPreparationForRuntime(credential.credentialId(), handle.symbol, prepared);
 
         dispatchPendingOpenRounds(handle, prepared);
         if (!handle.sessionStarted) {
@@ -437,14 +437,14 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 != DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR) {
             return;
         }
-        QuantCredential current = executionService.requireCredential(handle.instance.getCredentialId());
-        if (!java.util.Objects.equals(handle.credentialRuntimeVersion, current.getCredentialRuntimeVersion())) {
+        RuntimeCredentialSnapshot current = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
+        if (!java.util.Objects.equals(handle.credentialRuntimeVersion, current.credentialRuntimeVersion())) {
             return;
         }
         handle.computeLease.closeCurrent();
         StrategyRuntimeLeaseService.ComputeLease replacement = leaseService.acquireComputeLease(
             handle.instance.getId(), handle.strategy.getId(), current.getId(), handle.symbol,
-            current.getCredentialRuntimeVersion());
+            current.credentialRuntimeVersion());
         if (replacement != null) {
             handle.computeLease.replace(replacement);
         }
@@ -536,9 +536,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     public void refreshCredentialVersions() {
         runtimes.values().forEach(handle -> {
             try {
-                QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
+                RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
                 if (handle.credentialRuntimeVersion != null
-                    && !handle.credentialRuntimeVersion.equals(credential.getCredentialRuntimeVersion())) {
+                    && !handle.credentialRuntimeVersion.equals(credential.credentialRuntimeVersion())) {
                     synchronized (handle) {
                         handle.allowNewEntries = false;
                         stopSignalSession(handle);
