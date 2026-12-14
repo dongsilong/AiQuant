@@ -16,7 +16,7 @@ class QuantMapperXmlContractTest {
     @Test
     void everyQuantMapperXmlCanBeLoadedTogether() throws Exception {
         Resource[] resources = new PathMatchingResourcePatternResolver()
-            .getResources("classpath*:mapper/quant/*Mapper.xml");
+            .getResources("classpath*:mapper/quant/**/*.xml");
         assertFalse(resources.length == 0, "Quant Mapper XML resources must exist");
 
         Arrays.sort(resources, java.util.Comparator.comparing(Resource::getFilename));

@@ -140,7 +140,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         for (String mapperPath : new String[] {
             "mapper/quant/OpenCapacityMapper.xml",
             "mapper/quant/QuantExecutionRecordMapper.xml",
-            "mapper/quant/QuantStrategyHedgeRoundMapper.xml"
+            "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml"
         }) {
             var resource = new ClassPathResource(mapperPath);
             try (var input = resource.getInputStream()) {
