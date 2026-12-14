@@ -105,6 +105,33 @@ class StrategyPackageDependencyBoundaryTest {
             () -> "具体策略实现必须位于独立子包：" + String.join("; ", violations));
     }
 
+
+    @Test
+    void concreteStrategyMapperXmlResourcesStayInsideTheirOwnPackages() throws IOException {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+        Path mapperResourceRoot = Path.of("src/main/resources/mapper/quant");
+        Map<String, Path> strategyPackages = concreteStrategyPackages(strategySource);
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(mapperResourceRoot)) {
+            files.filter(file -> file.toString().endsWith(".xml")).forEach(file -> {
+                try {
+                    String source = Files.readString(file).replaceAll("(?s)<!--.*?-->", "");
+                    Path relative = mapperResourceRoot.relativize(file);
+                    for (String packageName : strategyPackages.keySet()) {
+                        String prefix = "org.dromara.quant.strategy." + packageName + ".";
+                        if (source.contains(prefix) && !relative.startsWith(Path.of("strategy", packageName))) {
+                            violations.add(relative + " -> " + prefix);
+                        }
+                    }
+                } catch (IOException exception) {
+                    throw new java.io.UncheckedIOException(exception);
+                }
+            });
+        }
+        assertTrue(violations.isEmpty(),
+            () -> "具体策略 Mapper XML 必须保存在对应策略资源目录：" + String.join("; ", violations));
+    }
+
     @Test
     void concreteStrategiesDoNotDependOnEachOther() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");

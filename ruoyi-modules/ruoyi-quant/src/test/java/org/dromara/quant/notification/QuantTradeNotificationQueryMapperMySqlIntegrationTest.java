@@ -88,7 +88,7 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
             "mapper/quant/QuantCredentialMapper.xml",
             "mapper/quant/QuantExecutionRecordMapper.xml",
             "mapper/quant/QuantFinancialEventMapper.xml",
-            "mapper/quant/QuantStrategyHedgeRoundMapper.xml",
+            "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml",
             "mapper/quant/QuantTradeNotificationQueryMapper.xml")) {
             try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
                 if (input == null) {
