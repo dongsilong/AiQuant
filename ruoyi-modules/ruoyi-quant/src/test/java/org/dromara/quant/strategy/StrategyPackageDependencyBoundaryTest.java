@@ -65,9 +65,26 @@ class StrategyPackageDependencyBoundaryTest {
         String pluginContract = Files.readString(strategySource.resolve("StrategyPlugin.java"));
         String klineImplementation = Files.readString(strategySource.resolve("KlineSlopeRateStrategy.java"));
 
+        for (String strategySpecificMethod : List.of(
+            "referenceKlineLookbackBars(", "marketDataRequirement(", "requiresEntryMarketData(",
+            "requiresFrozenProtectionFacts(", "initialTakeProfitTargetQuantity(", "snapshotPositionParams(",
+            "legacyPositionParams(", "protectionPolicyVersion(", "frozenStopLossRatio(",
+            "requiresEntryProtectionCleanup(", "evaluateExitAfterOpen(", "supportsStepProtection(",
+            "reachedProtectionStep(", "positionPerformanceReturnRate(", "usesUnifiedProtection(",
+            "usesMarkPriceProtection(", "protectionPrice(", "supportsSymbolStopLossProtection(",
+            "protectionExitType(", "isFirstTakeProfitProtection(", "evaluateProtection("
+        )) {
+            assertFalse(pluginContract.contains(strategySpecificMethod), strategySpecificMethod);
+        }
         assertFalse(pluginContract.contains("supportsSlopeTelemetry"));
         assertFalse(pluginContract.contains("evaluateSlope("));
-        assertTrue(klineImplementation.contains("implements StrategyPlugin, StrategySlopeTelemetry"));
+        assertTrue(klineImplementation.contains("implements StrategyMarketDataCapability"));
+        assertTrue(klineImplementation.contains("StrategySlopeTelemetry"));
+        assertTrue(klineImplementation.contains("StrategyPositionLifecyclePolicy"));
+        assertTrue(klineImplementation.contains("StrategyProtectionPolicy"));
+        assertTrue(klineImplementation.contains("StrategyPositionPerformancePolicy"));
+        String momentumImplementation = Files.readString(strategySource.resolve("RealtimeKlineMomentumStrategy.java"));
+        assertTrue(momentumImplementation.contains("implements StrategyPlugin, StrategyProtectionPolicy"));
     }
 
     @Test
