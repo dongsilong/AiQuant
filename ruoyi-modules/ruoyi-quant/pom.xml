@@ -180,6 +180,7 @@
                                 <testInclude>**/LiveUserStreamLeaseServiceTest.java</testInclude>
                                 <testInclude>**/LivePositionRefreshSchedulerTest.java</testInclude>
                                 <testInclude>**/QuantNotificationMapperMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/QuantTradeNotificationQueryMapperMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/FinancialEventSyncCursorServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorMapperTest.java</testInclude>
