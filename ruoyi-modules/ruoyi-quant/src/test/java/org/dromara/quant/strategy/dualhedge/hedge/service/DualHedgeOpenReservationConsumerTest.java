@@ -4,7 +4,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.OpenPositionCommand;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -26,7 +26,7 @@ class DualHedgeOpenReservationConsumerTest {
 
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
-    private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
+    private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final ExecutionRecordService executionRecords = mock(ExecutionRecordService.class);
     private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
@@ -51,8 +51,6 @@ class DualHedgeOpenReservationConsumerTest {
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round);
         QuantCredential credential = credential();
         when(execution.requireCredential(8L)).thenReturn(credential);
-        when(execution.toCredential(credential)).thenReturn(
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
         when(execution.openReservedByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(),
             any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
             any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
@@ -90,8 +88,6 @@ class DualHedgeOpenReservationConsumerTest {
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round, round);
         QuantCredential credential = credential();
         when(execution.requireCredential(8L)).thenReturn(credential);
-        when(execution.toCredential(credential)).thenReturn(
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
             eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
@@ -164,8 +160,6 @@ class DualHedgeOpenReservationConsumerTest {
         when(rounds.findById(11L)).thenReturn(round("OPENING"));
         QuantCredential credential = credential();
         when(execution.requireCredential(8L)).thenReturn(credential);
-        when(execution.toCredential(credential)).thenReturn(
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
         when(opening.claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString()))
             .thenThrow(new IllegalStateException("execution is PENDING/UNKNOWN"));
 
