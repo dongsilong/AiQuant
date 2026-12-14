@@ -265,6 +265,7 @@ class StrategyPackageDependencyBoundaryTest {
         Path executionContract = Path.of("src/main/java/org/dromara/quant/execution/spi/StrategyRuntimeExecutionCapability.java");
         String contract = Files.readString(executionContract);
         for (String operation : List.of(
+            "openByRuntime(", "closeByRuntime(", "cancelByRuntime(",
             "buildOpenReservedCommand(", "openReservedByRuntime(",
             "closeReservedByRuntime(", "queryPositionsForRuntime("
         )) {
@@ -297,7 +298,8 @@ class StrategyPackageDependencyBoundaryTest {
 
         String protectionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/protection/spi/StrategyProtectionCapability.java"));
         for (String operation : List.of(
-            "ensureMarginHardStop(", "isHardStopWorking(", "isSingleHardStopWorking("
+            "ensureMarginHardStop(", "syncStrategyProtections(",
+            "isHardStopWorking(", "isSingleHardStopWorking("
         )) {
             assertTrue(protectionContract.contains(operation), operation + " 必须公开在策略保护契约中");
         }
