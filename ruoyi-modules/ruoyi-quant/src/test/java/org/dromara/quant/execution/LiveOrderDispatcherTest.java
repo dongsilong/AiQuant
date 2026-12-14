@@ -595,6 +595,17 @@ class LiveOrderDispatcherTest {
 
             assertTrue(f.other().recoverVerifiedProtection(1L, "BTCUSDT",
                 "unknown-replacement-algo", "PROTECT_CREATE", 901L));
+
+            var cancel = f.first().begin(1L, "BTCUSDT", "unknown-replacement-cancel",
+                "PROTECT_CANCEL", "unknown-replacement-algo", null, null);
+            f.first().unknown(cancel);
+            assertThrows(IllegalStateException.class, cleanup::complete);
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.other().begin(1L, "BTCUSDT", "open-before-cancel-recovery", "OPEN",
+                    "open-before-cancel-recovery", null, null));
+
+            assertTrue(f.other().recoverVerifiedProtection(1L, "BTCUSDT",
+                "unknown-replacement-algo", "PROTECT_CANCEL", 901L));
             cleanup.complete();
         }
         cleanup.close();
