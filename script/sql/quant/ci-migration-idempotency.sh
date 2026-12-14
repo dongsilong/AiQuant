@@ -224,6 +224,33 @@ if [[ -z "$runtime_lease_ddl" ]] \
 fi
 
 
+
+guard_ddl="$(awk '/^CREATE TABLE `quant_live_dispatch_guard`/{capture=1} capture { print } capture && /^\) ENGINE = InnoDB/{exit}' "$migration_dir/quantdb.sql")"
+if [[ -z "$guard_ddl" ]] \
+  || ! grep -Fq '`active_dispatch_key` varchar(160)' <<< "$guard_ddl" \
+  || ! grep -Fq '`cleanup_owner_token` varchar(36)' <<< "$guard_ddl" \
+  || ! grep -Fq '`cleanup_lease_until` datetime NULL DEFAULT NULL' <<< "$guard_ddl" \
+  || ! grep -Fq 'PRIMARY KEY (`credential_id`, `symbol`)' <<< "$guard_ddl"; then
+  echo "Baseline DDL for quant_live_dispatch_guard is not aligned with the dispatch lease contract." >&2
+  exit 1
+fi
+
+ticket_ddl="$(awk '/^CREATE TABLE `quant_order_dispatch_ticket`/{capture=1} capture { print } capture && /^\) ENGINE = InnoDB/{exit}' "$migration_dir/quantdb.sql")"
+if [[ -z "$ticket_ddl" ]] \
+  || ! grep -Fq '`idempotency_key` varchar(160)' <<< "$ticket_ddl" \
+  || ! grep -Fq '`operation_type` varchar(16)' <<< "$ticket_ddl" \
+  || ! grep -Fq '`client_order_id` varchar(80)' <<< "$ticket_ddl" \
+  || ! grep -Fq '`strategy_instance_id` bigint NULL DEFAULT NULL' <<< "$ticket_ddl" \
+  || ! grep -Fq '`lease_epoch` bigint NULL DEFAULT NULL' <<< "$ticket_ddl" \
+  || ! grep -Fq '`dispatch_status` varchar(32)' <<< "$ticket_ddl" \
+  || ! grep -Fq '`exchange_order_id` bigint NULL DEFAULT NULL' <<< "$ticket_ddl" \
+  || ! grep -Fq 'uk_live_ticket_credential_key`(`credential_id` ASC, `idempotency_key` ASC)' <<< "$ticket_ddl" \
+  || ! grep -Fq 'ix_live_ticket_unresolved`(`dispatch_status` ASC, `credential_id` ASC, `symbol` ASC)' <<< "$ticket_ddl"; then
+  echo "Baseline DDL for quant_order_dispatch_ticket is not aligned with the durable dispatch ticket contract." >&2
+  exit 1
+fi
+
+
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16 AND is_nullable='YES'" "1"
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND index_name='idx_quant_execution_trade_lease_guard'" "credential_id,symbol,execution_status,exchange_order_status,strategy_instance_id"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND column_name IN ('exchange_created_at','fill_history_verified_quantity','fill_history_verified_trade_count','fill_history_verified_at','fill_history_verification_attempted_at')" "5"
