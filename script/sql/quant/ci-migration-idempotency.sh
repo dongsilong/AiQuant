@@ -212,6 +212,17 @@ actual_fill_price|decimal(30, 12)
 adverse_slippage_pct|decimal(20, 8)
 COLUMNS
 
+runtime_lease_ddl="$(awk '/^CREATE TABLE `quant_strategy_runtime_lease`/{capture=1} capture { print } capture && /^\) ENGINE = InnoDB/{exit}' "$migration_dir/quantdb.sql")"
+if [[ -z "$runtime_lease_ddl" ]] \
+  || ! grep -Fq '`lease_type` varchar(16)' <<< "$runtime_lease_ddl" \
+  || ! grep -Fq '`scope_strategy_id` bigint' <<< "$runtime_lease_ddl" \
+  || ! grep -Fq 'uk_quant_runtime_lease_scope' <<< "$runtime_lease_ddl" \
+  || ! grep -Fq '`credential_id` ASC, `symbol` ASC, `lease_type` ASC, `scope_strategy_id` ASC' <<< "$runtime_lease_ddl" \
+  || grep -Fq 'uk_quant_runtime_lease`(' <<< "$runtime_lease_ddl"; then
+  echo "Baseline DDL for quant_strategy_runtime_lease is not aligned with the runtime lease migration contract." >&2
+  exit 1
+fi
+
 
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16 AND is_nullable='YES'" "1"
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND index_name='idx_quant_execution_trade_lease_guard'" "credential_id,symbol,execution_status,exchange_order_status,strategy_instance_id"
