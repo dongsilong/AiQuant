@@ -516,9 +516,10 @@ public class ExecutionRecoveryService {
      * before an interrupted LIVE strategy ticket can be released.
      */
     private org.dromara.quant.order.domain.QuantOrder syncExchangeWithProvenance(QuantCredential credential, QuantExecutionRecord record, ExchangeGateway.OrderSnapshot snapshot) {
-        if ("LIVE".equalsIgnoreCase(credential.getRunMode()) && record.getStrategyInstanceId() != null && record.getStrategyId() != null) {
-            if (crashRecovery == null) {
-                throw new IllegalStateException("缺少 LIVE 策略崩溃恢复记录");
+        if ("LIVE".equalsIgnoreCase(credential.getRunMode())
+            && (record.getStrategyInstanceId() != null || record.getStrategyId() != null)) {
+            if (record.getStrategyInstanceId() == null || record.getStrategyId() == null || crashRecovery == null) {
+                throw new IllegalStateException("LIVE 策略执行记录缺少完整且不可变的策略归属");
             }
             return crashRecovery.restore(record, snapshot);
         }
