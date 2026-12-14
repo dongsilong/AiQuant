@@ -485,7 +485,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             throw new IllegalArgumentException("策略开仓预留命令上下文不完整");
         }
         QuantCredential credential = requireCredential(credentialId);
-        return new OpenPositionCommand(credential.getId(), strategyId, instanceId, toCredential(credential),
+        // 该命令仅用于双腿容量预留，不派发交易所请求，不向策略侧暴露凭证密钥。
+        return new OpenPositionCommand(credential.getId(), strategyId, instanceId, null,
             symbol, side, "MARKET", quantity, price, positionSide, idempotencyKey, credential.getRunMode(),
             symbolRule, leverage, marginMode, null, quantity.multiply(price), null, eventTime,
             credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
