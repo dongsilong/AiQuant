@@ -1982,7 +1982,7 @@ jobs:
           grep -q 'name="concurrentServiceProjectionOfSameFillIsIdempotentUnderRepeatableRead"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           grep -q 'name="fillPersistenceFailureRollsBackCycleAndInventoryTogether"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
-          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           grep -q 'name="mixedCommissionAssetsRemainInFillFactsWithoutBlockingLaterCycles"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
           grep -q 'name="retryAfterPartialProjectionResubmitsEarlierFillForIdempotentProjection"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
