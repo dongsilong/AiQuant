@@ -28,11 +28,10 @@ class DualHedgeOpenReservationConsumerTest {
     private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
     private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final ExecutionRecordService executionRecords = mock(ExecutionRecordService.class);
-    private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
     private final DualHedgeOpenReservationConsumer consumer = new DualHedgeOpenReservationConsumer(
-        rounds, opening, execution, executionRecords, preparationService, balances, positions);
+        rounds, opening, execution, executionRecords, balances, positions);
 
     @Test
     void rejectsOpeningWhenTheInstanceHasNoCurrentComputeLease() {
