@@ -1930,6 +1930,9 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="realVerifierSettlesTwoPartialFirstTakeProfitsWithFreshExecutionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
           grep -q 'name="expiredLeaseTakeoverWaitsForPositionWriterTransactionAndFencesOldEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
