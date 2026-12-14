@@ -185,7 +185,9 @@ if [[ -z "$protection_ddl" ]]; then
   exit 1
 fi
 while IFS='|' read -r column definition; do
-  if ! grep -Fq "$column" <<< "$protection_ddl" || ! grep -Fq "$definition" <<< "$protection_ddl"; then
+  tick="$(printf '\\140')"
+  expected_column="  ${tick}${column}${tick} ${definition} NULL DEFAULT NULL COMMENT"
+  if ! grep -Fq "$expected_column" <<< "$protection_ddl"; then
     printf 'Baseline DDL is missing or has an incompatible definition for quant_protection_order.%s (%s).\n' "$column" "$definition" >&2
     exit 1
   fi
