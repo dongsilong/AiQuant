@@ -21,4 +21,8 @@ public interface QuantProtectionOrderMapper extends BaseMapperPlus<QuantProtecti
     /** 按精确持仓周期追溯尚未绑定来源的历史保护单，不使用交易对猜测归属。 */
     long countUnresolvedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,
                                                   @Param("statuses") List<String> statuses);
+
+    /** 阻断凭证下无法通过完整持仓周期追溯归属的活动历史保护单。 */
+    long countUnattributedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,
+                                                     @Param("statuses") List<String> statuses);
 }
