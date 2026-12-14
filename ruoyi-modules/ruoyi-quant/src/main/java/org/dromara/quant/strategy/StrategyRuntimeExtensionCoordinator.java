@@ -145,6 +145,20 @@ public class StrategyRuntimeExtensionCoordinator {
         return Set.copyOf(instanceIds);
     }
 
+    /** 仅查询指定策略插件的未完成事实，避免其他策略的恢复查询故障阻断本策略删除。 */
+    public Set<Long> unresolvedInstanceIds(String pluginCode) {
+        if (pluginCode == null || pluginCode.isBlank()) {
+            throw new IllegalArgumentException("策略插件编码不能为空");
+        }
+        Set<Long> instanceIds = new java.util.HashSet<>();
+        for (StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
+            if (pluginCode.equals(extension.descriptor().code())) {
+                instanceIds.addAll(extension.unresolvedInstanceIds());
+            }
+        }
+        return Set.copyOf(instanceIds);
+    }
+
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
         return forEach(extension -> {
             if (extension != owner) {
