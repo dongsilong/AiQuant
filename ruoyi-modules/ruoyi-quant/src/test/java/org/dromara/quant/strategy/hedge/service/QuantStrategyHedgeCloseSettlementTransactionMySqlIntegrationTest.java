@@ -439,7 +439,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var finalFacts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
 
         assertEquals(0, BigDecimal.ZERO.compareTo(finalFacts.remainingQuantity()));
-        assertPositionState("CLOSED", BigDecimal.ZERO);
+        var finalPosition = jdbc.queryForMap("""
+            SELECT status, position_qty, version, pending_action
+            FROM quant_strategy_position_state WHERE id=?
+            """, POSITION_STATE_ID);
+        assertEquals("CLOSED", finalPosition.get("status"));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) finalPosition.get("position_qty")));
+        assertEquals(9, ((Number) finalPosition.get("version")).intValue());
+        assertEquals(null, finalPosition.get("pending_action"));
         assertRoundState("DEGRADED", "CLOSED", 9);
         assertEquals("OPEN", jdbc.queryForObject(
             "SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
