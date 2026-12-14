@@ -64,6 +64,19 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void unresolvedExtensionFactsFailClosedWhenStrategyScopedLookupIsNotImplemented() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class,
+            withSettings().defaultAnswer(org.mockito.Answers.CALLS_REAL_METHODS));
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("legacy_extension", "1", "test"));
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of(10L));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> coordinator.hasUnresolvedFactsForStrategy("legacy_extension", 20L));
+    }
+
+    @Test
     void nonExtensionPluginHasNoExtensionRecoveryFacts() {
         StrategyPlugin plugin = mock(StrategyPlugin.class);
         when(plugin.descriptor()).thenReturn(new StrategyDescriptor("ordinary_plugin", "1", "test"));

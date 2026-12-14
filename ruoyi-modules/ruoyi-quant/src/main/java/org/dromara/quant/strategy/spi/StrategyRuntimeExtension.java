@@ -98,6 +98,9 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
 
     /** 按策略定义身份检查该扩展持久化的未完成恢复事实。 */
     default boolean hasUnresolvedFactsForStrategy(Long strategyId) {
+        if (!unresolvedInstanceIds().isEmpty()) {
+            throw new IllegalStateException("策略扩展必须实现按策略身份的恢复事实查询，禁止忽略未完成事实");
+        }
         return false;
     }
 
