@@ -183,6 +183,8 @@ class QuantOrderMapperTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
+        factory.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+            .getResource("classpath:mapper/quant/QuantOrderMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
             .getMapper(QuantOrderMapper.class);
 
