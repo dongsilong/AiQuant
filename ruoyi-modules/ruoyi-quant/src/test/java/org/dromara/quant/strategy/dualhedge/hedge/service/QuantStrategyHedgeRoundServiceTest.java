@@ -75,7 +75,7 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void unresolvedInstanceDiscoveryUsesOnlyNonterminalRoundStatuses() throws Exception {
-        var sql = MapperXmlTestSupport.statement("findUnresolvedInstanceIds")
+        var sql = MapperXmlTestSupport.statement("findUnresolvedInstanceIds");
 
         assertTrue(sql.contains("SELECT DISTINCT instance_id"));
         assertTrue(sql.contains("instance_id IS NOT NULL"));
@@ -211,7 +211,7 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void beginOpeningDispatchUsesOneCasAndRequiresDistinctCompleteLegIdentities() throws Exception {
-        var sql = MapperXmlTestSupport.statement("beginOpeningDispatch")
+        var sql = MapperXmlTestSupport.statement("beginOpeningDispatch");
 
         assertTrue(sql.contains("status = 'OPENING'"));
         assertTrue(sql.contains("long_leg_status = 'DISPATCHING'"));
@@ -335,8 +335,8 @@ class QuantStrategyHedgeRoundServiceTest {
     }
     @Test
     void mapperEnforcesMonotonicLegTransitionsAndKeepsDegradedRoundsDegraded() throws Exception {
-        var longSql = MapperXmlTestSupport.statement("updateLongLegStatus")
-        var shortSql = MapperXmlTestSupport.statement("updateShortLegStatus")
+        var longSql = MapperXmlTestSupport.statement("updateLongLegStatus");
+        var shortSql = MapperXmlTestSupport.statement("updateShortLegStatus");
 
         assertTrue(longSql.contains("long_leg_status = 'NOT_STARTED'"));
         assertTrue(longSql.contains("long_leg_status = 'DISPATCHING'"));
@@ -355,8 +355,8 @@ class QuantStrategyHedgeRoundServiceTest {
     }
     @Test
     void recoveredUnknownLegsRemainDegradedUntilBothHardStopsAreConfirmed() throws Exception {
-        var recoverLongSql = MapperXmlTestSupport.statement("recoverLongLegOpen")
-        var recoverShortSql = MapperXmlTestSupport.statement("recoverShortLegOpen")
+        var recoverLongSql = MapperXmlTestSupport.statement("recoverLongLegOpen");
+        var recoverShortSql = MapperXmlTestSupport.statement("recoverShortLegOpen");
 
         assertTrue(recoverLongSql.contains("status = 'DEGRADED'"));
         assertFalse(recoverLongSql.contains("THEN 'OPEN'"));
@@ -405,10 +405,10 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void degradedRoundCanCloseRemainingOpenLegAndSingleLegSettlementStaysDegraded() throws Exception {
-        var beginLongSql = MapperXmlTestSupport.statement("beginLongLegClose")
-        var beginShortSql = MapperXmlTestSupport.statement("beginShortLegClose")
-        var settleLongSql = MapperXmlTestSupport.statement("settleLongLegClose")
-        var settleShortSql = MapperXmlTestSupport.statement("settleShortLegClose")
+        var beginLongSql = MapperXmlTestSupport.statement("beginLongLegClose");
+        var beginShortSql = MapperXmlTestSupport.statement("beginShortLegClose");
+        var settleLongSql = MapperXmlTestSupport.statement("settleLongLegClose");
+        var settleShortSql = MapperXmlTestSupport.statement("settleShortLegClose");
 
         assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
