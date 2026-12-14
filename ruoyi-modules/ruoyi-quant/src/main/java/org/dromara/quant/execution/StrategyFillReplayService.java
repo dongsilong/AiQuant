@@ -41,7 +41,14 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Replay must be bounded and paged");
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
-        if (sorted.stream().anyMatch(t -> t == null || t.time() == null || t.tradeId() == null || t.tradeId() <= 0 || !symbol.equalsIgnoreCase(t.symbol()) || t.orderId() == null || t.commissionAsset() == null || !t.commissionAsset().matches("[A-Z0-9]{2,20}"))) {
+        if (sorted.stream().anyMatch(t -> t == null || t.time() == null || t.tradeId() == null || t.tradeId() <= 0
+            || !symbol.equalsIgnoreCase(t.symbol()) || t.orderId() == null
+            || t.side() == null || !(t.side().equalsIgnoreCase("BUY") || t.side().equalsIgnoreCase("SELL"))
+            || t.quantity() == null || t.quantity().signum() <= 0
+            || t.price() == null || t.price().signum() <= 0
+            || t.commission() == null || t.commission().signum() < 0
+            || t.realizedPnl() == null
+            || t.commissionAsset() == null || !t.commissionAsset().matches("[A-Z0-9]{2,20}"))) {
             throw new IllegalStateException("Invalid Binance fill in replay window");
         }
         Set<Long> tradeIds = new HashSet<>();
@@ -70,11 +77,6 @@ public class StrategyFillReplayService {
                 || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
                 || !Objects.equals(order.getStrategyId(), origin.get("strategy_id"))
                 || !Objects.equals(order.getStrategyInstanceId(), origin.get("strategy_instance_id"))
-                || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL"))
-                || trade.quantity() == null || trade.quantity().signum() <= 0
-                || trade.price() == null || trade.price().signum() <= 0
-                || trade.commission() == null || trade.commission().signum() < 0
-                || trade.realizedPnl() == null
                 || order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
                 || order.getPositionSide() == null
                 || !order.getPositionSide().equals(origin.get("position_side"))
