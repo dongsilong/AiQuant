@@ -179,4 +179,13 @@ class StrategyPackageDependencyBoundaryTest {
         }
     }
 
+    @Test
+    void dualHedgeRuntimeDependsOnStrategyTradingContractInsteadOfExecutionImplementation() throws IOException {
+        Path plugin = Path.of("src/main/java/org/dromara/quant/strategy/dualhedge/DualHedgeStrategyRuntimePlugin.java");
+        String source = Files.readString(plugin);
+        assertTrue(source.contains("StrategyRuntimeTradingAccess"), "双向策略必须通过策略 SPI 获取公共交易准备能力");
+        assertFalse(source.contains("org.dromara.quant.execution.TradeExecutionApplicationService"),
+            "策略运行时不得直接依赖公共交易应用服务实现");
+    }
+
 }
