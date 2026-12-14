@@ -17,7 +17,7 @@ final class MapperXmlTestSupport {
 
     static String statement(String id) throws IOException {
         var configuration = new Configuration();
-        var resource = new ClassPathResource("mapper/quant/QuantStrategyHedgeRoundMapper.xml");
+        var resource = new ClassPathResource("mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml");
         try (var input = resource.getInputStream()) {
             new XMLMapperBuilder(input, configuration, resource.toString(),
                 configuration.getSqlFragments()).parse();
