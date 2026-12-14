@@ -61,14 +61,14 @@ class TradingPreparationServiceTest {
     void testnetSettingsReadbackFailureExposesOnlyTypedSafeDiagnostic() throws Exception {
         ready();
         var failure = new ExchangeAccountPort.SymbolTradingSettingsException(
-            "Binance 配置回查未返回持仓风险行: symbol=ERAUSDT, responseRows=0");
+            "Binance 配置回查未返回交易对配置行: symbol=ERAUSDT, responseRows=0");
         when(gateway.querySymbolTradingSettings(any(), eq("ERAUSDT"))).thenThrow(failure);
 
         service.request(1L, testnet, "ERAUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
 
         var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
             () -> service.requireReady(1L, "ERAUSDT", 10, "ISOLATED"));
-        assertTrue(blocked.getMessage().contains("lastFailureDetail=Binance 配置回查未返回持仓风险行: symbol=ERAUSDT, responseRows=0"));
+        assertTrue(blocked.getMessage().contains("lastFailureDetail=Binance 配置回查未返回交易对配置行: symbol=ERAUSDT, responseRows=0"));
         verify(gateway, never()).setMarginType(any(), eq("ERAUSDT"), any());
         verify(gateway, never()).setLeverage(any(), eq("ERAUSDT"), anyInt());
     }

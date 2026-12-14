@@ -1023,12 +1023,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     /**
-     * Read Binance positionRisk V2 without filtering out zero-quantity rows.
-     * A single zero-quantity row can carry active account-symbol leverage and
-     * isolated/cross mode; account aggregates or cached open positions cannot.
-     * <p>
-     * Every returned LONG/SHORT/BOTH row must agree. Missing getters, empty
-     * data or conflicting facts fail closed rather than acknowledging settings.
+     * Read the account's symbol-specific configuration from Binance symbolConfig.
+     * Missing rows or incomplete margin/leverage facts fail closed.
      */
     @Override
     public org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings querySymbolTradingSettings(Credential credential, String symbol) {
@@ -1038,10 +1034,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
         String expectedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
         var rows = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
-            client -> client.positionInformationV2(expectedSymbol, RECV_WINDOW_MILLIS).getData());
+            client -> client.symbolConfiguration(expectedSymbol, RECV_WINDOW_MILLIS).getData());
         if (rows == null || rows.isEmpty()) {
             throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
-                "Binance 配置回查未返回持仓风险行: symbol=" + expectedSymbol + ", responseRows=0");
+                "Binance 配置回查未返回交易对配置行: symbol=" + expectedSymbol + ", responseRows=0");
         }
         return parseSymbolTradingSettings(expectedSymbol, rows);
     }

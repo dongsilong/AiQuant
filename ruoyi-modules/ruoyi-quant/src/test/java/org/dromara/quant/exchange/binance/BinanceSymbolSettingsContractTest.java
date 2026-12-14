@@ -1,5 +1,6 @@
 package org.dromara.quant.exchange.binance;
 
+import com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner;
 import org.dromara.quant.exchange.ExchangeAccountPort;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,20 @@ class BinanceSymbolSettingsContractTest {
     @Test
     void readsExactLeverageAndMarginEvenForZeroQuantityRiskRows() {
         var actual = BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("BTCUSDT", true, "10")));
+        assertEquals("BTCUSDT", actual.symbol());
+        assertEquals("ISOLATED", actual.marginMode());
+        assertEquals(10, actual.leverage());
+    }
+
+    @Test
+    void officialSdkSymbolConfigurationDtoProvidesMarginTypeAndLeverage() {
+        var row = new SymbolConfigurationResponseInner()
+            .symbol("BTCUSDT")
+            .marginType("ISOLATED")
+            .leverage(10L);
+
+        var actual = BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(row));
+
         assertEquals("BTCUSDT", actual.symbol());
         assertEquals("ISOLATED", actual.marginMode());
         assertEquals(10, actual.leverage());
