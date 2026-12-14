@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfEnvironmentVariable(named = "QUANT_MAPPER_INTEGRATION_MYSQL_URL", matches = ".+")
 class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
     private static final long CREDENTIAL_ID = 998877665544330001L;
+    private static final long STRATEGY_ID = 998877665544330011L;
     private static final long OPEN_ROUND_ID = 998877665544330021L;
     private static final long RECOVERY_ROUND_ID = 998877665544330022L;
     private static final long ABORT_ROUND_ID = 998877665544330023L;
@@ -89,8 +90,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
             assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
                 List.of(92001L, 92002L, 92003L, 92004L)));
-            assertEquals(4L, mapper.countUnresolvedByStrategy(9001L));
-            assertEquals(0L, mapper.countUnresolvedByStrategy(9002L));
+            assertEquals(4L, mapper.countUnresolvedByStrategy(STRATEGY_ID));
+            assertEquals(0L, mapper.countUnresolvedByStrategy(STRATEGY_ID + 1));
 
             LocalDateTime now = LocalDateTime.now();
             assertEquals(1, mapper.beginOpeningDispatch(OPEN_ROUND_ID, 0, now));
@@ -127,9 +128,9 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
                  long_leg_status, short_leg_status, long_idempotency_key, short_idempotency_key,
                  long_client_order_id, short_client_order_id, long_order_id, short_order_id,
                  created_at, updated_at, version)
-            VALUES (?, ?, 9001, ?, ?, ?, UTC_TIMESTAMP(), ?, 1000,
+            VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?, 1000,
                     ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), 0)
-            """, id, roundKey, instanceId, CREDENTIAL_ID, symbol, status,
+            """, id, roundKey, STRATEGY_ID, instanceId, CREDENTIAL_ID, symbol, status,
             longStatus, shortStatus, longKey, shortKey, longClientId, shortClientId,
             longOrderId, shortOrderId);
     }
