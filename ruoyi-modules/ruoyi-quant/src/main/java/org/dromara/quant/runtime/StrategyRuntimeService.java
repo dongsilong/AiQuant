@@ -12,13 +12,14 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.decision.DecisionLogCursor;
 import org.dromara.quant.decision.DecisionLogEvent;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.ExchangeCredentialFactory;
 import org.dromara.quant.exchange.ExchangeHistoryCollector;
 import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.MarketEventFreshness;
 import org.dromara.quant.market.MarketStreamHub;
@@ -171,7 +172,7 @@ public class StrategyRuntimeService {
     /**
      * 交易执行应用服务。
      */
-    private final TradeExecutionApplicationService executionService;
+    private final StrategyRuntimeExecutionCapability executionService;
     /**
      * 保护单服务。
      */
@@ -1047,7 +1048,7 @@ public class StrategyRuntimeService {
                         boolean live = !"PAPER".equalsIgnoreCase(credential.getRunMode());
                         if (live) {
                             List<ExchangeGateway.PositionSnapshot> snapshots =
-                                gateway.queryPositions(executionService.toCredential(credential), symbol.getSymbol());
+                                gateway.queryPositions(ExchangeCredentialFactory.from(credential), symbol.getSymbol());
                             if (snapshots == null || snapshots.stream().anyMatch(snapshot ->
                                 snapshot == null || !symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
                                     || snapshot.quantity() == null || snapshot.quantity().signum() != 0)) {
@@ -1886,7 +1887,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         runtime.protectionOnly = protectionOnly;
         updateLeaseSnapshot(runtime, leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
-            tradingRuleCache.get(credential.getRunMode(), executionService.toCredential(credential), symbol.getSymbol());
+            tradingRuleCache.get(credential.getRunMode(), ExchangeCredentialFactory.from(credential), symbol.getSymbol());
         if (!"PAPER".equalsIgnoreCase(credential.getRunMode()) && runtime.protectionRule == null) {
             throw new IllegalStateException("交易规则未就绪，拒绝启动策略");
         }
@@ -1894,7 +1895,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         List<ExchangeGateway.PositionSnapshot> startupPositionSnapshot = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
             reconciliationService.runtimePositionSnapshot(credential).stream()
                 .filter(snapshot -> snapshot != null && symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())).toList();
-        runtime.position = loadPosition(credential, symbol.getSymbol(), executionService.toCredential(credential), startupPositionSnapshot);
+        runtime.position = loadPosition(credential, symbol.getSymbol(), ExchangeCredentialFactory.from(credential), startupPositionSnapshot);
         runtime.positionFactsReady = true;
         runtime.positionFactsVerifiedAt = System.currentTimeMillis();
         schedulePositionFactsRefresh(runtime, runtime.positionFactsVerifiedAt);
@@ -2602,7 +2603,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 QuantPosition exchangePosition = loadPosition(runtime.credential, runtime.symbol.getSymbol(),
-                    executionService.toCredential(runtime.credential));
+                    ExchangeCredentialFactory.from(runtime.credential));
                 if (!matchesReservedManualClosePositionFacts(reservedPosition, reservedState, record, exchangePosition)) {
                     throw new IllegalStateException("人工平仓派发前交易所持仓身份或数量已变化，原预留数量不再安全，命令未发送");
                 }
@@ -3647,7 +3648,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
                  true);
             } else {
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), ExchangeCredentialFactory.from(runtime.credential));
             }
             if (runtime.position == null) {
                 state.setOtherRecoveryRequired(true);
@@ -3664,7 +3665,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             state.setInitialPositionQty(runtime.position.getQuantity());
             ExchangeGateway.OrderSnapshot filledOpen = null;
             if (!paper) {
-                filledOpen = gateway.queryOrder(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol(), executionResult.orderId(),
+                filledOpen = gateway.queryOrder(ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol(), executionResult.orderId(),
                  executionResult.clientOrderId());
                 // 主动查询取得的订单事实也必须入日志，不能只依赖私有流或异常恢复补记成交。
                 if (decisionLogs != null && filledOpen != null) {
@@ -3908,7 +3909,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void blockCloseCandleForExecution(ActiveRuntime runtime, ExecutionResult result, Instant fallbackKlineOpen) {
         if (result != null && (result.orderId() != null || result.clientOrderId() != null && !result.clientOrderId().isBlank())) {
             try {
-                ExchangeGateway.OrderSnapshot order = gateway.queryOrder(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol(), result.orderId(),
+                ExchangeGateway.OrderSnapshot order = gateway.queryOrder(ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol(), result.orderId(),
                     result.clientOrderId());
                 if (order != null && "FILLED".equalsIgnoreCase(order.status()) && order.executedQuantity() != null && order.executedQuantity().signum() > 0
                     && order.updateTime() != null) {
@@ -4552,7 +4553,7 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
                 }
             } else {
                 BigDecimal previousQuantity = state.getPositionQty();
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), ExchangeCredentialFactory.from(runtime.credential));
                 if (executionResult == null || !"FILLED".equalsIgnoreCase(executionResult.status())) {
                     state.setStatus("EXIT_PENDING");
                     state.setOtherRecoveryRequired(true);
@@ -4686,7 +4687,7 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
         QuantPosition before = runtime.position;
         QuantPosition refreshed;
         try {
-            refreshed = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+            refreshed = loadPosition(runtime.credential, runtime.symbol.getSymbol(), ExchangeCredentialFactory.from(runtime.credential));
         } catch (RuntimeException ex) {
             // 保护单状态与持仓事实都无法确认时绝不盲目再发一笔减仓单，等待 REST/UserData 恢复。
             if (runtime.state != null) {
@@ -4919,7 +4920,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             long credentialStartedAt = System.nanoTime();
             ExchangeGateway.Credential credential;
             try {
-                credential = executionService.toCredential(runtime.credential);
+                credential = ExchangeCredentialFactory.from(runtime.credential);
             } finally {
                 timing.credentialResolveMs += pendingExecutionElapsedMillis(credentialStartedAt);
             }
@@ -5740,7 +5741,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
             return reconcilePaperPendingExecution(runtime);
         }
-        ExchangeGateway.Credential credential = executionService.toCredential(runtime.credential);
+        ExchangeGateway.Credential credential = ExchangeCredentialFactory.from(runtime.credential);
         String pendingKey = runtime.state.getPendingIdempotencyKey();
         if (pendingKey != null && !pendingKey.isBlank()) {
             if (execution != null) {
@@ -7325,7 +7326,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private ProtectionCleanupResult cleanupProtectionIfExchangeFlat(ActiveRuntime runtime, Long positionId, String cycleKey, boolean live, String reason) {
         List<ExchangeGateway.PositionSnapshot> snapshots;
         try {
-            snapshots = gateway.queryPositions(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
+            snapshots = gateway.queryPositions(ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
         } catch (RuntimeException ex) {
             log.warn("{}时无法确认交易所持仓，保留所有保护单 instanceId={} positionId={} symbol={} error={}", reason, runtime.instance.getId(), positionId, runtime.symbol.getSymbol(),
              ex.getClass().getSimpleName());
@@ -7340,7 +7341,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (cleaned && live) {
             // Local journal cleanup alone cannot prove that no unmatched exchange-side algo order remains.
             List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(
-                executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
+                ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
             cleaned = remaining != null && remaining.isEmpty();
         }
         return new ProtectionCleanupResult(true, cleaned);
@@ -7366,7 +7367,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             if (live) {
                 List<ExchangeGateway.PositionSnapshot> snapshots;
                 try {
-                    snapshots = gateway.queryPositions(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
+                    snapshots = gateway.queryPositions(ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
                 } catch (RuntimeException ex) {
                     markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且无法核实交易所持仓");
                     log.warn("缺少 positionId，无法确认交易所空仓，保留开仓阻断 instanceId={} symbol={} errorType={}",
@@ -7389,7 +7390,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (success && live) {
             try {
                 List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(
-                    executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
+                    ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
                 success = remaining != null && remaining.isEmpty();
                 if (!success) {
                     log.warn("本地保护单撤销后交易所仍有活动保护单或查询结果不完整，保留恢复阻断 instanceId={} positionId={} symbol={} remainingCount={}",
