@@ -1,4 +1,4 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
@@ -10,7 +10,7 @@ import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
