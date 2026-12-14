@@ -148,6 +148,18 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 WHERE g.credential_id=1 AND g.symbol='ETHUSDT'
                 """, String.class));
 
+            // Simulate a node crash after the exchange request became UNKNOWN.
+            nodeA.destroyForcibly();
+            assertTrue(nodeA.waitFor(10, TimeUnit.SECONDS), "UNKNOWN 节点应能被强制终止");
+            assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='ETHUSDT' AND active_dispatch_key IS NULL
+                """, Long.class), "节点崩溃不得自动释放 UNKNOWN 派发槽");
+            assertEquals("UNKNOWN", jdbc.queryForObject("""
+                SELECT dispatch_status FROM quant_order_dispatch_ticket
+                WHERE credential_id=1 AND symbol='ETHUSDT' AND idempotency_key='unknown-original'
+                """, String.class), "节点崩溃后 UNKNOWN 票据必须保持未决");
+
             nodeB = startNodeProcess("open-during-unknown", databaseUrl, username, password);
             var nodeBOutput = new BufferedReader(new InputStreamReader(nodeB.getInputStream(), StandardCharsets.UTF_8));
             assertEquals("DENIED", readLine(nodeBOutput),
@@ -188,13 +200,6 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 WHERE credential_id=1 AND symbol='ETHUSDT'
                 """, String.class));
 
-            try (var input = new OutputStreamWriter(nodeA.getOutputStream(), StandardCharsets.UTF_8)) {
-                input.write("\\n");
-                input.flush();
-            }
-            assertEquals("UNKNOWN_PROCESS_EXIT", readLine(nodeAOutput));
-            assertTrue(nodeA.waitFor(10, TimeUnit.SECONDS));
-            assertEquals(0, nodeA.exitValue());
         } finally {
             if (nodeA != null && nodeA.isAlive()) {
                 nodeA.destroyForcibly();
