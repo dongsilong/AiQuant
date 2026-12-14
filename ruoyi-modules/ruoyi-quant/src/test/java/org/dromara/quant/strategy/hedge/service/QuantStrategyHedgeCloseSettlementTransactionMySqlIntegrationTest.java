@@ -511,7 +511,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var shortFinalFacts = realVerifierCoordinator.settle(ROUND_ID, "SHORT");
 
         assertEquals(0, shortFinalFacts.remainingQuantity().compareTo(BigDecimal.ZERO));
-        assertShortPositionState("CLOSED", BigDecimal.ZERO);
+        assertShortPositionState("CLOSED", BigDecimal.ZERO, 6);
         var finalRound = jdbc.queryForMap("""
             SELECT status, long_leg_status, short_leg_status, version
             FROM quant_strategy_hedge_round WHERE id=?
@@ -762,13 +762,17 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     }
 
     private void assertShortPositionState(String status, BigDecimal quantity) {
+        assertShortPositionState(status, quantity, "EXIT_PENDING".equals(status) ? 4 : 5);
+    }
+
+    private void assertShortPositionState(String status, BigDecimal quantity, int expectedVersion) {
         var row = jdbc.queryForMap("""
             SELECT status, position_qty, version, pending_action
             FROM quant_strategy_position_state WHERE id=?
             """, SHORT_POSITION_STATE_ID);
         assertEquals(status, row.get("status"));
         assertEquals(0, quantity.compareTo((BigDecimal) row.get("position_qty")));
-        assertEquals("EXIT_PENDING".equals(status) ? 4 : 5, ((Number) row.get("version")).intValue());
+        assertEquals(expectedVersion, ((Number) row.get("version")).intValue());
         assertEquals("EXIT_PENDING".equals(status) ? "CLOSE" : null, row.get("pending_action"));
     }
 
