@@ -258,6 +258,74 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         }
     }
 
+    private QuantCredential notificationCredential(Long credentialId) {
+        return credentialId == null ? null : credentialMapper.selectById(credentialId);
+    }
+
+    @Override
+    public void notifyLiveBlocked(Long credentialId, String symbol, String reason) {
+        notifyLiveBlocked(notificationCredential(credentialId), symbol, reason);
+    }
+
+    @Override
+    public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
+                           int leverage, BigDecimal openRatio, String reason) {
+        notifyOpen(execution, strategy, notificationCredential(credentialId), leverage, openRatio, reason);
+    }
+
+    @Override
+    public void notifyPositionReconciliation(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
+                                             Long positionId, String positionCycleKey, String symbol, String direction,
+                                             BigDecimal requestedQuantity, BigDecimal closedQuantity, BigDecimal remainingQuantity,
+                                             BigDecimal entryPrice, String quoteAsset, BigDecimal maximumReturnRate,
+                                             Instant openTime, String eventKey, String reason) {
+        notifyPositionReconciliation(strategy, notificationCredential(credentialId), strategyInstanceId,
+            positionId, positionCycleKey, symbol, direction, requestedQuantity, closedQuantity, remainingQuantity,
+            entryPrice, quoteAsset, maximumReturnRate, openTime, eventKey, reason);
+    }
+
+    @Override
+    public void notifyCloseByStrategyOrder(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
+                                           String positionCycleKey, String symbol, String direction,
+                                           BigDecimal requestedQuantity, BigDecimal entryPrice, String quoteAsset,
+                                           BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                                           String closeType, String reason, String eventKey) {
+        notifyCloseByStrategyOrder(strategy, notificationCredential(credentialId), strategyInstanceId,
+            positionCycleKey, symbol, direction, requestedQuantity, entryPrice, quoteAsset, maximumReturnRate,
+            openTime, triggerReturnRate, closeType, reason, eventKey);
+    }
+
+    @Override
+    public void notifyCloseByProtectionOrders(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
+                                              String positionCycleKey, String symbol, String direction,
+                                              BigDecimal requestedQuantity, BigDecimal entryPrice, List<Long> exchangeOrderIds,
+                                              String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                              BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        notifyCloseByProtectionOrders(strategy, notificationCredential(credentialId), strategyInstanceId,
+            positionCycleKey, symbol, direction, requestedQuantity, entryPrice, exchangeOrderIds, quoteAsset,
+            maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
+    }
+
+    @Override
+    public void notifyCloseByOrder(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                   BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
+                                   BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                                   String closeType, String reason, String eventKey) {
+        notifyCloseByOrder(strategy, notificationCredential(credentialId), symbol, direction, requestedQuantity,
+            entryPrice, orderId, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
+    }
+
+    @Override
+    public void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                 BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
+                                 String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
+                                 BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
+                                 BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        notifyClosePaper(strategy, notificationCredential(credentialId), symbol, direction, quantity, entryPrice,
+            closePrice, realizedPnl, quoteAsset, walletBalance, availableBalance, unrealizedPnl, maximumReturnRate,
+            openTime, closeTime, triggerReturnRate, closeType, reason, eventKey);
+    }
+
     /**
      * 把实盘闸门拒绝原因推送到管理员的顶部工作消息。
      */
