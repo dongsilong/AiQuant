@@ -30,7 +30,8 @@ import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
-import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.protection.ProtectionExecutionPendingException;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.protection.ProtectionOrderJournalService;
 import org.dromara.quant.protection.ProtectionTargetCoordinator;
 import org.dromara.quant.reconcile.TradingReconciliationService;
@@ -176,7 +177,7 @@ public class StrategyRuntimeService {
     /**
      * 保护单服务。
      */
-    private final ProtectionOrderService protectionOrderService;
+    private final StrategyProtectionCapability protectionOrderService;
     /**
      * PAPER 模拟交易服务。
      */
@@ -1485,7 +1486,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 firstTakeProfitQueryMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             }
             if (firstExecuted != null && expectedState.getInitialPositionQty() != null && refreshed.getQuantity().compareTo(expectedState.getInitialPositionQty().subtract(firstExecuted).subtract(expectedState.getFirstTakeProfitLocalExecutedQty() == null ? BigDecimal.ZERO : expectedState.getFirstTakeProfitLocalExecutedQty()).max(BigDecimal.ZERO)) > 0) {
-                throw new ProtectionOrderService.ProtectionExecutionPendingException();
+                throw new ProtectionExecutionPendingException();
             }
             boolean firstTpFilled =
              firstExecuted != null && expectedState.getFirstTakeProfitTargetQty() != null && firstExecuted.add(expectedState.getFirstTakeProfitLocalExecutedQty() == null ?
@@ -1660,7 +1661,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.positionReconciliationBlockReason = "SNAPSHOT_SUPERSEDED";
             runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
             log.debug("较早发起的交易对持仓快照已被新快照取代，等待后续对账 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-        } catch (ProtectionOrderService.ProtectionExecutionPendingException ex) {
+        } catch (ProtectionExecutionPendingException ex) {
             // Binance 已报告保护单正在触发或成交尚未完成；这是等待成交/持仓事实收敛的暂态，不记作运行错误。
             runtime.positionReconciliationBlockReason = "PROTECTION_EXECUTION_PENDING";
             runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
@@ -7190,7 +7191,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private boolean isProtectionStatePending(RuntimeException ex) {
-        return ex instanceof ProtectionOrderService.ProtectionExecutionPendingException || ex instanceof ProtectionTargetCoordinator.PendingTargetException;
+        return ex instanceof ProtectionExecutionPendingException || ex instanceof ProtectionTargetCoordinator.PendingTargetException;
     }
 
     /**
