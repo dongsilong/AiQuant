@@ -84,6 +84,17 @@ class ProtectionOrderServiceTest {
         assertTrue(sql.contains("i.credential_id=p.credential_id"));
         assertTrue(sql.contains("p.strategy_instance_id IS NULL"));
         assertTrue(sql.contains("s.instance_id IN"));
+
+        var unattributedSql = configuration.getMappedStatement(
+            "org.dromara.quant.protection.mapper.QuantProtectionOrderMapper.countUnattributedLegacyOrdersForInstances")
+            .getBoundSql(java.util.Map.of("statuses", List.of("NEW"), "instanceIds", java.util.Set.of(10L))).getSql()
+            .replaceAll("\\s+", " ");
+        assertTrue(unattributedSql.contains("p.credential_id IN"));
+        assertTrue(unattributedSql.contains("target.id IN"));
+        assertTrue(unattributedSql.contains("NOT EXISTS"));
+        assertTrue(unattributedSql.contains("s.position_id=p.position_id"));
+        assertTrue(unattributedSql.contains("s.position_cycle_key=p.position_cycle_key"));
+        assertTrue(unattributedSql.contains("s.direction=p.position_side"));
     }
 
     @Test
@@ -97,9 +108,19 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unattributedLegacyProtectionOrderBlocksDeletionForSameCredential() {
+        when(mapper.selectCount(any())).thenReturn(0L);
+        when(mapper.countUnresolvedLegacyOrdersForInstances(anySet(), anyList())).thenReturn(0L);
+        when(mapper.countUnattributedLegacyOrdersForInstances(anySet(), anyList())).thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedOrdersForInstances(java.util.Set.of(10L)));
+    }
+
+    @Test
     void noLegacyProtectionOrderDoesNotBlockDeletion() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnresolvedLegacyOrdersForInstances(anySet(), anyList())).thenReturn(0L);
+        when(mapper.countUnattributedLegacyOrdersForInstances(anySet(), anyList())).thenReturn(0L);
 
         assertFalse(service.hasUnresolvedOrdersForInstances(java.util.Set.of(10L)));
     }
