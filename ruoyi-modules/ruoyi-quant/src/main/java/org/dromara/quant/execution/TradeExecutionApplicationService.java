@@ -415,7 +415,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         var shortCommand = new OpenPositionCommand(credentialId, strategyId, instanceId, null, symbol, "SELL", "MARKET",
             shortQuantity, null, "SHORT", shortIdempotencyKey, runMode, prepared.rule(), leverage, marginMode, null,
             shortNotional, null, null, credential.getCredentialRuntimeVersion());
-        openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional, positions, balance, prepared);
+        var preparationSnapshot = new RuntimeTradingPreparationSnapshot(prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos());
+        openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional, positions, balance, preparationSnapshot);
     }
 
     /**
