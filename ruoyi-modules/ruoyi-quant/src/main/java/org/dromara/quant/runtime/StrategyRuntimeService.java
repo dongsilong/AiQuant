@@ -921,6 +921,9 @@ public class StrategyRuntimeService {
             return true;
         }
         for (Long instanceId : instanceIds) {
+            if (!executionRecordService.findUnresolvedByStrategyInstance(instanceId).isEmpty()) {
+                return true;
+            }
             ActiveRuntime runtime = activeRuntimes.get(instanceId);
             if (runtime != null && (runtime.hasPendingAction()
                 || runtime.position != null && runtime.position.getQuantity() != null
