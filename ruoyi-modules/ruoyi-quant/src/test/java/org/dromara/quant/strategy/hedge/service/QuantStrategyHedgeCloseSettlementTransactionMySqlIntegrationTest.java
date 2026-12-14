@@ -55,6 +55,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private static final long SECOND_EXECUTION_ID = 998877665544333017L;
     private static final long SECOND_ORDER_ID = 998877665544333016L;
     private static final long SECOND_CLOSE_TRADE_ID = 998877665544333015L;
+    private static final long THIRD_EXECUTION_ID = 998877665544333018L;
+    private static final long THIRD_ORDER_ID = 998877665544333019L;
+    private static final long THIRD_CLOSE_TRADE_ID = 998877665544333020L;
     private static final String SYMBOL = "TXCLOSEBTC";
 
     private JdbcTemplate jdbc;
@@ -381,6 +384,65 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
                 SELECT client_order_id FROM quant_execution_record
                 WHERE id IN (?, ?) ORDER BY id
                 """, String.class, EXECUTION_ID, SECOND_EXECUTION_ID));
+
+        assertEquals(1, jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET status='CLOSING', long_leg_status='CLOSING',
+                version=version+1, updated_at=UTC_TIMESTAMP(3)
+            WHERE id=? AND status='OPEN' AND long_leg_status='OPEN'
+            """, ROUND_ID));
+        assertEquals(1, jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET status='EXIT_PENDING', pending_action='CLOSE',
+                pending_idempotency_key='close-key-transaction-third',
+                pending_client_order_id='close-client-transaction-third',
+                version=version+1, updated_at=UTC_TIMESTAMP(3)
+            WHERE id=? AND status='OPEN' AND position_qty=6
+            """, POSITION_STATE_ID));
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, target_quantity, idempotency_key,
+                 client_order_id, exchange_order_id, execution_status, exchange_order_status,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 6, 'close-key-transaction-third',
+                    'close-client-transaction-third', ?, 'CONFIRMED', 'CANCELED',
+                    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, THIRD_EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL, THIRD_ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_order
+                (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id,
+                 client_order_id, side, order_type, status, position_side, original_quantity,
+                 executed_quantity, reduce_only, close_position, idempotency_key, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'close-client-transaction-third', 'SELL', 'MARKET', 'CANCELED',
+                    'LONG', 6, 6, '0', '0', 'close-order-key-transaction-third',
+                    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, THIRD_ORDER_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, THIRD_ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id, symbol, exchange_order_id, strategy_id, strategy_instance_id,
+                 position_side, fill_role, exchange_side, client_order_id, position_cycle_key)
+            VALUES (?, ?, ?, ?, ?, 'LONG', 'CLOSE', 'SELL',
+                    'close-client-transaction-third', 'cycle-close-transaction')
+            """, CREDENTIAL_ID, SYMBOL, THIRD_ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation
+                (credential_id, symbol, exchange_trade_id, exchange_order_id, strategy_id,
+                 strategy_instance_id, side, position_side, fill_role, position_cycle_key,
+                 allocated_qty, allocated_price, allocated_fee, allocated_fee_asset,
+                 realized_pnl, trade_time)
+            VALUES (?, ?, ?, ?, ?, ?, 'SELL', 'LONG', 'CLOSE',
+                    'cycle-close-transaction', 6, 50300, 0, 'USDT', 0, UTC_TIMESTAMP(3))
+            """, CREDENTIAL_ID, SYMBOL, THIRD_CLOSE_TRADE_ID, THIRD_ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+
+        var finalFacts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(finalFacts.remainingQuantity()));
+        assertPositionState("CLOSED", BigDecimal.ZERO);
+        assertRoundState("DEGRADED", "CLOSED", 9);
+        assertEquals("OPEN", jdbc.queryForObject(
+            "SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
     }
 
     @Test
@@ -472,6 +534,12 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
             CREDENTIAL_ID, SYMBOL, SECOND_ORDER_ID);
         jdbc.update("DELETE FROM quant_order WHERE id=?", SECOND_ORDER_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, THIRD_CLOSE_TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+            CREDENTIAL_ID, SYMBOL, THIRD_ORDER_ID);
+        jdbc.update("DELETE FROM quant_order WHERE id=?", THIRD_ORDER_ID);
+        jdbc.update("DELETE FROM quant_execution_record WHERE id=?", THIRD_EXECUTION_ID);
         jdbc.update("DELETE FROM quant_execution_record WHERE id=?", SECOND_EXECUTION_ID);
         jdbc.update("DELETE FROM quant_execution_record WHERE id=?", EXECUTION_ID);
     }
