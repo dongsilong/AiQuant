@@ -21,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -46,6 +47,47 @@ class QuantStrategyServiceDeleteTest {
     private QuantDictionaryMapper dictionaryMapper;
     @InjectMocks
     private QuantStrategyService service;
+
+    @Test
+    void deletionRejectsStrategyWithUnresolvedPositionFactsBeforeStoppingOrDeleting() {
+        QuantStrategy strategy = new QuantStrategy();
+        strategy.setId(10L);
+        strategy.setStatus("0");
+        when(mapper.selectById(10L)).thenReturn(strategy);
+        doThrow(new ServiceException("持仓事实未清理"))
+            .when(instanceService).assertNoOpenPositionFacts(10L);
+
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
+
+            assertThrows(ServiceException.class, () -> service.delete(List.of(10L)));
+        }
+
+        verify(instanceService).assertNoOpenPositionFacts(10L);
+        verify(instanceService, never()).stop(any());
+        verify(mapper, never()).deleteByIds(any());
+    }
+
+    @Test
+    void deletionStopsInstancesAndRemovesStrategyAfterPositionFactsAreResolved() {
+        QuantStrategy strategy = new QuantStrategy();
+        strategy.setId(10L);
+        strategy.setStatus("0");
+        when(mapper.selectById(10L)).thenReturn(strategy);
+        when(mapper.deleteByIds(List.of(10L))).thenReturn(1);
+
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
+
+            assertTrue(service.delete(List.of(10L)));
+        }
+
+        verify(instanceService).assertNoOpenPositionFacts(10L);
+        verify(instanceService).stop(10L);
+        verify(mapper).deleteByIds(List.of(10L));
+    }
 
     @Test
     void deletionRejectsRunningStrategyBeforeCheckingOrReleasingItsInstances() {
