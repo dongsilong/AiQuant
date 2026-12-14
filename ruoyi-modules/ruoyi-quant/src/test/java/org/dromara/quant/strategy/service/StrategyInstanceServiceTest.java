@@ -53,8 +53,8 @@ class StrategyInstanceServiceTest {
         when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
         when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate")).thenReturn(false);
 
-        assertDoesNotThrow(() -> service.assertNoOpenPositionFacts(20L));
+        assertDoesNotThrow(() -> service.assertNoOpenPositionFacts(20L, "kline_slope_rate"));
 
-        verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L));
+        verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate");
     }
 }
