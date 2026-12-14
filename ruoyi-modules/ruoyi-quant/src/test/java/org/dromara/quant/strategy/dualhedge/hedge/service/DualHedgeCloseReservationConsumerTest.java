@@ -24,7 +24,7 @@ class DualHedgeCloseReservationConsumerTest {
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final StrategyPositionStateService positionStates = mock(StrategyPositionStateService.class);
-            private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
+    private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
     private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final DualHedgeCloseReservationConsumer consumer = new DualHedgeCloseReservationConsumer(
         executions, rounds, positionStates, leases, execution);
@@ -66,7 +66,7 @@ class DualHedgeCloseReservationConsumerTest {
         credential.setCredentialRuntimeVersion(4L);
         when(execution.requireCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(credential)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2.00"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
@@ -86,7 +86,7 @@ class DualHedgeCloseReservationConsumerTest {
         credential.setCredentialRuntimeVersion(4L);
         when(execution.requireCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(credential)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("1.99"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
