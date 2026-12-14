@@ -2669,6 +2669,20 @@ public class ProtectionOrderService {
     }
 
     /**
+     * 检查指定策略实例是否仍有未终结的保护单责任。
+     * 只按保护单创建时持久化的实例归属查询，不根据当前交易对反推历史订单归属。
+     */
+    public boolean hasUnresolvedOrdersForInstances(Set<Long> instanceIds) {
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return false;
+        }
+        Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .in(QuantProtectionOrder::getStrategyInstanceId, instanceIds)
+            .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
+        return count != null && count > 0;
+    }
+
+    /**
      * 撤销无法关联有效持仓的孤儿保护单。
      */
     public boolean cancelOrphanProtectionOrders(Long credentialId, boolean live) {
