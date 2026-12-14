@@ -20,6 +20,7 @@ import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.risk.RiskDecisionService;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -467,13 +468,13 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
 
     @Override
     public OpenPositionCommand buildOpenReservedCommand(
-        QuantCredential credential, Long strategyId, Long instanceId, String symbol,
+        Long credentialId, Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
         int leverage, String marginMode, String idempotencyKey,
         ExchangeGateway.SymbolRule symbolRule, Long credentialRuntimeVersion,
         Long computeEpoch, java.time.Instant eventTime,
         OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
-        if (credential == null || credential.getId() == null || strategyId == null || instanceId == null
+        if (credentialId == null || strategyId == null || instanceId == null
             || symbol == null || symbol.isBlank()
             || !("BUY".equalsIgnoreCase(side) || "SELL".equalsIgnoreCase(side))
             || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
@@ -483,6 +484,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             || symbolRule == null || computeEpoch == null || computeEpoch <= 0) {
             throw new IllegalArgumentException("策略开仓预留命令上下文不完整");
         }
+        QuantCredential credential = requireCredential(credentialId);
         return new OpenPositionCommand(credential.getId(), strategyId, instanceId, toCredential(credential),
             symbol, side, "MARKET", quantity, price, positionSide, idempotencyKey, credential.getRunMode(),
             symbolRule, leverage, marginMode, null, quantity.multiply(price), null, eventTime,
@@ -490,11 +492,16 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
-    public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(QuantCredential credential) {
-        if (credential == null || credential.getId() == null) {
-            throw new IllegalArgumentException("策略持仓查询缺少有效凭证");
-        }
+    public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId) {
+        QuantCredential credential = requireCredential(credentialId);
         return accountPositionSnapshotQuery.query(credential.getId(), toCredential(credential));
+    }
+
+    @Override
+    public RuntimeCredentialSnapshot requireRuntimeCredential(Long credentialId) {
+        QuantCredential credential = requireCredential(credentialId);
+        return new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(),
+            credential.getStatus(), credential.getCredentialRuntimeVersion());
     }
 
     /**
