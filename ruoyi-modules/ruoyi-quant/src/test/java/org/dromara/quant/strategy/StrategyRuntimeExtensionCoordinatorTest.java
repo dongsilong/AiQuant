@@ -278,11 +278,12 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
-    void changedInstanceIdentityCannotReplaceContextBeforeOldPositionFactsAreHandedOff() {
+    void changedInstanceIdentityCannotReplaceContextWhileOldPositionFactsRemain() {
         StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
         when(extension.supportsPositionManagement()).thenReturn(true);
         when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of(10L));
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
@@ -298,7 +299,34 @@ class StrategyRuntimeExtensionCoordinatorTest {
             () -> coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
 
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+        verify(extension).stopInstance(10L);
         verify(extension, times(1)).ensureRuntime(any(), any(), anyMap(), any(), any());
+    }
+
+    @Test
+    void changedInstanceIdentityCanReplaceContextAfterOldPositionFactsAreResolved() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of());
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        instance.setCredentialId(100L);
+        instance.setStrategySymbolId(200L);
+        StrategyRuntimeExtension.RuntimeAdmission managementOnly =
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true);
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly);
+        instance.setCredentialId(101L);
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
+
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+        verify(extension).stopInstance(10L);
+        verify(extension, times(2)).ensureRuntime(any(), any(), anyMap(), any(), any());
     }
 
     @Test
