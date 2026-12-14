@@ -24,7 +24,7 @@ class StrategyPackageDependencyBoundaryTest {
     private static final List<String> CONCRETE_STRATEGY_REFERENCES = List.of(
         "org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy",
         "org.dromara.quant.strategy.EmaCrossRateStrategy",
-        "org.dromara.quant.strategy.RealtimeKlineMomentumStrategy",
+        "org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy",
         "org.dromara.quant.strategy.dualhedge.",
         "org.dromara.quant.strategy.hedge."
     );
@@ -83,7 +83,7 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(klineImplementation.contains("StrategyPositionLifecyclePolicy"));
         assertTrue(klineImplementation.contains("StrategyProtectionPolicy"));
         assertTrue(klineImplementation.contains("StrategyPositionPerformancePolicy"));
-        String momentumImplementation = Files.readString(strategySource.resolve("RealtimeKlineMomentumStrategy.java"));
+        String momentumImplementation = Files.readString(strategySource.resolve("realtimekline/RealtimeKlineMomentumStrategy.java"));
         assertTrue(momentumImplementation.contains("implements StrategyPlugin, StrategyProtectionPolicy"));
     }
 
@@ -94,14 +94,14 @@ class StrategyPackageDependencyBoundaryTest {
 
         List<String> violations = new ArrayList<>();
         List<Path> klineFiles = List.of(
-            strategySource.resolve("KlineSlopeRateStrategy.java"),
+            strategySource.resolve("klineslope/KlineSlopeRateStrategy.java"),
             strategySource.resolve("klineslope/KlineSlopeMonitorService.java")
         );
         List<String> klineReferences = List.of(
             "org.dromara.quant.strategy.dualhedge.",
             "org.dromara.quant.strategy.hedge.",
             "org.dromara.quant.strategy.EmaCrossRateStrategy",
-            "org.dromara.quant.strategy.RealtimeKlineMomentumStrategy"
+            "org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy"
         );
         for (Path file : klineFiles) {
             if (!Files.isRegularFile(file)) {
@@ -119,7 +119,7 @@ class StrategyPackageDependencyBoundaryTest {
             "org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy",
             "org.dromara.quant.strategy.klineslope.KlineSlopeMonitorService",
             "org.dromara.quant.strategy.EmaCrossRateStrategy",
-            "org.dromara.quant.strategy.RealtimeKlineMomentumStrategy"
+            "org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy"
         );
         for (String packageName : List.of("dualhedge", "hedge")) {
             Path packagePath = strategySource.resolve(packageName);
