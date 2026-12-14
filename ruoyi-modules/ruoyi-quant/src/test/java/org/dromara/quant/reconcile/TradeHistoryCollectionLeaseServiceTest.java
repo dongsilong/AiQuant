@@ -33,6 +33,20 @@ class TradeHistoryCollectionLeaseServiceTest {
     }
 
     @Test
+    void releasesTheOwnedLeaseWhenItsEpochCannotBeRead() {
+        var mapper = mock(TradeHistoryCollectionLeaseMapper.class);
+        when(mapper.acquire(eq(9L), eq("ADAUSDT"), anyString(), eq(90))).thenReturn(1);
+        when(mapper.currentEpoch(eq(9L), eq("ADAUSDT"), anyString())).thenReturn(null);
+        when(mapper.releaseByOwner(eq(9L), eq("ADAUSDT"), anyString())).thenReturn(1);
+        var service = new TradeHistoryCollectionLeaseService(mapper);
+
+        assertNull(service.acquire(9L, "ADAUSDT"));
+
+        verify(mapper).releaseByOwner(eq(9L), eq("ADAUSDT"), anyString());
+        service.shutdown();
+    }
+
+    @Test
     void refusesCommitWhenTheLeaseEpochWasTakenOver() {
         var mapper = mock(TradeHistoryCollectionLeaseMapper.class);
         when(mapper.acquire(eq(9L), eq("ETHUSDT"), anyString(), eq(90))).thenReturn(1);
