@@ -2,8 +2,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
@@ -96,18 +96,18 @@ public class DualHedgeCloseReservationConsumer {
         for (ClaimedClose claimed : reservations) {
             QuantExecutionRecord record = claimed.record();
             try {
-                QuantCredential credential = executionService.requireCredential(record.getCredentialId());
-                if (credential == null || credential.getCredentialRuntimeVersion() == null
-                    || !("LIVE".equalsIgnoreCase(credential.getRunMode())
-                        || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
+                RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(record.getCredentialId());
+                if (credential == null || credential.credentialRuntimeVersion() == null
+                    || !("LIVE".equalsIgnoreCase(credential.runMode())
+                        || "TESTNET".equalsIgnoreCase(credential.runMode()))) {
                     continue;
                 }
                 if (!leaseService.acquireOrRenew(record.getStrategyInstanceId(), record.getCredentialId(),
-                    record.getSymbol(), credential.getCredentialRuntimeVersion())) {
+                    record.getSymbol(), credential.credentialRuntimeVersion())) {
                     continue;
                 }
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> positions =
-                    executionService.queryPositionsForRuntime(credential);
+                    executionService.queryPositionsForRuntime(credential.credentialId());
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> matches = positions.stream()
                     .filter(position -> record.getSymbol().equalsIgnoreCase(position.symbol())
                         && claimed.legKey().equalsIgnoreCase(position.side())
@@ -121,7 +121,7 @@ public class DualHedgeCloseReservationConsumer {
                     continue;
                 }
                 executionService.closeReservedByRuntime(record, claimed.legKey(), claimed.claimToken(),
-                    credential.getCredentialRuntimeVersion(), null);
+                    credential.credentialRuntimeVersion(), null);
                 log.info("双向策略平仓预留已提交统一执行入口 instanceId={} symbol={} legKey={} executionRecordId={}",
                     record.getStrategyInstanceId(), record.getSymbol(), claimed.legKey(), record.getId());
             } catch (RuntimeException ex) {
