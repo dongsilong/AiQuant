@@ -54,7 +54,7 @@ WHERE p.status IN
         </foreach>
         <![CDATA[
       )
-  ]]></select>
+  )]]></select>
     <select id="countUnattributedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
 FROM quant_protection_order p
 WHERE p.strategy_instance_id IS NULL
