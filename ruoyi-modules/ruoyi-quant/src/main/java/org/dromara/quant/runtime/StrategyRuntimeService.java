@@ -5066,7 +5066,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
         Instant klineOpenTime = context.klineOpenTime() == null ? Instant.ofEpochMilli(System.currentTimeMillis()) : context.klineOpenTime();
         String idempotencyKey = nextExitAttemptKey(runtime, exit.type(), klineOpenTime);
-        if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+        if (!leaseHeld.get() || !acquireRuntimeLeaseForActiveWork(runtime)) {
             throw new IllegalStateException("退出前租约失效，等待恢复");
         }
         QuantStrategyPositionState state = preparePendingStateForExit(runtime, exit.type(), quantity, klineOpenTime, idempotencyKey);
