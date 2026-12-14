@@ -1,0 +1,59 @@
+package org.dromara.quant.strategy;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class StrategyPackageDependencyBoundaryTest {
+
+    private static final Set<String> INFRASTRUCTURE_PACKAGES = Set.of(
+        "account", "config", "credential", "decision", "exchange", "execution", "finance",
+        "market", "notification", "order", "paper", "position", "protection", "reconcile",
+        "risk", "runtime", "security", "util"
+    );
+
+    private static final List<String> CONCRETE_STRATEGY_REFERENCES = List.of(
+        "org.dromara.quant.strategy.KlineSlopeRateStrategy",
+        "org.dromara.quant.strategy.dualhedge.",
+        "org.dromara.quant.strategy.hedge."
+    );
+
+    @Test
+    void infrastructureDoesNotDependOnConcreteStrategyImplementations() throws IOException {
+        Path quantSource = Path.of("src/main/java/org/dromara/quant");
+        assertTrue(Files.isDirectory(quantSource), "必须从 ruoyi-quant 模块根目录执行该架构测试");
+
+        List<String> violations = new ArrayList<>();
+        for (String packageName : INFRASTRUCTURE_PACKAGES) {
+            Path packagePath = quantSource.resolve(packageName);
+            if (!Files.isDirectory(packagePath)) {
+                continue;
+            }
+            try (Stream<Path> files = Files.walk(packagePath)) {
+                files.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
+                    try {
+                        String source = Files.readString(file);
+                        for (String forbiddenReference : CONCRETE_STRATEGY_REFERENCES) {
+                            if (source.contains(forbiddenReference)) {
+                                violations.add(quantSource.relativize(file) + " -> " + forbiddenReference);
+                            }
+                        }
+                    } catch (IOException exception) {
+                        throw new java.io.UncheckedIOException(exception);
+                    }
+                });
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+            () -> "通用基础设施不能依赖具体策略实现：" + String.join("; ", violations));
+    }
+}
