@@ -281,8 +281,17 @@ class StrategyPackageDependencyBoundaryTest {
         assertFalse(runtimePlugin.contains("private final TradingPreparationService"),
             "策略 Runtime 不得直接注入交易准备服务实现");
         String openConsumer = Files.readString(strategyRoot.resolve("dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java"));
-        assertFalse(openConsumer.contains("private final TradingPreparationService"),
-            "策略开仓消费者不得直接注入交易准备服务实现");
+        assertFalse(openConsumer.contains("TradingPreparationService"),
+            "策略开仓消费者不得依赖交易准备服务实现或其内部类型");
+        String entryRoundFactory = Files.readString(strategyRoot.resolve("dualhedge/hedge/service/DualHedgeEntryRoundFactory.java"));
+        assertFalse(entryRoundFactory.contains("TradingPreparationService"),
+            "双向入场轮次工厂不得依赖交易准备服务实现或其内部类型");
+        String openingCoordinator = Files.readString(strategyRoot.resolve("dualhedge/hedge/service/QuantStrategyHedgeOpeningCoordinator.java"));
+        assertFalse(openingCoordinator.contains("TradingPreparationService"),
+            "双腿开仓协调器不得依赖交易准备服务实现或其内部类型");
+        String runtimePreparation = Files.readString(Path.of("src/main/java/org/dromara/quant/execution/spi/RuntimeTradingPreparationSnapshot.java"));
+        assertTrue(runtimePreparation.contains("record RuntimeTradingPreparationSnapshot("),
+            "公共交易准备结果必须通过独立稳定 DTO 暴露");
 
         String protectionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/protection/spi/StrategyProtectionCapability.java"));
         for (String operation : List.of(
