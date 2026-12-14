@@ -527,6 +527,27 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void rejectsCloseSettlementWhenExecutedQuantityDiffersFromPositionDelta() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setLegKey("LONG");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(new BigDecimal("10"));
+        state.setPendingIdempotencyKey("close-long");
+        state.setPendingClientOrderId("client-long");
+        state.setVersion(8);
+        when(mapper.selectOne(any())).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
+                "close-long", "client-long", new BigDecimal("6"), "CLOSE", new BigDecimal("3")));
+
+        verify(mapper, never()).settleConfirmedHedgeLegClose(anyLong(), anyLong(), anyString(), anyLong(),
+            anyString(), anyInt(), anyString(), anyString(), any(BigDecimal.class), anyString(),
+            any(BigDecimal.class), anyBoolean(), any(java.time.LocalDateTime.class));
+    }
+
+    @Test
     void rejectsResidualQuantityGreaterThanCurrentPositionBeforeCas() {
         var state = state("EXIT_PENDING", "CLOSE", false, false);
         state.setLegKey("LONG");
