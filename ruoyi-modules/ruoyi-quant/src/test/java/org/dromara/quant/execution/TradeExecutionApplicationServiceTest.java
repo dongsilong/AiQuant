@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @Tag("dev")
@@ -153,6 +154,38 @@ class TradeExecutionApplicationServiceTest {
             service.reserveDualHedgeOpenCapacityForRuntime(3L, 10L, 100L, "BTCUSDT",
                 BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("100"), 10, "ISOLATED",
                 "dual-long-key", "dual-short-key", balance));
+    }
+
+    @Test
+    void unknownHedgeCloseCannotBeDispatchedAgain() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentialMapper = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var symbolMapper = (QuantSymbolMapper) ReflectionTestUtils.getField(service, "symbolMapper");
+        var riskMapper = (QuantRiskConfigMapper) ReflectionTestUtils.getField(service, "riskMapper");
+        var executionPort = (TradeExecutionPort) ReflectionTestUtils.getField(service, "executionPort");
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(91L);
+        reservation.setCredentialId(3L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(1L);
+        reservation.setPositionId(44L);
+        reservation.setPositionCycleKey("hedge-cycle");
+        reservation.setTargetQuantity(new BigDecimal("0.25"));
+        reservation.setOperationType("CLOSE");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setIdempotencyKey("hedge-manual-close");
+        reservation.setClientOrderId("manual-close-client");
+        reservation.setExecutionStatus("UNKNOWN");
+        reservation.setClaimToken("claim-token");
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.closeReservedByRuntime(reservation, "LONG", "claim-token", 7L));
+
+        verifyNoInteractions(credentialMapper, symbolMapper, riskMapper, executionPort);
     }
 
     @ParameterizedTest
