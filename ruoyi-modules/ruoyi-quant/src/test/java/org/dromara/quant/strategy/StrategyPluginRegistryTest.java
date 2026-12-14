@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy;
 
 import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+import org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy;
 
 import org.junit.jupiter.api.Test;
 
