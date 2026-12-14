@@ -4888,9 +4888,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     try {
                         while (renewing.get()) {
                             Thread.sleep(5000);
-                            if (renewing.get() && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
-                                leaseHeld.set(false);
-                                break;
+                            runtime.leaseOperationLock.lock();
+                            try {
+                                if (renewing.get() && !runtime.closed && !runtime.closing
+                                    && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                                        runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                    leaseHeld.set(false);
+                                    break;
+                                }
+                            } finally {
+                                runtime.leaseOperationLock.unlock();
                             }
                         }
                     } catch (InterruptedException ex) {
