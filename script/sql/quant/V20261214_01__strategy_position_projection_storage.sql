@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS quant_strategy_position_inventory (
     cost_basis DECIMAL(32,12) NOT NULL DEFAULT 0,
     realized_pnl DECIMAL(32,12) NOT NULL DEFAULT 0,
     commissions DECIMAL(32,12) NOT NULL DEFAULT 0,
-    commission_asset VARCHAR(20) NULL,
+    commission_asset VARCHAR(20) NULL COMMENT '单一资产代码；MIXED 表示存在多种手续费资产，此时 commissions 为 0，逐笔金额以成交事实表为准',
     cycle_number BIGINT NOT NULL DEFAULT 0,
     cycle_id BIGINT NULL,
     last_trade_time DATETIME(6) NULL,
