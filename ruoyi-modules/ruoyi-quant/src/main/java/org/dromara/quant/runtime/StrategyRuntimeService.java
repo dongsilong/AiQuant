@@ -927,7 +927,7 @@ public class StrategyRuntimeService {
             ActiveRuntime runtime = activeRuntimes.get(instanceId);
             if (runtime != null && (runtime.hasPendingAction()
                 || runtime.position != null && runtime.position.getQuantity() != null
-                    && runtime.position.getQuantity().signum() > 0)) {
+                    && runtime.position.getQuantity().signum() != 0)) {
                 return true;
             }
         }
