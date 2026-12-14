@@ -1,6 +1,5 @@
 package org.dromara.quant.notification.spi;
 
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
@@ -18,35 +17,35 @@ public interface StrategyTradeNotificationCapability {
 
     void notifyDecisionLogLoss(long count);
 
-    void notifyLiveBlocked(QuantCredential credential, String symbol, String reason);
+    void notifyLiveBlocked(Long credentialId, String symbol, String reason);
 
-    void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, QuantCredential credential,
+    void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
 
-    void notifyPositionReconciliation(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId,
+    void notifyPositionReconciliation(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
                                      Long positionId, String positionCycleKey, String symbol, String direction,
                                      BigDecimal requestedQuantity, BigDecimal closedQuantity, BigDecimal remainingQuantity,
                                      BigDecimal entryPrice, String quoteAsset, BigDecimal maximumReturnRate,
                                      Instant openTime, String eventKey, String reason);
 
-    void notifyCloseByStrategyOrder(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId,
+    void notifyCloseByStrategyOrder(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
                                     String positionCycleKey, String symbol, String direction,
                                     BigDecimal requestedQuantity, BigDecimal entryPrice, String quoteAsset,
                                     BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
                                     String closeType, String reason, String eventKey);
 
-    void notifyCloseByProtectionOrders(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId,
+    void notifyCloseByProtectionOrders(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
                                        String positionCycleKey, String symbol, String direction,
                                        BigDecimal requestedQuantity, BigDecimal entryPrice, List<Long> exchangeOrderIds,
                                        String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
                                        BigDecimal triggerReturnRate, String closeType, String reason, String eventKey);
 
-    void notifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+    void notifyCloseByOrder(QuantStrategy strategy, Long credentialId, String symbol, String direction,
                             BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
                             BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
                             String closeType, String reason, String eventKey);
 
-    void notifyClosePaper(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+    void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
                           BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
                           String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
                           BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
