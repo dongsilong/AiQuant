@@ -29,5 +29,8 @@ public interface StrategyProtectionCapability {
 
     boolean isHardStopWorking(Long credentialId, QuantPosition position);
 
+    /** 清理并核实重复的活动硬止损；未确认唯一安全状态时返回 false。 */
+    boolean reconcileDuplicateHardStops(Long credentialId, QuantPosition position, boolean live);
+
     boolean isSingleHardStopWorking(Long credentialId, QuantPosition position);
 }
