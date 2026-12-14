@@ -89,6 +89,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
             assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
                 List.of(92001L, 92002L, 92003L, 92004L)));
+            assertEquals(4L, mapper.countUnresolvedByStrategy(9001L));
+            assertEquals(0L, mapper.countUnresolvedByStrategy(9002L));
 
             LocalDateTime now = LocalDateTime.now();
             assertEquals(1, mapper.beginOpeningDispatch(OPEN_ROUND_ID, 0, now));
