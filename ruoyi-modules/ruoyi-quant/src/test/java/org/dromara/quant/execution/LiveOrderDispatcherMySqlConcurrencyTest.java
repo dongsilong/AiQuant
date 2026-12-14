@@ -217,6 +217,103 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
         }
     }
 
+
+    @Test
+    void cleanupLeaseAndOpenDispatchRaceHaveExactlyOneWinnerAcrossIndependentJvmProcesses() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_dispatch_race_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        Process cleanupNode = null;
+        Process openNode = null;
+        try {
+            JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
+            createSchema(jdbc);
+
+            cleanupNode = startNodeProcess("race-cleanup", databaseUrl, username, password);
+            openNode = startNodeProcess("race-open", databaseUrl, username, password);
+            var cleanupOutput = new BufferedReader(new InputStreamReader(cleanupNode.getInputStream(), StandardCharsets.UTF_8));
+            var openOutput = new BufferedReader(new InputStreamReader(openNode.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("READY_CLEANUP", readLine(cleanupOutput));
+            assertEquals("READY_OPEN", readLine(openOutput));
+
+            Process finalCleanupNode = cleanupNode;
+            Process finalOpenNode = openNode;
+            CompletableFuture<Void> cleanupStart = CompletableFuture.runAsync(() -> sendSignal(finalCleanupNode));
+            CompletableFuture<Void> openStart = CompletableFuture.runAsync(() -> sendSignal(finalOpenNode));
+            CompletableFuture.allOf(cleanupStart, openStart).get(5, TimeUnit.SECONDS);
+
+            String cleanupResult = readLine(cleanupOutput);
+            String openResult = readLine(openOutput);
+            boolean cleanupWon = "CLEANUP_WON".equals(cleanupResult);
+            boolean openWon = "OPEN_WON".equals(openResult);
+            assertNotEquals(cleanupWon, openWon,
+                "同一 MySQL 账户交易对的清理租约与 OPEN 派发必须恰好一个成功");
+            assertTrue(cleanupWon || "CLEANUP_LOST".equals(cleanupResult),
+                "清理租约节点返回了未知竞争结果: " + cleanupResult);
+            assertTrue(openWon || "OPEN_LOST".equals(openResult),
+                "OPEN 派发节点返回了未知竞争结果: " + openResult);
+
+            if (cleanupWon) {
+                assertEquals(1L, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM quant_live_dispatch_guard
+                    WHERE credential_id=1 AND symbol='XRPUSDT'
+                      AND cleanup_owner_token IS NOT NULL
+                      AND cleanup_lease_until>CURRENT_TIMESTAMP
+                      AND active_dispatch_key IS NULL
+                    """, Long.class));
+                sendSignal(cleanupNode);
+                assertEquals("CLEANUP_RELEASED", readLine(cleanupOutput));
+            } else {
+                assertEquals("race-open", jdbc.queryForObject("""
+                    SELECT active_dispatch_key FROM quant_live_dispatch_guard
+                    WHERE credential_id=1 AND symbol='XRPUSDT'
+                    """, String.class));
+                assertEquals(1L, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM quant_order_dispatch_ticket
+                    WHERE credential_id=1 AND symbol='XRPUSDT'
+                      AND idempotency_key='race-open'
+                      AND dispatch_status='DISPATCHING'
+                    """, Long.class));
+                sendSignal(openNode);
+                assertEquals("OPEN_RELEASED", readLine(openOutput));
+            }
+
+            assertTrue(cleanupNode.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, cleanupNode.exitValue());
+            assertTrue(openNode.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, openNode.exitValue());
+            assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='XRPUSDT'
+                  AND (active_dispatch_key IS NOT NULL
+                    OR cleanup_owner_token IS NOT NULL
+                    OR cleanup_lease_until IS NOT NULL)
+                """, Long.class), "竞争获胜方释放后账户交易对门禁必须回到空闲状态");
+        } finally {
+            if (cleanupNode != null && cleanupNode.isAlive()) {
+                cleanupNode.destroyForcibly();
+            }
+            if (openNode != null && openNode.isAlive()) {
+                openNode.destroyForcibly();
+            }
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
     private static void createSchema(JdbcTemplate jdbc) {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
@@ -350,6 +447,48 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 dispatcher.notSent(ticket);
                 System.out.println("OPEN_ALLOWED_AFTER_RECOVERY");
             }
+            case "race-cleanup" -> {
+                System.out.println("READY_CLEANUP");
+                System.out.flush();
+                if (System.in.read() < 0) {
+                    throw new IllegalStateException("Parent process closed cleanup race input");
+                }
+                var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "XRPUSDT");
+                if (lease == null) {
+                    System.out.println("CLEANUP_LOST");
+                    return;
+                }
+                try (lease) {
+                    System.out.println("CLEANUP_WON");
+                    System.out.flush();
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed cleanup winner input");
+                    }
+                    lease.check();
+                    lease.complete();
+                }
+                System.out.println("CLEANUP_RELEASED");
+            }
+            case "race-open" -> {
+                System.out.println("READY_OPEN");
+                System.out.flush();
+                if (System.in.read() < 0) {
+                    throw new IllegalStateException("Parent process closed OPEN race input");
+                }
+                try {
+                    var ticket = dispatcher.begin(1L, "XRPUSDT", "race-open",
+                        "OPEN", "client-race-open", null, null);
+                    System.out.println("OPEN_WON");
+                    System.out.flush();
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed OPEN winner input");
+                    }
+                    dispatcher.notSent(ticket);
+                    System.out.println("OPEN_RELEASED");
+                } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
+                    System.out.println("OPEN_LOST");
+                }
+            }
             default -> throw new IllegalArgumentException("Unknown node process mode: " + args[0]);
         }
     }
@@ -366,6 +505,15 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
         factory.setConfiguration(configuration);
         factory.afterPropertiesSet();
         return new org.mybatis.spring.SqlSessionTemplate(factory.getObject()).getMapper(LiveOrderDispatchMapper.class);
+    }
+
+    private static void sendSignal(Process process) {
+        try {
+            process.getOutputStream().write(10);
+            process.getOutputStream().flush();
+        } catch (java.io.IOException ex) {
+            throw new java.util.concurrent.CompletionException(ex);
+        }
     }
 
     private static String readLine(BufferedReader reader) throws Exception {
