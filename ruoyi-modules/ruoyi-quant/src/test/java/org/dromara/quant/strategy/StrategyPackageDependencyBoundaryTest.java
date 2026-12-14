@@ -183,12 +183,28 @@ class StrategyPackageDependencyBoundaryTest {
             "StrategyPositionPerformancePolicy.java",
             "StrategyProtectionPolicy.java",
             "StrategyRuntimeExtension.java",
-            "StrategyRuntimeInstanceContext.java",
-            "StrategyRuntimeTradingAccess.java"
+            "StrategyRuntimeInstanceContext.java"
         )) {
             assertTrue(Files.isRegularFile(spiSource.resolve(contract)), contract + " 必须位于 strategy.spi");
             assertFalse(Files.exists(strategySource.resolve(contract)), contract + " 不得留在 strategy 根包");
         }
+
+        Path executionSpiSource = Path.of("src/main/java/org/dromara/quant/execution/spi");
+        for (String contract : List.of(
+            "StrategyRuntimeTradingAccess.java",
+            "StrategyRuntimeExecutionCapability.java"
+        )) {
+            assertTrue(Files.isRegularFile(executionSpiSource.resolve(contract)),
+                contract + " 必须位于 execution.spi");
+            assertFalse(Files.exists(spiSource.resolve(contract)),
+                contract + " 不得在 strategy.spi 保留重复定义");
+        }
+
+        Path protectionSpiSource = Path.of("src/main/java/org/dromara/quant/protection/spi");
+        assertTrue(Files.isRegularFile(protectionSpiSource.resolve("StrategyProtectionCapability.java")),
+            "StrategyProtectionCapability 必须位于 protection.spi");
+        assertFalse(Files.exists(spiSource.resolve("StrategyProtectionCapability.java")),
+            "StrategyProtectionCapability 不得在 strategy.spi 保留重复定义");
     }
 
     @Test
