@@ -1,11 +1,12 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
-import org.apache.ibatis.parsing.XPathParser;
 import org.apache.ibatis.session.Configuration;
 import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 final class MapperXmlTestSupport {
     private static final String NAMESPACE =
@@ -22,10 +23,16 @@ final class MapperXmlTestSupport {
                 configuration.getSqlFragments()).parse();
         }
         configuration.getMappedStatement(NAMESPACE + "." + id);
+        String xml;
         try (var input = resource.getInputStream()) {
-            return new XPathParser(input, true, configuration.getVariables(), null)
-                .evalNode("/mapper/*[@id='" + id + "']")
-                .getStringBody();
+            xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
+        var pattern = Pattern.compile("(?s)<(?:select|insert|update|delete)\\s+id=\""
+            + Pattern.quote(id) + "\"[^>]*>\\s*<!\\[CDATA\\[(.*?)]]>\\s*</(?:select|insert|update|delete)>");
+        var matcher = pattern.matcher(xml);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("Mapper XML statement must contain a CDATA SQL body: " + id);
+        }
+        return matcher.group(1).trim();
     }
 }
