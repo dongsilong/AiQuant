@@ -1972,6 +1972,11 @@ jobs:
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          grep -q 'name="findReturnsEmptyForUnknownPluginCode"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          grep -q 'name="remainsIndependentWhenAnotherStrategyIsRemoved"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
           grep -q 'name="presendIntentSelectsThePersistedCycleKeyForTheExactPendingExecution"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
