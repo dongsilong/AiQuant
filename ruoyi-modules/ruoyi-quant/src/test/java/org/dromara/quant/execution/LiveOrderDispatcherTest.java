@@ -578,6 +578,32 @@ class LiveOrderDispatcherTest {
     }
 
     @Test
+    void unresolvedProtectionDispatchPreventsCleanupLeaseRelease() throws Exception {
+        var f = fixture();
+        var cleanup = f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+        assertNotNull(cleanup);
+        try (var scope = cleanup.activateForProtectionReplacement()) {
+            var create = f.first().begin(1L, "BTCUSDT", "unknown-replacement-create",
+                "PROTECT_CREATE", "unknown-replacement-algo", null, null);
+            f.first().unknown(create);
+
+            assertThrows(IllegalStateException.class, cleanup::complete);
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.other().begin(1L, "BTCUSDT", "open-before-protection-recovery", "OPEN",
+                    "open-before-protection-recovery", null, null));
+
+            assertTrue(f.other().recoverVerifiedProtection(1L, "BTCUSDT",
+                "unknown-replacement-algo", "PROTECT_CREATE", 901L));
+            cleanup.complete();
+        }
+        cleanup.close();
+
+        var open = f.other().begin(1L, "BTCUSDT", "open-after-protection-recovery",
+            "OPEN", "open-after-protection-recovery", null, null);
+        f.other().notSent(open);
+    }
+
+    @Test
     void malformedCleanupOwnerWithoutExpiryFailsClosed() throws Exception {
         var f = fixture();
         f.jdbc().update("""
