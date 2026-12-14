@@ -378,6 +378,10 @@ class StrategyPackageDependencyBoundaryTest {
             assertTrue(decisionContract.contains(operation), operation + " 必须公开在公共决策日志契约中");
         }
         String notificationContract = Files.readString(Path.of("src/main/java/org/dromara/quant/notification/spi/StrategyTradeNotificationCapability.java"));
+        assertFalse(notificationContract.contains("QuantCredential"),
+            "策略通知契约不得暴露包含 API Key/Secret 的凭证实体");
+        assertTrue(notificationContract.contains("Long credentialId"),
+            "策略通知契约只接受非敏感凭证 ID");
         for (String operation : List.of(
             "notifyOpen(", "notifyClosePaper(", "notifyCloseByOrder(",
             "notifyCloseByProtectionOrders(", "notifyCloseByStrategyOrder(",
