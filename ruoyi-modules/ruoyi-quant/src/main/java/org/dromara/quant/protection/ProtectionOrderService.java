@@ -2314,7 +2314,7 @@ public class ProtectionOrderService {
             return true;
         }
         // Cancel + exact terminal proof + durable state update execute under one dispatch ticket.
-        return cancelProtected(credentialId, local, true, Set.of("CANCELED", "EXPIRED", "REJECTED"), true);
+        return cancelOne(credentialId, local, true, true);
     }
 
     /**
@@ -2827,8 +2827,7 @@ public class ProtectionOrderService {
                 if (matches.size() != 1 || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(matched.getProtectionType())
                     || "NOT_SENT".equals(matched.getStatus())
                     || !Objects.equals(matched.getClientOrderId(), actual.clientAlgoId())
-                    || matched.getExchangeOrderId() != null && !matched.getExchangeOrderId().equals(actual.algoId())
-                    || !cancelProtected(credentialId, matched, true, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
+                    || matched.getExchangeOrderId() != null && !matched.getExchangeOrderId().equals(actual.algoId())) {
                     return false;
                 }
             }
