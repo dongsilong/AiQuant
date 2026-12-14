@@ -178,6 +178,30 @@ assert_value() {
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_protection_order' AND column_name IN ('trigger_time_epoch_ms','trigger_mark_price','trigger_mark_price_at_epoch_ms','trigger_contract_trade_price','trigger_contract_trade_at_epoch_ms','child_created_at_epoch_ms','trigger_to_child_delay_ms','actual_fill_price','adverse_slippage_pct')" "9"
 
+# Keep the checked-in baseline schema aligned with the migration contract.
+protection_ddl="$(awk '/^CREATE TABLE / && /quant_protection_order/{capture=1} capture { print } capture && /^\) ENGINE = InnoDB/{exit}' "$migration_dir/quantdb.sql")"
+if [[ -z "$protection_ddl" ]]; then
+  echo "quant_protection_order baseline DDL was not found." >&2
+  exit 1
+fi
+while IFS='|' read -r column definition; do
+  if ! grep -Fq "$column" <<< "$protection_ddl" || ! grep -Fq "$definition" <<< "$protection_ddl"; then
+    printf 'Baseline DDL is missing or has an incompatible definition for quant_protection_order.%s (%s).\n' "$column" "$definition" >&2
+    exit 1
+  fi
+done <<'COLUMNS'
+trigger_time_epoch_ms|bigint
+trigger_mark_price|decimal(30, 12)
+trigger_mark_price_at_epoch_ms|bigint
+trigger_contract_trade_price|decimal(30, 12)
+trigger_contract_trade_at_epoch_ms|bigint
+child_created_at_epoch_ms|bigint
+trigger_to_child_delay_ms|bigint
+actual_fill_price|decimal(30, 12)
+adverse_slippage_pct|decimal(20, 8)
+COLUMNS
+
+
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16 AND is_nullable='YES'" "1"
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND index_name='idx_quant_execution_trade_lease_guard'" "credential_id,symbol,execution_status,exchange_order_status,strategy_instance_id"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND column_name IN ('exchange_created_at','fill_history_verified_quantity','fill_history_verified_trade_count','fill_history_verified_at','fill_history_verification_attempted_at')" "5"
