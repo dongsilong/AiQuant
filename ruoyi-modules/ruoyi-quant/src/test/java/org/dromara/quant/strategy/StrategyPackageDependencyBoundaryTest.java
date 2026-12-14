@@ -56,4 +56,59 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(violations.isEmpty(),
             () -> "通用基础设施不能依赖具体策略实现：" + String.join("; ", violations));
     }
+    @Test
+    void concreteStrategiesDoNotDependOnEachOther() throws IOException {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+        assertTrue(Files.isDirectory(strategySource), "必须从 ruoyi-quant 模块根目录执行该架构测试");
+
+        List<String> violations = new ArrayList<>();
+        List<Path> klineFiles = List.of(
+            strategySource.resolve("KlineSlopeRateStrategy.java"),
+            strategySource.resolve("KlineSlopeMonitorService.java")
+        );
+        List<String> klineReferences = List.of(
+            "org.dromara.quant.strategy.dualhedge.",
+            "org.dromara.quant.strategy.hedge."
+        );
+        for (Path file : klineFiles) {
+            if (!Files.isRegularFile(file)) {
+                continue;
+            }
+            String source = Files.readString(file);
+            for (String forbiddenReference : klineReferences) {
+                if (source.contains(forbiddenReference)) {
+                    violations.add(strategySource.relativize(file) + " -> " + forbiddenReference);
+                }
+            }
+        }
+
+        List<String> dualHedgeReferences = List.of(
+            "org.dromara.quant.strategy.KlineSlopeRateStrategy",
+            "org.dromara.quant.strategy.KlineSlopeMonitorService"
+        );
+        for (String packageName : List.of("dualhedge", "hedge")) {
+            Path packagePath = strategySource.resolve(packageName);
+            if (!Files.isDirectory(packagePath)) {
+                continue;
+            }
+            try (Stream<Path> files = Files.walk(packagePath)) {
+                files.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
+                    try {
+                        String source = Files.readString(file);
+                        for (String forbiddenReference : dualHedgeReferences) {
+                            if (source.contains(forbiddenReference)) {
+                                violations.add(strategySource.relativize(file) + " -> " + forbiddenReference);
+                            }
+                        }
+                    } catch (IOException exception) {
+                        throw new java.io.UncheckedIOException(exception);
+                    }
+                });
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+            () -> "具体策略之间不能直接依赖：" + String.join("; ", violations));
+    }
+
 }
