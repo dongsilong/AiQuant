@@ -46,7 +46,6 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     private final StrategyRuntimeLeaseService leaseService;
     private final StrategyRuntimeTradingAccess executionService;
-    private final TradingPreparationService preparationService;
     private final QuantStrategySymbolMapper strategySymbolMapper;
     private final QuantSymbolMapper symbolMapper;
     private final DualHedgeSignalSession signalSession;
@@ -348,8 +347,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             executionService.prepareOpenForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
         }
         TradingPreparationService.Prepared prepared =
-            preparationService.requireReady(credential.getId(), handle.symbol, leverage, marginMode);
-        preparationService.requireCurrent(credential.getId(), handle.symbol, prepared);
+            executionService.requireReadyForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
+        executionService.requireCurrentPreparationForRuntime(credential.getId(), handle.symbol, prepared);
 
         dispatchPendingOpenRounds(handle, prepared);
         if (!handle.sessionStarted) {
@@ -397,9 +396,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             TradingPreparationService.Prepared prepared;
             try {
                 handle.context.requireCurrentEntryLease();
-                prepared = preparationService.requireReady(
+                prepared = executionService.requireReadyForRuntime(
                     handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
-                preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
+                executionService.requireCurrentPreparationForRuntime(handle.instance.getCredentialId(), handle.symbol, prepared);
                 long computeEpoch = handle.context.requireCurrentComputeEpoch();
                 round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
                     prepared, evaluated, computeEpoch, handle.params);
