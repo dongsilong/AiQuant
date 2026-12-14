@@ -988,6 +988,47 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void strandedRecoveredDispatchWithPartialStrategyOwnershipRemainsBlocked() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var crashRecovery = mock(StrategyOrderCrashRecoveryService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(70L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("stranded-strategy-open");
+        record.setClientOrderId("client-stranded-open");
+        record.setExchangeOrderId(123L);
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("RECOVERED");
+        when(records.selectList(any())).thenReturn(List.of());
+        when(records.strandedRecoveredDispatches()).thenReturn(List.of(record));
+
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("LIVE");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 123L, "client-stranded-open",
+            "BUY", "MARKET", "FILLED", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(123L), eq("client-stranded-open"))).thenReturn(exact);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setLiveOrderDispatcher(dispatcher);
+        service.setCrashRecovery(crashRecovery);
+        service.recover();
+
+        verifyNoInteractions(crashRecovery, ledger, dispatcher);
+    }
+
+    @Test
     void nullUnresolvedScanDoesNotAttemptToReleaseStrandedDispatches() {
         var records = mock(QuantExecutionRecordMapper.class);
         when(records.selectList(any())).thenReturn(null);
