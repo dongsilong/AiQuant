@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.realtimekline.RealtimeKlineMomentumStrategy;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -43,7 +44,7 @@ class StrategyMarketDataContractTest {
 
     @Test
     void legacyPluginDoesNotRequireAdditionalMarketData() {
-        StrategyPlugin plugin = new RealtimeKlineMomentumStrategy();
+        StrategyMarketDataCapability plugin = (StrategyMarketDataCapability) new RealtimeKlineMomentumStrategy();
 
         assertSame(StrategyMarketDataRequirement.NONE, plugin.marketDataRequirement(Map.of()));
         assertFalse(plugin.requiresEntryMarketData(Map.of()));
