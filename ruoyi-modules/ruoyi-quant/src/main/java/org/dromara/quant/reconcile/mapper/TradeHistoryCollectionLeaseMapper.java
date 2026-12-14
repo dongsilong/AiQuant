@@ -26,4 +26,7 @@ public interface TradeHistoryCollectionLeaseMapper {
 
     int release(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                 @Param("owner") String owner, @Param("epoch") long epoch);
+
+    int releaseByOwner(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                       @Param("owner") String owner);
 }
