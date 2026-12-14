@@ -47,7 +47,7 @@ class StrategyPluginRegistryTest {
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
         assertThrows(IllegalArgumentException.class,
             () -> registry.require(KlineSlopeRateStrategy.CODE));
-        assertTrue(!(momentum instanceof StrategySlopeTelemetry));
+        assertTrue(!(momentum instanceof StrategySlopeTelemetryCapability));
         assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresFrozenProtectionFacts());
         assertTrue(!StrategyProtectionPolicy.resolve(momentum).supportsStepProtection(Map.of()));
         assertTrue(!StrategyPositionLifecyclePolicy.resolve(momentum).requiresEntryProtectionCleanup());
