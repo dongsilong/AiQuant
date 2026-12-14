@@ -281,7 +281,7 @@ class SystemStopReplacementCoordinationTest {
         assertTrue(cancelSent.get());
         verify(gateway).placeProtectionOrder(any(ExchangeGateway.ProtectionOrderRequest.class));
         verify(gateway).cancelProtectionOrder(any(ExchangeGateway.CancelProtectionOrderRequest.class));
-        verify(lease).check();
+        verify(lease, times(2)).check();
         verify(lease, never()).complete();
     }
 
