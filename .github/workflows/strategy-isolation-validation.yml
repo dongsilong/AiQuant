@@ -1948,6 +1948,14 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="recoveryHookDelegatesToOwningExtensionBeforeAdmission"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="managedPositionReconciliationIsScopedToActiveInstancesAndIsolatesFailures"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="stoppingInstanceRetainsContextWhilePersistentPositionFactsRemain"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="stoppingInstanceReleasesContextAfterPersistentPositionFactsAreResolved"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="recoveryHookRejectsInvalidInstanceBeforeCallingExtension"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
           grep -q 'name="presendIntentSelectsThePersistedCycleKeyForTheExactPendingExecution"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
