@@ -8,7 +8,8 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
-import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.protection.ProtectionExecutionPendingException;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.*;
@@ -2637,7 +2638,7 @@ class StrategyRuntimeSafetyTest {
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
                 new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
             when(mapper.selectList(any())).thenReturn(List.of(position));
-            when(f.protection.firstTakeProfitExecutedQuantity(any(), any())).thenThrow(new ProtectionOrderService.ProtectionExecutionPendingException());
+            when(f.protection.firstTakeProfitExecutedQuantity(any(), any())).thenThrow(new ProtectionExecutionPendingException());
 
             ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
 
@@ -4711,7 +4712,7 @@ class StrategyRuntimeSafetyTest {
         state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
         state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
         state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
-        when(((ProtectionOrderService) ReflectionTestUtils.getField(service, "protectionOrderService")).firstTakeProfitExecutedQuantity(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(((StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService")).firstTakeProfitExecutedQuantity(any(), any())).thenReturn(BigDecimal.ZERO);
         ReflectionTestUtils.setField(runtime, "position", position);
         ReflectionTestUtils.setField(runtime, "positionFactsReady", true);
         ReflectionTestUtils.setField(runtime, "positionFactsVerifiedAt", System.currentTimeMillis());
@@ -4721,9 +4722,9 @@ class StrategyRuntimeSafetyTest {
             new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
                 1L, System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
         ((java.util.Map) ReflectionTestUtils.getField(service, "activeRuntimes")).put(1L, runtime);
-        return new Fixture(service, runtime, plugin, instance, (ProtectionOrderService) ReflectionTestUtils.getField(service, "protectionOrderService"));
+        return new Fixture(service, runtime, plugin, instance, (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"));
     }
 
-    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, ProtectionOrderService protection) {
+    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, StrategyProtectionCapability protection) {
     }
 }
