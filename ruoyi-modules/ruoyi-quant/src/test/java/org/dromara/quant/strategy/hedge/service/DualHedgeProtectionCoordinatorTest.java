@@ -1,4 +1,4 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
