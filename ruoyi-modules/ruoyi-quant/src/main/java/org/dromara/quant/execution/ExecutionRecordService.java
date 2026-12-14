@@ -30,6 +30,11 @@ public class ExecutionRecordService {
             : mapper.findUnresolvedByStrategyInstance(strategyInstanceId);
     }
 
+    /** 查询指定策略尚未完成确认的执行意图，覆盖历史记录缺少实例 ID 的情况。 */
+    public java.util.List<QuantExecutionRecord> findUnresolvedByStrategy(Long strategyId) {
+        return strategyId == null ? java.util.List.of() : mapper.findUnresolvedByStrategy(strategyId);
+    }
+
     /** 根据主键读取已有执行记录，不创建或改变任何执行状态。 */
     public QuantExecutionRecord findById(Long id) {
         return id == null ? null : mapper.selectById(id);

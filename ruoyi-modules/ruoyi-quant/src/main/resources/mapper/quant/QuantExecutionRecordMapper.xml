@@ -190,4 +190,15 @@ SELECT * FROM quant_execution_record
           )
         ORDER BY created_at ASC, id ASC
 ]]></select>
+    <select id="findUnresolvedByStrategy" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord"><![CDATA[
+SELECT * FROM quant_execution_record
+        WHERE strategy_id = #{strategyId}
+          AND (
+              execution_status IN ('RESERVED', 'PENDING', 'UNKNOWN')
+              OR (execution_status = 'CONFIRMED'
+                  AND (exchange_order_status IS NULL
+                       OR exchange_order_status IN ('NEW', 'ACCEPTED', 'PARTIALLY_FILLED')))
+          )
+        ORDER BY created_at ASC, id ASC
+]]></select>
 </mapper>

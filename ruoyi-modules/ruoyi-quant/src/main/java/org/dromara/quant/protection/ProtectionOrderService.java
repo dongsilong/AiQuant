@@ -2684,6 +2684,17 @@ public class ProtectionOrderService {
             || mapper.countUnattributedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0;
     }
 
+    /** 按策略定义身份检查未终结保护单，覆盖历史保护单缺少实例 ID 的情况。 */
+    public boolean hasUnresolvedOrdersForStrategy(Long strategyId) {
+        if (strategyId == null) {
+            return false;
+        }
+        Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getStrategyId, strategyId)
+            .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
+        return count != null && count > 0;
+    }
+
     /**
      * 撤销无法关联有效持仓的孤儿保护单。
      */

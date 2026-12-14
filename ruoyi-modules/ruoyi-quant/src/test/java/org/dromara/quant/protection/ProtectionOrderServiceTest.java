@@ -106,6 +106,15 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedProtectionOrdersAreFoundByStrategyIdWithoutInstanceIds() {
+        when(mapper.selectCount(any())).thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedOrdersForStrategy(20L));
+
+        verify(mapper).selectCount(any());
+    }
+
+    @Test
     void unresolvedLegacyProtectionOrdersAreAttributedByExactPositionCycle() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnresolvedLegacyOrdersForInstances(java.util.Set.of(10L),

@@ -106,7 +106,7 @@ public class StrategyInstanceService {
             new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
         Set<Long> instanceIds = instances.stream().map(QuantStrategyInstance::getId)
             .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
-        if (runtimeService.hasUnresolvedPositionFacts(instanceIds, pluginCode)) {
+        if (runtimeService.hasUnresolvedPositionFacts(instanceIds, pluginCode, strategyId)) {
             throw new ServiceException("策略仍存在未平仓持仓或未决执行/恢复事实，禁止删除；请先完成平仓和恢复");
         }
     }

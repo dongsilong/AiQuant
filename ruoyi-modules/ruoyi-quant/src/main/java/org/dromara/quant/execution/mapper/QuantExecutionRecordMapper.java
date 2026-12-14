@@ -21,6 +21,9 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
     /** 查询指定策略实例尚未完成确认的执行意图；UNKNOWN 不得被当作失败重发。 */
     java.util.List<QuantExecutionRecord> findUnresolvedByStrategyInstance(@Param("instanceId") Long instanceId);
 
+    /** 查询指定策略尚未完成确认的执行意图，包含 strategy_instance_id 为空的历史记录。 */
+    java.util.List<QuantExecutionRecord> findUnresolvedByStrategy(@Param("strategyId") Long strategyId);
+
     int claimReservedOpen(@Param("id") Long id, @Param("credentialId") Long credentialId,
                           @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
                           @Param("symbol") String symbol, @Param("targetQuantity") java.math.BigDecimal targetQuantity,

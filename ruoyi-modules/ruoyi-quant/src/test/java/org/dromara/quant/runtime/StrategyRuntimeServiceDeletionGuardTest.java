@@ -89,6 +89,24 @@ class StrategyRuntimeServiceDeletionGuardTest {
     }
 
     @Test
+    void strategyLevelUnresolvedExecutionBlocksDeletionWithoutInstanceRows() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(99L);
+        when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of(record));
+        when(protectionOrderService.hasUnresolvedOrdersForStrategy(20L)).thenReturn(false);
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L));
+    }
+
+    @Test
+    void strategyLevelUnresolvedProtectionBlocksDeletionWithoutInstanceRows() {
+        when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of());
+        when(protectionOrderService.hasUnresolvedOrdersForStrategy(20L)).thenReturn(true);
+
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L));
+    }
+
+    @Test
     void resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(stateService.findUnclosed()).thenReturn(List.of());

@@ -29,6 +29,18 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void findsUnresolvedExecutionIntentsForStrategyIncludingLegacyRowsWithoutInstanceId() {
+        var expected = java.util.List.of(closeRecord());
+        when(mapper.findUnresolvedByStrategy(2L)).thenReturn(expected);
+
+        assertSame(expected, service.findUnresolvedByStrategy(2L));
+        assertTrue(service.findUnresolvedByStrategy(null).isEmpty());
+
+        verify(mapper).findUnresolvedByStrategy(2L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void locksExactExecutionRecordForSettlementWithinCallerTransaction() {
         QuantExecutionRecord expected = closeRecord();
         when(mapper.findForUpdate(2L, "key")).thenReturn(expected);

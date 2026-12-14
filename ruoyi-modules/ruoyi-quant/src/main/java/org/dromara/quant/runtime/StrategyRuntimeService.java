@@ -929,6 +929,19 @@ public class StrategyRuntimeService {
         return hasUnresolvedPositionFacts(instanceIds, runtimeExtensionCoordinator.unresolvedInstanceIds(pluginCode));
     }
 
+    /** 删除策略定义前同时按策略身份检查历史执行与保护事实，避免实例 ID 缺失时漏检。 */
+    public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, String pluginCode, Long strategyId) {
+        if (strategyId == null) {
+            throw new IllegalArgumentException("策略删除事实检查必须提供策略 ID");
+        }
+        if (instanceIds != null && !instanceIds.isEmpty()
+            && hasUnresolvedPositionFacts(instanceIds, pluginCode)) {
+            return true;
+        }
+        return !executionRecordService.findUnresolvedByStrategy(strategyId).isEmpty()
+            || protectionOrderService.hasUnresolvedOrdersForStrategy(strategyId);
+    }
+
     private boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, Set<Long> unresolvedExtensionInstances) {
         if (unresolvedExtensionInstances.stream().anyMatch(instanceIds::contains)) {
             return true;
