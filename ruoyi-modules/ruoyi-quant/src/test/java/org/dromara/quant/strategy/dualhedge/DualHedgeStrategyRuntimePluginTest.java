@@ -3,7 +3,6 @@ package org.dromara.quant.strategy.dualhedge;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.LiveOrderDispatcher;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
-import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -42,7 +41,6 @@ class DualHedgeStrategyRuntimePluginTest {
     void productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses() throws Exception {
         StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
         StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
-        TradingPreparationService preparationService = mock(TradingPreparationService.class);
         QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
         QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
         DualHedgeSignalSession signalSession = mock(DualHedgeSignalSession.class);
@@ -83,7 +81,7 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgePositionMonitorSession positionMonitorSession =
             new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
         DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
-            leaseService, executionService, preparationService, strategySymbolMapper, symbolMapper,
+            leaseService, executionService, strategySymbolMapper, symbolMapper,
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
             roundService, recoveryCoordinator, admissionFactsService);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
