@@ -357,7 +357,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
         dispatchPendingOpenRounds(handle, prepared);
         if (!handle.sessionStarted) {
-            signalSession.start(this, handle.context, handle.runMode, handle.symbol,
+            signalSession.start(this, handle.context, handle.strategy.getId(), handle.runMode, handle.symbol,
                 handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
                 healthy -> handle.marketHealthy = healthy);
             handle.sessionStarted = true;

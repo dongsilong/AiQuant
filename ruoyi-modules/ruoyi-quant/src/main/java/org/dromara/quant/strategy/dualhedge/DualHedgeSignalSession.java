@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
+import org.dromara.quant.runtime.StrategySlopeTelemetry;
+import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
@@ -10,7 +12,9 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -21,20 +25,25 @@ import java.util.function.Consumer;
 @Slf4j
 @Component
 public final class DualHedgeSignalSession {
+    private static final long TELEMETRY_FRESHNESS_MILLIS = 5_000L;
+
     private final DualHedgeMarketDataSubscription marketDataSubscription;
+    private final StrategySlopeTelemetryHub telemetryHub;
     private final Set<StrategyRuntimeInstanceContext> activeContexts =
         Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<StrategyRuntimeInstanceContext, SessionHandle> sessions = new IdentityHashMap<>();
 
-    public DualHedgeSignalSession(DualHedgeMarketDataSubscription marketDataSubscription) {
+    public DualHedgeSignalSession(DualHedgeMarketDataSubscription marketDataSubscription,
+                                  StrategySlopeTelemetryHub telemetryHub) {
         this.marketDataSubscription = marketDataSubscription;
+        this.telemetryHub = telemetryHub;
     }
 
     /**
      * 启动一个绑定实例上下文的实时信号会话。调用前必须先向 context 注册有效 COMPUTE 租约。
      */
     public void start(DualHedgeStrategyPlugin plugin, StrategyRuntimeInstanceContext context,
-                      String runMode, String symbol, Map<String, Object> params,
+                      Long strategyId, String runMode, String symbol, Map<String, Object> params,
                       Consumer<EvaluatedSnapshot> listener, Consumer<Boolean> health) {
         Objects.requireNonNull(plugin, "plugin");
         Objects.requireNonNull(context, "context");
@@ -54,14 +63,28 @@ public final class DualHedgeSignalSession {
         }
 
         AtomicBoolean active = new AtomicBoolean(true);
+        AtomicLong telemetrySequence = new AtomicLong();
+        String normalizedSymbol = symbol.trim().toUpperCase(java.util.Locale.ROOT);
+        telemetryHub.registerRuntime(strategyId, context.credentialId(), normalizedSymbol, "15m", context.instanceId());
         AutoCloseable subscription;
         try {
-            subscription = marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
+            subscription = marketDataSubscription.subscribeSnapshots(context, runMode, normalizedSymbol, snapshot -> {
                 if (!active.get() || !context.canOpenEntries()) {
                     return;
                 }
                 plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
-                    if (!active.get() || !context.canOpenEntries()) {
+                    if (!active.get()) {
+                        return;
+                    }
+                    Instant publishedAt = Instant.now();
+                    telemetryHub.publish(new StrategySlopeTelemetry(
+                        strategyId, context.instanceId(), context.credentialId(), snapshot.symbol(), snapshot.interval(),
+                        evaluation.currentPrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
+                        evaluation.angleDegrees(), evaluation.entryThresholdDegrees(), evaluation.entryApproved(),
+                        snapshot.markEventTime(), snapshot.markReceivedAt(), telemetrySequence.incrementAndGet(), true,
+                        null, null, null, false, null, null, null, null,
+                        TELEMETRY_FRESHNESS_MILLIS, 0L, publishedAt));
+                    if (!context.canOpenEntries()) {
                         return;
                     }
                     try {
@@ -76,12 +99,13 @@ public final class DualHedgeSignalSession {
                     health.accept(healthy);
                 }
             });
-            SessionHandle handle = new SessionHandle(active, subscription);
+            SessionHandle handle = new SessionHandle(active, subscription, strategyId, normalizedSymbol);
             synchronized (sessions) {
                 sessions.put(context, handle);
             }
             context.register((AutoCloseable) () -> stop(context));
         } catch (RuntimeException ex) {
+            telemetryHub.unregisterRuntime(strategyId, context.credentialId(), normalizedSymbol, "15m", context.instanceId());
             stop(context);
             throw ex;
         }
@@ -107,6 +131,9 @@ public final class DualHedgeSignalSession {
             handle.subscription().close();
         } catch (Exception ex) {
             throw new IllegalStateException("关闭双向策略行情订阅失败 instanceId=" + context.instanceId(), ex);
+        } finally {
+            telemetryHub.unregisterRuntime(handle.strategyId(), context.credentialId(),
+                handle.symbol(), "15m", context.instanceId());
         }
     }
 
