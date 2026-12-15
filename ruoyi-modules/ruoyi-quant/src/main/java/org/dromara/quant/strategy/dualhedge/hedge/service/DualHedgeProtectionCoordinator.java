@@ -44,7 +44,10 @@ public class DualHedgeProtectionCoordinator {
         return new ProtectionResult(roundId, longProtected, shortProtected);
     }
 
-    private boolean reconcileExistingHardStop(Long roundId, String legKey) {
+    public boolean reconcileExistingHardStop(Long roundId, String legKey) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向保护恢复缺少有效轮次或持仓腿");
+        }
         try {
             DualHedgeProtectionPositionResolver.ProtectionPosition facts =
                 positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
