@@ -302,6 +302,7 @@ public class StrategyRuntimeService {
         } catch (RuntimeException ex) {
             log.error("持仓变化待核实通知处理失败 instanceId={} positionId={} symbol={}",
                 runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), ex);
+            throw ex;
         }
     }
 
@@ -1269,9 +1270,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                 return;
                             }
                         } else {
-                            notifyPositionReconciliationSafely(runtime, previousPosition, closedQty,
-                                runtime.position.getQuantity(), "交易所快照确认持仓减少，但未找到数量完全匹配的成交明细");
                             updateOtherRecoveryState(runtime.state, true, true);
+                            try {
+                                notifyPositionReconciliationSafely(runtime, previousPosition, closedQty,
+                                    runtime.position.getQuantity(), "交易所快照确认持仓减少，但未找到数量完全匹配的成交明细");
+                            } catch (RuntimeException ex) {
+                                runtime.position = previousPosition;
+                                throw ex;
+                            }
                             log.warn("持仓减少缺少可归属成交事实，已持久化不安全恢复门禁并暂停策略自动交易 instanceId={} positionId={} symbol={} closedQty={} remainingQty={}",
                                 runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), closedQty, runtime.position.getQuantity());
                         }
@@ -1319,9 +1325,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                 fill.quantity(), previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate,
                                 "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO, fill.orderIds());
                         } else {
-                            notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
-                                "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
                             updateOtherRecoveryState(runtime.state, true, true);
+                            try {
+                                notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
+                                    "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
+                            } catch (RuntimeException ex) {
+                                runtime.position = previousPosition;
+                                throw ex;
+                            }
                             log.warn("持仓已确认关闭但缺少可归属成交事实，保留不安全恢复门禁，禁止策略自动开启新周期 instanceId={} positionId={} symbol={} closedQty={}",
                                 runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), closedQty);
                         }
@@ -4046,14 +4057,15 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
                 }
             } else {
                 // 空仓快照只能证明数量归零；没有完整成交事实时必须保留待核实门禁。
-                notifyPositionReconciliationSafely(runtime, before, before.getQuantity(), BigDecimal.ZERO,
-                    "交易所保护退出后已确认空仓，但未找到数量完全匹配的已验证成交明细");
                 if (runtime.state != null) {
-                    runtime.state.setOtherRecoveryRequired(true);
-                    runtime.state.setOtherUnsafeRecovery(true);
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
-                    stateService.updateOtherRecoveryState(runtime.state.getId(), true, true);
+                    updateOtherRecoveryState(runtime.state, true, true);
+                }
+                try {
+                    notifyPositionReconciliationSafely(runtime, before, before.getQuantity(), BigDecimal.ZERO,
+                        "交易所保护退出后已确认空仓，但未找到数量完全匹配的已验证成交明细");
+                } catch (RuntimeException ex) {
+                    runtime.position = before;
+                    throw ex;
                 }
                 if (!cancelStaleProtection(runtime)) {
                     return true;
