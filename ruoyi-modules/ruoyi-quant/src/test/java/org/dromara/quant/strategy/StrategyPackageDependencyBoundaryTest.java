@@ -378,6 +378,21 @@ class StrategyPackageDependencyBoundaryTest {
         Path protection = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
         assertTrue(Files.readString(protection).contains("StrategyDecisionLogCapability decisionLogs"),
             "公共保护单服务必须通过公共日志能力记录保护事实");
+        String protectionSource = Files.readString(protection);
+        assertTrue(protectionSource.contains("ExchangeCredentialAccess executionApplicationService"),
+            "公共保护服务必须通过凭证访问端口获取交易所凭证");
+        assertFalse(protectionSource.contains("TradeExecutionApplicationService"),
+            "公共保护服务不得依赖统一执行应用服务实现");
+        try (Stream<Path> strategyFiles = Files.walk(Path.of("src/main/java/org/dromara/quant/strategy"))) {
+            assertFalse(strategyFiles.filter(file -> file.toString().endsWith(".java"))
+                .anyMatch(file -> {
+                    try {
+                        return withoutComments(Files.readString(file)).contains("ExchangeCredentialAccess");
+                    } catch (IOException exception) {
+                        throw new java.io.UncheckedIOException(exception);
+                    }
+                }), "具体策略不得依赖公共交易所凭证访问端口");
+        }
 
         Path decisionService = Path.of("src/main/java/org/dromara/quant/decision/TradeDecisionLogService.java");
         assertTrue(Files.readString(decisionService).contains("implements org.dromara.quant.decision.spi.StrategyDecisionLogCapability"),
