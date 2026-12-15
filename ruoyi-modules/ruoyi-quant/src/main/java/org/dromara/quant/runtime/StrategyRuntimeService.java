@@ -47,7 +47,6 @@ import org.dromara.quant.runtime.service.StrategyPendingOrderFactsReader;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
-import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;
 import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
 import org.dromara.quant.strategy.spi.telemetry.StrategySlopeEvaluation;
 import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;
@@ -174,6 +173,7 @@ public class StrategyRuntimeService {
     private final StrategyPositionStateService stateService;
     private final StrategyPositionStateRecoveryService positionStateRecoveryService;
     private final StrategyPositionFactsReader positionFactsReader;
+    private final StrategyPositionPerformanceService positionPerformanceService;
     /**
      * 交易执行应用服务。
      */
@@ -218,8 +218,6 @@ public class StrategyRuntimeService {
     private final Map<Long, Long> nextExposureDiagnosticLogAt = new ConcurrentHashMap<>();
     @Autowired
     private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
-    @Autowired
-    private StrategyPositionPerformanceHub positionPerformanceHub;
 
     /**
      * 返回运行时生效的保证金模式；交易对覆盖优先于策略默认值。
@@ -443,9 +441,6 @@ public class StrategyRuntimeService {
         return StrategyProtectionPolicy.resolve(plugin);
     }
 
-    private static StrategyPositionPerformancePolicy positionPerformancePolicy(StrategyPlugin plugin) {
-        return StrategyPositionPerformancePolicy.resolve(plugin);
-    }
 
     /**
      * 读取正整数配置，非法时使用默认值。
@@ -2386,7 +2381,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         }
                     }
                     if (runtime.position != null && !runtime.exitCoordinating.get()) {
-                        updateRuntimeMaximumReturnRate(runtime, event.price());
+                        positionPerformanceService.updateMaximumReturnRate(runtime, event.price());
                     }
                 }
                 if (event.replay()) {
@@ -6694,7 +6689,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         runtime.state.setConfirmedProtectionStep(Math.max(previousStep, confirmedStep));
                                         runtime.state.setHighestStep(Math.max(highestStep, confirmedStep));
                                         stateService.save(runtime.state);
-                                        publishPositionPerformance(runtime);
+                                        positionPerformanceService.publish(runtime);
                                     }
                                 }
                                 if (failure != null) {
@@ -7212,7 +7207,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             }
             runtime.extremaPersistencePending = false;
             if (runtime.extremaPriceEventPending) {
-                publishPositionPerformance(runtime);
+                positionPerformanceService.publish(runtime);
                 runtime.extremaPriceEventPending = false;
             }
         }
@@ -7220,38 +7215,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     /** Persist the peak from the same fresh mark-price return-rate samples shown in the terminal. */
-    private void updateRuntimeMaximumReturnRate(ActiveRuntime runtime, BigDecimal markPrice) {
-        QuantStrategyPositionState state = runtime.state;
-        QuantPosition position = runtime.position;
-        if (state == null || position == null || state.getPositionId() == null || state.getPositionCycleKey() == null) {
-            return;
-        }
-        Integer leverage = state.getFrozenLeverage() != null ? state.getFrozenLeverage() : position.getLeverage();
-        BigDecimal rate = StrategyPositionReturnRate.calculate(position.getPositionSide(), position.getQuantity(), position.getEntryPrice(), markPrice, leverage);
-        if (rate == null) {
-            return;
-        }
-        BigDecimal peak = state.getMaximumReturnRate() == null ? BigDecimal.ZERO.max(rate) : state.getMaximumReturnRate().max(rate);
-        boolean newPeak = state.getMaximumReturnRate() == null || peak.compareTo(state.getMaximumReturnRate()) > 0;
-        if (!newPeak && !runtime.maximumReturnRatePersistencePending) {
-            return;
-        }
-        state.setMaximumReturnRate(peak);
-        try {
-            int updated = stateService.updateMaximumReturnRate(state.getInstanceId(), state.getPositionId(), state.getPositionCycleKey(), peak);
-            if (updated != 1) {
-                runtime.maximumReturnRatePersistencePending = true;
-                log.warn("持仓最大回报率未写入当前持仓周期，等待后续标记价重试 instanceId={} positionId={} symbol={}", runtime.instance.getId(), state.getPositionId(), runtime.symbol.getSymbol());
-                return;
-            }
-            runtime.maximumReturnRatePersistencePending = false;
-            publishPositionPerformance(runtime);
-        } catch (RuntimeException ex) {
-            runtime.maximumReturnRatePersistencePending = true;
-            log.warn("持仓最大回报率持久化失败，保留内存峰值并等待新标记价重试 instanceId={} positionId={} errorType={}",
-                runtime.instance.getId(), state.getPositionId(), ex.getClass().getSimpleName());
-        }
-    }
 
     /** 重载完整状态时保留同一持仓周期内尚未落库的极值，不覆盖持久化的新数量、待执行动作和恢复位。 */
     private void replaceRuntimeStatePreservingExtrema(ActiveRuntime runtime, QuantStrategyPositionState latest) {
@@ -7267,45 +7230,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     /** 仅在极值状态成功持久化后推送，避免终端显示未落库的峰值。 */
-    private void publishPositionPerformance(ActiveRuntime runtime) {
-        if (positionPerformanceHub == null || runtime.state == null || runtime.credential == null || runtime.symbol == null) {
-            return;
-        }
-        QuantStrategyPositionState state = runtime.state;
-        BigDecimal favorablePrice = "SHORT".equalsIgnoreCase(state.getDirection())
-            ? state.getLowestPriceSinceEntry() : state.getHighestPriceSinceEntry();
-        BigDecimal ladderMaximumReturnRate = null;
-        if (state.getEntryPrice() != null && state.getEntryPrice().signum() > 0 && favorablePrice != null
-            && state.getFrozenLeverage() != null && state.getFrozenLeverage() > 0) {
-            BigDecimal performanceReturnRate = positionPerformancePolicy(runtime.plugin).positionPerformanceReturnRate(
-                state.getDirection(), favorablePrice, state.getEntryPrice(), state.getFrozenLeverage());
-            ladderMaximumReturnRate = performanceReturnRate == null ? null
-                : performanceReturnRate.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
-        }
-        positionPerformanceHub.publish(new StrategyPositionPerformanceEvent(
-            runtime.credential.getId(),
-            runtime.instance.getId(),
-            state.getPositionId(),
-            state.getPositionCycleKey(),
-            runtime.symbol.getSymbol(),
-            runtime.strategy.getPluginCode(),
-            state.getDirection(),
-            state.getEntryPrice(),
-            state.getInitialPositionQty(),
-            state.getInitialMargin(),
-            state.getHighestPriceSinceEntry(),
-            state.getLowestPriceSinceEntry(),
-            state.getMaximumReturnRate(),
-            state.getHighestStep(),                    // 14 highestStep
-            state.getConfirmedProtectionStep(),        // 15 confirmedProtectionStep
-            state.getFrozenLeverage(),                 // 16 frozenLeverage
-            ladderMaximumReturnRate, // 17 ladderMaximumReturnRate
-            state.getUpdatedAt()                       // 18 updatedAt
-        ));
-//        positionPerformanceHub.publish(new StrategyPositionPerformanceEvent(runtime.credential.getId(), runtime.instance.getId(), state.getPositionId(), state.getPositionCycleKey(),
-//            runtime.symbol.getSymbol(), runtime.strategy.getPluginCode(), state.getDirection(), state.getEntryPrice(), state.getInitialPositionQty(), state.getInitialMargin(), state.getHighestPriceSinceEntry(),
-//            state.getLowestPriceSinceEntry(), state.getMaximumReturnRate()));
-    }
 
     /**
      * 同步 StrategyPlugin 计算出的动态保护单。

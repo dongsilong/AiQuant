@@ -456,7 +456,7 @@ class StrategyRuntimeSafetyTest {
         try {
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
             StrategyPositionPerformanceHub hub = mock(StrategyPositionPerformanceHub.class);
-            ReflectionTestUtils.setField(f.service, "positionPerformanceHub", hub);
+            ReflectionTestUtils.setField(f.service, "positionPerformanceService", new StrategyPositionPerformanceService(stateService, hub));
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setHighestPriceSinceEntry(new BigDecimal("110"));
 
