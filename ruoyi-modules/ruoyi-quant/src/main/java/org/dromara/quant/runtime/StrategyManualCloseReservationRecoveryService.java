@@ -111,7 +111,8 @@ class StrategyManualCloseReservationRecoveryService {
         try {
             recoveryExecutor.execute(() -> {
                 QuantExecutionRecord record = executionRecordService.findById(executionRecordId);
-                if (record == null || !dispatcher.test(record.getStrategyInstanceId(), executionRecordId)) {
+                if (record == null || record.getStrategyInstanceId() == null
+                    || !dispatcher.test(record.getStrategyInstanceId(), executionRecordId)) {
                     log.debug("当前节点未领取策略人工平仓命令 executionRecordId={} instanceId={}",
                         executionRecordId, record == null ? null : record.getStrategyInstanceId());
                 }
