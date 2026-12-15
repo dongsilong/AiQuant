@@ -1,6 +1,18 @@
 package org.dromara.quant.reconcile;
 
 import org.junit.jupiter.api.Test;
+import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import java.lang.reflect.Method;
@@ -21,6 +33,28 @@ class TradingReconciliationSchedulerTest {
         assertEquals("#{@quantProperties.reconcile.intervalSeconds.toString()}", scheduled.fixedDelayString());
         assertEquals("15", scheduled.initialDelayString());
         assertEquals(TimeUnit.SECONDS, scheduled.timeUnit());
+    }
+
+    @Test
+    void liveReconciliationSkipsNodesThatDoNotOwnTheUserStreamLease() throws Exception {
+        QuantCredentialMapper credentials = mock(QuantCredentialMapper.class);
+        TradingReconciliationService reconciliation = mock(TradingReconciliationService.class);
+        LiveUserStreamLeaseService lease = mock(LiveUserStreamLeaseService.class);
+        QuantProperties properties = new QuantProperties();
+        properties.getReconcile().setEnabled(true);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(2105976685374525441L);
+        credential.setRunMode("LIVE");
+        when(lease.ownsCurrentLease(credential.getId())).thenReturn(false);
+
+        TradingReconciliationScheduler scheduler =
+            new TradingReconciliationScheduler(credentials, reconciliation, properties, lease);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            scheduler, "runReconciliation", credential, 48);
+
+        verify(lease).ownsCurrentLease(credential.getId());
+        verifyNoInteractions(reconciliation);
+        scheduler.shutdownRetries();
     }
 
     @Test
