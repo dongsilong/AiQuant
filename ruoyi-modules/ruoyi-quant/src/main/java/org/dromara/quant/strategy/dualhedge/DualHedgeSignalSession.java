@@ -141,6 +141,7 @@ public final class DualHedgeSignalSession {
                                     DualHedgeSlopeSignalEvaluator.LiveEvaluation evaluation) {
     }
 
-    private record SessionHandle(AtomicBoolean active, AutoCloseable subscription) {
+    private record SessionHandle(AtomicBoolean active, AutoCloseable subscription,
+                                 Long strategyId, String symbol) {
     }
 }
