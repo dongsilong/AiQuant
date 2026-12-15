@@ -45,7 +45,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         coordinator.settle(7L, "SHORT");
 
-        verify(positions).settleConfirmedHedgeLegClose(
+        verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "SHORT", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO, "CLOSE", new BigDecimal("10"));
         verify(rounds).settleLegClose(7L, "SHORT", 101L, "CLOSED", 12);
     }
@@ -60,7 +60,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         coordinator.settle(7L, "LONG");
 
-        verify(positions).settleConfirmedHedgeLegClose(
+        verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "LONG", 101L, "cycle-a", "tp-key", "client-tp",
             new BigDecimal("5"), "FIRST_TAKE_PROFIT", new BigDecimal("5"));
         verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
@@ -77,11 +77,11 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         assertTrue(coordinator.recoverDefinitelyFailed(7L, "LONG"));
 
-        var order = inOrder(rounds, executions, positions);
+        var order = inOrder(rounds, executions, positions, hedgePositions);
         order.verify(rounds).findByIdForUpdate(7L);
         order.verify(executions).findForUpdate(3L, "close-key");
         order.verify(positions).findByInstanceForUpdate(30L, "LONG");
-        order.verify(positions).settleConfirmedHedgeLegClose(
+        order.verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "LONG", 101L, "cycle-a", "close-key", "client-close",
             new BigDecimal("10"), "CLOSE", BigDecimal.ZERO);
         order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
@@ -128,7 +128,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
 
-        verify(positions, never()).settleConfirmedHedgeLegClose(
+        verify(hedgePositions, never()).settleConfirmedHedgeLegClose(
             anyLong(), anyString(), anyLong(), anyString(), anyString(), anyString(),
             any(), anyString(), any());
         verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
@@ -218,7 +218,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
             () -> coordinator.settle(7L, "LONG"));
 
-        verify(positions).settleConfirmedHedgeLegClose(
+        verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "LONG", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO, "CLOSE", new BigDecimal("10"));
     }
 
