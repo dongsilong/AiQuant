@@ -175,6 +175,7 @@ public class StrategyRuntimeService {
     private final StrategyPositionPerformanceService positionPerformanceService;
     private final StrategyMarketDataReadinessService marketDataReadinessService;
     private final StrategyRuntimeTelemetryService runtimeTelemetryService;
+    private final StrategyEntryMarketDataService entryMarketDataService;
     /**
      * 交易执行应用服务。
      */
