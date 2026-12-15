@@ -375,19 +375,27 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             if (!expectedSymbol.equalsIgnoreCase(actualSymbol)) {
                 throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 配置回查返回了不匹配的交易对");
             }
-            String isolated = string(row, "getIsolated");
-            String mode = null;
-            if ("true".equalsIgnoreCase(isolated)) {
-                mode = "ISOLATED";
-            } else if ("false".equalsIgnoreCase(isolated)) {
-                mode = "CROSSED";
-            }
-            if (mode == null) {
-                String raw = string(row, "getMarginType");
-                if ("ISOLATED".equalsIgnoreCase(raw)) {
+            // /fapi/v1/symbolConfig 的正式字段是 marginType。优先读取该字段，
+            // 仅在旧版/兼容 DTO 未暴露该字段时才回退到 isolated。
+            String rawMarginType = string(row, "getMarginType");
+            String mode;
+            if (rawMarginType != null && !rawMarginType.isBlank()) {
+                if ("ISOLATED".equalsIgnoreCase(rawMarginType)) {
                     mode = "ISOLATED";
-                } else if ("CROSS".equalsIgnoreCase(raw) || "CROSSED".equalsIgnoreCase(raw)) {
+                } else if ("CROSS".equalsIgnoreCase(rawMarginType) || "CROSSED".equalsIgnoreCase(rawMarginType)) {
                     mode = "CROSSED";
+                } else {
+                    throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+                        "Binance 返回了不支持的保证金模式: symbol=" + expectedSymbol + ", marginType=" + rawMarginType);
+                }
+            } else {
+                String isolated = string(row, "getIsolated");
+                if ("true".equalsIgnoreCase(isolated)) {
+                    mode = "ISOLATED";
+                } else if ("false".equalsIgnoreCase(isolated)) {
+                    mode = "CROSSED";
+                } else {
+                    mode = null;
                 }
             }
             String rawLeverage = string(row, "getLeverage");
@@ -400,8 +408,15 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             } catch (NumberFormatException ex) {
                 throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 返回的杠杆值无效");
             }
-            if (leverage < 1 || leverage > 125 || actualMode != null && !actualMode.equals(mode) || actualLeverage != null && actualLeverage != leverage) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 不同持仓方向的保证金/杠杆配置不一致");
+            if (leverage < 1 || leverage > 125) {
+                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+                    "Binance 返回的杠杆值超出有效范围: symbol=" + expectedSymbol + ", leverage=" + leverage);
+            }
+            if (actualMode != null && (!actualMode.equals(mode) || actualLeverage != leverage)) {
+                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+                    "Binance 返回的交易对配置行不一致: symbol=" + expectedSymbol
+                        + ", firstMarginMode=" + actualMode + ", firstLeverage=" + actualLeverage
+                        + ", currentMarginMode=" + mode + ", currentLeverage=" + leverage);
             }
             actualMode = mode;
             actualLeverage = leverage;
