@@ -277,4 +277,12 @@ public class StrategyRuntimeTelemetryService {
     }
 
     static long remainingEventFreshnessMillis(Instant eventTime, Instant receivedAt, Instant localNow,
+            Instant exchangeNow, long maxEventAgeMillis) {
+        if (!MarketEventFreshness.isFresh(eventTime, receivedAt, localNow, exchangeNow, maxEventAgeMillis)) {
+            return 0L;
+        }
+        long eventAgeMillis = java.time.Duration.between(eventTime, exchangeNow).toMillis();
+        long receivedAgeMillis = java.time.Duration.between(receivedAt, localNow).toMillis();
+        return Math.max(0L, Math.min(maxEventAgeMillis - eventAgeMillis, maxEventAgeMillis - receivedAgeMillis));
+    }
 }
