@@ -138,8 +138,6 @@ public class StrategyRuntimeService {
     private final StrategyPendingOrderFactsReader pendingOrderFactsReader;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /** 周期性扫描数据库中的 RESERVED 命令，弥补 Redis Pub/Sub 消息丢失。 */
-    /** Dedicated executor prevents slow account renewals from serializing unrelated strategy leases. */
-    private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /**
      * 策略斜率结果 SSE 事件中心。
      */
@@ -153,6 +151,7 @@ public class StrategyRuntimeService {
     private final StrategyCredentialLifecycleEventService credentialLifecycleEventService;
     private final StrategyClosedProtectionCleanupRecoveryService closedProtectionCleanupRecoveryService;
     private final StrategyRuntimeCredentialVersionRefreshService credentialVersionRefreshService;
+    private final StrategyRuntimeLeaseRenewalService leaseRenewalService;
     /**
      * 同 K 线开仓保护服务。
      */
@@ -988,48 +987,8 @@ public class StrategyRuntimeService {
     }
 
 
-    /**
-     * 独立续期任务维护本地 epoch 缓存。续期期间继续使用尚未到期的旧证明；
-     * 续期失败或结果不明确时不延长有效期，到期后行情决策自动 fail closed。
-     */
     public void renewActiveRuntimeLeases() {
-        runtimeExtensionCoordinator.renewActiveRuntimeLeases();
-        for (ActiveRuntime runtime : activeRuntimes.values()) {
-            if (runtime == null || runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
-                || !runtime.leaseRenewing.compareAndSet(false, true)) {
-                continue;
-            }
-            try {
-                leaseRenewalExecutor.execute(() -> {
-                    try {
-                        StrategyRuntimeLeaseService.LeaseSnapshot snapshot = null;
-                        runtime.leaseOperationLock.lock();
-                        try {
-                            if (!runtime.closed) snapshot = leaseService.acquireOrRenewSnapshot(
-                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
-                            synchronized (runtime) {
-                                if (runtime.closed) invalidateLeaseSnapshot(runtime);
-                                else if (snapshot != null) updateLeaseSnapshot(runtime, snapshot);
-                            }
-                        } finally {
-                            runtime.leaseOperationLock.unlock();
-                        }
-                        if (snapshot == null && !runtime.closed) {
-                            log.error("策略运行租约续期未能确认 epoch，缓存仅保持至原有效期 instanceId={} credentialId={} symbol={}",
-                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
-                        }
-                    } catch (RuntimeException ex) {
-                        log.error("策略运行租约续期异常，缓存仅保持至原有效期 instanceId={} credentialId={} symbol={}",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), ex);
-                    } finally {
-                        runtime.leaseRenewing.set(false);
-                    }
-                });
-            } catch (RuntimeException ex) {
-                runtime.leaseRenewing.set(false);
-                log.error("策略运行租约续期任务无法提交，缓存仅保持至原有效期 instanceId={}", runtime.instance.getId(), ex);
-            }
-        }
+        leaseRenewalService.renew(activeRuntimes.values());
     }
 
     /** Invalidate cached position facts atomically with the in-flight reconciliation fence. */
@@ -6712,7 +6671,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         stopAll();
         runtimeExtensionCoordinator.stopAll();
         recoveryExecutor.shutdownNow();
-        leaseRenewalExecutor.shutdownNow();
+        leaseRenewalService.close();
     }
 
     /**
