@@ -5472,212 +5472,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             return true;
         }
         if (order == null) {
-            if (closeNotExecutedProven && execution != null
-                && executionRecordService.hasVerifiedCloseAbsence(execution)
-                && "TESTNET".equalsIgnoreCase(runtime.credential.getRunMode())
-                && runtime.state.getPositionId() != null
-                && runtime.state.getPositionCycleKey() != null && !runtime.state.getPositionCycleKey().isBlank()) {
-                QuantPosition verifiedPosition = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-                boolean positionMatches = verifiedPosition != null
-                    && runtime.state.getPositionId().equals(verifiedPosition.getId())
-                    && runtime.symbol.getSymbol().equalsIgnoreCase(verifiedPosition.getSymbol())
-                    && runtime.state.getDirection() != null
-                    && runtime.state.getDirection().equalsIgnoreCase(verifiedPosition.getPositionSide())
-                    && runtime.state.getPositionQty() != null
-                    && verifiedPosition.getQuantity() != null
-                    && verifiedPosition.getQuantity().compareTo(runtime.state.getPositionQty()) == 0;
-                if (!positionMatches) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    log.warn("CLOSE 未执行证明已成立，但本地持仓身份或数量与策略周期不一致，继续保留恢复阻断 instanceId={} symbol={} positionId={} stateQuantity={} localPositionId={} localQuantity={}",
-                        runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), runtime.state.getPositionQty(),
-                        verifiedPosition == null ? null : verifiedPosition.getId(),
-                        verifiedPosition == null ? null : verifiedPosition.getQuantity());
-                    return true;
-                }
-
-                QuantStrategyPositionState recoveredState = new QuantStrategyPositionState();
-                BeanUtils.copyProperties(runtime.state, recoveredState);
-                clearPending(recoveredState);
-                recoveredState.setStatus("OPEN");
-                recoveredState.setPositionQty(verifiedPosition.getQuantity());
-                // 先解除未知执行身份，但保持恢复标志，直到硬止损和动态保护整轮重新确认。
-                updateOtherRecoveryState(recoveredState, true, false);
-                stateService.save(recoveredState);
-
-                runtime.state = recoveredState;
-                runtime.position = verifiedPosition;
-                runtime.position.setProtectionCycleKey(recoveredState.getPositionCycleKey());
-                runtime.protectionDegraded = true;
-                ensureHardStop(runtime);
-                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
-                if (current != null && current.signum() > 0) {
-                    syncPluginProtections(runtime, buildContext(runtime, current,
-                        new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
-                            runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
-                }
-                log.warn("未知 CLOSE 请求已通过双重完整核验确认未执行，恢复原持仓并重新同步保护 instanceId={} symbol={} positionId={} positionCycleKey={} quantity={} pendingAction={} executionId={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), recoveredState.getPositionId(),
-                    recoveredState.getPositionCycleKey(), recoveredState.getPositionQty(), runtime.state.getPendingAction(),
-                    execution.getId());
-                return false;
-            }
-            if (closedCloseProven && snapshots != null && snapshots.stream().allMatch(p -> runtime.symbol.getSymbol().equalsIgnoreCase(p.symbol())
-
-                && p.quantity() != null && p.quantity().signum() == 0)) {
-                // 仅在账户空仓、完整成交数量与原持仓完全吻合且普通活动订单为空后，才允许结束未知退出。
-                BigDecimal recoveredPositionQty = runtime.state.getPositionQty();
-                if ("MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    boolean closeAbsenceAlreadyVerified = execution != null
-                        && executionRecordService.hasVerifiedCloseAbsence(execution);
-                    boolean manualCloseIdentityMatches = execution != null
-                        && "CLOSE".equalsIgnoreCase(execution.getOperationType())
-                        && execution.getExchangeOrderId() == null
-                        && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
-                        && Objects.equals(execution.getCredentialId(), runtime.credential.getId())
-                        && Objects.equals(execution.getStrategyInstanceId(), runtime.instance.getId())
-                        && Objects.equals(execution.getSymbol(), runtime.symbol.getSymbol())
-                        && Objects.equals(execution.getPositionId(), runtime.state.getPositionId())
-                        && Objects.equals(execution.getPositionCycleKey(), runtime.state.getPositionCycleKey())
-                        && Objects.equals(execution.getIdempotencyKey(), runtime.state.getPendingIdempotencyKey())
-                        && Objects.equals(execution.getClientOrderId(), runtime.state.getPendingClientOrderId());
-                    if (!manualCloseIdentityMatches
-                        || !closeAbsenceAlreadyVerified && !historicalOrderAbsenceConfirmed) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("未知人工平仓订单未取得完整缺失证明，禁止仅凭空仓成交总量清除人工恢复门禁 instanceId={} symbol={} executionId={} historicalOrderAbsent={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution == null ? null : execution.getId(),
-                            historicalOrderAbsenceConfirmed);
-                        return true;
-                    }
-                    ProtectionOrderJournalService.ConfirmedProtectionFill protectionFill =
-                        confirmedManualCloseProtectionFill(runtime, execution, recoveredPositionQty);
-                    if (protectionFill == null || protectionFill.quantity().compareTo(recoveredPositionQty) != 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("未知人工平仓订单导致空仓，但完整保护子订单成交无法精确覆盖原持仓数量，继续保留人工恢复门禁 instanceId={} symbol={} executionId={} positionQuantity={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId(), recoveredPositionQty);
-                        return true;
-                    }
-                    notifyConcurrentProtectionFillSafely(runtime, protectionFill);
-                    if (!closeAbsenceAlreadyVerified) {
-                        closeAbsenceAlreadyVerified = executionRecordService.recordVerifiedCloseAbsence(execution,
-                            "完整保护子订单成交精确覆盖本持仓周期全部减仓，且交易所订单/成交历史完整核验未发现人工平仓成交",
-                            LocalDateTime.now(java.time.ZoneOffset.UTC));
-                    }
-                    if (!closeAbsenceAlreadyVerified && !executionRecordService.hasVerifiedCloseAbsence(execution)) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.info("保护子订单已证明完整平仓，人工平仓订单缺失证明尚未成熟，继续保留恢复门禁 instanceId={} symbol={} executionId={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId());
-                        return true;
-                    }
-                }
-                if (!cancelStaleProtection(runtime)) {
-                    return true;
-                }
-                try {
-                    List<ExchangeGateway.ProtectionOrderSnapshot> remainingProtections =
-                        gateway.queryProtectionOrders(credential, runtime.symbol.getSymbol());
-                    if (remainingProtections == null || !remainingProtections.isEmpty()) {
-                        runtime.protectionCleanupPending = true;
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("未知退出已核实空仓，但交易所仍有活动保护单，继续阻断策略 instanceId={} symbol={} remainingProtections={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), remainingProtections == null ? "UNKNOWN" : remainingProtections.size());
-                        return true;
-                    }
-                } catch (RuntimeException ex) {
-                    runtime.protectionCleanupPending = true;
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    log.warn("未知退出已核实空仓，但保护单最终核查失败，继续阻断策略 instanceId={} symbol={} errorType={}",
-                        runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
-                    return true;
-                }
-                runtime.position = null;
-                blockCloseCandleAtExchangeTime(runtime, Instant.now());
-                stateService.markClosed(runtime.state);
-                runtime.state = stateService.findByInstance(runtime.instance.getId());
-                log.warn("未知退出恢复完成：交易所空仓、成交数量匹配且无活动订单/保护单 instanceId={} symbol={} pendingAction={} positionQty={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state == null ? null : runtime.state.getPendingAction(),
-                    recoveredPositionQty);
-                return true;
-            }
-            if (snapshots != null && !snapshots.isEmpty()) {
-                // 查不到订单不代表没有敞口：刷新实际持仓，外层继续挂载硬止损，保留待确认身份。
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-                if (runtime.position != null && execution != null
-                    && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())
-                    && runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
-                    && runtime.position.getQuantity() != null
-                    && runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
-                    BigDecimal protectedDecrease = runtime.state.getPositionQty().subtract(runtime.position.getQuantity());
-                    ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill =
-                        confirmedManualCloseProtectionFill(runtime, execution, protectedDecrease);
-                    if (concurrentProtectionFill != null) {
-                        runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
-                        runtime.state.setPositionQty(runtime.position.getQuantity());
-                        // 只确认保护成交事实；未知人工订单身份及其恢复门禁必须继续保留。
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
-                        log.info("人工平仓订单仍未知期间已独立确认保护单减仓，保留人工执行恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} protectedQuantity={} remainingQuantity={} executionId={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
-                            runtime.state.getPositionCycleKey(), concurrentProtectionFill.quantity(),
-                            runtime.state.getPositionQty(), execution.getId());
-                    } else {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("人工平仓订单仍未知且持仓已减少，但保护子订单成交无法精确匹配，保留原持仓数量和人工恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} stateQuantity={} exchangeQuantity={} executionId={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
-                            runtime.state.getPositionCycleKey(), runtime.state.getPositionQty(),
-                            runtime.position.getQuantity(), execution.getId());
-                    }
-                }
-            }
-            if (runtime.lastPendingOrderQueryFailure != null) {
-                // A timeout, rate limit, or other query error is not evidence that the order
-                // was absent. Keep the original pending identity and recovery block; do not
-                // increase not-found confirmations based on a failed read.
-                updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
-                stateService.save(runtime.state);
-                long now = System.currentTimeMillis();
-                if (now - runtime.lastPendingOrderQueryFailureLogAt >= 60_000L) {
-                    runtime.lastPendingOrderQueryFailureLogAt = now;
-                    log.warn("待确认订单查询失败，保留 UNKNOWN 身份且不累计未找到次数 instanceId={} credentialId={} symbol={} runMode={} orderId={} clientOrderId={} queryFailure={}",
-                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
-                        runtime.state.getPendingOrderId(), runtime.state.getPendingClientOrderId(), runtime.lastPendingOrderQueryFailure);
-                }
-                return true;
-            }
-            int confirmations = runtime.state.getPendingNotFoundConfirmations() == null ? 0 : runtime.state.getPendingNotFoundConfirmations();
-            confirmations++;
-            runtime.state.setPendingNotFoundConfirmations(confirmations);
-            if (confirmations < 3) {
-                stateService.save(runtime.state);
-                return true;
-            }
-            if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus()) && snapshots != null && snapshots.isEmpty() && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending) {
-                runtime.position = null;
-                releaseFailedOpenEntryGuard(runtime);
-                stateService.markClosedClearingOtherRecovery(runtime.state);
-                log.info("待确认开仓恢复完成：执行已明确失败且交易所空仓 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return true;
-            }
-            updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
-                stateService.save(runtime.state);
-            // UNKNOWN 可能是交易所请求已受理但响应丢失，不能仅凭多次未找到就清除保护。
-            // 将重复诊断降为每 6 次一次，避免恢复卡住时持续刷 WARN；每次恢复仍会查询订单事实。
-            if (confirmations % 6 == 0) {
-                log.warn("待确认订单仍未在活动/历史订单中找到，保留交易保护 instanceId={} credentialId={} symbol={} runMode={} pendingAction={} executionStatus={} executionId={} idempotencyKey={} pendingOrderId={} pendingClientOrderId={} positionCount={} orderQueryFailure={} notFoundConfirmations={}",
-                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
-                    runtime.state.getPendingAction(), execution == null ? "MISSING" : execution.getExecutionStatus(),
-                    execution == null ? null : execution.getId(), runtime.state.getPendingIdempotencyKey(),
-                    runtime.state.getPendingOrderId(), runtime.state.getPendingClientOrderId(),
-                    snapshots == null ? null : snapshots.size(), runtime.lastPendingOrderQueryFailure, confirmations);
-            }
-            return true;
+            return reconcilePendingExecutionWithoutOrder(runtime, execution, snapshots, credential,
+                closedCloseProven, closeNotExecutedProven, historicalOrderAbsenceConfirmed);
         }
         String status = order.status();
         if ("NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status)) {
@@ -6092,6 +5888,217 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
             }
             return true;
+        }
+        return true;
+    }
+
+    private boolean reconcilePendingExecutionWithoutOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
+            List<ExchangeGateway.PositionSnapshot> snapshots, ExchangeGateway.Credential credential,
+            boolean closedCloseProven, boolean closeNotExecutedProven, boolean historicalOrderAbsenceConfirmed) {
+        if (closeNotExecutedProven && execution != null
+            && executionRecordService.hasVerifiedCloseAbsence(execution)
+            && "TESTNET".equalsIgnoreCase(runtime.credential.getRunMode())
+            && runtime.state.getPositionId() != null
+            && runtime.state.getPositionCycleKey() != null && !runtime.state.getPositionCycleKey().isBlank()) {
+            QuantPosition verifiedPosition = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+            boolean positionMatches = verifiedPosition != null
+                && runtime.state.getPositionId().equals(verifiedPosition.getId())
+                && runtime.symbol.getSymbol().equalsIgnoreCase(verifiedPosition.getSymbol())
+                && runtime.state.getDirection() != null
+                && runtime.state.getDirection().equalsIgnoreCase(verifiedPosition.getPositionSide())
+                && runtime.state.getPositionQty() != null
+                && verifiedPosition.getQuantity() != null
+                && verifiedPosition.getQuantity().compareTo(runtime.state.getPositionQty()) == 0;
+            if (!positionMatches) {
+                updateOtherRecoveryState(runtime.state, true, true);
+                stateService.save(runtime.state);
+                log.warn("CLOSE 未执行证明已成立，但本地持仓身份或数量与策略周期不一致，继续保留恢复阻断 instanceId={} symbol={} positionId={} stateQuantity={} localPositionId={} localQuantity={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), runtime.state.getPositionQty(),
+                    verifiedPosition == null ? null : verifiedPosition.getId(),
+                    verifiedPosition == null ? null : verifiedPosition.getQuantity());
+                return true;
+            }
+
+            QuantStrategyPositionState recoveredState = new QuantStrategyPositionState();
+            BeanUtils.copyProperties(runtime.state, recoveredState);
+            clearPending(recoveredState);
+            recoveredState.setStatus("OPEN");
+            recoveredState.setPositionQty(verifiedPosition.getQuantity());
+            // 先解除未知执行身份，但保持恢复标志，直到硬止损和动态保护整轮重新确认。
+            updateOtherRecoveryState(recoveredState, true, false);
+            stateService.save(recoveredState);
+
+            runtime.state = recoveredState;
+            runtime.position = verifiedPosition;
+            runtime.position.setProtectionCycleKey(recoveredState.getPositionCycleKey());
+            runtime.protectionDegraded = true;
+            ensureHardStop(runtime);
+            BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
+            if (current != null && current.signum() > 0) {
+                syncPluginProtections(runtime, buildContext(runtime, current,
+                    new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
+                        runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+            }
+            log.warn("未知 CLOSE 请求已通过双重完整核验确认未执行，恢复原持仓并重新同步保护 instanceId={} symbol={} positionId={} positionCycleKey={} quantity={} pendingAction={} executionId={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), recoveredState.getPositionId(),
+                recoveredState.getPositionCycleKey(), recoveredState.getPositionQty(), runtime.state.getPendingAction(),
+                execution.getId());
+            return false;
+        }
+        if (closedCloseProven && snapshots != null && snapshots.stream().allMatch(p -> runtime.symbol.getSymbol().equalsIgnoreCase(p.symbol())
+
+            && p.quantity() != null && p.quantity().signum() == 0)) {
+            // 仅在账户空仓、完整成交数量与原持仓完全吻合且普通活动订单为空后，才允许结束未知退出。
+            BigDecimal recoveredPositionQty = runtime.state.getPositionQty();
+            if ("MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                boolean closeAbsenceAlreadyVerified = execution != null
+                    && executionRecordService.hasVerifiedCloseAbsence(execution);
+                boolean manualCloseIdentityMatches = execution != null
+                    && "CLOSE".equalsIgnoreCase(execution.getOperationType())
+                    && execution.getExchangeOrderId() == null
+                    && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
+                    && Objects.equals(execution.getCredentialId(), runtime.credential.getId())
+                    && Objects.equals(execution.getStrategyInstanceId(), runtime.instance.getId())
+                    && Objects.equals(execution.getSymbol(), runtime.symbol.getSymbol())
+                    && Objects.equals(execution.getPositionId(), runtime.state.getPositionId())
+                    && Objects.equals(execution.getPositionCycleKey(), runtime.state.getPositionCycleKey())
+                    && Objects.equals(execution.getIdempotencyKey(), runtime.state.getPendingIdempotencyKey())
+                    && Objects.equals(execution.getClientOrderId(), runtime.state.getPendingClientOrderId());
+                if (!manualCloseIdentityMatches
+                    || !closeAbsenceAlreadyVerified && !historicalOrderAbsenceConfirmed) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("未知人工平仓订单未取得完整缺失证明，禁止仅凭空仓成交总量清除人工恢复门禁 instanceId={} symbol={} executionId={} historicalOrderAbsent={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), execution == null ? null : execution.getId(),
+                        historicalOrderAbsenceConfirmed);
+                    return true;
+                }
+                ProtectionOrderJournalService.ConfirmedProtectionFill protectionFill =
+                    confirmedManualCloseProtectionFill(runtime, execution, recoveredPositionQty);
+                if (protectionFill == null || protectionFill.quantity().compareTo(recoveredPositionQty) != 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("未知人工平仓订单导致空仓，但完整保护子订单成交无法精确覆盖原持仓数量，继续保留人工恢复门禁 instanceId={} symbol={} executionId={} positionQuantity={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId(), recoveredPositionQty);
+                    return true;
+                }
+                notifyConcurrentProtectionFillSafely(runtime, protectionFill);
+                if (!closeAbsenceAlreadyVerified) {
+                    closeAbsenceAlreadyVerified = executionRecordService.recordVerifiedCloseAbsence(execution,
+                        "完整保护子订单成交精确覆盖本持仓周期全部减仓，且交易所订单/成交历史完整核验未发现人工平仓成交",
+                        LocalDateTime.now(java.time.ZoneOffset.UTC));
+                }
+                if (!closeAbsenceAlreadyVerified && !executionRecordService.hasVerifiedCloseAbsence(execution)) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.info("保护子订单已证明完整平仓，人工平仓订单缺失证明尚未成熟，继续保留恢复门禁 instanceId={} symbol={} executionId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId());
+                    return true;
+                }
+            }
+            if (!cancelStaleProtection(runtime)) {
+                return true;
+            }
+            try {
+                List<ExchangeGateway.ProtectionOrderSnapshot> remainingProtections =
+                    gateway.queryProtectionOrders(credential, runtime.symbol.getSymbol());
+                if (remainingProtections == null || !remainingProtections.isEmpty()) {
+                    runtime.protectionCleanupPending = true;
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("未知退出已核实空仓，但交易所仍有活动保护单，继续阻断策略 instanceId={} symbol={} remainingProtections={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), remainingProtections == null ? "UNKNOWN" : remainingProtections.size());
+                    return true;
+                }
+            } catch (RuntimeException ex) {
+                runtime.protectionCleanupPending = true;
+                updateOtherRecoveryState(runtime.state, true, true);
+                stateService.save(runtime.state);
+                log.warn("未知退出已核实空仓，但保护单最终核查失败，继续阻断策略 instanceId={} symbol={} errorType={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
+                return true;
+            }
+            runtime.position = null;
+            blockCloseCandleAtExchangeTime(runtime, Instant.now());
+            stateService.markClosed(runtime.state);
+            runtime.state = stateService.findByInstance(runtime.instance.getId());
+            log.warn("未知退出恢复完成：交易所空仓、成交数量匹配且无活动订单/保护单 instanceId={} symbol={} pendingAction={} positionQty={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state == null ? null : runtime.state.getPendingAction(),
+                recoveredPositionQty);
+            return true;
+        }
+        if (snapshots != null && !snapshots.isEmpty()) {
+            // 查不到订单不代表没有敞口：刷新实际持仓，外层继续挂载硬止损，保留待确认身份。
+            runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+            if (runtime.position != null && execution != null
+                && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())
+                && runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
+                && runtime.position.getQuantity() != null
+                && runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
+                BigDecimal protectedDecrease = runtime.state.getPositionQty().subtract(runtime.position.getQuantity());
+                ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill =
+                    confirmedManualCloseProtectionFill(runtime, execution, protectedDecrease);
+                if (concurrentProtectionFill != null) {
+                    runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
+                    runtime.state.setPositionQty(runtime.position.getQuantity());
+                    // 只确认保护成交事实；未知人工订单身份及其恢复门禁必须继续保留。
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                    log.info("人工平仓订单仍未知期间已独立确认保护单减仓，保留人工执行恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} protectedQuantity={} remainingQuantity={} executionId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
+                        runtime.state.getPositionCycleKey(), concurrentProtectionFill.quantity(),
+                        runtime.state.getPositionQty(), execution.getId());
+                } else {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("人工平仓订单仍未知且持仓已减少，但保护子订单成交无法精确匹配，保留原持仓数量和人工恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} stateQuantity={} exchangeQuantity={} executionId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
+                        runtime.state.getPositionCycleKey(), runtime.state.getPositionQty(),
+                        runtime.position.getQuantity(), execution.getId());
+                }
+            }
+        }
+        if (runtime.lastPendingOrderQueryFailure != null) {
+            // A timeout, rate limit, or other query error is not evidence that the order
+            // was absent. Keep the original pending identity and recovery block; do not
+            // increase not-found confirmations based on a failed read.
+            updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
+            stateService.save(runtime.state);
+            long now = System.currentTimeMillis();
+            if (now - runtime.lastPendingOrderQueryFailureLogAt >= 60_000L) {
+                runtime.lastPendingOrderQueryFailureLogAt = now;
+                log.warn("待确认订单查询失败，保留 UNKNOWN 身份且不累计未找到次数 instanceId={} credentialId={} symbol={} runMode={} orderId={} clientOrderId={} queryFailure={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
+                    runtime.state.getPendingOrderId(), runtime.state.getPendingClientOrderId(), runtime.lastPendingOrderQueryFailure);
+            }
+            return true;
+        }
+        int confirmations = runtime.state.getPendingNotFoundConfirmations() == null ? 0 : runtime.state.getPendingNotFoundConfirmations();
+        confirmations++;
+        runtime.state.setPendingNotFoundConfirmations(confirmations);
+        if (confirmations < 3) {
+            stateService.save(runtime.state);
+            return true;
+        }
+        if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus()) && snapshots != null && snapshots.isEmpty() && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending) {
+            runtime.position = null;
+            releaseFailedOpenEntryGuard(runtime);
+            stateService.markClosedClearingOtherRecovery(runtime.state);
+            log.info("待确认开仓恢复完成：执行已明确失败且交易所空仓 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
+            return true;
+        }
+        updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
+            stateService.save(runtime.state);
+        // UNKNOWN 可能是交易所请求已受理但响应丢失，不能仅凭多次未找到就清除保护。
+        // 将重复诊断降为每 6 次一次，避免恢复卡住时持续刷 WARN；每次恢复仍会查询订单事实。
+        if (confirmations % 6 == 0) {
+            log.warn("待确认订单仍未在活动/历史订单中找到，保留交易保护 instanceId={} credentialId={} symbol={} runMode={} pendingAction={} executionStatus={} executionId={} idempotencyKey={} pendingOrderId={} pendingClientOrderId={} positionCount={} orderQueryFailure={} notFoundConfirmations={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
+                runtime.state.getPendingAction(), execution == null ? "MISSING" : execution.getExecutionStatus(),
+                execution == null ? null : execution.getId(), runtime.state.getPendingIdempotencyKey(),
+                runtime.state.getPendingOrderId(), runtime.state.getPendingClientOrderId(),
+                snapshots == null ? null : snapshots.size(), runtime.lastPendingOrderQueryFailure, confirmations);
         }
         return true;
     }
