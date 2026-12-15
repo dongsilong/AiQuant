@@ -103,7 +103,7 @@ public class StrategySymbolAdmissionService {
             }
 
             ExchangeGateway.Credential exchangeCredential = ExchangeCredentialFactory.from(credential);
-            ExchangeGateway.SymbolRule rule = gateway.queryTradingRule(exchangeCredential, symbol.getSymbol());
+            ExchangeGateway.SymbolRule rule = gateway.queryTradingRule("PAPER".equals(runMode) ? null : exchangeCredential, symbol.getSymbol());
             if (rule == null || rule.symbol() == null || !symbol.getSymbol().equalsIgnoreCase(rule.symbol())
                 || !"TRADING".equalsIgnoreCase(rule.status())) {
                 throw new IllegalStateException("当前账户环境没有有效的交易对规则");
