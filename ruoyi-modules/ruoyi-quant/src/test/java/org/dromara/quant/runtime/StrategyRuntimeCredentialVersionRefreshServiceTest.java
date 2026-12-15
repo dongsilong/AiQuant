@@ -1,6 +1,9 @@
 package org.dromara.quant.runtime;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -9,6 +12,7 @@ import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -20,6 +24,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class StrategyRuntimeCredentialVersionRefreshServiceTest {
+
+    @BeforeAll
+    static void initializeCredentialLambdaMetadata() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), QuantCredential.class);
+    }
 
     @Test
     void schedulesInvalidationWhenPersistedCredentialVersionChanges() {
