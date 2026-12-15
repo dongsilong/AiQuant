@@ -3,6 +3,7 @@ package org.dromara.quant.runtime;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.strategy.StrategyMarketDataRequirement;
 import org.springframework.stereotype.Service;
 
 /**
