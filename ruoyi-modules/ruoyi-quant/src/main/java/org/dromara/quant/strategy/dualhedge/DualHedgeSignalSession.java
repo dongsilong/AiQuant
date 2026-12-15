@@ -101,7 +101,6 @@ public final class DualHedgeSignalSession {
             synchronized (sessions) {
                 sessions.put(context, handle);
             }
-            context.register((AutoCloseable) () -> stop(context));
         } catch (RuntimeException ex) {
             telemetryHub.unregisterRuntime(strategyId, context.credentialId(), normalizedSymbol, "15m", context.instanceId());
             stop(context);
@@ -111,7 +110,7 @@ public final class DualHedgeSignalSession {
 
     /**
      * 只停止该实例的新信号订阅，不释放 COMPUTE 租约及持仓管理上下文。
-     * 实例上下文最终关闭时会再次调用该方法；底层订阅句柄保证幂等关闭。
+     * 实例上下文的关闭由 Runtime 插件统一管理，避免多个组件重复注册停止回调。
      */
     public void stop(StrategyRuntimeInstanceContext context) {
         if (context == null) {
