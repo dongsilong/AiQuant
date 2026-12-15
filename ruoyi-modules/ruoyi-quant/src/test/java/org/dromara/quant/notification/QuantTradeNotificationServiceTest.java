@@ -1237,7 +1237,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("0.5", data.get("closedQuantity"));
         assertEquals("1.5", data.get("remainingQuantity"));
         assertEquals("100", data.get("entryPrice"));
-        verify(mapper, never()).insert(argThat(notification -> "SYSTEM".equals(notification.getChannel())));
+        verify(mapper, never()).insert(argThat((QuantNotification notification) -> "SYSTEM".equals(notification.getChannel())));
     }
 
     @Test
