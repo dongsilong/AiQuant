@@ -48,7 +48,7 @@ public class DualHedgePositionStateService {
             throw new IllegalArgumentException("双腿开仓状态缺少有效的实例、订单身份或冻结参数");
         }
 
-        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state != null && "OPEN_PENDING".equals(state.getStatus()) && "OPEN".equals(state.getPendingAction())
             && idempotencyKey.equals(state.getPendingIdempotencyKey())
             && clientOrderId.equals(state.getPendingClientOrderId())
@@ -80,7 +80,7 @@ public class DualHedgePositionStateService {
             state.setInstanceId(instanceId);
             state.setLegKey(normalizedLegKey);
         } else {
-            resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
+            positionStateService.resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
         }
         state.setPositionId(null);
         state.setPositionCycleKey(java.util.UUID.randomUUID().toString());
@@ -117,7 +117,7 @@ public class DualHedgePositionStateService {
         state.setProtectionUnsafeRecovery(false);
         state.setPendingNotFoundConfirmations(0);
         state.setOpenedAt(null);
-        save(state);
+        positionStateService.save(state);
         return state;
     }
 
@@ -134,7 +134,7 @@ public class DualHedgePositionStateService {
             || clientOrderId == null || clientOrderId.isBlank()) {
             throw new IllegalArgumentException("双腿未发送开仓清理身份无效");
         }
-        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state == null || !"OPEN_PENDING".equals(state.getStatus())
             || !"OPEN".equals(state.getPendingAction())
             || !idempotencyKey.equals(state.getPendingIdempotencyKey())
@@ -144,7 +144,7 @@ public class DualHedgePositionStateService {
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0) {
             throw new IllegalStateException("双腿待确认持仓不再是精确的未发送 OPEN_PENDING，拒绝清理");
         }
-        markClosedClearingOtherRecovery(state);
+        positionStateService.markClosedClearingOtherRecovery(state);
     }
 
     @Transactional(rollbackFor = Exception.class)
