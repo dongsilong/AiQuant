@@ -7,7 +7,7 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.OpenCapacityService;
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +35,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
     private final OpenCapacityService openCapacityService;
     private final ExecutionRecordService executionRecordService;
     private final QuantStrategyHedgeRoundService roundService;
-    private final StrategyPositionStateService positionStateService;
+    private final DualHedgePositionStateService positionStateService;
 
     @Transactional(rollbackFor = Exception.class)
     public void reserveAndBeginDispatch(Long roundId, Integer expectedVersion,
