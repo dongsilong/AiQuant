@@ -4990,17 +4990,17 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
                     log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-            return true;
+                } else {
+                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
+                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
+                        "未知执行恢复后确认开仓成交");
+                }
+        return true;
     }
 
     private boolean reconcileFilledCloseOrderWithPosition(ActiveRuntime runtime, QuantExecutionRecord execution,
             ExchangeGateway.OrderSnapshot order, boolean closedCloseProven,
             ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill) {
-                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                        "未知执行恢复后确认开仓成交");
-                }
-            } else {
                 BigDecimal beforeQty = runtime.state.getPositionQty();
                 BigDecimal executedQty = order.executedQuantity();
                 if (beforeQty == null || executedQty == null || executedQty.signum() <= 0
