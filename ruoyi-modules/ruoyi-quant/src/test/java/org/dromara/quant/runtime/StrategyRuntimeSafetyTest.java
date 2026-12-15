@@ -6,6 +6,7 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionExecutionPendingException;
