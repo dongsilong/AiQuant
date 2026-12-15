@@ -193,12 +193,16 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             try {
                 return ensureEntryRuntime(handle);
             } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
-                stopSignalSession(handle);
+                if (!handle.context.canOpenEntries()) {
+                    stopSignalSession(handle);
+                }
                 log.debug("双向策略交易准备暂不可用，保持开仓关闭 instanceId={} reason={}",
                     instance.getId(), ex.getMessage());
                 return true;
             } catch (RuntimeException ex) {
-                stopSignalSession(handle);
+                if (!handle.context.canOpenEntries()) {
+                    stopSignalSession(handle);
+                }
                 log.warn("双向策略开仓Runtime暂不可用，保留实例持仓管理上下文 instanceId={}",
                     instance.getId(), ex);
                 return true;
@@ -346,6 +350,13 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             return true;
         }
 
+        if (!handle.sessionStarted) {
+            signalSession.start(this, handle.context, handle.strategy.getId(), handle.runMode, handle.symbol,
+                handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
+                healthy -> handle.marketHealthy = healthy);
+            handle.sessionStarted = true;
+        }
+
         long now = System.nanoTime();
         if (now >= handle.nextPreparationRequestAtNanos) {
             handle.nextPreparationRequestAtNanos = now + TimeUnit.SECONDS.toNanos(5);
@@ -356,12 +367,6 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         executionService.requireCurrentPreparationForRuntime(credential.credentialId(), handle.symbol, prepared);
 
         dispatchPendingOpenRounds(handle, prepared);
-        if (!handle.sessionStarted) {
-            signalSession.start(this, handle.context, handle.strategy.getId(), handle.runMode, handle.symbol,
-                handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
-                healthy -> handle.marketHealthy = healthy);
-            handle.sessionStarted = true;
-        }
         return true;
     }
 
