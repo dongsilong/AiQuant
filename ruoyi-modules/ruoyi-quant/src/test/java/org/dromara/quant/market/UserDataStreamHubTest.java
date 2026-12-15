@@ -505,15 +505,21 @@ class UserDataStreamHubTest {
 
             oldCallback.get().accept(new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
             assertTrue(listenerEntered.await(2, TimeUnit.SECONDS));
+            var streams = (java.util.Map<Long, ?>) org.springframework.test.util.ReflectionTestUtils.getField(hub, "streams");
+            Object oldStream = streams.get(80L);
+            var consumers = (java.util.List<?>) org.springframework.test.util.ReflectionTestUtils.getField(oldStream, "listeners");
+            Thread oldWorker = (Thread) org.springframework.test.util.ReflectionTestUtils.getField(consumers.get(0), "worker");
 
             hub.unregisterLeaseOwner(80L, 1L);
             hub.registerLeaseOwner(80L, 2L);
             hub.subscribe(credential, event -> newEventReceived.countDown());
             releaseListener.countDown();
+            oldWorker.join(2_000L);
+            assertFalse(oldWorker.isAlive());
 
-            verify(positions, after(250).never()).disconnect(80L);
-            verify(balances, after(250).never()).disconnect(80L);
-            verify(preparation, after(250).never()).invalidate(80L);
+            verify(positions, never()).disconnect(80L);
+            verify(balances, never()).disconnect(80L);
+            verify(preparation, never()).invalidate(80L);
             verify(oldSession).close();
             verify(newSession, never()).close();
 
