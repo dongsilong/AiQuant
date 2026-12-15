@@ -511,6 +511,12 @@ class StrategyPackageDependencyBoundaryTest {
 
     @Test
     void hedgeCloseCallersDoNotInvokeGenericPositionStateTransitions() throws IOException {
+        Path openingCoordinator = Path.of(
+            "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/service/QuantStrategyHedgeOpeningCoordinator.java");
+        String openingSource = withoutComments(Files.readString(openingCoordinator));
+        assertTrue(openingSource.contains("positionStateService.prepareHedgeLegOpen("));
+        assertTrue(openingSource.contains("positionStateService.failUnexecutedHedgeLegOpen("));
+
         Path closeService = Path.of(
             "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/service/QuantStrategyHedgeCloseService.java");
         Path settlement = Path.of(
