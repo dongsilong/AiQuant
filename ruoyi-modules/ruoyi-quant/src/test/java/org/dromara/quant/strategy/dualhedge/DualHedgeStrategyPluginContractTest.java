@@ -451,7 +451,7 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
-    void signalSessionRequiresComputeLeaseAndPublishesTelemetryAfterEntryLeaseLoss() throws Exception {
+    void signalSessionPublishesTelemetryWithoutComputeLeaseAndGatesEntryCallback() throws Exception {
         MarketStreamHub hub = mock(MarketStreamHub.class);
         @SuppressWarnings("unchecked")
         Consumer<ExchangeGateway.MarketEvent>[] events = new Consumer[1];
@@ -468,9 +468,24 @@ class DualHedgeStrategyPluginContractTest {
         AutoCloseable telemetrySubscription = telemetryHub.subscribe(100L, 221L, telemetryEvents::add);
         DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub), telemetryHub);
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
-        StrategyRuntimeInstanceContext missingLease = new StrategyRuntimeInstanceContext(120L, 220L, 320L);
-        assertThrows(IllegalStateException.class, () -> session.start(plugin, missingLease, 100L,
-            "TESTNET", "BTCUSDT", Map.of(), ignored -> { }, ignored -> { }));
+        StrategyRuntimeInstanceContext missingLease = new StrategyRuntimeInstanceContext(120L, 221L, 320L);
+        List<DualHedgeSignalSession.EvaluatedSnapshot> missingLeaseEntries = new java.util.ArrayList<>();
+        session.start(plugin, missingLease, 100L, "TESTNET", "BTCUSDT", Map.of(),
+            missingLeaseEntries::add, ignored -> { });
+        assertEquals(1, missingLease.resourceCount());
+        health[0].accept(true);
+        ExchangeGateway.Kline noLeaseKline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
+            KLINE_OPEN_TIME.plusSeconds(15 * 60L), new BigDecimal("100"),
+            new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
+            BigDecimal.ONE, false);
+        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
+            null, noLeaseKline, KLINE_OPEN_TIME, null, KLINE_OPEN_TIME, false));
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(1), null,
+            KLINE_OPEN_TIME.plusSeconds(1), false));
+        assertTrue(missingLeaseEntries.isEmpty());
+        assertFalse(telemetryEvents.isEmpty());
+        session.stop(missingLease);
         assertEquals(0, missingLease.resourceCount());
 
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(121L, 221L, 321L);
