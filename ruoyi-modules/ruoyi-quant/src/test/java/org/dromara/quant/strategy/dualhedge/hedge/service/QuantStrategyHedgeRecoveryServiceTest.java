@@ -140,7 +140,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         assertSame(expected, actual);
         verify(recovery).recoverConfirmedOpenLeg(10L, "LONG");
         verify(recovery, never()).recoverConfirmedOpenLeg(10L, "SHORT");
-        verify(protection).reconcileExistingHardStops(10L);
+        verifyNoInteractions(protection);
     }
 
     @Test
@@ -166,7 +166,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
         verify(recovery, never()).recoverConfirmedOpenLeg(anyLong(), anyString());
-        verify(protection).reconcileExistingHardStops(10L);
+        verifyNoInteractions(protection);
     }
 
     @Test
@@ -182,6 +182,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         round.setStatus("CLOSING");
         round.setShortLegStatus("OPEN");
         when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
+        when(rounds.findById(10L)).thenReturn(round);
         doThrow(new IllegalStateException("平仓成交事实尚未完整"))
             .when(closeSettlement).settle(10L, "LONG");
         var expected = new DualHedgeRuntimeAdmissionFactsService.Inspection(
@@ -195,7 +196,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
         verify(closeSettlement).settle(10L, "LONG");
         verify(closeSettlement, never()).settle(10L, "SHORT");
-        verify(protection).reconcileExistingHardStops(10L);
+        verify(protection).reconcileExistingHardStop(10L, "SHORT");
+        verify(protection, never()).reconcileExistingHardStop(10L, "LONG");
     }
 
     @Test
