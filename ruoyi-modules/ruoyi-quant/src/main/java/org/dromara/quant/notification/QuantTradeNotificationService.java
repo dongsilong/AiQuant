@@ -486,7 +486,15 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             pending.setEventKey(event.eventKey());
             pending.setRecipient(taskKey);
             pending.setSubject("持仓变化通知待投递");
-            pending.setContent(QuantJsonMapper.writeMap(task));
+            String taskContent;
+            try {
+                taskContent = QuantJsonMapper.writeMap(task);
+            } catch (Exception ex) {
+                log.error("持仓变化通知事实序列化失败 credentialId={} positionId={} eventKey={}",
+                    credential.getId(), positionId, event.eventKey(), ex);
+                return null;
+            }
+            pending.setContent(taskContent);
             pending.setStatus("PENDING");
             pending.setRetryCount(0);
             pending.setNextRetryAt(LocalDateTime.now().plusSeconds(30));
