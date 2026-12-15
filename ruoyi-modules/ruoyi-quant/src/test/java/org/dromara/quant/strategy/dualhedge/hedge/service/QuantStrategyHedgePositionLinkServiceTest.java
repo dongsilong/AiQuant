@@ -30,12 +30,13 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final DualHedgePositionStateService hedgeStateService = mock(DualHedgePositionStateService.class);
     private final StrategyFillAllocationMapper allocationMapper = mock(StrategyFillAllocationMapper.class);
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
     private final QuantStrategyHedgePositionLinkService service =
-        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, hedgeStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
 
     @org.junit.jupiter.api.BeforeEach
     void prepareExecutedOrderQuantity() {
@@ -273,7 +274,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         service.attachConfirmedPosition(1L, "LONG", 4);
 
         assertEquals(new BigDecimal("0.6"), state.getFirstTakeProfitTargetQty());
-        verify(stateService).confirmHedgeLegOpen(state, "LONG", "open-long-key", "open-long-client",
+        verify(hedgeStateService).confirmHedgeLegOpen(state, "LONG", "open-long-key", "open-long-client",
             201L, 101L, new BigDecimal("1.25"), new BigDecimal("100"));
         verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
     }
@@ -290,7 +291,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
             () -> service.attachConfirmedPosition(1L, "LONG", 4));
         verify(stateService, never()).save(any());
-        verify(stateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
+        verify(hedgeStateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
             anyLong(), anyLong(), any(), any());
         verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
     }
