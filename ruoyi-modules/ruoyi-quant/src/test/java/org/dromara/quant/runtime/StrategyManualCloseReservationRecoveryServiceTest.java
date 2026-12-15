@@ -62,6 +62,6 @@ class StrategyManualCloseReservationRecoveryServiceTest {
     }
 
     private static boolean serviceRecoveryWasScheduled(StrategyManualCloseReservationRecoveryService service) {
-        return (boolean) ReflectionTestUtils.getField(service, "recoveryRunning");
+        return ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(service, "recoveryRunning")).get();
     }
 }
