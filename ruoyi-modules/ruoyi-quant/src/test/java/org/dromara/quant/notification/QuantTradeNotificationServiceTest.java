@@ -283,6 +283,60 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void immediateOpenFactDispatchKeepsStableRetryWhenOutboxInsertFails() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-open-immediate-outbox-failure-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var jdbc = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), jdbc, gateway, new org.springframework.core.task.SyncTaskExecutor());
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test-account");
+        credential.setApiKey("test-key");
+        credential.setSecretKey("test-secret");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+        when(jdbc.selectCredentialOwnerId(10L)).thenReturn(null);
+        when(jdbc.selectActiveAdminUserIds()).thenReturn(List.of());
+
+        Instant fillTime = Instant.parse("2026-11-10T02:00:00Z");
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(102L), isNull())).thenReturn(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 102L, "client-open", "BUY", "MARKET", "FILLED",
+                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, fillTime, BigDecimal.valueOf(100)));
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(102L), any(), eq(1000L))).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 102L, "BUY", BigDecimal.ONE, BigDecimal.valueOf(100),
+                BigDecimal.ZERO, BigDecimal.ZERO, fillTime, "USDT", "LONG")));
+        var pendingTask = new java.util.concurrent.atomic.AtomicReference<QuantNotification>();
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            QuantNotification notification = invocation.getArgument(0);
+            if ("FACT_PENDING".equals(notification.getChannel())) {
+                notification.setId(47L);
+                pendingTask.set(notification);
+                return 1;
+            }
+            assertEquals("OPEN:ORDER:102", notification.getEventKey());
+            throw new IllegalStateException("notification outbox unavailable");
+        });
+        when(mapper.selectById(47L)).thenAnswer(invocation -> pendingTask.get());
+        when(mapper.claim(eq(47L), anyString(), any())).thenReturn(1);
+        when(mapper.updateClaimedFactPendingTask(eq(47L), anyString(), eq("RETRY"), any(), isNull(), any(), any())).thenReturn(1);
+
+        service.notifyOpen(null, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.valueOf(100), 5,
+            new BigDecimal("0.1"), Instant.now(), 102L, "test open");
+
+        assertNotNull(pendingTask.get());
+        assertEquals("OPEN:ORDER:102", pendingTask.get().getEventKey());
+        verify(mapper).updateClaimedFactPendingTask(eq(47L), anyString(), eq("RETRY"), any(), isNull(), any(), any());
+    }
+
+    @Test
     void failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-retry-test"), QuantNotification.class);
