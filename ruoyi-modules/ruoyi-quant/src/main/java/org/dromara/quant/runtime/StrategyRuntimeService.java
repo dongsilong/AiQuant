@@ -5072,6 +5072,34 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         return true;
     }
 
+    private boolean reconcileTerminalOpenFill(ActiveRuntime runtime, QuantExecutionRecord execution,
+            ExchangeGateway.OrderSnapshot order, BigDecimal executed) {
+        Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
+            ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
+        String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
+            ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
+        if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                expectedOpenOrderId, expectedOpenClientOrderId)
+            || runtime.position == null || runtime.state.getDirection() == null
+            || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+            || runtime.position.getQuantity().compareTo(executed) != 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return false;
+        }
+        runtime.state.setPositionId(runtime.position.getId());
+        runtime.state.setPositionQty(executed);
+        runtime.state.setInitialPositionQty(executed);
+        runtime.state.setEntryPrice(runtime.position.getEntryPrice());
+        runtime.state.setInitialMargin(runtime.position.getMargin());
+        freezeFilledProtection(runtime);
+        Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+        if (runtime.state.getOpenedAt() == null) {
+            runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+        }
+        return true;
+    }
+
     private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
             ExchangeGateway.OrderSnapshot order, List<ExchangeGateway.PositionSnapshot> snapshots,
             ExchangeGateway.Credential credential, String pendingKey, boolean closedCloseProven, String status) {
@@ -5089,28 +5117,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 blockCloseCandleAtExchangeTime(runtime, order.updateTime());
             }
             if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
-                    ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
-                String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
-                    ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-                if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
-                        expectedOpenOrderId, expectedOpenClientOrderId)
-                    || runtime.position == null || runtime.state.getDirection() == null
-                    || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                    || runtime.position.getQuantity().compareTo(executed) != 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
+                if (!reconcileTerminalOpenFill(runtime, execution, order, executed)) {
                     return true;
-                }
-                runtime.state.setPositionId(runtime.position.getId());
-                runtime.state.setPositionQty(executed);
-                runtime.state.setInitialPositionQty(executed);
-                runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-                runtime.state.setInitialMargin(runtime.position.getMargin());
-                freezeFilledProtection(runtime);
-                Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-                if (runtime.state.getOpenedAt() == null) {
-                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
                 }
             } else {
                 if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
