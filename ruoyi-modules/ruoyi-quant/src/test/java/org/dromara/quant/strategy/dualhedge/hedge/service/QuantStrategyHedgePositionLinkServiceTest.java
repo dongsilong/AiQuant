@@ -269,6 +269,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
             .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
         when(positionMapper.selectOne(any())).thenReturn(position("LONG", 101L));
+        when(hedgeStateService.confirmHedgeLegOpen(eq(state), eq("LONG"), eq("open-long-key"), eq("open-long-client"),
+            eq(201L), eq(101L), eq(new BigDecimal("1.25")), eq(new BigDecimal("100")))).thenReturn(state);
         when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
 
         service.attachConfirmedPosition(1L, "LONG", 4);
@@ -312,7 +314,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
         assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
             () -> service.attachConfirmedPosition(1L, "LONG", 4));
-        verify(stateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
+        verify(hedgeStateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
             anyLong(), anyLong(), any(), any());
         verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
     }
