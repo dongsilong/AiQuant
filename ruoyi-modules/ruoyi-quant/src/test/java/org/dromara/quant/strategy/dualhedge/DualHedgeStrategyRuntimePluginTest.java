@@ -71,9 +71,13 @@ class DualHedgeStrategyRuntimePluginTest {
         QuantStrategySymbol binding = mock(QuantStrategySymbol.class);
         when(binding.getStrategyId()).thenReturn(22L);
         when(binding.getSymbolId()).thenReturn(44L);
+        when(binding.getStatus()).thenReturn("0");
+        when(binding.getIntervalCode()).thenReturn("15m");
         when(strategySymbolMapper.selectById(33L)).thenReturn(binding);
         QuantSymbol symbol = mock(QuantSymbol.class);
         when(symbol.getSymbol()).thenReturn("BTCUSDT");
+        when(symbol.getStatus()).thenReturn("0");
+        when(symbol.getExchangeStatus()).thenReturn("TRADING");
         when(symbolMapper.selectById(44L)).thenReturn(symbol);
 
         DualHedgePositionMonitorSession positionMonitorSession =
@@ -87,6 +91,10 @@ class DualHedgeStrategyRuntimePluginTest {
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
             new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(false, true), context));
 
+        verify(signalSession).start(eq(plugin), eq(context), eq(22L), eq("TESTNET"), eq("BTCUSDT"),
+            any(), any(), any());
+        verify(leaseService, org.mockito.Mockito.never()).acquireComputeLease(
+            eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
         verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         plugin.stopInstance(11L);
         verify(subscription, org.mockito.Mockito.never()).close();
