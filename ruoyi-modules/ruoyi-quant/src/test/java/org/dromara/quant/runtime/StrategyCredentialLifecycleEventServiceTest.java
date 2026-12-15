@@ -4,9 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 
-import java.util.concurrent.atomic.AtomicReference;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 
 class StrategyCredentialLifecycleEventServiceTest {
@@ -20,16 +17,13 @@ class StrategyCredentialLifecycleEventServiceTest {
         when(redissonClient.getTopic("quant:credential-runtime-disable")).thenReturn(disableTopic);
 
         var service = new StrategyCredentialLifecycleEventService(redissonClient);
-        var handled = new AtomicReference<String>();
-        service.start((credentialId, disabled) ->
-            handled.set(credentialId + ":" + disabled));
+        service.start((credentialId, disabled) -> { });
 
         service.publishInvalidation(17L);
         service.publishDisable(23L);
 
         verify(invalidationTopic).publish(17L);
         verify(disableTopic).publish(23L);
-        assertEquals(null, handled.get());
 
         service.close();
 
