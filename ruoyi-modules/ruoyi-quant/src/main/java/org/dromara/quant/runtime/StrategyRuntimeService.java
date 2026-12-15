@@ -5100,6 +5100,50 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         return true;
     }
 
+    private record TerminalCloseFillReconciliation(boolean confirmed,
+            ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill) {
+    }
+
+    private TerminalCloseFillReconciliation reconcileTerminalCloseFill(ActiveRuntime runtime,
+            QuantExecutionRecord execution, ExchangeGateway.OrderSnapshot order, BigDecimal executed,
+            BigDecimal beforeQty) {
+        if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
+            || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        BigDecimal expectedRemaining = beforeQty.subtract(executed);
+        BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+        if (actualRemaining.compareTo(expectedRemaining) > 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+        ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
+        if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+            concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+            if (concurrentProtectionFill == null) {
+                updateOtherRecoveryState(runtime.state, true, true);
+                stateService.save(runtime.state);
+                log.warn("人工平仓订单部分成交后持仓额外减少，但缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
+                return new TerminalCloseFillReconciliation(false, null);
+            }
+        } else if (additionalProtectedClose.signum() > 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            log.warn("非人工退出订单终态部分成交后持仓额外减少，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} manualExecuted={} additionalClosed={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), runtime.state.getPendingAction(), executed, additionalProtectedClose);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
+            PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
+        }
+        return new TerminalCloseFillReconciliation(true, concurrentProtectionFill);
+    }
+
     private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
             ExchangeGateway.OrderSnapshot order, List<ExchangeGateway.PositionSnapshot> snapshots,
             ExchangeGateway.Credential credential, String pendingKey, boolean closedCloseProven, String status) {
@@ -5121,39 +5165,11 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     return true;
                 }
             } else {
-                if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
-                    || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
+                TerminalCloseFillReconciliation closeFill = reconcileTerminalCloseFill(runtime, execution, order, executed, beforeQty);
+                if (!closeFill.confirmed()) {
                     return true;
                 }
-                BigDecimal expectedRemaining = beforeQty.subtract(executed);
-                BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                if (actualRemaining.compareTo(expectedRemaining) > 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                }
-                BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
-                if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                    if (concurrentProtectionFill == null) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("人工平仓订单部分成交后持仓额外减少，但缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
-                        return true;
-                    }
-                } else if (additionalProtectedClose.signum() > 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    log.warn("非人工退出订单终态部分成交后持仓额外减少，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} manualExecuted={} additionalClosed={}",
-                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), runtime.state.getPendingAction(), executed, additionalProtectedClose);
-                    return true;
-                }
-                if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
-                }
+                concurrentProtectionFill = closeFill.concurrentProtectionFill();
             }
             if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                 blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
