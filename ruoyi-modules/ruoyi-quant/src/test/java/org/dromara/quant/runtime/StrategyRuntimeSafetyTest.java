@@ -1814,14 +1814,14 @@ class StrategyRuntimeSafetyTest {
         record.setClientOrderId("manual-close-client");
         record.setExecutionStatus("RESERVED");
 
-        assertTrue(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed));
+        assertTrue(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(cached, state, record, refreshed));
 
         refreshed.setQuantity(new BigDecimal("0.7"));
-        assertFalse(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
+        assertFalse(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
             "保护单/外部操作已改变仓位数量时，不能按预留时的旧数量派发");
         refreshed.setQuantity(BigDecimal.ONE);
         refreshed.setId(5L);
-        assertFalse(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
+        assertFalse(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
             "必须保持同一 positionId");
     }
 
