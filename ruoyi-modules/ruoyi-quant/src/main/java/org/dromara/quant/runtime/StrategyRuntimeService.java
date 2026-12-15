@@ -5477,417 +5477,434 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         }
         String status = order.status();
         if ("NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status)) {
-            runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-            runtime.partialOpenProtectionVerified = false;
-            if ("OPEN".equals(runtime.state.getPendingAction()) && order.executedQuantity() != null && order.executedQuantity().signum() > 0
-                && runtime.position != null && runtime.state.getDirection() != null
-                && runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                && runtime.symbol.getSymbol().equalsIgnoreCase(order.symbol())
-                && ("LONG".equalsIgnoreCase(runtime.state.getDirection()) ? "BUY" : "SELL").equalsIgnoreCase(order.side())
-                && runtime.position.getQuantity().compareTo(order.executedQuantity()) == 0
-                && order.orderId() != null && order.orderId().equals(runtime.state.getPendingOrderId())
-                && (runtime.state.getPendingClientOrderId() == null || runtime.state.getPendingClientOrderId().equals(order.clientOrderId()))
-                && runtime.position.getEntryPrice() != null && runtime.position.getEntryPrice().signum() > 0
-                && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null
-                && runtime.state.getFrozenLeverage() > 0) {
-                runtime.state.setPositionId(runtime.position.getId());
-                runtime.state.setPositionQty(runtime.position.getQuantity());
-                runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-                freezeOrderEntryPrice(runtime.state, order, true);
-                runtime.partialOpenProtectionVerified = runtime.state.getEntryPrice() != null && runtime.state.getEntryPrice().signum() > 0;
-                runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
-            }
-            runtime.state.setPendingNotFoundConfirmations(0);
-            stateService.save(runtime.state);
-            if (runtime.partialOpenProtectionVerified) {
-                // 首次部分成交已与交易所持仓事实精确匹配：立即异步建立覆盖当前实际持仓量的硬止损，
-                // 不等待开仓订单完全 FILLED；动态止盈仍等待完整成交及冻结参数。
-                ensureHardStop(runtime);
-                log.info("开仓部分成交已核实，立即提交硬止损保护 instanceId={} credentialId={} symbol={} orderId={} executedQuantity={} positionQuantity={}",
-                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), order.orderId(),
-                    order.executedQuantity(), runtime.position.getQuantity());
-            }
-            return true;
+            return reconcileActivePendingOrder(runtime, order, snapshots, credential);
         }
         if ("FILLED".equalsIgnoreCase(status)) {
-            runtime.state.setPendingNotFoundConfirmations(0);
-            runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-            ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
-            if (runtime.position == null && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                BigDecimal beforeQty = runtime.state.getPositionQty();
-                BigDecimal executedQty = order.executedQuantity();
-                if (beforeQty == null || executedQty == null || executedQty.signum() <= 0 || executedQty.compareTo(beforeQty) > 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                }
-                BigDecimal additionalProtectedClose = beforeQty.subtract(executedQty);
-                if (additionalProtectedClose.signum() > 0) {
-                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                    if (concurrentProtectionFill == null) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("人工平仓订单已成交且交易所空仓，但额外减仓缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
-                        return true;
-                    }
-                }
-            } else if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
-                && runtime.state.getPositionQty() != null && order.executedQuantity() != null
-                && order.executedQuantity().signum() > 0
-                && order.executedQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
+            return reconcileFilledPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,\n                closedOpenProven, closedCloseProven);
+        }
+        if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+            return reconcileTerminalPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,\n                closedCloseProven, status);
+        }
+        return true;
+    }
+
+    private boolean reconcileActivePendingOrder(ActiveRuntime runtime, ExchangeGateway.OrderSnapshot order,
+            List<ExchangeGateway.PositionSnapshot> snapshots, ExchangeGateway.Credential credential) {
+        runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+        runtime.partialOpenProtectionVerified = false;
+        if ("OPEN".equals(runtime.state.getPendingAction()) && order.executedQuantity() != null && order.executedQuantity().signum() > 0
+            && runtime.position != null && runtime.state.getDirection() != null
+            && runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+            && runtime.symbol.getSymbol().equalsIgnoreCase(order.symbol())
+            && ("LONG".equalsIgnoreCase(runtime.state.getDirection()) ? "BUY" : "SELL").equalsIgnoreCase(order.side())
+            && runtime.position.getQuantity().compareTo(order.executedQuantity()) == 0
+            && order.orderId() != null && order.orderId().equals(runtime.state.getPendingOrderId())
+            && (runtime.state.getPendingClientOrderId() == null || runtime.state.getPendingClientOrderId().equals(order.clientOrderId()))
+            && runtime.position.getEntryPrice() != null && runtime.position.getEntryPrice().signum() > 0
+            && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null
+            && runtime.state.getFrozenLeverage() > 0) {
+            runtime.state.setPositionId(runtime.position.getId());
+            runtime.state.setPositionQty(runtime.position.getQuantity());
+            runtime.state.setEntryPrice(runtime.position.getEntryPrice());
+            freezeOrderEntryPrice(runtime.state, order, true);
+            runtime.partialOpenProtectionVerified = runtime.state.getEntryPrice() != null && runtime.state.getEntryPrice().signum() > 0;
+            runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
+        }
+        runtime.state.setPendingNotFoundConfirmations(0);
+        stateService.save(runtime.state);
+        if (runtime.partialOpenProtectionVerified) {
+            // 首次部分成交已与交易所持仓事实精确匹配：立即异步建立覆盖当前实际持仓量的硬止损，
+            // 不等待开仓订单完全 FILLED；动态止盈仍等待完整成交及冻结参数。
+            ensureHardStop(runtime);
+            log.info("开仓部分成交已核实，立即提交硬止损保护 instanceId={} credentialId={} symbol={} orderId={} executedQuantity={} positionQuantity={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), order.orderId(),
+                order.executedQuantity(), runtime.position.getQuantity());
+        }
+        return true;
+    }
+
+    private boolean reconcileFilledPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
+            ExchangeGateway.OrderSnapshot order, List<ExchangeGateway.PositionSnapshot> snapshots,
+            ExchangeGateway.Credential credential, String pendingKey, boolean closedOpenProven, boolean closedCloseProven) {
+        runtime.state.setPendingNotFoundConfirmations(0);
+        runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+        ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
+        if (runtime.position == null && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+            BigDecimal beforeQty = runtime.state.getPositionQty();
+            BigDecimal executedQty = order.executedQuantity();
+            if (beforeQty == null || executedQty == null || executedQty.signum() <= 0 || executedQty.compareTo(beforeQty) > 0) {
                 updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 return true;
             }
-            if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                blockCloseCandleAtExchangeTime(runtime, order.updateTime());
+            BigDecimal additionalProtectedClose = beforeQty.subtract(executedQty);
+            if (additionalProtectedClose.signum() > 0) {
+                concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                if (concurrentProtectionFill == null) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("人工平仓订单已成交且交易所空仓，但额外减仓缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
+                    return true;
+                }
             }
-            if (runtime.position != null) {
-                if ("OPEN".equals(runtime.state.getPendingAction())) {
-                    runtime.state.setPositionId(runtime.position.getId());
-                    runtime.state.setPositionQty(runtime.position.getQuantity());
-                    runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-                    Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
-                        ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
-                    String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
-                        ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-                    if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
-                            expectedOpenOrderId, expectedOpenClientOrderId)
-                        || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
-                        || runtime.state.getDirection() == null
-                        || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                        || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
+        } else if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+            && runtime.state.getPositionQty() != null && order.executedQuantity() != null
+            && order.executedQuantity().signum() > 0
+            && order.executedQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return true;
+        }
+        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+            blockCloseCandleAtExchangeTime(runtime, order.updateTime());
+        }
+        if (runtime.position != null) {
+            if ("OPEN".equals(runtime.state.getPendingAction())) {
+                runtime.state.setPositionId(runtime.position.getId());
+                runtime.state.setPositionQty(runtime.position.getQuantity());
+                runtime.state.setEntryPrice(runtime.position.getEntryPrice());
+                Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
+                    ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
+                String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
+                    ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
+                if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                        expectedOpenOrderId, expectedOpenClientOrderId)
+                    || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+                    || runtime.state.getDirection() == null
+                    || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+                    || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                runtime.state.setInitialPositionQty(order.executedQuantity());
+                runtime.state.setInitialMargin(runtime.position.getMargin());
+                freezeFilledProtection(runtime);
+                freezeOrderEntryPrice(runtime.state, order, runtime.partialOpenProtectionVerified);
+                runtime.state.setStatus("OPEN");
+                clearPending(runtime.state);
+                runtime.partialOpenProtectionVerified = false;
+                updateOtherRecoveryState(runtime.state, false, false);
+                stateService.save(runtime.state);
+                ensureHardStop(runtime);
+                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
+                if (current != null && current.signum() > 0) {
+                    syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
+                     runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                }
+                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                Instant openTime = order.updateTime() != null ? order.updateTime() : runtime.state.getOpenedAt() == null ? null
+                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                if (runtime.state.getOpenedAt() == null && openTime != null) {
+                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+                    stateService.save(runtime.state);
+                }
+                String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                    ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+                if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
+                    log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                } else {
+                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
+                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
+                        "未知执行恢复后确认开仓成交");
+                }
+            } else {
+                BigDecimal beforeQty = runtime.state.getPositionQty();
+                BigDecimal executedQty = order.executedQuantity();
+                if (beforeQty == null || executedQty == null || executedQty.signum() <= 0
+                    || executedQty.compareTo(beforeQty) > 0 || runtime.state.getDirection() == null
+                    || runtime.position == null && !closedCloseProven
+                    || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal expectedRemaining = beforeQty.subtract(executedQty);
+                BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                if (actualRemaining.compareTo(expectedRemaining) > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+                String completedAction = runtime.state.getPendingAction();
+                if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(completedAction)) {
+                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                    if (concurrentProtectionFill == null) {
                         updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
+                        log.warn("人工平仓订单成交量与实际持仓减少量不一致，未找到数量完全匹配的保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
                         return true;
                     }
-                    runtime.state.setInitialPositionQty(order.executedQuantity());
-                    runtime.state.setInitialMargin(runtime.position.getMargin());
-                    freezeFilledProtection(runtime);
-                    freezeOrderEntryPrice(runtime.state, order, runtime.partialOpenProtectionVerified);
-                    runtime.state.setStatus("OPEN");
-                    clearPending(runtime.state);
-                    runtime.partialOpenProtectionVerified = false;
-                    updateOtherRecoveryState(runtime.state, false, false);
+                } else if (additionalProtectedClose.signum() > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
+                    log.warn("非人工退出订单成交量与实际持仓减少量不一致，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} executed={} additionalClosed={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), completedAction, executedQty, additionalProtectedClose);
+                    return true;
+                }
+                if (runtime.state.getPendingOrderId() == null) {
+                    runtime.state.setPendingOrderId(order.orderId());
+                }
+                BigDecimal closePrice = order.averagePrice();
+                BigDecimal entryPrice = runtime.state.getEntryPrice();
+                BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, executedQty);
+                BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+                    : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+                Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+                Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+                if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), executedQty,
+                    entryPrice, closePrice, profitAmount, profitRate, completedAction, "策略平仓订单经异步恢复确认成交",
+                    "FIRST_TAKE_PROFIT".equalsIgnoreCase(completedAction), executedQty)) {
+                    return true;
+                }
+                if (concurrentProtectionFill != null) {
+                    notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                }
+                if (runtime.position != null) {
                     ensureHardStop(runtime);
                     BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
                         syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
                          runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
                     }
-                    BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-                    int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-                    Instant openTime = order.updateTime() != null ? order.updateTime() : runtime.state.getOpenedAt() == null ? null
-                        : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-                    if (runtime.state.getOpenedAt() == null && openTime != null) {
-                        runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
-                        stateService.save(runtime.state);
-                    }
-                    String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
-                        ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
-                    if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
-                        log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                    } else {
-                        ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                        notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                            "未知执行恢复后确认开仓成交");
-                    }
-                } else {
-                    BigDecimal beforeQty = runtime.state.getPositionQty();
-                    BigDecimal executedQty = order.executedQuantity();
-                    if (beforeQty == null || executedQty == null || executedQty.signum() <= 0
-                        || executedQty.compareTo(beforeQty) > 0 || runtime.state.getDirection() == null
-                        || runtime.position == null && !closedCloseProven
-                        || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal expectedRemaining = beforeQty.subtract(executedQty);
-                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                    if (actualRemaining.compareTo(expectedRemaining) > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
-                    String completedAction = runtime.state.getPendingAction();
-                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(completedAction)) {
-                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                        if (concurrentProtectionFill == null) {
-                            updateOtherRecoveryState(runtime.state, true, true);
-                            stateService.save(runtime.state);
-                            log.warn("人工平仓订单成交量与实际持仓减少量不一致，未找到数量完全匹配的保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
-                                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
-                            return true;
-                        }
-                    } else if (additionalProtectedClose.signum() > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("非人工退出订单成交量与实际持仓减少量不一致，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} executed={} additionalClosed={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), completedAction, executedQty, additionalProtectedClose);
-                        return true;
-                    }
-                    if (runtime.state.getPendingOrderId() == null) {
-                        runtime.state.setPendingOrderId(order.orderId());
-                    }
-                    BigDecimal closePrice = order.averagePrice();
-                    BigDecimal entryPrice = runtime.state.getEntryPrice();
-                    BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, executedQty);
-                    BigDecimal profitRate = closePrice == null || entryPrice == null ? null
-                        : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
-                    Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-                    Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
-                    if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), executedQty,
-                        entryPrice, closePrice, profitAmount, profitRate, completedAction, "策略平仓订单经异步恢复确认成交",
-                        "FIRST_TAKE_PROFIT".equalsIgnoreCase(completedAction), executedQty)) {
-                        return true;
-                    }
-                    if (concurrentProtectionFill != null) {
-                        notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
-                    }
-                    if (runtime.position != null) {
-                        ensureHardStop(runtime);
-                        BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
-                        if (current != null && current.signum() > 0) {
-                            syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
-                             runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
-                        }
-                    }
                 }
-                return true;
-            }
-            if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
-                updateOtherRecoveryState(runtime.state, true, true);
-                stateService.save(runtime.state);
-                log.warn("退出订单已终态但完整平仓证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), order.status());
-                return true;
-            }
-            if ("OPEN".equals(runtime.state.getPendingAction())) {
-                if (closedOpenProven && cancelStaleProtection(runtime)) {
-                    blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                    stateService.markClosedClearingOtherRecovery(runtime.state);
-                    runtime.state = stateService.findByInstance(runtime.instance.getId());
-                    log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                    return true;
-                }
-                updateOtherRecoveryState(runtime.state, true, true);
-                stateService.save(runtime.state);
-                return true;
-            }
-            BigDecimal closedQuantity = order.executedQuantity();
-            BigDecimal entryPrice = runtime.state.getEntryPrice();
-            BigDecimal closePrice = order.averagePrice();
-            BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, closedQuantity);
-            BigDecimal profitRate = closePrice == null || entryPrice == null ? null
-                : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
-            Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-            Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
-            if (runtime.state.getPendingOrderId() == null) {
-                runtime.state.setPendingOrderId(order.orderId());
-            }
-            if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), closedQuantity,
-                entryPrice, closePrice, profitAmount, profitRate, runtime.state.getPendingAction(),
-                "策略平仓订单经异步恢复确认全部成交",
-                "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closedQuantity)) {
-                return true;
-            }
-            if (concurrentProtectionFill != null) {
-                notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
             }
             return true;
         }
-        if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
-            BigDecimal executed = order.executedQuantity();
-            if (executed == null) {
-                updateOtherRecoveryState(runtime.state, true, true);
-                stateService.save(runtime.state);
+        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            log.warn("退出订单已终态但完整平仓证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), order.status());
+            return true;
+        }
+        if ("OPEN".equals(runtime.state.getPendingAction())) {
+            if (closedOpenProven && cancelStaleProtection(runtime)) {
+                blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                stateService.markClosedClearingOtherRecovery(runtime.state);
+                runtime.state = stateService.findByInstance(runtime.instance.getId());
+                log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
                 return true;
             }
-            BigDecimal beforeQty = runtime.state.getPositionQty();
-            runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-            ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
-            if (executed.signum() > 0) {
-                if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    blockCloseCandleAtExchangeTime(runtime, order.updateTime());
-                }
-                if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
-                        ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
-                    String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
-                        ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-                    if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
-                            expectedOpenOrderId, expectedOpenClientOrderId)
-                        || runtime.position == null || runtime.state.getDirection() == null
-                        || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                        || runtime.position.getQuantity().compareTo(executed) != 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    runtime.state.setPositionId(runtime.position.getId());
-                    runtime.state.setPositionQty(executed);
-                    runtime.state.setInitialPositionQty(executed);
-                    runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-                    runtime.state.setInitialMargin(runtime.position.getMargin());
-                    freezeFilledProtection(runtime);
-                    Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-                    if (runtime.state.getOpenedAt() == null) {
-                        runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
-                    }
-                } else {
-                    if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
-                        || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal expectedRemaining = beforeQty.subtract(executed);
-                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                    if (actualRemaining.compareTo(expectedRemaining) > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
-                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                        if (concurrentProtectionFill == null) {
-                            updateOtherRecoveryState(runtime.state, true, true);
-                            stateService.save(runtime.state);
-                            log.warn("人工平仓订单部分成交后持仓额外减少，但缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
-                                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
-                            return true;
-                        }
-                    } else if (additionalProtectedClose.signum() > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("非人工退出订单终态部分成交后持仓额外减少，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} manualExecuted={} additionalClosed={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), runtime.state.getPendingAction(), executed, additionalProtectedClose);
-                        return true;
-                    }
-                    if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                        PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
-                    }
-                }
-                if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                }
-            } else {
-                if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    if (runtime.position != null) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                } else {
-                    if (beforeQty == null || runtime.state.getDirection() == null) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                    if (actualRemaining.compareTo(beforeQty) > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                    BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
-                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                        if (concurrentProtectionFill == null) {
-                            updateOtherRecoveryState(runtime.state, true, true);
-                            stateService.save(runtime.state);
-                            log.warn("人工平仓订单未成交但持仓已减少，缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} additionalClosed={}",
-                                runtime.instance.getId(), runtime.symbol.getSymbol(), additionalProtectedClose);
-                            return true;
-                        }
-                    } else if (additionalProtectedClose.signum() > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
-                    }
-                }
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return true;
+        }
+        BigDecimal closedQuantity = order.executedQuantity();
+        BigDecimal entryPrice = runtime.state.getEntryPrice();
+        BigDecimal closePrice = order.averagePrice();
+        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, closedQuantity);
+        BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+            : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+        Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+        Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+        if (runtime.state.getPendingOrderId() == null) {
+            runtime.state.setPendingOrderId(order.orderId());
+        }
+        if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), closedQuantity,
+            entryPrice, closePrice, profitAmount, profitRate, runtime.state.getPendingAction(),
+            "策略平仓订单经异步恢复确认全部成交",
+            "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closedQuantity)) {
+            return true;
+        }
+        if (concurrentProtectionFill != null) {
+            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+        }
+        return true;
+    }
+
+    private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
+            ExchangeGateway.OrderSnapshot order, List<ExchangeGateway.PositionSnapshot> snapshots,
+            ExchangeGateway.Credential credential, String pendingKey, boolean closedCloseProven, String status) {
+        BigDecimal executed = order.executedQuantity();
+        if (executed == null) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return true;
+        }
+        BigDecimal beforeQty = runtime.state.getPositionQty();
+        runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+        ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
+        if (executed.signum() > 0) {
+            if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                blockCloseCandleAtExchangeTime(runtime, order.updateTime());
             }
-            if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
-                updateOtherRecoveryState(runtime.state, true, true);
-                stateService.save(runtime.state);
-                log.warn("退出订单终态但空仓成交证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={} executedQuantity={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), status, executed);
-                return true;
-            }
-            if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && executed.signum() > 0) {
-                if (runtime.state.getPendingOrderId() == null) {
-                    runtime.state.setPendingOrderId(order.orderId());
-                }
-                notifyCloseSafely(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
-                    order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单部分成交后终止，经交易所确认");
-            }
-            boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
-                && executed.signum() > 0 && runtime.position != null;
-            boolean recoveredCloseFill = !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
-                && (executed.signum() > 0 || concurrentProtectionFill != null) && runtime.position != null;
-            if (recoveredOpenFill) {
-                freezeOrderEntryPrice(runtime.state, order, true);
-                updateOtherRecoveryState(runtime.state, true, false);
-                runtime.protectionDegraded = true;
-            }
-            clearPending(runtime.state);
-            runtime.partialOpenProtectionVerified = false;
-            if (runtime.position != null) {
-                runtime.state.setStatus("OPEN");
-                if (!recoveredOpenFill) {
-                    // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
-                    // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
-                    if (executed.signum() > 0 || concurrentProtectionFill != null) {
-                        syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
-                    }
-                    updateOtherRecoveryState(runtime.state, false, false);
-                }
-                stateService.save(runtime.state);
-                if (recoveredOpenFill) {
-                    String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
-                        ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
-                    BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
-                        ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-                    int leverage = runtime.strategySymbol.getLeverage() == null
-                        ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-                    ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
-                    if (current != null && current.signum() > 0) {
-                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
-                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
-                    }
-                    if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
-                        log.warn("终态部分成交恢复已确认持仓，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                    } else {
-                        ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                        notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                            "开仓订单终态部分成交后确认持仓");
-                    }
-                } else if (recoveredCloseFill) {
-                    ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
-                    if (current != null && current.signum() > 0) {
-                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
-                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
-                    }
-                }
-            } else {
-                if (!cancelStaleProtection(runtime)) {
+            if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
+                    ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
+                String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
+                    ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
+                if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                        expectedOpenOrderId, expectedOpenClientOrderId)
+                    || runtime.position == null || runtime.state.getDirection() == null
+                    || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+                    || runtime.position.getQuantity().compareTo(executed) != 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
                     return true;
                 }
-                stateService.markClosed(runtime.state);
+                runtime.state.setPositionId(runtime.position.getId());
+                runtime.state.setPositionQty(executed);
+                runtime.state.setInitialPositionQty(executed);
+                runtime.state.setEntryPrice(runtime.position.getEntryPrice());
+                runtime.state.setInitialMargin(runtime.position.getMargin());
+                freezeFilledProtection(runtime);
+                Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+                if (runtime.state.getOpenedAt() == null) {
+                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+                }
+            } else {
+                if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
+                    || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal expectedRemaining = beforeQty.subtract(executed);
+                BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                if (actualRemaining.compareTo(expectedRemaining) > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+                if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                    if (concurrentProtectionFill == null) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("人工平仓订单部分成交后持仓额外减少，但缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
+                        return true;
+                    }
+                } else if (additionalProtectedClose.signum() > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    log.warn("非人工退出订单终态部分成交后持仓额外减少，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} manualExecuted={} additionalClosed={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), runtime.state.getPendingAction(), executed, additionalProtectedClose);
+                    return true;
+                }
+                if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
+                }
             }
-            if (concurrentProtectionFill != null) {
-                notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+            if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
             }
+        } else {
+            if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                if (runtime.position != null) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+            } else {
+                if (beforeQty == null || runtime.state.getDirection() == null) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                if (actualRemaining.compareTo(beforeQty) > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+                BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
+                if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                    if (concurrentProtectionFill == null) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("人工平仓订单未成交但持仓已减少，缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} additionalClosed={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), additionalProtectedClose);
+                        return true;
+                    }
+                } else if (additionalProtectedClose.signum() > 0) {
+                    updateOtherRecoveryState(runtime.state, true, true);
+                    stateService.save(runtime.state);
+                    return true;
+                }
+            }
+        }
+        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            log.warn("退出订单终态但空仓成交证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={} executedQuantity={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), status, executed);
             return true;
+        }
+        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && executed.signum() > 0) {
+            if (runtime.state.getPendingOrderId() == null) {
+                runtime.state.setPendingOrderId(order.orderId());
+            }
+            notifyCloseSafely(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
+                order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单部分成交后终止，经交易所确认");
+        }
+        boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+            && executed.signum() > 0 && runtime.position != null;
+        boolean recoveredCloseFill = !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+            && (executed.signum() > 0 || concurrentProtectionFill != null) && runtime.position != null;
+        if (recoveredOpenFill) {
+            freezeOrderEntryPrice(runtime.state, order, true);
+            updateOtherRecoveryState(runtime.state, true, false);
+            runtime.protectionDegraded = true;
+        }
+        clearPending(runtime.state);
+        runtime.partialOpenProtectionVerified = false;
+        if (runtime.position != null) {
+            runtime.state.setStatus("OPEN");
+            if (!recoveredOpenFill) {
+                // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
+                // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
+                if (executed.signum() > 0 || concurrentProtectionFill != null) {
+                    syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
+                }
+                updateOtherRecoveryState(runtime.state, false, false);
+            }
+            stateService.save(runtime.state);
+            if (recoveredOpenFill) {
+                String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                    ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
+                    ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                int leverage = runtime.strategySymbol.getLeverage() == null
+                    ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                ensureHardStop(runtime);
+                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
+                if (current != null && current.signum() > 0) {
+                    syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                        runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                }
+                if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
+                    log.warn("终态部分成交恢复已确认持仓，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                } else {
+                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
+                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
+                        "开仓订单终态部分成交后确认持仓");
+                }
+            } else if (recoveredCloseFill) {
+                ensureHardStop(runtime);
+                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
+                if (current != null && current.signum() > 0) {
+                    syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                        runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                }
+            }
+        } else {
+            if (!cancelStaleProtection(runtime)) {
+                return true;
+            }
+            stateService.markClosed(runtime.state);
+        }
+        if (concurrentProtectionFill != null) {
+            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
         }
         return true;
     }
