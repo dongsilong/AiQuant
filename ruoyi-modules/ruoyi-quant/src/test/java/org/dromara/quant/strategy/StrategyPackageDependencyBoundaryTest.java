@@ -461,7 +461,7 @@ class StrategyPackageDependencyBoundaryTest {
         Path commonStateService = Path.of("src/main/java/org/dromara/quant/runtime/service/StrategyPositionStateService.java");
         String commonSource = withoutComments(Files.readString(commonStateService));
         for (String operation : List.of(
-            "confirmHedgeLegOpen(", "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
+            "prepareHedgeLegOpen(", "failUnexecutedHedgeLegOpen(", "confirmHedgeLegOpen(", "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
         )) {
             assertFalse(commonSource.contains(operation),
                 "公共持仓状态服务不得实现双腿专属状态转换：" + operation);
@@ -507,6 +507,22 @@ class StrategyPackageDependencyBoundaryTest {
             assertTrue(hedgeMapperXmlSource.contains("id=\"" + operation.substring(0, operation.length() - 1) + "\""),
                 operation + " 必须由双向策略 Mapper XML 实现");
         }
+    }
+
+    @Test
+    void hedgeCloseCallersDoNotInvokeGenericPositionStateTransitions() throws IOException {
+        Path closeService = Path.of(
+            "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/service/QuantStrategyHedgeCloseService.java");
+        Path settlement = Path.of(
+            "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/service/QuantStrategyHedgeCloseSettlementCoordinator.java");
+        String closeSource = withoutComments(Files.readString(closeService));
+        String settlementSource = withoutComments(Files.readString(settlement));
+        assertFalse(closeSource.contains("positionStateService.reserveHedgeLegClose("),
+            "双向平仓意图必须调用双向策略专属状态服务");
+        assertFalse(settlementSource.contains("positionStateService.settleConfirmedHedgeLegClose("),
+            "双向平仓结算必须调用双向策略专属状态服务");
+        assertTrue(closeSource.contains("hedgePositionStateService.reserveHedgeLegClose("));
+        assertTrue(settlementSource.contains("hedgePositionStateService.settleConfirmedHedgeLegClose("));
     }
 
 }
