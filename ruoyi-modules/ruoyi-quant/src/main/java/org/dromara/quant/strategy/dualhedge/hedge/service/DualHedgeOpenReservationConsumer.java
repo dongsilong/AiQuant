@@ -177,7 +177,13 @@ public class DualHedgeOpenReservationConsumer {
             return;
         }
         if (!"OPENING".equals(round.getStatus())) {
-            // DEGRADED 轮次只允许事实恢复，不再领取 RESERVED 并向交易所派单。
+            // DEGRADED 轮次只终止可证明尚未发送的预留；其余情况只同步执行事实。
+            if ("DEGRADED".equals(round.getStatus())
+                && openingCoordinator.abandonUnsentOpenForDegradedRound(round.getId(), positionSide)) {
+                log.warn("双向策略降级轮次已终止未发送开仓腿 instanceId={} symbol={} legKey={} idempotencyKey={}",
+                    round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey);
+                return;
+            }
             syncLegFromExecutionFact(round, positionSide, idempotencyKey);
             return;
         }
