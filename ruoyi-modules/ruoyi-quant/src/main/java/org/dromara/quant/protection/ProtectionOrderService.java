@@ -7,7 +7,7 @@ import org.dromara.quant.exchange.ExchangeTradingRuleCache;
 import org.dromara.quant.exchange.QuantityNormalizer;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.execution.LiveOrderDispatcher;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.exchange.ExchangeCredentialAccess;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
@@ -55,7 +55,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /**
      * 交易执行应用服务。
      */
-    private final TradeExecutionApplicationService executionApplicationService;
+    private final ExchangeCredentialAccess executionApplicationService;
     private final ProtectionTargetCoordinator targets;
     private final ThreadLocal<ProtectionTargetCoordinator.Lease> targetLease = new ThreadLocal<>();
     @Autowired
@@ -69,7 +69,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
-    public ProtectionOrderService(ExchangeGateway gateway, QuantProtectionOrderMapper mapper, TradeExecutionApplicationService executionApplicationService) {
+    public ProtectionOrderService(ExchangeGateway gateway, QuantProtectionOrderMapper mapper, ExchangeCredentialAccess executionApplicationService) {
         this(gateway, mapper, executionApplicationService, null);
     }
 
@@ -187,8 +187,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return false;
         }
         try {
-            var credentialEntity = executionApplicationService.requireCredential(active.credentialId());
-            ExchangeGateway.Credential credential = executionApplicationService.toCredential(credentialEntity);
+            ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(active.credentialId());
             org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings actual = gateway.querySymbolTradingSettings(credential, active.symbol());
             if (actual == null || actual.symbol() == null || !active.symbol().equalsIgnoreCase(actual.symbol())) {
                 log.warn("配置派发回查未返回匹配的交易对，继续保持启动阻断 accountId={} symbol={} actualSymbol={}",
@@ -277,8 +276,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             }
             // Algo FINISHED alone is not enough. Verify the exact child order before recording a fill.
             try {
-                ExchangeGateway.Credential credential = executionApplicationService.toCredential(
-                    executionApplicationService.requireCredential(active.credentialId()));
+                ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(active.credentialId());
                 Long terminalAlgoId = persistVerifiedTriggeredProtection(active.credentialId(), local, credential);
                 if (terminalAlgoId == null) {
                     log.warn("保护单触发子订单仅部分成交，成交事实已保存但派发门禁继续阻断 accountId={} symbol={} dispatchKey={} clientAlgoId={}",
@@ -355,7 +353,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 for (QuantProtectionOrder sibling : activeCycleOrders) {
                     try {
                         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(
-                            executionApplicationService.toCredential(executionApplicationService.requireCredential(active.credentialId())),
+                            executionApplicationService.requireExchangeCredential(active.credentialId()),
                             sibling.getExchangeOrderId(), sibling.getClientOrderId(), sibling.getSymbol(), sibling.getCreatedAtEpochMillis());
                         boolean identityMatches = matchesProtectionIdentity(sibling, actual);
                         log.warn("UNKNOWN 保护创建票据同周期保护单交易所核验结果 accountId={} symbol={} protectionId={} protectionType={} clientAlgoId={} exchangeOrderId={} exchangeStatus={} exchangeAlgoId={} exchangeClientAlgoId={} identityMatches={}",
@@ -374,8 +372,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                         + ":exchangeOrderId=" + order.getExchangeOrderId()).toList());
                 return false;
             }
-            ExchangeGateway.Credential credential = executionApplicationService.toCredential(
-                executionApplicationService.requireCredential(active.credentialId()));
+            ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(active.credentialId());
             List<ExchangeGateway.PositionSnapshot> exchangePositions = gateway.queryPositions(credential, active.symbol());
             List<ExchangeGateway.OrderSnapshot> exchangeOrders = gateway.queryOrders(credential, active.symbol());
             List<ExchangeGateway.ProtectionOrderSnapshot> exchangeProtections = gateway.queryProtectionOrders(credential, active.symbol());
@@ -547,8 +544,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         String stage = "LOAD_CREDENTIAL";
         try {
-            var credentialEntity = executionApplicationService.requireCredential(active.credentialId());
-            ExchangeGateway.Credential credential = executionApplicationService.toCredential(credentialEntity);
+            ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(active.credentialId());
             if (!"PROTECT_CANCEL".equals(active.operationType()) || !local.getClientOrderId().equals(active.clientOrderId())) {
                 log.warn("未决保护撤单身份校验未通过，继续占用派发门禁 accountId={} symbol={} dispatchKey={} clientAlgoId={} operationType={} localClientAlgoId={}",
                     active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId(), active.operationType(), local.getClientOrderId());
@@ -995,7 +991,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
 
     private QuantProtectionOrder placeProtection(Long credentialId, QuantPosition position, String protectionType, String orderType, BigDecimal quantity, BigDecimal stopPrice,
                                                  boolean live, int stepIndex) {
-        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
         validateProtectionMode(credential, live);
         String exchangePositionSide = resolveExchangePositionSide(credential, position.getPositionSide());
         String prefix = switch (protectionType) {
@@ -1207,7 +1203,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      * outcome and that fact has been persisted in the local protection ledger.
      */
     private boolean cancelProtected(Long credentialId, QuantProtectionOrder local, boolean live, Set<String> allowedTerminalStatuses, boolean requireUnfilled) {
-        var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        var credential = executionApplicationService.requireExchangeCredential(credentialId);
         String runMode = validateProtectionMode(credential, live);
         // This local intent is known never to have reached the exchange. Treat it
         // as already quiesced; querying or canceling by client ID could create a
@@ -1639,7 +1635,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (recoverNeverSentIntent(credentialId, local)) {
             return false;
         }
-        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
         ExchangeGateway.ProtectionOrderSnapshot actual;
         boolean definitelyAbsent = false;
         try {
@@ -1832,7 +1828,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     }
 
     private ExchangeGateway.SymbolRule rule(Long credentialId, String symbol) {
-        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
         // 保护单复用环境隔离的交易规则缓存；缓存未命中时使用保护校验优先级刷新。
         ExchangeTradingRuleCache cache = tradingRuleCache;
         return cache == null ? gateway.queryTradingRule(credential, symbol)
@@ -1962,8 +1958,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (mapper.updateById(local) != 1) {
             throw new IllegalStateException("首止盈保护单已生效但本地账本更新失败，保持调度占用");
         }
-        if (!"PAPER".equalsIgnoreCase(executionApplicationService.toCredential(
-            executionApplicationService.requireCredential(credentialId)).runMode())) {
+        if (!"PAPER".equalsIgnoreCase(executionApplicationService.requireExchangeCredential(credentialId).runMode())) {
             requireLiveDispatcher().recoverVerifiedProtection(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CREATE", actual.algoId());
         }
         if (newlyConfirmed) {
@@ -2244,7 +2239,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 position.getId()).eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey()).eq(QuantProtectionOrder::getProtectionType, "FIRST_TP"));
         long dbQueryMs = (System.nanoTime() - phaseStartedAt) / 1_000_000L;
         phaseStartedAt = System.nanoTime();
-        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
         long credentialMs = (System.nanoTime() - phaseStartedAt) / 1_000_000L;
         long algoQueryMs = 0L;
         long childQueryMs = 0L;
@@ -2366,7 +2361,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (local == null) {
             return false;
         }
-        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
         ExchangeGateway.ProtectionOrderSnapshot actual;
         try {
             actual = readProtectionSnapshot(credential, local);
@@ -2457,7 +2452,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         int canceledProtectionCount = 0;
         String stage = "LOAD_CREDENTIAL";
         try {
-            var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+            var credential = executionApplicationService.requireExchangeCredential(credentialId);
             validateProtectionMode(credential, live);
             if (live) {
                 stage = "INITIAL_FLAT_AND_IDLE_CHECK";
@@ -2613,7 +2608,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (position == null || position.getId() == null || position.getProtectionCycleKey() == null) {
             return false;
         }
-        var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        var credential = executionApplicationService.requireExchangeCredential(credentialId);
         var statuses = new java.util.ArrayList<>(ACTIVE_STATUSES);
         statuses.add("FINISHED");
         statuses.add("MISSING");
