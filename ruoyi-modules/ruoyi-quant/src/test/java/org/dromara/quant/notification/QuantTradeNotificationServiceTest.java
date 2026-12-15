@@ -1205,9 +1205,10 @@ class QuantTradeNotificationServiceTest {
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
     @Test
-    void positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnl() {
+    void positionReconciliationNotificationPersistsFactWithoutEstimatedCloseValues() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
-            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-test"), QuantNotification.class);
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-position-reconciliation-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
@@ -1228,33 +1229,34 @@ class QuantTradeNotificationServiceTest {
 
         var row = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(row.capture());
-        assertEquals("SYSTEM", row.getValue().getChannel());
+        assertEquals("FACT_PENDING", row.getValue().getChannel());
         assertEquals("POSITION_RECONCILIATION:10:30:1.5", row.getValue().getEventKey());
-        assertTrue(row.getValue().getContent().contains("已确认减少数量: 0.5"));
-        assertTrue(row.getValue().getContent().contains("当前剩余数量: 1.5"));
-        assertTrue(row.getValue().getContent().contains("实际平仓价格: 待核实"));
-        assertTrue(row.getValue().getContent().contains("已实现盈亏: 待核实"));
-        assertTrue(row.getValue().getContent().contains("手续费: 待核实"));
-        assertFalse(row.getValue().getContent().contains("实际平仓价格: 100"));
+        assertTrue(row.getValue().getRecipient().startsWith("POSITION_FACT:"));
+        var data = org.dromara.quant.util.QuantJsonMapper.readMap(row.getValue().getContent());
+        assertEquals("POSITION_RECONCILIATION", data.get("taskType"));
+        assertEquals("0.5", data.get("closedQuantity"));
+        assertEquals("1.5", data.get("remainingQuantity"));
+        assertEquals("100", data.get("entryPrice"));
+        verify(mapper, never()).insert(argThat(notification -> "SYSTEM".equals(notification.getChannel())));
     }
 
     @Test
-    void positionReconciliationNotificationUsesOutboxUniqueKeyOnReplay() {
+    void positionReconciliationNotificationReusesPendingFactOnReplay() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
-            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-idempotency-test"), QuantNotification.class);
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-position-reconciliation-idempotency-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
         var credential = new QuantCredential();
         credential.setId(10L);
         credential.setRunMode("LIVE");
+        var persisted = new java.util.concurrent.atomic.AtomicReference<QuantNotification>();
+        when(mapper.selectOne(any())).thenAnswer(invocation -> persisted.get());
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             QuantNotification row = invocation.getArgument(0);
-            if (org.mockito.Mockito.mockingDetails(mapper).getInvocations().stream()
-                .filter(call -> call.getMethod().getName().equals("insert")).count() > 1) {
-                throw new org.springframework.dao.DuplicateKeyException("duplicate event identity");
-            }
             row.setId(101L);
+            persisted.set(row);
             return 1;
         });
 
@@ -1264,20 +1266,142 @@ class QuantTradeNotificationServiceTest {
                 "USDT", null, null, "POSITION_RECONCILIATION:10:30:1.5", "交易所快照确认部分减仓");
         }
 
-        verify(mapper, times(2)).insert(any(QuantNotification.class));
+        verify(mapper, times(1)).insert(any(QuantNotification.class));
     }
 
     @Test
-    void positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller() {
+    void positionReconciliationFactRetryPersistsOutboxAfterRestart() throws Exception {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
-            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-failure-test"), QuantNotification.class);
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-position-reconciliation-retry-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var riskMapper = mock(QuantRiskConfigMapper.class);
+        var queryMapper = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(riskMapper, mapper, new QuantProperties(),
+            mock(MessageService.class), queryMapper, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test-account");
+        credential.setRunMode("LIVE");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+
+        var task = new QuantNotification();
+        task.setId(71L);
+        task.setCreatedAt(java.time.LocalDateTime.now().minusDays(6));
+        task.setChannel("FACT_PENDING");
+        task.setRecipient("POSITION_FACT:POSITION_RECONCILIATION:10:30:1.5");
+        task.setEventKey("POSITION_RECONCILIATION:10:30:1.5");
+        task.setStatus("PENDING");
+        task.setRetryCount(0);
+        task.setNextRetryAt(java.time.LocalDateTime.now());
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.ofEntries(
+            java.util.Map.entry("taskType", "POSITION_RECONCILIATION"),
+            java.util.Map.entry("credentialId", "10"),
+            java.util.Map.entry("strategyName", "test-strategy"),
+            java.util.Map.entry("strategyInstanceId", "20"),
+            java.util.Map.entry("positionId", "30"),
+            java.util.Map.entry("positionCycleKey", "cycle-1"),
+            java.util.Map.entry("runMode", "LIVE"),
+            java.util.Map.entry("symbol", "BTCUSDT"),
+            java.util.Map.entry("direction", "LONG"),
+            java.util.Map.entry("requestedQuantity", "2"),
+            java.util.Map.entry("closedQuantity", "0.5"),
+            java.util.Map.entry("remainingQuantity", "1.5"),
+            java.util.Map.entry("entryPrice", "100"),
+            java.util.Map.entry("quoteAsset", "USDT"),
+            java.util.Map.entry("eventKey", "POSITION_RECONCILIATION:10:30:1.5"),
+            java.util.Map.entry("reason", "交易所快照确认部分减仓"))));
+        when(mapper.selectList(any())).thenReturn(List.of(task));
+        when(mapper.claim(eq(71L), anyString(), any())).thenReturn(1);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            QuantNotification notification = invocation.getArgument(0);
+            notification.setId(72L);
+            return 1;
+        });
+        when(mapper.updateClaimedFactPendingTask(eq(71L), anyString(), eq("SENT"), any(), any(), isNull(), isNull())).thenReturn(1);
+
+        service.retryPendingCloseFacts();
+
+        var outbox = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(outbox.capture());
+        assertEquals("SYSTEM", outbox.getValue().getChannel());
+        assertEquals("POSITION_RECONCILIATION:10:30:1.5", outbox.getValue().getEventKey());
+        assertTrue(outbox.getValue().getContent().contains("实际平仓价格: 待核实"));
+        assertTrue(outbox.getValue().getContent().contains("已实现盈亏: 待核实"));
+        verify(mapper).updateClaimedFactPendingTask(eq(71L), anyString(), eq("SENT"), any(), any(), isNull(), isNull());
+    }
+
+    @Test
+    void positionReconciliationFactRemainsRetryableWhenOutboxPersistenceFails() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-position-reconciliation-outbox-failure-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var riskMapper = mock(QuantRiskConfigMapper.class);
+        var queryMapper = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(riskMapper, mapper, new QuantProperties(),
+            mock(MessageService.class), queryMapper, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test-account");
+        credential.setRunMode("LIVE");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+
+        var task = new QuantNotification();
+        task.setId(81L);
+        task.setCreatedAt(java.time.LocalDateTime.now().minusDays(6));
+        task.setChannel("FACT_PENDING");
+        task.setRecipient("POSITION_FACT:POSITION_RECONCILIATION:10:30:0");
+        task.setEventKey("POSITION_RECONCILIATION:10:30:0");
+        task.setStatus("PENDING");
+        task.setRetryCount(0);
+        task.setNextRetryAt(java.time.LocalDateTime.now());
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.ofEntries(
+            java.util.Map.entry("taskType", "POSITION_RECONCILIATION"),
+            java.util.Map.entry("credentialId", "10"),
+            java.util.Map.entry("strategyInstanceId", "20"),
+            java.util.Map.entry("positionId", "30"),
+            java.util.Map.entry("positionCycleKey", "cycle-1"),
+            java.util.Map.entry("runMode", "LIVE"),
+            java.util.Map.entry("symbol", "BTCUSDT"),
+            java.util.Map.entry("direction", "SHORT"),
+            java.util.Map.entry("requestedQuantity", "1"),
+            java.util.Map.entry("closedQuantity", "1"),
+            java.util.Map.entry("remainingQuantity", "0"),
+            java.util.Map.entry("entryPrice", "100"),
+            java.util.Map.entry("quoteAsset", "USDT"),
+            java.util.Map.entry("eventKey", "POSITION_RECONCILIATION:10:30:0"),
+            java.util.Map.entry("reason", "交易所快照确认全部平仓"))));
+        when(mapper.selectList(any())).thenReturn(List.of(task));
+        when(mapper.claim(eq(81L), anyString(), any())).thenReturn(1);
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new IllegalStateException("outbox unavailable"));
+        when(mapper.updateClaimedFactPendingTask(eq(81L), anyString(), eq("RETRY"), any(), isNull(), any(), any())).thenReturn(1);
+
+        service.retryPendingCloseFacts();
+
+        verify(mapper).updateClaimedFactPendingTask(eq(81L), anyString(), eq("RETRY"), any(), isNull(), any(), any());
+    }
+
+    @Test
+    void positionReconciliationFactPersistenceFailureDoesNotEscapeToReconciliationCaller() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-position-reconciliation-fact-failure-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
         var credential = new QuantCredential();
         credential.setId(10L);
         credential.setRunMode("TESTNET");
-        when(mapper.insert(any(QuantNotification.class))).thenThrow(new IllegalStateException("outbox unavailable"));
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new IllegalStateException("fact storage unavailable"));
 
         assertDoesNotThrow(() -> service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1",
             "BTCUSDT", "SHORT", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.TEN,
