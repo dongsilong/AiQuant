@@ -63,7 +63,7 @@ public final class DualHedgeSignalSession {
         }
 
         AtomicBoolean active = new AtomicBoolean(true);
-        AtomicLong telemetrySequence = new AtomicLong();
+        AtomicLong telemetrySequence = new AtomicLong(System.currentTimeMillis() * 1_000L);
         String normalizedSymbol = symbol.trim().toUpperCase(java.util.Locale.ROOT);
         telemetryHub.registerRuntime(strategyId, context.credentialId(), normalizedSymbol, "15m", context.instanceId());
         AutoCloseable subscription;
