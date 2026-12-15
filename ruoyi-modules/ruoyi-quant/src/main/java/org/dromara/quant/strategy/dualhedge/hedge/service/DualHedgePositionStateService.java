@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
-import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,7 +22,7 @@ import java.time.ZoneOffset;
 @Service
 public class DualHedgePositionStateService {
     private final StrategyPositionStateService positionStateService;
-    private final QuantStrategyPositionStateMapper mapper;
+    private final QuantStrategyHedgePositionStateMapper mapper;
 
     private static String normalizeLegKey(String legKey) {
         if (!"LONG".equals(legKey) && !"SHORT".equals(legKey)) {
