@@ -262,10 +262,18 @@ class QuantTradeNotificationServiceTest {
         task.setStatus("PENDING");
         task.setRetryCount(0);
         task.setNextRetryAt(java.time.LocalDateTime.now());
-        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.of(
-            "taskType", "OPEN", "credentialId", "10", "symbol", "BTCUSDT", "direction", "LONG",
-            "orderId", "102", "quantity", "1", "price", "100", "leverage", "5", "openRatio", "0.1",
-            "eventKey", "open-execution-102", "reason", "test open")));
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.ofEntries(
+            java.util.Map.entry("taskType", "OPEN"),
+            java.util.Map.entry("credentialId", "10"),
+            java.util.Map.entry("symbol", "BTCUSDT"),
+            java.util.Map.entry("direction", "LONG"),
+            java.util.Map.entry("orderId", "102"),
+            java.util.Map.entry("quantity", "1"),
+            java.util.Map.entry("price", "100"),
+            java.util.Map.entry("leverage", "5"),
+            java.util.Map.entry("openRatio", "0.1"),
+            java.util.Map.entry("eventKey", "open-execution-102"),
+            java.util.Map.entry("reason", "test open"))));
         when(mapper.selectList(any())).thenReturn(List.of(task));
         when(mapper.claim(eq(47L), any(), any())).thenReturn(1);
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
