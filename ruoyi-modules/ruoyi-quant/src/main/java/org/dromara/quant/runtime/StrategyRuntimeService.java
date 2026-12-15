@@ -1808,7 +1808,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 admission = inspectedAdmission.get();
             }
-            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params, admission);
+            java.util.function.Supplier<? extends AutoCloseable> accountStreamFactory = null;
+            if (!"PAPER".equalsIgnoreCase(credential.getRunMode()) && !userDataStreamHub.hasLocalStream(credential.getId())) {
+                if ("LIVE".equalsIgnoreCase(credential.getRunMode())
+                    && !userDataStreamHub.hasLiveStreamOwnership(credential.getId())) {
+                    return false;
+                }
+                // 独立 Runtime 不经过下方公共 Runtime 的订阅分支，必须由公共协调器托管账户私有流，
+                // 否则余额/持仓缓存不会初始化，交易准备将持续停留在 BALANCE_SNAPSHOT。
+                accountStreamFactory = () -> userDataStreamHub.subscribe(credential, event -> { });
+            }
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params, admission, accountStreamFactory);
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
