@@ -32,10 +32,10 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     @Mock private StrategyPositionStateService stateService;
     @Mock private QuantStrategyInstanceMapper instanceMapper;
     @Mock private QuantStrategyMapper strategyMapper;
-        @Mock private QuantStrategySymbolMapper strategySymbolMapper;
+    @Mock private QuantStrategySymbolMapper strategySymbolMapper;
     @Mock private QuantSymbolMapper symbolMapper;
     @Mock private StrategyRuntimeExecutionCapability executionService;
-        @Mock private StrategyProtectionCapability protectionOrderService;
+    @Mock private StrategyProtectionCapability protectionOrderService;
 
     private HedgeProtectionCleanupRecoveryService service;
     private QuantStrategyPositionState closedLong;
@@ -54,7 +54,6 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         closedLong.setPositionId(31L);
         closedLong.setPositionCycleKey("long-cycle");
         closedLong.setProtectionRecoveryRequired(true);
-
 
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(21L);
@@ -129,7 +128,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verify(gateway, never()).queryProtectionOrders(any(), any());
+        verify(protectionOrderService, never()).hasActiveProtectionOrdersForPositionSide(any(), any(), any());
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
