@@ -4662,6 +4662,12 @@ class StrategyRuntimeSafetyTest {
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
         var service = (StrategyRuntimeService) constructor.newInstance(args);
         var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
+        var properties = (QuantProperties) ReflectionTestUtils.getField(service, "properties");
+        var readinessService = new StrategyMarketDataReadinessService(properties, gateway);
+        ReflectionTestUtils.setField(service, "marketDataReadinessService", readinessService);
+        ReflectionTestUtils.setField(service, "runtimeTelemetryService",
+            new StrategyRuntimeTelemetryService(properties, gateway,
+                (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), readinessService));
         var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(service, "leaseService");
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());

@@ -174,6 +174,8 @@ public class StrategyRuntimeService {
     private final StrategyPositionStateRecoveryService positionStateRecoveryService;
     private final StrategyPositionFactsReader positionFactsReader;
     private final StrategyPositionPerformanceService positionPerformanceService;
+    private final StrategyMarketDataReadinessService marketDataReadinessService;
+    private final StrategyRuntimeTelemetryService runtimeTelemetryService;
     /**
      * 交易执行应用服务。
      */
@@ -1923,7 +1925,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             synchronized (runtime) {
                 executionService.retainPreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
                 activeRuntimes.put(instance.getId(), runtime);
-                if (supportsSlopeTelemetry(runtime.plugin)) {
+                if (runtimeTelemetryService.supports(runtime.plugin)) {
                     slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                         runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
                 }
@@ -2126,7 +2128,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         if ("KLINE_READY".equals(event.type())) {
             EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = entryMaMarketBlockReason(runtime, previous);
+            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
             runtime.entryMa.setHistoryReady(true);
             EntryMaSnapshot current = runtime.entryMa.snapshot();
             log.info("策略1分钟MA K线历史恢复完成 instanceId={} mode={} symbol={} closedKlines={}/7 ma5={} ma7={} liveMarketEventSeen={}",
@@ -2134,20 +2136,20 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 current.ma5(), current.ma7(), current.eventTime() != null && current.receivedAt() != null);
             logEntryMaMarketEventDiagnostic(runtime, event, current);
             publishSlopeTelemetryForMaUpdate(runtime);
-            if (previousBlockReason != null && entryMaMarketBlockReason(runtime, current) == null) {
+            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
                 scheduleEntryMaRecoveryEvaluation(runtime);
             }
             return;
         }
         if (event.kline() != null || "MARK".equalsIgnoreCase(event.type()) || "CONNECTED".equals(event.type())) {
             EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = entryMaMarketBlockReason(runtime, previous);
+            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
             EntryMaSnapshot current = runtime.entryMa.update(event);
             logEntryMaMarketEventDiagnostic(runtime, event, current);
             if (!event.replay()) {
                 publishSlopeTelemetryForMaUpdate(runtime);
             }
-            if (previousBlockReason != null && entryMaMarketBlockReason(runtime, current) == null) {
+            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
                 scheduleEntryMaRecoveryEvaluation(runtime);
             }
         }
@@ -2155,7 +2157,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** Runtime订阅者消费事件后的低频诊断；不参与行情状态或开仓门禁判定。 */
     private void logEntryMaMarketEventDiagnostic(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, EntryMaSnapshot snapshot) {
-        String reason = entryMaMarketBlockReason(runtime, snapshot);
+        String reason = marketDataReadinessService.entryMaMarketBlockReason(runtime, snapshot);
         if (reason == null) {
             reason = "READY";
         }
@@ -2176,14 +2178,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private void publishSlopeTelemetryForMaUpdate(ActiveRuntime runtime) {
-        if (supportsSlopeTelemetry(runtime.plugin)) {
+        if (runtimeTelemetryService.supports(runtime.plugin)) {
             EntryMaSnapshot snapshot = runtime.entryMa.snapshot();
             // 新鲜 MA 只有在主策略下一次评估时才发布，避免终端提前显示策略尚未消费的 MA。
             if (snapshot.ready()) {
                 return;
             }
             synchronized (runtime.slopeTelemetryLock) {
-                publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
+                runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
             }
         }
     }
@@ -2228,53 +2230,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
-    private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
-        StrategyMarketDataRequirement requirement = marketDataRequirement(runtime.plugin, runtime.params);
-        if (!requirement.supportedByCurrentMarketProvider()) {
-            return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
-        }
-        if (!snapshot.historyReady()) {
-            return "HISTORY_NOT_READY";
-        }
-        if (!snapshot.streamReady()) {
-            return "STREAM_NOT_READY";
-        }
-        if (snapshot.closedKlines() < requirement.minimumClosedKlines()) {
-            return "INSUFFICIENT_CLOSED_KLINES";
-        }
-        if ((requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null)
-            || (requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null)) {
-            return "REQUIRED_MOVING_AVERAGE_MISSING";
-        }
-        if (snapshot.eventTime() == null) {
-            return "EVENT_TIME_MISSING";
-        }
-        if (snapshot.receivedAt() == null) {
-            return "RECEIVED_AT_MISSING";
-        }
-        Instant now = Instant.now();
-        Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-        if (!MarketEventFreshness.isFresh(snapshot.eventTime(), snapshot.receivedAt(), now, exchangeNow,
-            Math.max(1, properties.getMarket().getMaxEventAgeMillis()))) {
-            return "STALE_EVENT";
-        }
-        Instant lastClosedKlineOpenTime = snapshot.lastClosedKlineOpenTime();
-        if (lastClosedKlineOpenTime == null) {
-            return "LATEST_CLOSED_KLINE_MISSING";
-        }
-        Instant currentMinuteOpen = exchangeNow.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-        Instant expectedLastClosedKlineOpenTime = currentMinuteOpen.minusSeconds(60L);
-        if (!lastClosedKlineOpenTime.equals(expectedLastClosedKlineOpenTime)) {
-            // Binance 1m K线的 closeTime 是开盘时间后 59.999 秒；兼容刚好处于分钟结束边界的最终收盘事件。
-            Instant currentMinuteCloseTime = currentMinuteOpen.plusSeconds(60L).minusMillis(1L);
-            boolean justClosedCurrentMinute = lastClosedKlineOpenTime.equals(currentMinuteOpen)
-                && !exchangeNow.isBefore(currentMinuteCloseTime);
-            if (!justClosedCurrentMinute) {
-                return "LATEST_CLOSED_KLINE_STALE";
-            }
-        }
-        return null;
-    }
 
     /** 将均线阻断原因与同一版本的行情快照写入决策日志。 */
     private String entryMaMarketDiagnostic(ActiveRuntime runtime, EntryMaSnapshot snapshot, String blockReason) {
@@ -2326,7 +2281,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (!ensureEventLease(runtime)) {
                     // 租约失效继续阻断策略事件，只发布状态，不更新交易决策输入。
-                    publishSlopeUnavailable(runtime, "RUNTIME_LEASE_NOT_READY", event.eventTime(), event.receivedAt());
+                    runtimeTelemetryService.publishSlopeUnavailable(runtime, "RUNTIME_LEASE_NOT_READY", event.eventTime(), event.receivedAt());
                     return;
                 }
                 if ("CONNECTING".equals(event.type())) {
@@ -2336,7 +2291,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.latestTradePrice = null;
                     runtime.latestTradeEventAt = null;
                     runtime.latestMarkPrice = null;
-                    publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
+                    runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
                 if ("DISCONNECTED".equals(event.type()) || "ERROR".equals(event.type())) {
@@ -2345,13 +2300,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.latestTradePrice = null;
                     runtime.latestTradeEventAt = null;
                     runtime.latestMarkPrice = null;
-                    publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
+                    runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
                 if ("CONNECTED".equals(event.type())) {
                     runtime.marketHealthy = true;
                     // CONNECTED 只证明流已恢复；仍需等待首条通过新鲜度门禁的实时 TRADE/KLINE。
-                    publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
+                    runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
                 // CONNECTED may have reached this runtime while its strategy lease was temporarily
@@ -2372,12 +2327,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (!event.replay() && "MARK".equalsIgnoreCase(event.type()) && event.price() != null && event.price().signum() > 0) {
                     runtime.latestMarkPrice = event.price();
-                    if (runtime.marketHealthy && runtime.marketStreamReady && supportsSlopeTelemetry(runtime.plugin)) {
+                    if (runtime.marketHealthy && runtime.marketStreamReady && runtimeTelemetryService.supports(runtime.plugin)) {
                         // MARK 仅刷新面板展示快照；决策斜率仍保留最近一次 TRADE/KLINE 输入。
                         SlopeContextSnapshot displaySnapshot = new SlopeContextSnapshot(
                             buildContext(runtime, event.price(), event), event.receivedAt(), "MARK", "MARK");
                         synchronized (runtime.slopeTelemetryLock) {
-                            publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
+                            runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
                         }
                     }
                     if (runtime.position != null && !runtime.exitCoordinating.get()) {
@@ -2391,7 +2346,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         !localEventTime.isBefore(runtime.state.getOpenedAt().atZone(java.time.ZoneId.systemDefault()).toInstant())) {
                         updateRuntimeExtrema(runtime, event.price());
                     }
-                    publishSlopeUnavailable(runtime, "REPLAY_EVENT", event.eventTime(), event.receivedAt());
+                    runtimeTelemetryService.publishSlopeUnavailable(runtime, "REPLAY_EVENT", event.eventTime(), event.receivedAt());
                     return;
                 }
                 if (event.price() != null && "TRADE".equals(event.type())) {
@@ -2759,7 +2714,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             String marketBlockReason = marketDecisionBlockReason(runtime, event);
             // 只发布阻断原因，不携带价格/角度，避免把未通过行情门禁的数据展示成决策输入。
             if (!event.replay()) {
-                publishSlopeUnavailable(runtime, marketBlockReason, event.eventTime(), event.receivedAt());
+                runtimeTelemetryService.publishSlopeUnavailable(runtime, marketBlockReason, event.eventTime(), event.receivedAt());
                 logUnavailableEntry(runtime, event, marketBlockReason,
                     "行情尚未就绪，暂停策略决策；阻断原因=" + marketBlockReason
                         + "；streamStatus=" + runtime.marketStreamStatus
@@ -2799,7 +2754,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         String freshnessFailure = org.dromara.quant.market.MarketEventFreshness.rejectionReason(event.eventTime(), event.receivedAt(), decisionAt, exchangeNow, maxEventAgeMillis);
         if (freshnessFailure != null) {
             if (!event.replay() && shouldInvalidateSlopeForExpiredEvent(event.type())) {
-                publishSlopeUnavailable(runtime, freshnessFailure, event.eventTime(), event.receivedAt());
+                runtimeTelemetryService.publishSlopeUnavailable(runtime, freshnessFailure, event.eventTime(), event.receivedAt());
             }
             reportExpiredMarketEvent(runtime, event, freshnessFailure, "EVALUATE", callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos);
             return;
@@ -2810,7 +2765,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         BigDecimal price = event.price() != null ? event.price() : runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
         if (price == null || price.signum() <= 0) {
-            publishSlopeUnavailable(runtime, "CURRENT_PRICE_MISSING", event.eventTime(), event.receivedAt());
+            runtimeTelemetryService.publishSlopeUnavailable(runtime, "CURRENT_PRICE_MISSING", event.eventTime(), event.receivedAt());
             return;
         }
         if (runtime.position != null && !runtime.exitCoordinating.get()) {
@@ -2819,14 +2774,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
         }
         if (runtime.stateRefreshRequired) {
-            publishSlopeUnavailable(runtime, "STRATEGY_STATE_REFRESH_REQUIRED", event.eventTime(), event.receivedAt());
+            runtimeTelemetryService.publishSlopeUnavailable(runtime, "STRATEGY_STATE_REFRESH_REQUIRED", event.eventTime(), event.receivedAt());
             return;
         }
         StrategyContext context = buildContext(runtime, price, event);
         EntryMaSnapshot decisionMaSnapshot = runtime.entryMa.snapshot();
-        StrategySlopeEvaluation decisionSlope = supportsSlopeTelemetry(runtime.plugin)
-            ? evaluateSlope(runtime.plugin, context, runtime.params) : null;
-        if (decisionLogs != null && supportsSlopeTelemetry(runtime.plugin)) {
+        StrategySlopeEvaluation decisionSlope = runtimeTelemetryService.supports(runtime.plugin)
+            ? runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params) : null;
+        if (decisionLogs != null && runtimeTelemetryService.supports(runtime.plugin)) {
             if (decisionSlope == null || !decisionSlope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
             }
@@ -2835,7 +2790,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             log.debug("evaluate 到达遥测 instanceId={} symbol={} eventType={} price={} prevKlineOpen={} klineOpen={} klineClosed={}", runtime.instance.getId(),
             runtime.symbol.getSymbol(), event.type(), price, context.previousKlineOpenPrice(), context.klineOpenTime(), context.klineClosed());
         }
-        publishSlopeTelemetry(runtime, context, event.receivedAt(), event.type(), decisionMaSnapshot, decisionSlope);
+        runtimeTelemetryService.publishSlopeTelemetry(runtime, context, event.receivedAt(), event.type(), decisionMaSnapshot, decisionSlope);
         fenceSnapshotClosedCandle(runtime, context);
         clearProtectionDegradedAfterConfirmedFlat(runtime);
         // 待确认交易或退出协调会暂停本轮开仓、退出和保护同步；实时斜率仍随有效行情更新。
@@ -3034,7 +2989,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return;
             }
             if (shouldInvalidateSlopeForExpiredEvent(event.type())) {
-                publishSlopeUnavailable(runtime, reason, event.eventTime(), event.receivedAt());
+                runtimeTelemetryService.publishSlopeUnavailable(runtime, reason, event.eventTime(), event.receivedAt());
             }
         }
         long now = System.currentTimeMillis();
@@ -3395,7 +3350,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         Optional<EntrySignal> signal;
         if (requiresEntryMarketData(runtime.plugin, runtime.params)
             && decisionSlope != null && decisionSlope.entryApproved()) {
-            String entryMaBlockReason = entryMaMarketBlockReason(runtime, decisionMaSnapshot);
+            String entryMaBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, decisionMaSnapshot);
             if (entryMaBlockReason != null) {
                 runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
                 logEntryDecision(runtime, context, "ENTRY_MA_" + entryMaBlockReason,
@@ -3954,12 +3909,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 构造决策日志快照，只保存本次判断所需的行情与策略上下文。
      */
     private DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context) {
-        var slope = evaluateSlope(runtime.plugin, context, runtime.params);
+        var slope = runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
         return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 
     private void logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason) {
-        if (decisionLogs == null || !supportsSlopeTelemetry(runtime.plugin)) {
+        if (decisionLogs == null || !runtimeTelemetryService.supports(runtime.plugin)) {
             return;
         }
         // 仅当前交易对已有实际持仓时过滤开仓阻止日志；OPEN_PENDING 的预期数量不代表已成交持仓。
@@ -3974,7 +3929,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         try {
-            var slope = evaluateSlope(runtime.plugin, context, runtime.params);
+            var slope = runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
             if (slope == null || !slope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
                 return;
@@ -4015,250 +3970,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /**
      * 推送与本轮策略决策共用的斜率结果和均线快照。
-     */
-    private void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType) {
-        if (!supportsSlopeTelemetry(runtime.plugin)) {
-            return;
-        }
-        publishSlopeTelemetry(runtime, context, receivedAt, eventType, runtime.entryMa.snapshot(),
-            context == null ? null : evaluateSlope(runtime.plugin, context, runtime.params));
-    }
-
-    private void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType,
-                                       EntryMaSnapshot maSnapshot, StrategySlopeEvaluation evaluation) {
-        if (!supportsSlopeTelemetry(runtime.plugin)) {
-            return;
-        }
-        synchronized (runtime.slopeTelemetryLock) {
-            SlopeContextSnapshot current = new SlopeContextSnapshot(context, receivedAt, "TRADE_KLINE", eventType);
-            runtime.latestSlopeContext = current;
-            publishSlopeTelemetry(runtime, current, maSnapshot, evaluation);
-        }
-    }
-
-    private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot) {
-        publishSlopeTelemetry(runtime, slopeContext, maSnapshot, slopeContext);
-    }
-
-    private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
-                                       SlopeContextSnapshot displayContext) {
-        StrategyContext context = slopeContext == null ? null : slopeContext.context();
-        StrategySlopeEvaluation evaluation = context == null ? null
-            : evaluateSlope(runtime.plugin, context, runtime.params);
-        publishSlopeTelemetry(runtime, slopeContext, maSnapshot, displayContext, evaluation);
-    }
-
-    private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
-                                       StrategySlopeEvaluation evaluation) {
-        publishSlopeTelemetry(runtime, slopeContext, maSnapshot, slopeContext, evaluation);
-    }
-
-    private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
-                                       SlopeContextSnapshot displayContext, StrategySlopeEvaluation evaluation) {
-        StrategyContext context = slopeContext == null ? null : slopeContext.context();
-        Instant receivedAt = slopeContext == null ? null : slopeContext.receivedAt();
-        if (runtime.hasPendingAction() && System.nanoTime() >= runtime.nextPendingSlopeLogNanos) {
-            runtime.nextPendingSlopeLogNanos = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            if (evaluation == null) {
-                log.warn("策略实时斜率无法计算 instanceId={} symbol={} currentPrice={} previousKlineOpenPrice={} pendingAction={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), context == null ? null : context.currentPrice(),
-                    context == null ? null : context.previousKlineOpenPrice(), runtime.state.getPendingAction());
-            } else {
-                log.info("策略实时斜率 +++ 时间：{} 交易对：{} 上根K线开盘价：{} 当前价：{} 坡度百分：{} 度数：{}° 开仓暂停 pendingAction={} instanceId={}",
-                    context.eventTime(), context.symbol(), evaluation.referenceOpenPrice(), evaluation.currentPrice(),
-                    evaluation.slopePercent(), evaluation.degrees(), runtime.state.getPendingAction(), runtime.instance.getId());
-            }
-        }
-        if (context != null && evaluation == null) {
-            long logNow = System.currentTimeMillis();
-            if (logNow - runtime.nextSlopeDiagLogAt >= 30_000L) {
-                runtime.nextSlopeDiagLogAt = logNow;
-                log.warn("斜率计算返回 null instanceId={} symbol={} currentPrice={} previousKlineOpen={} klineOpen={} klineClosed={}",
-                    runtime.instance.getId(), context.symbol(), context.currentPrice(), context.previousKlineOpenPrice(),
-                    context.klineOpenTime(), context.klineClosed());
-            }
-        }
-
-        Instant now = Instant.now();
-        Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-        long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
-        long slopeFreshForMillis = remainingEventFreshnessMillis(
-            context == null ? null : context.eventTime(), receivedAt, now, exchangeNow, maxEventAgeMillis);
-        boolean slopeReady = evaluation != null && slopeFreshForMillis > 0;
-        String slopeBlockReason = null;
-        if (!slopeReady) {
-            if (context == null) {
-                slopeBlockReason = "DECISION_CONTEXT_MISSING";
-            } else if (context.currentPrice() == null || context.currentPrice().signum() <= 0) {
-                slopeBlockReason = "CURRENT_PRICE_MISSING";
-            } else if (context.previousKlineOpenPrice() == null || context.previousKlineOpenPrice().signum() <= 0) {
-                slopeBlockReason = "REFERENCE_KLINE_MISSING";
-            } else if (evaluation == null) {
-                slopeBlockReason = "SLOPE_INPUT_INVALID";
-            } else if (context.eventTime() == null || receivedAt == null) {
-                slopeBlockReason = "EVENT_TIME_MISSING";
-            } else {
-                slopeBlockReason = "STALE_EVENT";
-            }
-        }
-
-        String maBlockReason = runtime.entryMaEnabled
-            ? entryMaMarketBlockReason(runtime, maSnapshot)
-            : "FILTER_DISABLED";
-        boolean maReady = maBlockReason == null;
-        long maFreshForMillis = maReady
-            ? remainingEventFreshnessMillis(maSnapshot.eventTime(), maSnapshot.receivedAt(), now, exchangeNow, maxEventAgeMillis)
-            : 0L;
-        SlopeContextSnapshot effectiveDisplayContext = displayContext;
-        StrategyContext display = effectiveDisplayContext == null ? null : effectiveDisplayContext.context();
-        Instant displayReceivedAt = effectiveDisplayContext == null ? null : effectiveDisplayContext.receivedAt();
-        StrategySlopeEvaluation displayEvaluation = display == null ? null
-            : evaluateSlope(runtime.plugin, display, runtime.params);
-        long displayFreshForMillis = remainingEventFreshnessMillis(
-            display == null ? null : display.eventTime(), displayReceivedAt, now, exchangeNow, maxEventAgeMillis);
-        boolean displayReady = displayEvaluation != null && displayFreshForMillis > 0;
-        // MARK 暂时失效时，仅回退到仍满足相同新鲜度约束的 TRADE/KLINE 决策快照。
-        // 该回退只用于遥测展示，不修改 slopeContext 或任何交易决策输入。
-        if (!displayReady && slopeReady) {
-            effectiveDisplayContext = slopeContext;
-            display = context;
-            displayReceivedAt = receivedAt;
-            displayEvaluation = evaluation;
-            displayFreshForMillis = slopeFreshForMillis;
-            displayReady = true;
-        }
-
-        long diagnosticNow = System.currentTimeMillis();
-        if ((slopeContext != null || displayContext != null) && diagnosticNow >= runtime.nextSlopeCompareLogAt) {
-            runtime.nextSlopeCompareLogAt = diagnosticNow + 30_000L;
-            log.info("斜率输入对照 source=RUNTIME mode={} strategyId={} instanceId={} credentialId={} symbol={} interval={} "
-                    + "decisionSource={} decisionEventType={} decisionEventTime={} decisionReceivedAt={} decisionCurrentPrice={} decisionPreviousKlineOpenPrice={} decisionKlineOpenTime={} decisionSlopePercent={} decisionDegrees={} decisionReady={} decisionFreshForMillis={} "
-                    + "displaySource={} displayEventType={} displayEventTime={} displayReceivedAt={} displayCurrentPrice={} displayPreviousKlineOpenPrice={} displayKlineOpenTime={} displaySlopePercent={} displayDegrees={} displayReady={} displayFreshForMillis={}",
-                runtime.credential.getRunMode(), runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(),
-                runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(),
-                slopeContext == null ? null : slopeContext.source(), slopeContext == null ? null : slopeContext.eventType(), context == null ? null : context.eventTime(), receivedAt,
-                context == null ? null : context.currentPrice(), context == null ? null : context.previousKlineOpenPrice(),
-                context == null ? null : context.klineOpenTime(), evaluation == null ? null : evaluation.slopePercent(),
-                evaluation == null ? null : evaluation.degrees(), slopeReady, slopeFreshForMillis,
-                effectiveDisplayContext == null || display == null ? null : effectiveDisplayContext.source(), effectiveDisplayContext == null ? null : effectiveDisplayContext.eventType(), display == null ? null : display.eventTime(),
-                displayReceivedAt, display == null ? null : display.currentPrice(),
-                display == null ? null : display.previousKlineOpenPrice(), display == null ? null : display.klineOpenTime(),
-                displayEvaluation == null ? null : displayEvaluation.slopePercent(),
-                displayEvaluation == null ? null : displayEvaluation.degrees(), displayReady, displayFreshForMillis);
-        }
-
-        // MA 快照不应在每个整分钟边界被人为提前过期。
-        // 是否仍可用于决策由实时事件新鲜度和最近已收盘 K 线时间共同判定。
-
-        BigDecimal ma5 = maReady ? maSnapshot.ma5() : null;
-        BigDecimal ma7 = maReady ? maSnapshot.ma7() : null;
-        String maTrend = maReady ? org.dromara.quant.market.OneMinuteMovingAverage.trend(ma5, ma7) : null;
-        synchronized (runtime.slopeTelemetryLock) {
-            runtime.lastSlopeUnavailableReason = null;
-            slopeTelemetryHub.publish(new StrategySlopeTelemetry(
-            runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-            runtime.strategySymbol.getIntervalCode(),
-            slopeReady ? evaluation.currentPrice() : null,
-            slopeReady ? evaluation.referenceOpenPrice() : null,
-            slopeReady ? evaluation.slopePercent() : null,
-            slopeReady ? evaluation.degrees() : null,
-            evaluation == null ? null : evaluation.entryThreshold(),
-            slopeReady && evaluation.entryApproved(),
-            context == null ? null : context.eventTime(),
-            receivedAt,
-            runtime.slopeTelemetrySequence.incrementAndGet(),
-            slopeReady,
-            ma5,
-            ma7,
-            maTrend,
-            maReady,
-            maBlockReason,
-            maSnapshot.lastClosedKlineOpenTime(),
-            maSnapshot.eventTime(),
-            maSnapshot.receivedAt(),
-            slopeFreshForMillis,
-            maFreshForMillis,
-            now,
-            displayReady ? displayEvaluation.currentPrice() : null,
-            displayReady ? displayEvaluation.referenceOpenPrice() : null,
-            displayReady ? displayEvaluation.slopePercent() : null,
-            displayReady ? displayEvaluation.degrees() : null,
-            display == null ? null : display.eventTime(),
-            displayReceivedAt,
-            displayFreshForMillis,
-            effectiveDisplayContext == null || display == null ? null : effectiveDisplayContext.source(),
-            "RUNTIME",
-            slopeBlockReason
-            ));
-        }
-    }
-
-    /**
-     * Runtime 早退时发布仅含状态的遥测，确保实时斜率面板能显示真实门禁原因。
-     * 该快照不携带价格/角度，不进入策略计算或交易流程。
-     */
-    private void publishSlopeUnavailable(ActiveRuntime runtime, String reason, Instant eventTime, Instant receivedAt) {
-        if (runtime == null || runtime.closed || !supportsSlopeTelemetry(runtime.plugin)) {
-            return;
-        }
-        String unavailableReason = reason == null ? "MARKET_UNREADY" : reason;
-        EntryMaSnapshot maSnapshot = runtime.entryMa.snapshot();
-        Instant now = Instant.now();
-        long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
-        String maBlockReason = runtime.entryMaEnabled ? "CLOCK_TIME_MISSING" : "FILTER_DISABLED";
-        long maFreshForMillis = 0L;
-        if (runtime.entryMaEnabled) {
-            try {
-                Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-                maBlockReason = entryMaMarketBlockReason(runtime, maSnapshot);
-                if (maBlockReason == null) {
-                    maFreshForMillis = remainingEventFreshnessMillis(
-                        maSnapshot.eventTime(), maSnapshot.receivedAt(), now, exchangeNow, maxEventAgeMillis);
-                    if (maFreshForMillis <= 0) {
-                        maBlockReason = "STALE_EVENT";
-                    }
-                }
-            } catch (RuntimeException ex) {
-                // 斜率诊断不得因交易所时钟不可用而中断行情消费者；交易门禁仍由原决策路径独立执行。
-                maBlockReason = "CLOCK_TIME_MISSING";
-                maFreshForMillis = 0L;
-            }
-        }
-        boolean maReady = maBlockReason == null;
-        BigDecimal ma5 = maReady ? maSnapshot.ma5() : null;
-        BigDecimal ma7 = maReady ? maSnapshot.ma7() : null;
-        synchronized (runtime.slopeTelemetryLock) {
-            if (runtime.closed || Objects.equals(runtime.lastSlopeUnavailableReason, unavailableReason)) {
-                return;
-            }
-            runtime.lastSlopeUnavailableReason = unavailableReason;
-            slopeTelemetryHub.publish(new StrategySlopeTelemetry(
-                runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                runtime.strategySymbol.getIntervalCode(),
-                null, null, null, null, null, false, eventTime, receivedAt,
-                runtime.slopeTelemetrySequence.incrementAndGet(), false,
-                ma5, ma7, maReady ? org.dromara.quant.market.OneMinuteMovingAverage.trend(ma5, ma7) : null,
-                maReady, maReady ? null : maBlockReason,
-                maSnapshot.lastClosedKlineOpenTime(), maSnapshot.eventTime(), maSnapshot.receivedAt(),
-                0L, maFreshForMillis, now,
-                null, null, null, null, null, null, 0L, null,
-                "RUNTIME", unavailableReason
-            ));
-        }
-    }
-
-    private static long remainingEventFreshnessMillis(Instant eventTime, Instant receivedAt, Instant localNow,
-                                                       Instant exchangeNow, long maxEventAgeMillis) {
-        if (!MarketEventFreshness.isFresh(eventTime, receivedAt, localNow, exchangeNow, maxEventAgeMillis)) {
-            return 0L;
-        }
-        long eventAgeMillis = java.time.Duration.between(eventTime, exchangeNow).toMillis();
-        long receivedAgeMillis = java.time.Duration.between(receivedAt, localNow).toMillis();
-        return Math.max(0L, Math.min(maxEventAgeMillis - eventAgeMillis, maxEventAgeMillis - receivedAgeMillis));
-    }
-
-    /**
-     * 冻结实际成交事实；参数快照和周期在发单前已经持久化。
      */
     private void freezeFilledProtection(ActiveRuntime runtime) {
         QuantStrategyPositionState state = runtime.state;
@@ -7373,7 +7084,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         java.util.concurrent.Future<?> manualCloseTask;
         synchronized (runtime) {
             runtime.closed = true;
-            if (supportsSlopeTelemetry(runtime.plugin)) {
+            if (runtimeTelemetryService.supports(runtime.plugin)) {
                 slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
             }
