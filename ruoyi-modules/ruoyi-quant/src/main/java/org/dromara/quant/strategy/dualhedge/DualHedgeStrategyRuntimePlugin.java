@@ -192,6 +192,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
             try {
                 return ensureEntryRuntime(handle);
+            } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
+                stopSignalSession(handle);
+                log.debug("双向策略交易准备暂不可用，保持开仓关闭 instanceId={} reason={}",
+                    instance.getId(), ex.getMessage());
+                return true;
             } catch (RuntimeException ex) {
                 stopSignalSession(handle);
                 log.warn("双向策略开仓Runtime暂不可用，保留实例持仓管理上下文 instanceId={}",
