@@ -32,8 +32,8 @@ public class DualHedgeSlopeOpeningSizingPolicy implements StrategyOpeningSizingP
             throw new IllegalArgumentException("双向策略杠杆或市价交易规则无效");
         }
         BigDecimal marginRatio = DualHedgeSlopeSignalEvaluator.marginRatio(input.params());
-        BigDecimal marginPerLeg = input.equityBalance().multiply(marginRatio)
-            .setScale(SNAPSHOT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal equity = input.equityBalance().setScale(SNAPSHOT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal marginPerLeg = equity.multiply(marginRatio).setScale(SNAPSHOT_SCALE, RoundingMode.HALF_UP);
         BigDecimal notionalPerLeg = marginPerLeg.multiply(BigDecimal.valueOf(input.leverage()))
             .setScale(SNAPSHOT_SCALE, RoundingMode.HALF_UP);
         BigDecimal step = input.rule().marketStepSize();
