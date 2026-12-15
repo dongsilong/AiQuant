@@ -122,6 +122,22 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void equivalentPreparedSnapshotValueIsAcceptedButChangedSnapshotIsRejected() throws Exception {
+        ready();
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        var prepared = service.requireReady(1L, "BTCUSDT", 10, "ISOLATED");
+
+        var equivalentCopy = new TradingPreparationService.Prepared(
+            prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos());
+        assertDoesNotThrow(() -> service.requireCurrent(1L, "BTCUSDT", equivalentCopy));
+
+        var changedSnapshot = new TradingPreparationService.Prepared(
+            prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos() + 1L);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", changedSnapshot));
+    }
+
+    @Test
     void positionModeLookupIsSharedAcrossSymbolsForSameAccount() throws Exception {
         ready();
         var first = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
