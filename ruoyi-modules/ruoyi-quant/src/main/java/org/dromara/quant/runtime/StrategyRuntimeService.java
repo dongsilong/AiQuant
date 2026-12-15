@@ -94,10 +94,8 @@ public class StrategyRuntimeService {
     /** 凭证身份变化的跨节点即时失效通知；数据库版本轮询作为消息丢失兜底。 */
     private RTopic credentialInvalidationTopic;
     private RTopic credentialDisableTopic;
-    private RTopic manualCloseReservationTopic;
     private int credentialInvalidationListenerId = -1;
     private int credentialDisableListenerId = -1;
-    private int manualCloseReservationListenerId = -1;
     private final Set<Long> credentialLifecyclePending = ConcurrentHashMap.newKeySet();
     /**
      * 策略实例 Mapper。
@@ -145,13 +143,6 @@ public class StrategyRuntimeService {
     private final StrategyPendingOrderFactsReader pendingOrderFactsReader;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /** 周期性扫描数据库中的 RESERVED 命令，弥补 Redis Pub/Sub 消息丢失。 */
-    private final java.util.concurrent.ScheduledExecutorService manualCloseReservationRecoveryScheduler =
-        Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "quant-manual-close-reservation-recovery");
-            thread.setDaemon(true);
-            return thread;
-        });
-    private final AtomicBoolean manualCloseReservationRecoveryRunning = new AtomicBoolean();
     /** Dedicated executor prevents slow account renewals from serializing unrelated strategy leases. */
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /**
@@ -163,6 +154,7 @@ public class StrategyRuntimeService {
      */
     private final StrategyRuntimeLeaseService leaseService;
     private final StrategyRuntimeShutdownService runtimeShutdownService;
+    private final StrategyManualCloseReservationRecoveryService manualCloseReservationRecoveryService;
     /**
      * 同 K 线开仓保护服务。
      */
@@ -609,11 +601,8 @@ public class StrategyRuntimeService {
         credentialDisableTopic = redissonClient.getTopic("quant:credential-runtime-disable");
         credentialDisableListenerId = credentialDisableTopic.addListener(Long.class,
             (channel, credentialId) -> scheduleCredentialLifecycleAction(credentialId, true));
-        manualCloseReservationTopic = redissonClient.getTopic("quant:strategy-manual-close-reserved");
-        manualCloseReservationListenerId = manualCloseReservationTopic.addListener(Long.class,
-            (channel, executionRecordId) -> scheduleManualCloseConsumption(executionRecordId));
-        manualCloseReservationRecoveryScheduler.scheduleWithFixedDelay(
-            this::scheduleReservedManualCloseRecovery, 15, 30, java.util.concurrent.TimeUnit.SECONDS);
+        manualCloseReservationRecoveryService.start(recoveryExecutor,
+            () -> List.copyOf(activeRuntimes.keySet()), this::dispatchReservedManualClose);
     }
 
     /**
@@ -624,66 +613,7 @@ public class StrategyRuntimeService {
         if (event == null || event.executionRecordId() == null) {
             return;
         }
-        try {
-            if (manualCloseReservationTopic != null) {
-                manualCloseReservationTopic.publish(event.executionRecordId());
-            }
-        } catch (RuntimeException ex) {
-            log.error("策略人工平仓跨节点消费通知发送失败 executionRecordId={}", event.executionRecordId(), ex);
-        }
-        scheduleManualCloseConsumption(event.executionRecordId());
-    }
-
-    /**
-     * 数据库是 RESERVED 命令的事实来源；Redis 只用于低延迟通知。
-     * 每轮最多读取 100 条，仅尝试本节点持有 ActiveRuntime 的实例。
-     */
-    private void scheduleReservedManualCloseRecovery() {
-        if (!manualCloseReservationRecoveryRunning.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            recoveryExecutor.execute(() -> {
-                try {
-                    LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
-                    List<Long> localInstanceIds = List.copyOf(activeRuntimes.keySet());
-                    if (localInstanceIds.isEmpty()) {
-                        return;
-                    }
-                    List<QuantExecutionRecord> records = executionRecordService.findReservedManualCloses(localInstanceIds, now, 100);
-                    for (QuantExecutionRecord record : records) {
-                        if (record.getStrategyInstanceId() != null
-                            && activeRuntimes.containsKey(record.getStrategyInstanceId())) {
-                            dispatchReservedManualClose(record.getStrategyInstanceId(), record.getId());
-                        }
-                    }
-                } catch (RuntimeException ex) {
-                    log.error("扫描策略人工平仓预留命令失败", ex);
-                } finally {
-                    manualCloseReservationRecoveryRunning.set(false);
-                }
-            });
-        } catch (java.util.concurrent.RejectedExecutionException ex) {
-            manualCloseReservationRecoveryRunning.set(false);
-            log.warn("策略人工平仓预留命令扫描任务未能提交，等待下一轮补偿", ex);
-        }
-    }
-
-    private void scheduleManualCloseConsumption(Long executionRecordId) {
-        if (executionRecordId == null) {
-            return;
-        }
-        try {
-            recoveryExecutor.execute(() -> {
-                QuantExecutionRecord record = executionRecordService.findById(executionRecordId);
-                if (record == null || !dispatchReservedManualClose(record.getStrategyInstanceId(), executionRecordId)) {
-                    log.debug("当前节点未领取策略人工平仓命令 executionRecordId={} instanceId={}",
-                        executionRecordId, record == null ? null : record.getStrategyInstanceId());
-                }
-            });
-        } catch (java.util.concurrent.RejectedExecutionException ex) {
-            log.error("策略人工平仓消费通知无法提交 executionRecordId={}", executionRecordId, ex);
-        }
+        manualCloseReservationRecoveryService.publishAndConsumeLocally(event.executionRecordId());
     }
 
     /** 在凭证变更事务提交后广播给所有 JVM，并立即处理当前节点。 */
@@ -6905,10 +6835,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (credentialDisableTopic != null && credentialDisableListenerId >= 0) {
             credentialDisableTopic.removeListener(credentialDisableListenerId);
         }
-        if (manualCloseReservationTopic != null && manualCloseReservationListenerId >= 0) {
-            manualCloseReservationTopic.removeListener(manualCloseReservationListenerId);
-        }
-        manualCloseReservationRecoveryScheduler.shutdownNow();
+        manualCloseReservationRecoveryService.close();
         stopAll();
         runtimeExtensionCoordinator.stopAll();
         recoveryExecutor.shutdownNow();
