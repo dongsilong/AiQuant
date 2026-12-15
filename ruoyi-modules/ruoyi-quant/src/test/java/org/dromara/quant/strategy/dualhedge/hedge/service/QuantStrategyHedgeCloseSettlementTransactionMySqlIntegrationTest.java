@@ -11,6 +11,7 @@ import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -67,6 +68,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private DataSource dataSource;
     private QuantStrategyHedgeCloseFactVerifier verifier;
     private StrategyPositionStateService positions;
+    private DualHedgePositionStateService hedgePositions;
     private ExecutionRecordService executions;
     private QuantStrategyHedgeRoundService rounds;
     private QuantStrategyHedgeCloseSettlementCoordinator coordinator;
@@ -135,6 +137,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var mybatisConfiguration = new MybatisConfiguration();
         mybatisConfiguration.addMapper(QuantStrategyPositionStateMapper.class);
         mybatisConfiguration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        mybatisConfiguration.addMapper(QuantStrategyHedgePositionStateMapper.class);
         mybatisConfiguration.addMapper(QuantExecutionRecordMapper.class);
         mybatisConfiguration.addMapper(QuantOrderMapper.class);
         mybatisConfiguration.addMapper(StrategyOrderIntentMapper.class);
@@ -147,6 +150,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             "mapper/quant/StrategyOrderIntentMapper.xml",
             "mapper/quant/StrategyFillAllocationMapper.xml",
             "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml",
+            "mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml",
             "mapper/quant/QuantOrderMapper.xml"
         }) {
             var mapperResource = new ClassPathResource(mapperPath);
@@ -158,6 +162,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var sessionFactory = new SqlSessionFactoryBuilder().build(mybatisConfiguration);
         var sqlSessionTemplate = new SqlSessionTemplate(sessionFactory);
         positions = new StrategyPositionStateService(sqlSessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
+        hedgePositions = new DualHedgePositionStateService(positions,
+            sqlSessionTemplate.getMapper(QuantStrategyHedgePositionStateMapper.class));
         var roundMapper = sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class);
         rounds = new QuantStrategyHedgeRoundService(roundMapper);
         var fillSyncCursor = mock(StrategyFillSyncCursorService.class);
@@ -173,14 +179,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             fillSyncCursor);
         orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
-        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, rounds);
+        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
             new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
         coordinator = (QuantStrategyHedgeCloseSettlementCoordinator) proxyFactory.getProxy();
 
-        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, executions, positions, rounds);
+        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, executions, positions, hedgePositions, rounds);
         var realProxyFactory = new ProxyFactory(realTarget);
         realProxyFactory.setProxyTargetClass(true);
         realProxyFactory.addAdvice(new TransactionInterceptor(
