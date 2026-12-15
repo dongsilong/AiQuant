@@ -55,6 +55,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     private static final ZoneId NOTIFICATION_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter NOTIFICATION_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String SNAPSHOT_TASK_PREFIX = "SNAPSHOT:";
+    private static final String POSITION_RECONCILIATION_TASK_PREFIX = "POSITION_RECONCILIATION:";
     private static final Duration CLOSE_SNAPSHOT_RETRY_WINDOW = Duration.ofMinutes(2);
     /**
      * 风险配置 Mapper。
@@ -423,15 +424,108 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                                              BigDecimal requestedQuantity, BigDecimal closedQuantity, BigDecimal remainingQuantity,
                                              BigDecimal entryPrice, String quoteAsset, BigDecimal maximumReturnRate,
                                              Instant openTime, String eventKey, String reason) {
+        QuantNotification pendingTask = enqueuePendingPositionReconciliationFact(strategy, credential, strategyInstanceId,
+            positionId, positionCycleKey, symbol, direction, requestedQuantity, closedQuantity, remainingQuantity,
+            entryPrice, quoteAsset, maximumReturnRate, openTime, eventKey, reason);
+        if (pendingTask == null) {
+            log.error("持仓变化通知事实未能持久化，保留持仓恢复门禁并等待后续对账重试 credentialId={} positionId={} eventKey={}",
+                credential == null ? null : credential.getId(), positionId, eventKey);
+        }
+    }
+
+    private QuantNotification enqueuePendingPositionReconciliationFact(QuantStrategy strategy, QuantCredential credential,
+                                                                         Long strategyInstanceId, Long positionId,
+                                                                         String positionCycleKey, String symbol, String direction,
+                                                                         BigDecimal requestedQuantity, BigDecimal closedQuantity,
+                                                                         BigDecimal remainingQuantity, BigDecimal entryPrice,
+                                                                         String quoteAsset, BigDecimal maximumReturnRate,
+                                                                         Instant openTime, String eventKey, String reason) {
+        if (credential == null || credential.getId() == null) {
+            log.error("持仓变化通知无法建立持久化任务：缺少交易凭证 positionId={} eventKey={}", positionId, eventKey);
+            return null;
+        }
         CloseNotificationEvent event = new CloseNotificationEvent(
-            credential == null ? null : credential.getId(), strategyInstanceId, positionId, positionCycleKey, eventKey,
-            symbol, direction, credential == null ? null : credential.getRunMode(), requestedQuantity, closedQuantity,
+            credential.getId(), strategyInstanceId, positionId, positionCycleKey, eventKey,
+            symbol, direction, credential.getRunMode(), requestedQuantity, closedQuantity,
+            entryPrice, null, null, null, null, quoteAsset, maximumReturnRate, openTime, null, null,
+            "POSITION_RECONCILIATION", reason, CloseNotificationEvent.Source.POSITION_RECONCILIATION);
+        String taskKey = POSITION_RECONCILIATION_TASK_PREFIX + event.eventKey();
+        try {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey)
+                .last("LIMIT 1"));
+            if (existing != null) {
+                return existing;
+            }
+            Map<String, Object> task = new LinkedHashMap<>();
+            task.put("taskType", "POSITION_RECONCILIATION");
+            task.put("credentialId", String.valueOf(credential.getId()));
+            task.put("strategyName", strategy == null ? null : strategy.getStrategyName());
+            task.put("strategyInstanceId", String.valueOf(strategyInstanceId));
+            task.put("positionId", String.valueOf(positionId));
+            task.put("positionCycleKey", positionCycleKey);
+            task.put("runMode", credential.getRunMode());
+            task.put("symbol", symbol);
+            task.put("direction", direction);
+            task.put("requestedQuantity", requestedQuantity.toPlainString());
+            task.put("closedQuantity", closedQuantity.toPlainString());
+            task.put("remainingQuantity", remainingQuantity == null ? null : remainingQuantity.toPlainString());
+            task.put("entryPrice", entryPrice.toPlainString());
+            task.put("quoteAsset", quoteAsset);
+            task.put("maximumReturnRate", maximumReturnRate == null ? null : maximumReturnRate.toPlainString());
+            task.put("openTime", openTime == null ? null : openTime.toString());
+            task.put("eventKey", event.eventKey());
+            task.put("reason", reason);
+
+            QuantNotification pending = new QuantNotification();
+            pending.setCredentialId(credential.getId());
+            pending.setChannel("FACT_PENDING");
+            pending.setEventKey(event.eventKey());
+            pending.setRecipient(taskKey);
+            pending.setSubject("持仓变化通知待投递");
+            pending.setContent(QuantJsonMapper.writeMap(task));
+            pending.setStatus("PENDING");
+            pending.setRetryCount(0);
+            pending.setNextRetryAt(LocalDateTime.now().plusSeconds(30));
+            pending.setCreatedAt(LocalDateTime.now());
+            if (notificationMapper.insert(pending) != 1) {
+                return null;
+            }
+            log.warn("持仓变化通知已进入持久化恢复队列 credentialId={} positionId={} eventKey={}",
+                credential.getId(), positionId, event.eventKey());
+            return pending;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey)
+                .last("LIMIT 1"));
+        } catch (RuntimeException ex) {
+            log.error("持仓变化通知事实持久化失败 credentialId={} positionId={} eventKey={}",
+                credential.getId(), positionId, event.eventKey(), ex);
+            return null;
+        }
+    }
+
+    private boolean sendPositionReconciliationNotification(QuantStrategy strategy, QuantCredential credential,
+                                                             Long strategyInstanceId, Long positionId,
+                                                             String positionCycleKey, String runMode, String symbol,
+                                                             String direction, BigDecimal requestedQuantity,
+                                                             BigDecimal closedQuantity, BigDecimal remainingQuantity,
+                                                             BigDecimal entryPrice, String quoteAsset,
+                                                             BigDecimal maximumReturnRate, Instant openTime,
+                                                             String eventKey, String reason) {
+        CloseNotificationEvent event = new CloseNotificationEvent(
+            credential.getId(), strategyInstanceId, positionId, positionCycleKey, eventKey,
+            symbol, direction, runMode, requestedQuantity, closedQuantity,
             entryPrice, null, null, null, null, quoteAsset, maximumReturnRate, openTime, null, null,
             "POSITION_RECONCILIATION", reason, CloseNotificationEvent.Source.POSITION_RECONCILIATION);
         String subject = "量化持仓变化待核实 - " + event.symbol() + " " + cnDirection(event.direction());
         String content = "【量化持仓变化待核实】\n"
             + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n"
-            + "账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n"
+            + "账户: " + safe(credential.getAccountName()) + "\n"
             + "交易对: " + event.symbol() + "\n"
             + "方向: " + cnDirection(event.direction()) + "\n"
             + "已确认减少数量: " + plain(event.closedQuantity()) + "\n"
@@ -444,7 +538,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "变化原因: " + safe(event.reason()) + "\n"
             + "说明: 本通知仅表示交易所持仓数量变化已确认，不是完整平仓结算凭据；成交价格、盈亏及手续费须以后续核实的订单成交记录为准。\n"
             + "核实时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.now(NOTIFICATION_ZONE));
-        send(event.credentialId(), subject, content, event.eventKey());
+        return send(event.credentialId(), subject, content, event.eventKey());
     }
 
     public void notifyCloseByStrategyOrder(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId, String positionCycleKey,
@@ -1316,7 +1410,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 log.warn("平仓资金快照超过即时采集窗口，停止重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
                 continue;
             }
-            if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))) {
+            if ((task.getRecipient() == null || !task.getRecipient().startsWith(POSITION_RECONCILIATION_TASK_PREFIX))
+                && task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))) {
                 task.setStatus("FAILED");
                 task.setNextRetryAt(null);
                 task.setLastError("超过 Binance 成交明细可查询窗口，无法继续自动核验");
@@ -1336,7 +1431,36 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                     strategy = new QuantStrategy();
                     strategy.setStrategyName(String.valueOf(data.get("strategyName")));
                 }
-                if ("SNAPSHOT".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                if ("POSITION_RECONCILIATION".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                    if (credential == null) {
+                        task.setStatus("FAILED");
+                        task.setNextRetryAt(null);
+                        task.setLastError("持仓变化通知待投递任务对应的交易凭证不存在");
+                    } else {
+                        if (data.get("strategyName") != null) {
+                            strategy = new QuantStrategy();
+                            strategy.setStrategyName(String.valueOf(data.get("strategyName")));
+                        }
+                        boolean sent = sendPositionReconciliationNotification(strategy, credential,
+                            Long.valueOf(String.valueOf(data.get("strategyInstanceId"))),
+                            Long.valueOf(String.valueOf(data.get("positionId"))),
+                            String.valueOf(data.get("positionCycleKey")), String.valueOf(data.get("runMode")),
+                            String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
+                            decimal(data.get("requestedQuantity")), decimal(data.get("closedQuantity")),
+                            decimal(data.get("remainingQuantity")), decimal(data.get("entryPrice")),
+                            String.valueOf(data.get("quoteAsset")), decimal(data.get("maximumReturnRate")),
+                            data.get("openTime") == null ? null : Instant.parse(String.valueOf(data.get("openTime"))),
+                            String.valueOf(data.get("eventKey")), String.valueOf(data.get("reason")));
+                        if (sent) {
+                            task.setStatus("SENT");
+                            task.setSentAt(LocalDateTime.now());
+                            task.setNextRetryAt(null);
+                            task.setLastError(null);
+                        } else {
+                            retryCloseFactTask(task, "持仓变化通知 Outbox 持久化不完整");
+                        }
+                    }
+                } else if ("SNAPSHOT".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
                     String symbol = String.valueOf(data.get("symbol"));
                     Long orderId = Long.valueOf(String.valueOf(data.get("orderId")));
                     if (data.get("closeTime") == null) {
