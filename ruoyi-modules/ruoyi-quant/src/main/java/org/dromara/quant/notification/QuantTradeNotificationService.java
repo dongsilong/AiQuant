@@ -55,7 +55,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     private static final ZoneId NOTIFICATION_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter NOTIFICATION_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String SNAPSHOT_TASK_PREFIX = "SNAPSHOT:";
-    private static final String POSITION_RECONCILIATION_TASK_PREFIX = "POSITION_RECONCILIATION:";
+    private static final String POSITION_RECONCILIATION_TASK_PREFIX = "POSITION_FACT:";
     private static final Duration CLOSE_SNAPSHOT_RETRY_WINDOW = Duration.ofMinutes(2);
     /**
      * 风险配置 Mapper。
@@ -1438,10 +1438,6 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                         task.setNextRetryAt(null);
                         task.setLastError("持仓变化通知待投递任务对应的交易凭证不存在");
                     } else {
-                        if (data.get("strategyName") != null) {
-                            strategy = new QuantStrategy();
-                            strategy.setStrategyName(String.valueOf(data.get("strategyName")));
-                        }
                         boolean sent = sendPositionReconciliationNotification(strategy, credential,
                             Long.valueOf(String.valueOf(data.get("strategyInstanceId"))),
                             Long.valueOf(String.valueOf(data.get("positionId"))),
