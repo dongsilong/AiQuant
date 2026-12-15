@@ -158,7 +158,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk);
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
-        var positionStates = new StrategyPositionStateService(positionStateMapper);
+        var positionStates = mock(DualHedgePositionStateService.class);
         var executionRecords = new ExecutionRecordService(executionRecordMapper);
         var target = new QuantStrategyHedgeOpeningCoordinator(capacity, executionRecords, rounds, positionStates);
         var proxyFactory = new ProxyFactory(target);
