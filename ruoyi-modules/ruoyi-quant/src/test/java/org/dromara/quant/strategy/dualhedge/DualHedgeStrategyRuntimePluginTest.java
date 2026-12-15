@@ -98,6 +98,77 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
+    void signalTelemetryStartsBeforeTradingPreparationAndSurvivesPreparationBlock() {
+        StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+        StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
+        QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
+        QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
+        DualHedgeSignalSession signalSession = mock(DualHedgeSignalSession.class);
+        DualHedgeEntryRoundFactory entryRoundFactory = mock(DualHedgeEntryRoundFactory.class);
+        DualHedgeOpenReservationConsumer openReservationConsumer = mock(DualHedgeOpenReservationConsumer.class);
+        QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
+        DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator = mock(DualHedgeRuntimeRecoveryCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFactsService =
+            mock(DualHedgeRuntimeAdmissionFactsService.class);
+        MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
+        DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
+        StrategyRuntimeLeaseService.ComputeLease computeLease =
+            mock(StrategyRuntimeLeaseService.ComputeLease.class);
+
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
+        when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
+        when(leaseService.acquireComputeLease(11L, 22L, 22L, "BTCUSDT", 1L)).thenReturn(computeLease);
+        when(computeLease.isValid()).thenReturn(true);
+        when(computeLease.epoch()).thenReturn(7L);
+
+        QuantStrategy strategy = mock(QuantStrategy.class);
+        when(strategy.getId()).thenReturn(22L);
+        QuantStrategyInstance instance = mock(QuantStrategyInstance.class);
+        when(instance.getId()).thenReturn(11L);
+        when(instance.getCredentialId()).thenReturn(22L);
+        when(instance.getStrategySymbolId()).thenReturn(33L);
+
+        QuantStrategySymbol binding = new QuantStrategySymbol();
+        binding.setStrategyId(22L);
+        binding.setSymbolId(44L);
+        binding.setIntervalCode("15m");
+        binding.setStatus("0");
+        binding.setLeverage(10);
+        binding.setMarginMode("ISOLATED");
+        when(strategySymbolMapper.selectById(33L)).thenReturn(binding);
+        QuantSymbol symbol = mock(QuantSymbol.class);
+        when(symbol.getSymbol()).thenReturn("BTCUSDT");
+        when(symbol.getStatus()).thenReturn("0");
+        when(symbol.getExchangeStatus()).thenReturn("TRADING");
+        when(symbolMapper.selectById(44L)).thenReturn(symbol);
+        when(executionService.requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED"))
+            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"));
+
+        DualHedgePositionMonitorSession positionMonitorSession =
+            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
+        DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
+            leaseService, executionService, strategySymbolMapper, symbolMapper,
+            signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
+            roundService, recoveryCoordinator, admissionFactsService);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
+
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(signalSession, executionService);
+        order.verify(signalSession).start(org.mockito.ArgumentMatchers.eq(plugin),
+            org.mockito.ArgumentMatchers.eq(context), org.mockito.ArgumentMatchers.eq(22L),
+            org.mockito.ArgumentMatchers.eq("TESTNET"), org.mockito.ArgumentMatchers.eq("BTCUSDT"),
+            org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+        order.verify(executionService).prepareOpenForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
+        verify(executionService).requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
+        verify(signalSession, org.mockito.Mockito.never()).stop(context);
+
+        context.close();
+    }
+
+    @Test
     void springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
         try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
             applicationContext.registerBean(StrategyRuntimeLeaseService.class,
