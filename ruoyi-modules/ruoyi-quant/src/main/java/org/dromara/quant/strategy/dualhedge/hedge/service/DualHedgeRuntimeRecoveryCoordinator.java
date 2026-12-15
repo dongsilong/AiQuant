@@ -4,11 +4,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -31,6 +33,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final QuantStrategyHedgeCloseSettlementCoordinator closeSettlementCoordinator;
     private final DualHedgeProtectionCoordinator protectionCoordinator;
     private final DualHedgeCloseReservationConsumer closeReservationConsumer;
+    private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
 
     /**
@@ -68,7 +71,47 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 protectionCoordinator.reconcileExistingHardStop(current.getId(), "SHORT");
             }
         }
+        DualHedgeRuntimeAdmissionFactsService.Inspection beforeOrphanRecovery =
+            admissionFactsService.inspect(instanceId);
+        recoverFailedUnsentOpenPending(instanceId, "LONG", beforeOrphanRecovery.longPosition());
+        recoverFailedUnsentOpenPending(instanceId, "SHORT", beforeOrphanRecovery.shortPosition());
         return admissionFactsService.inspect(instanceId);
+    }
+
+    /**
+     * 修复轮次已结束但持仓腿仍残留的 OPEN_PENDING；仅依据精确匹配的 FAILED 执行账本收敛。
+     */
+    private void recoverFailedUnsentOpenPending(Long instanceId, String legKey, QuantStrategyPositionState state) {
+        if (state == null || !"OPEN_PENDING".equals(state.getStatus())
+            || !"OPEN".equals(state.getPendingAction())
+            || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())
+            || state.getPendingOrderId() != null || state.getPositionId() != null
+            || state.getPendingIdempotencyKey() == null || state.getPendingIdempotencyKey().isBlank()
+            || state.getPendingClientOrderId() == null || state.getPendingClientOrderId().isBlank()) {
+            return;
+        }
+        String idempotencyKey = state.getPendingIdempotencyKey();
+        QuantExecutionRecord execution = executionRecordService.findByStrategyInstanceAndIdempotencyKey(
+            instanceId, idempotencyKey);
+        if (execution == null
+            || !Objects.equals(state.getPendingClientOrderId(), execution.getClientOrderId())
+            || !Objects.equals(idempotencyKey, execution.getIdempotencyKey())
+            || !Objects.equals(instanceId, execution.getStrategyInstanceId())
+            || !"OPEN".equalsIgnoreCase(execution.getOperationType())
+            || !"FAILED".equalsIgnoreCase(execution.getExecutionStatus())
+            || execution.getExchangeOrderId() != null
+            || execution.getExchangeOrderStatus() != null && !execution.getExchangeOrderStatus().isBlank()) {
+            return;
+        }
+        try {
+            if (openingCoordinator.clearFailedUnsentOpenPending(instanceId, legKey, execution)) {
+                log.info("双向策略已按FAILED执行事实清理遗留OPEN_PENDING instanceId={} legKey={} idempotencyKey={}",
+                    instanceId, legKey, idempotencyKey);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("双向策略遗留OPEN_PENDING未能安全清理，继续阻断Runtime准入 instanceId={} legKey={} idempotencyKey={}",
+                instanceId, legKey, idempotencyKey, ex);
+        }
     }
 
 

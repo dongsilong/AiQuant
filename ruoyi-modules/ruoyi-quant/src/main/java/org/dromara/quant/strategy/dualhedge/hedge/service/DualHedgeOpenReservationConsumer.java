@@ -291,6 +291,19 @@ public class DualHedgeOpenReservationConsumer {
         }
         String targetStatus = "FAILED".equals(executionStatus) ? "FAILED"
             : "UNKNOWN".equals(executionStatus) ? "UNKNOWN" : null;
+        if ("FAILED".equals(targetStatus)) {
+            try {
+                if (!openingCoordinator.clearFailedUnsentOpenPending(round.getInstanceId(), positionSide, execution)) {
+                    log.warn("双向策略开仓执行账本虽为FAILED，但无法确认对应待开仓状态可安全清理 instanceId={} legKey={} idempotencyKey={}",
+                        round.getInstanceId(), positionSide, idempotencyKey);
+                    return;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("双向策略未发送开仓状态清理失败，继续保留恢复阻断 instanceId={} legKey={} idempotencyKey={}",
+                    round.getInstanceId(), positionSide, idempotencyKey, ex);
+                return;
+            }
+        }
         if (targetStatus != null && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
             roundService.updateLegStatus(round.getId(), positionSide, targetStatus, current.getVersion());
         }

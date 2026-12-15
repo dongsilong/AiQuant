@@ -102,9 +102,13 @@ class DualHedgeOpenReservationConsumerTest {
             any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenReturn(new ExecutionResult(true, "ACCEPTED", 992L, "short-open"));
         when(executionRecords.find(8L, "long-open")).thenReturn(executionRecord("long-open", "FAILED"));
+        when(opening.clearFailedUnsentOpenPending(eq(7L), eq("LONG"), any(QuantExecutionRecord.class)))
+            .thenReturn(true);
 
         consumer.consume(11L, context(17L), 3L, preparation());
 
+        verify(opening).clearFailedUnsentOpenPending(eq(7L), eq("LONG"), argThat(record ->
+            "FAILED".equals(record.getExecutionStatus()) && "long-open".equals(record.getIdempotencyKey())));
         verify(rounds).updateLegStatus(11L, "LONG", "FAILED", 4);
         verify(execution).openReservedByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
             eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),

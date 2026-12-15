@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.OpenCapacityService;
@@ -111,6 +112,45 @@ public class QuantStrategyHedgeOpeningCoordinator {
         openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional,
             freshPositions, balance, preparation);
         roundService.beginOpeningDispatch(roundId, expectedVersion);
+    }
+
+    /**
+     * 只有执行账本已确认 FAILED 且仍无交易所订单身份时，才清理对应的双腿 OPEN_PENDING。
+     * 锁定最新执行记录后再修改持仓状态，避免使用过期的 FAILED 快照。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean clearFailedUnsentOpenPending(Long instanceId, String legKey, QuantExecutionRecord expected) {
+        if (!isFailedUnsentOpen(expected, instanceId, legKey)) {
+            return false;
+        }
+        QuantExecutionRecord current = executionRecordService.findForUpdate(
+            expected.getCredentialId(), expected.getIdempotencyKey());
+        if (!isFailedUnsentOpen(current, instanceId, legKey)
+            || !Objects.equals(current.getId(), expected.getId())
+            || !Objects.equals(current.getStrategyId(), expected.getStrategyId())
+            || !Objects.equals(current.getSymbol(), expected.getSymbol())
+            || current.getTargetQuantity().compareTo(expected.getTargetQuantity()) != 0
+            || !Objects.equals(current.getClientOrderId(), expected.getClientOrderId())) {
+            return false;
+        }
+        positionStateService.failUnexecutedHedgeLegOpen(
+            instanceId, legKey, current.getIdempotencyKey(), current.getClientOrderId());
+        return true;
+    }
+
+    private static boolean isFailedUnsentOpen(QuantExecutionRecord record, Long instanceId, String legKey) {
+        return instanceId != null && record != null && record.getId() != null
+            && record.getCredentialId() != null && record.getStrategyId() != null
+            && Objects.equals(instanceId, record.getStrategyInstanceId())
+            && record.getSymbol() != null && !record.getSymbol().isBlank()
+            && "OPEN".equalsIgnoreCase(record.getOperationType())
+            && "FAILED".equalsIgnoreCase(record.getExecutionStatus())
+            && record.getExchangeOrderId() == null
+            && (record.getExchangeOrderStatus() == null || record.getExchangeOrderStatus().isBlank())
+            && record.getTargetQuantity() != null && record.getTargetQuantity().signum() > 0
+            && record.getIdempotencyKey() != null && !record.getIdempotencyKey().isBlank()
+            && Objects.equals(record.getIdempotencyKey(), record.getClientOrderId())
+            && ("LONG".equals(legKey) || "SHORT".equals(legKey));
     }
 
     /**

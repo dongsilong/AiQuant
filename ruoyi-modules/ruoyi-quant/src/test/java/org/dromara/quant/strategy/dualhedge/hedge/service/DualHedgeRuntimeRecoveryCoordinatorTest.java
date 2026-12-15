@@ -19,9 +19,87 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     private final DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
     private final DualHedgeCloseReservationConsumer closeReservations =
         mock(DualHedgeCloseReservationConsumer.class);
+    private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
     private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
     private final DualHedgeRuntimeRecoveryCoordinator coordinator =
-        new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, closeReservations, admission);
+        new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, closeReservations, opening, admission);
+
+    @Test
+    void startupClearsAnOrphanedOpenPendingOnlyWhenItsExactExecutionIsFailedUnsent() {
+        String key = "DHLd5249cee1eb9353fa3565178fa0ccb11";
+        var pending = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        pending.setLegKey("LONG");
+        pending.setDirection("LONG");
+        pending.setStatus("OPEN_PENDING");
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey(key);
+        pending.setPendingClientOrderId(key);
+        var closed = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        closed.setLegKey("LONG");
+        closed.setDirection("LONG");
+        closed.setStatus("CLOSED");
+        closed.setPositionQty(java.math.BigDecimal.ZERO);
+        var before = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            pending, null, List.of(), List.of());
+        var after = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR,
+            closed, null, List.of(), List.of());
+        var failed = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        failed.setId(21L);
+        failed.setCredentialId(8L);
+        failed.setStrategyId(9L);
+        failed.setStrategyInstanceId(7L);
+        failed.setSymbol("ENAUSDT");
+        failed.setOperationType("OPEN");
+        failed.setExecutionStatus("FAILED");
+        failed.setIdempotencyKey(key);
+        failed.setClientOrderId(key);
+        failed.setTargetQuantity(new java.math.BigDecimal("60981"));
+
+        when(admission.inspect(7L)).thenReturn(before, after);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of());
+        when(executions.findByStrategyInstanceAndIdempotencyKey(7L, key)).thenReturn(failed);
+        when(opening.clearFailedUnsentOpenPending(7L, "LONG", failed)).thenReturn(true);
+
+        var result = coordinator.recoverBeforeAdmission(7L);
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+            DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR, result.classification());
+        verify(opening).clearFailedUnsentOpenPending(7L, "LONG", failed);
+        verifyNoInteractions(protection, settlement, recovery, closeReservations);
+    }
+
+    @Test
+    void startupDoesNotClearAnOrphanedOpenPendingWhenExecutionIsUnknown() {
+        String key = "unknown-open-key";
+        var pending = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        pending.setLegKey("LONG");
+        pending.setDirection("LONG");
+        pending.setStatus("OPEN_PENDING");
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey(key);
+        pending.setPendingClientOrderId(key);
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            pending, null, List.of(), List.of());
+        var unknown = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        unknown.setStrategyInstanceId(7L);
+        unknown.setOperationType("OPEN");
+        unknown.setExecutionStatus("UNKNOWN");
+        unknown.setIdempotencyKey(key);
+        unknown.setClientOrderId(key);
+
+        when(admission.inspect(7L)).thenReturn(inspection, inspection);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of());
+        when(executions.findByStrategyInstanceAndIdempotencyKey(7L, key)).thenReturn(unknown);
+
+        var result = coordinator.recoverBeforeAdmission(7L);
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+            DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED, result.classification());
+        verifyNoInteractions(opening);
+    }
 
     @Test
     void exposesPersistedUnresolvedInstancesForRuntimeRestartDiscovery() {

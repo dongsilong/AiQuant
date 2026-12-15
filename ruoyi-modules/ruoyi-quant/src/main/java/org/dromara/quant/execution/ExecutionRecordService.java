@@ -56,6 +56,16 @@ public class ExecutionRecordService {
         return mapper.findForUpdate(credentialId, idempotencyKey);
     }
 
+    /** 按实例和幂等键查找既有执行事实；不创建记录，也不改变执行状态。 */
+    public QuantExecutionRecord findByStrategyInstanceAndIdempotencyKey(Long strategyInstanceId, String idempotencyKey) {
+        if (strategyInstanceId == null || idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        return mapper.selectOne(new LambdaQueryWrapper<QuantExecutionRecord>()
+            .eq(QuantExecutionRecord::getStrategyInstanceId, strategyInstanceId)
+            .eq(QuantExecutionRecord::getIdempotencyKey, idempotencyKey));
+    }
+
     /** 查询待消费的策略人工平仓预留命令；限制批量，避免恢复扫描占用过多数据库资源。 */
     public java.util.List<QuantExecutionRecord> findReservedManualCloses(java.util.List<Long> instanceIds, LocalDateTime now, int limit) {
         if (instanceIds == null || instanceIds.isEmpty() || now == null) {

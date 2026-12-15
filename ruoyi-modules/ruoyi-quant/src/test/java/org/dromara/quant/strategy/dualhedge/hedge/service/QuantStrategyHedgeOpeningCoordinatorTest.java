@@ -51,6 +51,54 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
     }
 
     @Test
+    void clearsOnlyTheExactFailedUnsentOpenAfterRelockingTheExecutionRecord() {
+        QuantExecutionRecord failed = failedOpen();
+        when(executions.findForUpdate(8L, "long-open")).thenReturn(failed);
+
+        assertTrue(coordinator.clearFailedUnsentOpenPending(7L, "LONG", failed));
+
+        verify(executions).findForUpdate(8L, "long-open");
+        verify(positions).failUnexecutedHedgeLegOpen(7L, "LONG", "long-open", "long-open");
+    }
+
+    @Test
+    void doesNotClearWhenTheLockedExecutionRecordIsNoLongerFailed() {
+        QuantExecutionRecord expected = failedOpen();
+        QuantExecutionRecord current = failedOpen();
+        current.setExecutionStatus("UNKNOWN");
+        when(executions.findForUpdate(8L, "long-open")).thenReturn(current);
+
+        assertFalse(coordinator.clearFailedUnsentOpenPending(7L, "LONG", expected));
+
+        verifyNoInteractions(positions);
+    }
+
+    @Test
+    void refusesUnknownBeforeLockingTheExecutionRecord() {
+        QuantExecutionRecord unknown = failedOpen();
+        unknown.setExecutionStatus("UNKNOWN");
+
+        assertFalse(coordinator.clearFailedUnsentOpenPending(7L, "LONG", unknown));
+
+        verifyNoInteractions(executions, positions);
+    }
+
+    private static QuantExecutionRecord failedOpen() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(21L);
+        record.setCredentialId(8L);
+        record.setStrategyId(9L);
+        record.setStrategyInstanceId(7L);
+        record.setSymbol("BTCUSDT");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("FAILED");
+        record.setTargetQuantity(new BigDecimal("0.1"));
+        record.setIdempotencyKey("long-open");
+        record.setClientOrderId("long-open");
+        return record;
+    }
+
+    @Test
     void staleComputeEpochNeverChangesPendingOrUnknownExecution() {
         QuantStrategyHedgeRound round = round();
         QuantExecutionRecord record = reservedOpen();
