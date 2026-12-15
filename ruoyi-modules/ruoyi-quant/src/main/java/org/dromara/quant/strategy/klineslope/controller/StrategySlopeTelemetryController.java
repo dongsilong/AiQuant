@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.klineslope.KlineSlopeMonitorService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -90,7 +91,8 @@ public class StrategySlopeTelemetryController {
             if (cleaned.get()) {
                 cleanup.run();
             }
-            monitorSubscription.set(monitorService.subscribe(strategy, credential, interval));
+            monitorSubscription.set(monitorService.subscribe(strategy,
+                new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(), credential.getStatus(), credential.getCredentialRuntimeVersion()), interval));
             if (cleaned.get()) {
                 cleanup.run();
             }
