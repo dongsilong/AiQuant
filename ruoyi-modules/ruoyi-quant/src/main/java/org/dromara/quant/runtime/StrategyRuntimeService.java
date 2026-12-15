@@ -4887,7 +4887,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             blockCloseCandleAtExchangeTime(runtime, order.updateTime());
         }
         if (runtime.position != null) {
-            return reconcileFilledOrderWithPosition(runtime, execution, order, pendingKey, concurrentProtectionFill);
+            return reconcileFilledOrderWithPosition(runtime, execution, order, pendingKey, closedCloseProven, concurrentProtectionFill);
         }
         if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
             updateOtherRecoveryState(runtime.state, true, true);
@@ -4935,7 +4935,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
      * 处理交易所仍有持仓时的已成交订单恢复；开仓确认与减仓确认均保留原有状态转换顺序。
      */
     private boolean reconcileFilledOrderWithPosition(ActiveRuntime runtime, QuantExecutionRecord execution,
-            ExchangeGateway.OrderSnapshot order, String pendingKey,
+            ExchangeGateway.OrderSnapshot order, String pendingKey, boolean closedCloseProven,
             ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill) {
         if (runtime.position != null) {
             if ("OPEN".equals(runtime.state.getPendingAction())) {
@@ -5054,6 +5054,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             }
             return true;
         }
+        return true;
     }
 
     private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
