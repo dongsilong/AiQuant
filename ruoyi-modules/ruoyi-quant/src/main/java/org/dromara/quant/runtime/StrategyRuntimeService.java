@@ -443,13 +443,6 @@ public class StrategyRuntimeService {
     }
 
     /**
-     * 判断是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持插件默认启用。
-     */
-    private static boolean entryMaDirectionFilterEnabled(StrategyPlugin plugin, Map<String, Object> params) {
-        return requiresEntryMarketData(plugin, params);
-    }
-
-    /**
      * 读取正整数配置，非法时使用默认值。
      */
     private static int positiveInt(Object value, int fallback) {
@@ -2080,7 +2073,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /**
-     * 为斜率面板持续采集 1 分钟均线行情；开仓是否使用均线过滤仍由 entryMaDirectionFilterEnabled 单独控制。
+     * 为策略遥测持续采集插件声明的市场数据；是否参与开仓过滤由插件市场数据能力决定。
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
         synchronized (runtime) {
@@ -2203,7 +2196,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 重新进入主行情入口，重新执行新鲜度、租约、持仓和全部开仓门禁。
      */
     private void scheduleEntryMaRecoveryEvaluation(ActiveRuntime runtime) {
-        if (runtime == null || !entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)
+        if (runtime == null || !requiresEntryMarketData(runtime.plugin, runtime.params)
             || runtime.closed || !runtime.entryMaEnabled) {
             return;
         }
@@ -3403,7 +3396,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         long strategyEvaluationStartedAt = System.nanoTime();
         Optional<EntrySignal> signal;
-        if (entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)
+        if (requiresEntryMarketData(runtime.plugin, runtime.params)
             && decisionSlope != null && decisionSlope.entryApproved()) {
             String entryMaBlockReason = entryMaMarketBlockReason(runtime, decisionMaSnapshot);
             if (entryMaBlockReason != null) {
@@ -3429,8 +3422,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
         }
         if (signal.isEmpty()) {
-            if (decisionSlope != null && decisionSlope.entryApproved() && entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)) {
-                logEntryDecision(runtime, context, "ENTRY_SIGNAL_REJECTED", "斜率已达到阈值，但策略入场过滤未通过；检查 MA5/MA7 方向及均线快照");
+            if (decisionSlope != null && decisionSlope.entryApproved() && requiresEntryMarketData(runtime.plugin, runtime.params)) {
+                logEntryDecision(runtime, context, "ENTRY_SIGNAL_REJECTED", "策略入场条件已达到，但插件声明的市场数据过滤未通过；检查市场数据快照");
             }
             return;
         }
