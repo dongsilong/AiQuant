@@ -5053,7 +5053,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     } finally {
                         timing.tradeHistoryMs += pendingExecutionElapsedMillis(queryStartedAt);
                     }
-                    closedOpenProven = closedPendingOpenProven(order, expectedDirection, trades);
+                    closedOpenProven = StrategyPendingExecutionProofEvaluator.closedPendingOpenProven(order, expectedDirection, trades);
                     if (closedOpenProven) {
                         // 成交证明读取之后再次确认空仓，避免使用旧的持仓快照提交恢复。
                         queryStartedAt = System.nanoTime();
