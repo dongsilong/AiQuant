@@ -17,7 +17,6 @@ import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyUserMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
 import org.dromara.quant.runtime.StrategyRuntimeService;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -47,62 +46,11 @@ public class QuantStrategyBindingController {
     private final QuantStrategyUserMapper userMapper;
     private final QuantStrategyService strategyService;
     private final StrategyRuntimeService runtimeService;
-    private final TradeExecutionApplicationService executionService;
     private final org.dromara.quant.strategy.service.StrategySymbolAdmissionService symbolAdmissionService;
     private final org.dromara.quant.strategy.service.StrategySymbolBindingPersistenceService symbolBindingPersistenceService;
 
     private void checkStrategy(Long strategyId) {
         strategyService.checkAccess(strategyMapper.selectById(strategyId));
-    }
-
-    /**
-     * 策略交易对配置提交后，异步准备已变更杠杆/保证金模式的账户交易对。
-     */
-    private void prepareTradingSettings(Long strategyId, java.util.Set<Long> symbolIds) {
-        if (symbolIds.isEmpty()) {
-            return;
-        }
-        java.util.Set<Long> changedIds = java.util.Set.copyOf(symbolIds);
-                QuantStrategy strategy = strategyMapper.selectById(strategyId);
-                if (strategy == null) {
-                    return;
-                }
-                var accounts = accountMapper.selectList(new LambdaQueryWrapper<QuantStrategyAccount>()
-                    .eq(QuantStrategyAccount::getStrategyId, strategyId).eq(QuantStrategyAccount::getStatus, "0"));
-                var symbols = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
-                    .eq(QuantStrategySymbol::getStrategyId, strategyId).eq(QuantStrategySymbol::getStatus, "0")
-                    .in(QuantStrategySymbol::getSymbolId, changedIds));
-                for (QuantStrategyAccount account : accounts) {
-                    QuantCredential credential = credentialMapper.selectById(account.getCredentialId());
-                    if (credential == null || !"0".equals(credential.getStatus())) {
-                        continue;
-                    }
-                    String expectedConnectionStatus = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? "PAPER" : "NORMAL";
-                    if (!expectedConnectionStatus.equalsIgnoreCase(credential.getConnectionStatus() == null ? "" : credential.getConnectionStatus())) {
-                        continue;
-                    }
-                    for (QuantStrategySymbol binding : symbols) {
-                        if (Boolean.FALSE.equals(binding.getRuntimeEnabled())) {
-                            continue;
-                        }
-                        QuantSymbol symbol = quantSymbolMapper.selectById(binding.getSymbolId());
-                        if (symbol == null || !"0".equals(symbol.getStatus())) {
-                            continue;
-                        }
-                        Integer leverage = binding.getLeverage() == null ? strategy.getDefaultLeverage() : binding.getLeverage();
-                        String marginMode = binding.getMarginMode() == null || binding.getMarginMode().isBlank()
-                            ? strategy.getDefaultMarginMode() : binding.getMarginMode();
-                        if (leverage == null || leverage < 1 || marginMode == null || marginMode.isBlank()) {
-                            continue;
-                        }
-                        Long credentialId = account.getCredentialId();
-                        String symbolCode = symbol.getSymbol();
-                        int targetLeverage = leverage;
-                        String targetMarginMode = marginMode;
-                        Thread.ofVirtual().name("quant-strategy-config-preparation").start(
-                            () -> executionService.prepareOpenForRuntime(credentialId, symbolCode, targetLeverage, targetMarginMode));
-                    }
-                }
     }
 
     /**
@@ -240,7 +188,7 @@ public class QuantStrategyBindingController {
         }
 
         java.util.Set<Long> changedTradingSymbols = symbolBindingPersistenceService.replace(strategyId, items);
-        prepareTradingSettings(strategyId, changedTradingSymbols);
+        // 配置保存仅执行只读准入校验；交易所杠杆/保证金模式由运行准备流程负责，不在编辑时修改。
         return R.ok();
     }
 
