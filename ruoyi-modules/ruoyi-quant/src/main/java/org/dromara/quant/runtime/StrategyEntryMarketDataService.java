@@ -77,7 +77,7 @@ public class StrategyEntryMarketDataService {
         }
         if ("KLINE_READY".equals(event.type())) {
             EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
+            String previousBlockReason = readinessService.entryMaMarketBlockReason(runtime, previous);
             runtime.entryMa.setHistoryReady(true);
             EntryMaSnapshot current = runtime.entryMa.snapshot();
             log.info("策略1分钟MA K线历史恢复完成 instanceId={} mode={} symbol={} closedKlines={}/7 ma5={} ma7={} liveMarketEventSeen={}",
@@ -85,27 +85,27 @@ public class StrategyEntryMarketDataService {
                 current.ma5(), current.ma7(), current.eventTime() != null && current.receivedAt() != null);
             logEntryMaMarketEventDiagnostic(runtime, event, current);
             publishSlopeTelemetryForMaUpdate(runtime);
-            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
+            if (previousBlockReason != null && readinessService.entryMaMarketBlockReason(runtime, current) == null) {
                 readinessRestored.accept(runtime);
             }
             return;
         }
         if (event.kline() != null || "MARK".equalsIgnoreCase(event.type()) || "CONNECTED".equals(event.type())) {
             EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
+            String previousBlockReason = readinessService.entryMaMarketBlockReason(runtime, previous);
             EntryMaSnapshot current = runtime.entryMa.update(event);
             logEntryMaMarketEventDiagnostic(runtime, event, current);
             if (!event.replay()) {
                 publishSlopeTelemetryForMaUpdate(runtime);
             }
-            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
+            if (previousBlockReason != null && readinessService.entryMaMarketBlockReason(runtime, current) == null) {
                 readinessRestored.accept(runtime);
             }
         }
     }
 
     private void logEntryMaMarketEventDiagnostic(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, EntryMaSnapshot snapshot) {
-        String reason = marketDataReadinessService.entryMaMarketBlockReason(runtime, snapshot);
+        String reason = readinessService.entryMaMarketBlockReason(runtime, snapshot);
         if (reason == null) {
             reason = "READY";
         }
@@ -126,14 +126,14 @@ public class StrategyEntryMarketDataService {
     }
 
     private void publishSlopeTelemetryForMaUpdate(ActiveRuntime runtime) {
-        if (runtimeTelemetryService.supports(runtime.plugin)) {
+        if (telemetryService.supports(runtime.plugin)) {
             EntryMaSnapshot snapshot = runtime.entryMa.snapshot();
             // 新鲜 MA 只有在主策略下一次评估时才发布，避免终端提前显示策略尚未消费的 MA。
             if (snapshot.ready()) {
                 return;
             }
             synchronized (runtime.slopeTelemetryLock) {
-                runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
+                telemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
             }
         }
     }
