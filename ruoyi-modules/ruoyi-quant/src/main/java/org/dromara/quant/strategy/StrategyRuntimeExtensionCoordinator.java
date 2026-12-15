@@ -66,6 +66,13 @@ public class StrategyRuntimeExtensionCoordinator {
     public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
                                  QuantStrategy strategy, Map<String, Object> params,
                                  StrategyRuntimeExtension.RuntimeAdmission admission) {
+        return ensureRuntime(plugin, instance, strategy, params, admission, null);
+    }
+
+    public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
+                                 QuantStrategy strategy, Map<String, Object> params,
+                                 StrategyRuntimeExtension.RuntimeAdmission admission,
+                                 java.util.function.Supplier<? extends AutoCloseable> runtimeResourceFactory) {
         StrategyRuntimeExtension extension = requireExtension(plugin);
         validateRuntimeAdmission(extension, admission);
         if (instance == null || instance.getId() == null) {
@@ -94,6 +101,9 @@ public class StrategyRuntimeExtensionCoordinator {
         StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
+            if (runtimeResourceFactory != null) {
+                context.register(runtimeResourceFactory.get());
+            }
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
             if (accepted && admission.allowNewEntries() && !context.canOpenEntries()
                 && context.markComputeLeaseLossNotified()) {
