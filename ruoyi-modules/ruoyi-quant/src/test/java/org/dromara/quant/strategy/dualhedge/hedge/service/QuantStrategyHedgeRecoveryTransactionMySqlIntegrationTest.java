@@ -26,6 +26,7 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -73,6 +74,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private ExecutionRecordService executionRecordService;
     private StrategyFillAllocationMapper allocationMapper;
     private StrategyPositionStateService positionStateService;
+    private DualHedgePositionStateService hedgePositionStateService;
     private QuantOrderMapper orderMapper;
     private QuantPositionMapper positionMapper;
     private QuantSymbolMapper symbolMapper;
@@ -209,6 +211,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         when(orderMapper.selectOne(any())).thenReturn(order);
 
         positionStateService = mock(StrategyPositionStateService.class);
+        hedgePositionStateService = mock(DualHedgePositionStateService.class);
         positionState = new QuantStrategyPositionState();
         positionState.setInstanceId(INSTANCE_ID);
         positionState.setLegKey("LONG");
@@ -595,6 +598,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
 
         var configuration = new MybatisConfiguration();
         configuration.addMapper(QuantStrategyPositionStateMapper.class);
+        configuration.addMapper(QuantStrategyHedgePositionStateMapper.class);
         configuration.setEnvironment(new Environment(
             "mysql-test", new SpringManagedTransactionFactory(), dataSource));
         var interceptor = new MybatisPlusInterceptor();
@@ -605,13 +609,22 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             new XMLMapperBuilder(mapperInput, configuration, mapperResource.toString(),
                 configuration.getSqlFragments()).parse();
         }
+        var hedgeMapperResource = new ClassPathResource(
+            "mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml");
+        try (var mapperInput = hedgeMapperResource.getInputStream()) {
+            new XMLMapperBuilder(mapperInput, configuration, hedgeMapperResource.toString(),
+                configuration.getSqlFragments()).parse();
+        }
         var sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
         var sessionTemplate = new SqlSessionTemplate(sessionFactory);
         var realPositionStateService = new StrategyPositionStateService(
             sessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
         when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
+        var realHedgePositionStateService = new DualHedgePositionStateService(realPositionStateService,
+            sessionTemplate.getMapper(QuantStrategyHedgePositionStateMapper.class));
         var realPositionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, realPositionStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
+            roundMapper, realPositionStateService, realHedgePositionStateService,
+            allocationMapper, orderMapper, positionMapper, symbolMapper);
         var proxyFactory = new ProxyFactory(realPositionLink);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
