@@ -17,6 +17,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
     private final QuantStrategyHedgeCloseFactVerifier verifier;
     private final ExecutionRecordService executionRecordService;
     private final StrategyPositionStateService positionStateService;
+    private final DualHedgePositionStateService hedgePositionStateService;
     private final QuantStrategyHedgeRoundService roundService;
 
     /**
@@ -68,7 +69,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             return false;
         }
 
-        positionStateService.settleConfirmedHedgeLegClose(
+        hedgePositionStateService.settleConfirmedHedgeLegClose(
             round.getInstanceId(), legKey, positionId, state.getPositionCycleKey(),
             idempotencyKey, clientOrderId, state.getPositionQty(), state.getPendingAction(), java.math.BigDecimal.ZERO);
         roundService.settleLegClose(roundId, legKey, positionId, "OPEN", round.getVersion());
