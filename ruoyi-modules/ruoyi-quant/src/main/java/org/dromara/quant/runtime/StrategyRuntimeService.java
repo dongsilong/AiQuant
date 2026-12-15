@@ -48,8 +48,6 @@ import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
 import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
-import org.dromara.quant.strategy.spi.telemetry.StrategySlopeEvaluation;
-import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -3889,20 +3887,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (price != null && price.signum() > 0) {
             logEntryDecision(runtime, buildContext(runtime, price, event), code, reason);
         }
-    }
-
-    private static StrategySlopeTelemetryCapability slopeTelemetry(StrategyPlugin plugin) {
-        return plugin instanceof StrategySlopeTelemetryCapability telemetry ? telemetry : null;
-    }
-
-    private static boolean supportsSlopeTelemetry(StrategyPlugin plugin) {
-        return slopeTelemetry(plugin) != null;
-    }
-
-    private static StrategySlopeEvaluation evaluateSlope(StrategyPlugin plugin, StrategyContext context,
-                                                          Map<String, Object> params) {
-        StrategySlopeTelemetryCapability telemetry = slopeTelemetry(plugin);
-        return telemetry == null || context == null ? null : telemetry.evaluateSlope(context, params);
     }
 
     /**
