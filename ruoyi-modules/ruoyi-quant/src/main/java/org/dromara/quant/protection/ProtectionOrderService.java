@@ -46,6 +46,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     private static final List<String> ACTIVE_STATUSES = List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED");
     private static final Set<String> STRATEGY_PROTECTION_TYPES = Set.of("LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP");
     private static final List<String> STOP_PROTECTION_TYPES = List.of("SYMBOL_STOP", "LOCAL_STOP", "HARD_STOP", "STEP_TP");
+    private static final Set<String> TERMINAL_EXCHANGE_ORDER_STATUSES = Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED");
+    private static final Set<String> LEGACY_PROTECTION_ORDER_TYPES = Set.of("STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "TRAILING_STOP_MARKET");
     private final ExchangeGateway gateway;
     private volatile ExchangeTradingRuleCache tradingRuleCache;
     /**
@@ -2379,6 +2381,46 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             local.setStatus("FINISHED");
             mapper.updateById(local);
             return true;
+        }
+        return false;
+    }
+
+    /**
+     * 查询指定持仓方向是否仍有活动保护单，兼容旧版普通 STOP/TAKE_PROFIT 条件单。
+     * 任一交易所查询不完整或订单身份不明确时抛错，调用方必须保留恢复阻断。
+     */
+    @Override
+    public boolean hasActiveProtectionOrdersForPositionSide(Long credentialId, String symbol, String positionSide) {
+        if (credentialId == null || symbol == null || symbol.isBlank() || positionSide == null || positionSide.isBlank()) {
+            throw new IllegalArgumentException("保护单方向查询参数无效");
+        }
+        String targetSide = positionSide.toUpperCase(java.util.Locale.ROOT);
+        if (!"LONG".equals(targetSide) && !"SHORT".equals(targetSide)) {
+            throw new IllegalArgumentException("保护单方向必须为 LONG 或 SHORT");
+        }
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
+        List<ExchangeGateway.ProtectionOrderSnapshot> protections = gateway.queryProtectionOrders(credential, symbol);
+        if (protections == null) throw new IllegalStateException("交易所条件保护单查询结果不完整");
+        for (ExchangeGateway.ProtectionOrderSnapshot order : protections) {
+            if (order == null || order.symbol() == null) throw new IllegalStateException("交易所条件保护单身份不完整");
+            if (!symbol.equalsIgnoreCase(order.symbol())) continue;
+            if (order.positionSide() == null) throw new IllegalStateException("交易所条件保护单缺少持仓方向");
+            String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
+            if (!"LONG".equals(side) && !"SHORT".equals(side)) throw new IllegalStateException("交易所条件保护单持仓方向无法确认");
+            if (targetSide.equals(side) && !TERMINAL_EXCHANGE_ORDER_STATUSES.contains(
+                order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))) return true;
+        }
+        List<ExchangeGateway.OrderSnapshot> legacyOrders = gateway.queryOrders(credential, symbol);
+        if (legacyOrders == null) throw new IllegalStateException("交易所旧版条件委托查询结果不完整");
+        for (ExchangeGateway.OrderSnapshot order : legacyOrders) {
+            if (order == null || order.symbol() == null) throw new IllegalStateException("交易所旧版委托身份不完整");
+            if (!symbol.equalsIgnoreCase(order.symbol()) || !LEGACY_PROTECTION_ORDER_TYPES.contains(
+                order.type() == null ? "" : order.type().toUpperCase(java.util.Locale.ROOT))) continue;
+            if (order.positionSide() == null) throw new IllegalStateException("交易所旧版条件委托缺少持仓方向");
+            String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
+            if (!"LONG".equals(side) && !"SHORT".equals(side)) throw new IllegalStateException("交易所旧版条件委托持仓方向无法确认");
+            if (targetSide.equals(side) && !TERMINAL_EXCHANGE_ORDER_STATUSES.contains(
+                order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))) return true;
         }
         return false;
     }

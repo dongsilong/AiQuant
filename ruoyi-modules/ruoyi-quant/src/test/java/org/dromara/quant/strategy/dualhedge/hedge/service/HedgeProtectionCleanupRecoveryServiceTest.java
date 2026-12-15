@@ -1,12 +1,11 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
-import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -33,21 +32,18 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     @Mock private StrategyPositionStateService stateService;
     @Mock private QuantStrategyInstanceMapper instanceMapper;
     @Mock private QuantStrategyMapper strategyMapper;
-    @Mock private QuantCredentialMapper credentialMapper;
-    @Mock private QuantStrategySymbolMapper strategySymbolMapper;
+        @Mock private QuantStrategySymbolMapper strategySymbolMapper;
     @Mock private QuantSymbolMapper symbolMapper;
-    @Mock private TradeExecutionApplicationService executionService;
-    @Mock private ExchangeGateway gateway;
-    @Mock private ProtectionOrderService protectionOrderService;
+    @Mock private StrategyRuntimeExecutionCapability executionService;
+        @Mock private StrategyProtectionCapability protectionOrderService;
 
     private HedgeProtectionCleanupRecoveryService service;
     private QuantStrategyPositionState closedLong;
-    private QuantCredential credential;
 
     @BeforeEach
     void setUp() {
-        service = new HedgeProtectionCleanupRecoveryService(stateService, instanceMapper, strategyMapper, credentialMapper,
-            strategySymbolMapper, symbolMapper, executionService, gateway, protectionOrderService);
+        service = new HedgeProtectionCleanupRecoveryService(stateService, instanceMapper, strategyMapper,
+            strategySymbolMapper, symbolMapper, executionService, protectionOrderService);
 
         closedLong = new QuantStrategyPositionState();
         closedLong.setId(11L);
@@ -59,9 +55,6 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         closedLong.setPositionCycleKey("long-cycle");
         closedLong.setProtectionRecoveryRequired(true);
 
-        credential = new QuantCredential();
-        credential.setId(41L);
-        credential.setRunMode("TESTNET");
 
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(21L);
@@ -72,15 +65,15 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         QuantStrategy strategy = new QuantStrategy();
         strategy.setPluginCode("dual_hedge_slope");
         when(strategyMapper.selectById(71L)).thenReturn(strategy);
-        when(credentialMapper.selectById(41L)).thenReturn(credential);
         QuantStrategySymbol binding = new QuantStrategySymbol();
         binding.setSymbolId(61L);
         when(strategySymbolMapper.selectById(51L)).thenReturn(binding);
         QuantSymbol symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
         when(symbolMapper.selectById(61L)).thenReturn(symbol);
-        when(executionService.toCredential(credential)).thenReturn(
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
+        when(executionService.requireRuntimeCredential(41L)).thenReturn(
+            new RuntimeCredentialSnapshot(41L, "TESTNET", "1", 1L));
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(stateService.findByInstance(21L, "LONG")).thenReturn(closedLong);
     }
 
@@ -88,14 +81,12 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void clearsClosedLongWhileShortPositionAndProtectionRemainOpen() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ONE, null, null, null,
                 null, null, 10, null, null, null)));
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
-        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
-            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 71L, "short-stop", "NEW", "BUY",
-                "SHORT", "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, null)));
-        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG"))
+            .thenReturn(false);
 
         service.recoverPending();
 
@@ -119,7 +110,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenTargetLongPositionStillExists() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, null, null, null,
                 null, null, 10, null, null, null)));
 
@@ -133,7 +124,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenLocalProtectionCancellationIsUnknown() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(false);
 
         service.recoverPending();
@@ -146,7 +137,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenExchangePositionQueryReturnsNull() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(null);
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(null);
 
         service.recoverPending();
 
@@ -158,7 +149,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenExchangePositionDirectionIsUnknown() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ONE, null, null, null,
                 null, null, 10, null, null, null)));
 
@@ -172,7 +163,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenExchangePositionQueryThrows() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenThrow(new IllegalStateException("exchange unavailable"));
+        when(executionService.queryPositionsForRuntime(41L)).thenThrow(new IllegalStateException("exchange unavailable"));
 
         service.recoverPending();
 
@@ -184,9 +175,10 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenExchangeProtectionQueryReturnsNull() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
-        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(null);
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG"))
+            .thenThrow(new IllegalStateException("protection query unavailable"));
 
         service.recoverPending();
 
@@ -203,7 +195,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(credentialMapper, strategySymbolMapper, symbolMapper, executionService, gateway, protectionOrderService);
+        verifyNoInteractions(strategySymbolMapper, symbolMapper, executionService, protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -211,12 +203,10 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenLegacyLongConditionalOrderRemains() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
-        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
-            new ExchangeGateway.OrderSnapshot("BTCUSDT", 73L, "legacy-long-stop", "SELL", "STOP_MARKET",
-                "NEW", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, null, null, "LONG", true, null, true)));
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG"))
+            .thenReturn(true);
 
         service.recoverPending();
 
@@ -227,10 +217,10 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenLegacyOpenOrdersQueryReturnsNull() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
-        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(null);
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG"))
+            .thenThrow(new IllegalStateException("legacy order query unavailable"));
 
         service.recoverPending();
 
@@ -241,11 +231,10 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     void keepsRecoveryGateWhenTargetSideExchangeProtectionRemains() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
         when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
-        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
-            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 72L, "long-stop", "NEW", "SELL",
-                "LONG", "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, null)));
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG"))
+            .thenReturn(true);
 
         service.recoverPending();
 

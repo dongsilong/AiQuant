@@ -287,6 +287,13 @@ class StrategyPackageDependencyBoundaryTest {
         String runtimePlugin = Files.readString(strategyRoot.resolve("dualhedge/DualHedgeStrategyRuntimePlugin.java"));
         assertFalse(runtimePlugin.contains("TradingPreparationService"),
             "策略 Runtime 不得依赖交易准备服务实现或其内部类型");
+        String cleanupRecovery = Files.readString(strategyRoot.resolve(
+            "dualhedge/hedge/service/HedgeProtectionCleanupRecoveryService.java"));
+        assertTrue(cleanupRecovery.contains("StrategyRuntimeExecutionCapability"));
+        assertTrue(cleanupRecovery.contains("StrategyProtectionCapability"));
+        assertFalse(cleanupRecovery.contains("TradeExecutionApplicationService"));
+        assertFalse(cleanupRecovery.contains("ProtectionOrderService"));
+        assertFalse(cleanupRecovery.contains("QuantCredential"));
         String openConsumer = Files.readString(strategyRoot.resolve("dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java"));
         assertFalse(openConsumer.contains("TradingPreparationService"),
             "策略开仓消费者不得依赖交易准备服务实现或其内部类型");

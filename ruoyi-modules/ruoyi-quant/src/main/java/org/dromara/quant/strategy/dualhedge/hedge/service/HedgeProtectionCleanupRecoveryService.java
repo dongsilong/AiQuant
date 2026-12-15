@@ -1,15 +1,12 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
-import org.dromara.quant.protection.ProtectionOrderService;
-import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -31,19 +28,13 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class HedgeProtectionCleanupRecoveryService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(HedgeProtectionCleanupRecoveryService.class);
-    private static final Set<String> TERMINAL_PROTECTION_STATUSES = Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED");
-    private static final Set<String> LEGACY_PROTECTION_ORDER_TYPES =
-        Set.of("STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "TRAILING_STOP_MARKET");
-
     private final StrategyPositionStateService stateService;
     private final QuantStrategyInstanceMapper instanceMapper;
     private final QuantStrategyMapper strategyMapper;
-    private final QuantCredentialMapper credentialMapper;
     private final QuantStrategySymbolMapper strategySymbolMapper;
     private final QuantSymbolMapper symbolMapper;
-    private final TradeExecutionApplicationService executionService;
-    private final ExchangeGateway gateway;
-    private final ProtectionOrderService protectionOrderService;
+    private final StrategyRuntimeExecutionCapability executionService;
+    private final StrategyProtectionCapability protectionOrderService;
 
     /**
      * 每轮按腿扫描。重复执行由保护目标租约和状态 CAS 收敛。
@@ -82,22 +73,24 @@ public class HedgeProtectionCleanupRecoveryService {
         if (strategy == null || !"dual_hedge_slope".equals(strategy.getPluginCode())) {
             return;
         }
-        QuantCredential credential = credentialMapper.selectById(instance.getCredentialId());
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(instance.getCredentialId());
         QuantStrategySymbol binding = strategySymbolMapper.selectById(instance.getStrategySymbolId());
         QuantSymbol symbol = binding == null ? null : symbolMapper.selectById(binding.getSymbolId());
-        if (credential == null || symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+        if (credential == null || credential.credentialId() == null || credential.runMode() == null
+            || symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
             return;
         }
 
-        boolean paper = "PAPER".equalsIgnoreCase(credential.getRunMode());
-        if (!paper && !isLegFlat(credential, symbol.getSymbol(), legKey)) {
+        boolean paper = "PAPER".equalsIgnoreCase(credential.runMode());
+        if (!paper && !isLegFlat(credential.credentialId(), symbol.getSymbol(), legKey)) {
             return;
         }
         if (!protectionOrderService.cancelActiveProtectionOrders(
-            credential.getId(), latest.getPositionId(), latest.getPositionCycleKey(), !paper)) {
+            credential.credentialId(), latest.getPositionId(), latest.getPositionCycleKey(), !paper)) {
             return;
         }
-        if (!paper && hasExchangeProtectionForLeg(credential, symbol.getSymbol(), legKey)) {
+        if (!paper && protectionOrderService.hasActiveProtectionOrdersForPositionSide(
+            credential.credentialId(), symbol.getSymbol(), legKey)) {
             return;
         }
 
@@ -111,83 +104,18 @@ public class HedgeProtectionCleanupRecoveryService {
         }
     }
 
-    private boolean isLegFlat(QuantCredential credential, String symbol, String legKey) {
-        List<ExchangeGateway.PositionSnapshot> snapshots =
-            gateway.queryPositions(executionService.toCredential(credential), symbol);
-        if (snapshots == null) {
-            return false;
-        }
+    private boolean isLegFlat(Long credentialId, String symbol, String legKey) {
+        List<ExchangeGateway.PositionSnapshot> snapshots = executionService.queryPositionsForRuntime(credentialId);
+        if (snapshots == null) return false;
         for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
-            if (snapshot == null || snapshot.symbol() == null || !symbol.equalsIgnoreCase(snapshot.symbol())
-                || snapshot.side() == null || snapshot.quantity() == null) {
-                return false;
-            }
+            if (snapshot == null || snapshot.symbol() == null) return false;
+            if (!symbol.equalsIgnoreCase(snapshot.symbol())) continue;
+            if (snapshot.side() == null || snapshot.quantity() == null) return false;
             String exchangeSide = snapshot.side().toUpperCase(java.util.Locale.ROOT);
-            if (!"LONG".equals(exchangeSide) && !"SHORT".equals(exchangeSide)) {
-                return false;
-            }
-            if (legKey.equals(exchangeSide) && snapshot.quantity().signum() != 0) {
-                return false;
-            }
+            if (!"LONG".equals(exchangeSide) && !"SHORT".equals(exchangeSide)) return false;
+            if (legKey.equals(exchangeSide) && snapshot.quantity().signum() != 0) return false;
         }
-        // BinanceGatewayAdapter 只返回非零仓位；成功查询且目标方向缺席即证明该腿归零。
         return true;
-    }
-
-    private boolean hasExchangeProtectionForLeg(QuantCredential credential, String symbol, String legKey) {
-        List<ExchangeGateway.ProtectionOrderSnapshot> orders =
-            gateway.queryProtectionOrders(executionService.toCredential(credential), symbol);
-        if (orders == null) {
-            return true;
-        }
-        for (ExchangeGateway.ProtectionOrderSnapshot order : orders) {
-            if (order == null || order.symbol() == null) {
-                return true;
-            }
-            if (!symbol.equalsIgnoreCase(order.symbol())) {
-                continue;
-            }
-            if (order.positionSide() == null) {
-                return true;
-            }
-            String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
-            if (!"LONG".equals(side) && !"SHORT".equals(side)) {
-                return true;
-            }
-            if (legKey.equals(side) && !TERMINAL_PROTECTION_STATUSES.contains(
-                order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))) {
-                return true;
-            }
-        }
-
-        // 兼容迁移前通过普通 openOrders 创建的 STOP/TAKE_PROFIT 条件单。
-        List<ExchangeGateway.OrderSnapshot> legacyOrders = gateway.queryOrders(
-            executionService.toCredential(credential), symbol);
-        if (legacyOrders == null) {
-            return true;
-        }
-        for (ExchangeGateway.OrderSnapshot order : legacyOrders) {
-            if (order == null || order.symbol() == null) {
-                return true;
-            }
-            if (!symbol.equalsIgnoreCase(order.symbol())
-                || !LEGACY_PROTECTION_ORDER_TYPES.contains(
-                    order.type() == null ? "" : order.type().toUpperCase(java.util.Locale.ROOT))) {
-                continue;
-            }
-            if (order.positionSide() == null) {
-                return true;
-            }
-            String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
-            if (!"LONG".equals(side) && !"SHORT".equals(side)) {
-                return true;
-            }
-            if (legKey.equals(side) && !TERMINAL_PROTECTION_STATUSES.contains(
-                order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static boolean sameClosedCycle(QuantStrategyPositionState expected, QuantStrategyPositionState actual) {

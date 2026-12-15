@@ -2915,6 +2915,33 @@ class ProtectionOrderServiceTest {
             org.mockito.ArgumentMatchers.<Long>nullable(Long.class));
     }
 
+    @Test
+    void activeProtectionQueryIsScopedToRequestedHedgeLeg() {
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 72L, "short-stop", "NEW", "BUY",
+                "SHORT", "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, null)));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        assertFalse(service.hasActiveProtectionOrdersForPositionSide(1L, "BTCUSDT", "LONG"));
+        assertTrue(service.hasActiveProtectionOrdersForPositionSide(1L, "BTCUSDT", "SHORT"));
+    }
+
+    @Test
+    void activeProtectionQueryIncludesLegacyConditionalOrders() {
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 73L, "legacy-long-stop", "SELL", "STOP_MARKET",
+                "NEW", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, null, null, "LONG", true, null, true)));
+        assertTrue(service.hasActiveProtectionOrdersForPositionSide(1L, "BTCUSDT", "LONG"));
+        assertFalse(service.hasActiveProtectionOrdersForPositionSide(1L, "BTCUSDT", "SHORT"));
+    }
+
+    @Test
+    void activeProtectionQueryFailsClosedWhenExchangeQueryIsIncomplete() {
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(null);
+        assertThrows(IllegalStateException.class,
+            () -> service.hasActiveProtectionOrdersForPositionSide(1L, "BTCUSDT", "LONG"));
+    }
+
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
