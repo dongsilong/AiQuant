@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,6 +16,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
 
     private final QuantStrategyHedgeCloseFactVerifier verifier;
     private final ExecutionRecordService executionRecordService;
+    private final StrategyPositionStateService positionStateService;
     private final DualHedgePositionStateService hedgePositionStateService;
     private final QuantStrategyHedgeRoundService roundService;
 
