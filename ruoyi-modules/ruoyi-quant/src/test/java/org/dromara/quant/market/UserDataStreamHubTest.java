@@ -338,11 +338,14 @@ class UserDataStreamHubTest {
             healthCheck.get(2, java.util.concurrent.TimeUnit.SECONDS);
             replacementSubscription.get(2, java.util.concurrent.TimeUnit.SECONDS);
 
-            var ordered = inOrder(positions, gateway);
+            var ordered = inOrder(positions, balances, gateway);
             ordered.verify(positions).begin(eq(77L), eq(exchange), any());
+            ordered.verify(balances).begin(eq(77L), eq(exchange), any());
             ordered.verify(gateway).subscribeUserData(eq(exchange), any());
             ordered.verify(positions).remove(77L);
+            ordered.verify(balances).remove(77L);
             ordered.verify(positions).begin(eq(77L), eq(exchange), any());
+            ordered.verify(balances).begin(eq(77L), eq(exchange), any());
             ordered.verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
             verify(firstSession).close();
             verify(secondSession, never()).close();
