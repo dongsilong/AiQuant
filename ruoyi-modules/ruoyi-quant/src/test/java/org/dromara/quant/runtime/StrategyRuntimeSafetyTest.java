@@ -53,7 +53,7 @@ class StrategyRuntimeSafetyTest {
         var preAttemptTrade = new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 11L, "SELL",
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, attempt.minusMillis(500));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(false),
             List.of(), List.of(preAttemptTrade), List.of(position), attempt, from, to);
 
@@ -3256,7 +3256,7 @@ class StrategyRuntimeSafetyTest {
             if (scenario.equals("truncated")) {
                 trades = Collections.nCopies(1000, open);
             }
-            boolean proof = ReflectionTestUtils.invokeMethod(f.service, "closedPendingOpenProven", order, "LONG", trades);
+            boolean proof = StrategyPendingExecutionProofEvaluator.closedPendingOpenProven(order, "LONG", trades);
             assertEquals(scenario.equals("complete"), proof);
         } finally {
             f.service.destroy();
