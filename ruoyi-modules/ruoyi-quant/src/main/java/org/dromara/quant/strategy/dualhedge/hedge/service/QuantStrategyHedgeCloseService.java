@@ -21,6 +21,7 @@ public class QuantStrategyHedgeCloseService {
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final StrategyPositionStateService positionStateService;
+    private final DualHedgePositionStateService hedgePositionStateService;
     private final ExecutionRecordService executionRecordService;
 
     private void ensureExecutionReservation(QuantStrategyHedgeRound round, Long positionId,
@@ -94,7 +95,7 @@ public class QuantStrategyHedgeCloseService {
                 throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
             }
             ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
-            positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+            hedgePositionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
                 targetQuantity, idempotencyKey, clientOrderId, pendingAction);
             return round;
         }
