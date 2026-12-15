@@ -456,4 +456,26 @@ class StrategyPackageDependencyBoundaryTest {
         }
     }
 
+    @Test
+    void hedgePositionStateTransitionsAreOwnedByTheDualHedgePackage() throws IOException {
+        Path commonStateService = Path.of("src/main/java/org/dromara/quant/runtime/service/StrategyPositionStateService.java");
+        String commonSource = withoutComments(Files.readString(commonStateService));
+        for (String operation : List.of(
+            "confirmHedgeLegOpen(", "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
+        )) {
+            assertFalse(commonSource.contains(operation),
+                "公共持仓状态服务不得实现双腿专属状态转换：" + operation);
+        }
+
+        Path hedgeStateService = Path.of(
+            "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/service/DualHedgePositionStateService.java");
+        assertTrue(Files.isRegularFile(hedgeStateService), "双向策略必须拥有独立的持仓状态转换服务");
+        String hedgeSource = Files.readString(hedgeStateService);
+        for (String operation : List.of(
+            "confirmHedgeLegOpen(", "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
+        )) {
+            assertTrue(hedgeSource.contains(operation), operation + " 必须由双向策略专属服务实现");
+        }
+    }
+
 }
