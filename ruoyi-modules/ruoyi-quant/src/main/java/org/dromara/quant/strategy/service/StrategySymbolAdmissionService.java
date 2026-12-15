@@ -140,6 +140,7 @@ public class StrategySymbolAdmissionService {
                 equityBalance = paperAccount.getBalance();
                 hedgeMode = true;
             } else {
+                Set<String> coveredExecutions = openCapacityService.balanceCoverage(credential.getId());
                 ExchangeGateway.AccountSnapshot account = gateway.queryAccountFresh(exchangeCredential);
                 if (account == null || account.availableBalance() == null || account.availableBalance().signum() < 0) {
                     throw new IllegalStateException("交易所可用余额快照缺失或无效");
@@ -148,7 +149,7 @@ public class StrategySymbolAdmissionService {
                     throw new IllegalStateException("双向策略缺少有效账户总权益");
                 }
                 AccountBalanceSnapshot snapshot = new AccountBalanceSnapshot(credential.getId(), account.availableBalance(),
-                    account.marginBalance(), Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+                    account.marginBalance(), coveredExecutions, System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
                 availableBalance = openCapacityService.availableBalance(credential.getId(), snapshot);
                 equityBalance = account.marginBalance();
                 ExchangeGateway.PositionMode positionMode = dualHedge ? gateway.queryPositionMode(exchangeCredential) : null;
