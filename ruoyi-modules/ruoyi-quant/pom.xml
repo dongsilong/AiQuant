@@ -292,6 +292,7 @@
                                 <testInclude>**/StrategyInstanceServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeCalculationsTest.java</testInclude>
                                 <testInclude>**/StrategyManualCloseReservationRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/StrategyCredentialLifecycleEventServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeServiceDeletionGuardTest.java</testInclude>
                             </testIncludes>
                         </configuration>
