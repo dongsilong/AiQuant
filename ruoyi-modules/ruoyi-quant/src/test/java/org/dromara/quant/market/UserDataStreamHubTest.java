@@ -487,6 +487,9 @@ class UserDataStreamHubTest {
         try {
             hub.registerLeaseOwner(80L, 1L);
             hub.subscribe(credential, event -> {
+                if (!"ACCOUNT_UPDATE".equals(event.eventType())) {
+                    return;
+                }
                 listenerEntered.countDown();
                 boolean interrupted = false;
                 while (true) {
@@ -512,7 +515,11 @@ class UserDataStreamHubTest {
 
             hub.unregisterLeaseOwner(80L, 1L);
             hub.registerLeaseOwner(80L, 2L);
-            hub.subscribe(credential, event -> newEventReceived.countDown());
+            hub.subscribe(credential, event -> {
+                if ("ACCOUNT_UPDATE".equals(event.eventType())) {
+                    newEventReceived.countDown();
+                }
+            });
             releaseListener.countDown();
             oldWorker.join(2_000L);
             assertFalse(oldWorker.isAlive());
