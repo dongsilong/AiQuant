@@ -36,13 +36,15 @@ public class StrategyRuntimeTelemetryService {
     }
 
     public boolean supports(StrategyPlugin plugin) {
-        return StrategySlopeTelemetryCapability.resolve(plugin) != null;
+        return plugin instanceof StrategySlopeTelemetryCapability;
     }
 
     public StrategySlopeEvaluation evaluate(StrategyPlugin plugin, StrategyContext context,
             Map<String, Object> params) {
-        StrategySlopeTelemetryCapability telemetry = StrategySlopeTelemetryCapability.resolve(plugin);
-        return telemetry == null || context == null ? null : telemetry.evaluateSlope(context, params);
+        if (context == null || !(plugin instanceof StrategySlopeTelemetryCapability telemetry)) {
+            return null;
+        }
+        return telemetry.evaluateSlope(context, params);
     }
 
     public void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType) {
