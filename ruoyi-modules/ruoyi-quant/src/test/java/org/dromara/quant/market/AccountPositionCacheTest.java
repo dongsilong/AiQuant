@@ -44,6 +44,26 @@ class AccountPositionCacheTest {
     }
 
     @Test
+    void reconnectEventRestoresSnapshotRefreshAfterDisconnect() throws Exception {
+        when(gateway.queryPositions(credential, null)).thenReturn(List.of());
+        var cache = new AccountPositionCache(gateway);
+        cache.begin(1L, credential, () -> true);
+
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("CONNECTED", Instant.now(), null));
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+        assertTrue(cache.requirePositions(1L).isEmpty());
+
+        cache.disconnect(1L);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requirePositions(1L));
+
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("CONNECTED", Instant.now(), null));
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        assertTrue(cache.requirePositions(1L).isEmpty());
+        verify(gateway, times(2)).queryPositions(credential, null);
+    }
+
+    @Test
     void balanceOnlyAccountUpdateDoesNotInvalidatePositionSnapshot() throws Exception {
         var cache = ready();
         var event = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.ofEpochMilli(20),

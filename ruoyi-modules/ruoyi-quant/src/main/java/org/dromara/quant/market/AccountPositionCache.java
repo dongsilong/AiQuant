@@ -153,6 +153,9 @@ public class AccountPositionCache {
             return;
         }
         if ("CONNECTED".equals(event.eventType())) {
+            synchronized (account) {
+                account.connected = true;
+            }
             refresh(credentialId);
             return;
         }
