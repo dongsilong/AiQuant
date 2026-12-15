@@ -262,6 +262,8 @@ class StrategyPackageDependencyBoundaryTest {
         Path executionService = Path.of("src/main/java/org/dromara/quant/execution/TradeExecutionApplicationService.java");
         assertTrue(Files.readString(executionService).contains("implements org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability"),
             "公共交易执行应用服务必须实现策略执行 SPI");
+        assertTrue(Files.readString(executionService).contains("ExchangeCredentialAccess"),
+            "统一执行服务必须实现公共交易所凭证访问端口");
         Path executionContract = Path.of("src/main/java/org/dromara/quant/execution/spi/StrategyRuntimeExecutionCapability.java");
         String contract = Files.readString(executionContract);
         for (String operation : List.of(
