@@ -122,7 +122,7 @@ public class DualHedgePositionStateService {
         if (version == null || mapper.reserveHedgeLegClose(state.getId(), instanceId, normalizedLegKey, positionId, cycleKey,
             version, idempotencyKey, clientOrderId, targetQuantity, pendingAction,
             LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
-            throw new StateConflictException(instanceId);
+            throw new StrategyPositionStateService.StateConflictException(instanceId);
         }
         state.setStatus("EXIT_PENDING");
         state.setPendingAction(pendingAction);
