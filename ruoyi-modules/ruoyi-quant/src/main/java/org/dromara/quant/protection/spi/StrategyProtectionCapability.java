@@ -61,6 +61,8 @@ public interface StrategyProtectionCapability {
 
     BigDecimal firstTakeProfitExecutedQuantity(Long credentialId, QuantPosition position);
 
+    boolean isFirstTakeProfitFilled(Long credentialId, QuantPosition position, BigDecimal initialQuantity);
+
     org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill confirmedFillSince(
         Long credentialId, QuantPosition position, LocalDateTime previousUpdatedAt, BigDecimal expectedQuantity
     );
