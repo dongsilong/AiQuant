@@ -5351,18 +5351,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         private String failure;
     }
 
-    /**
-     * 精确查询返回订单不存在时，扫描当前活动订单作为只读备用发现路径。
-     * 只有交易所返回的订单身份与本地待确认身份完全匹配才接受；该路径不会改变 UNKNOWN 的终态判定。
-     */
-
-
-    /**
-     * 在活动订单未发现时，从交易所历史订单中按完整订单身份补偿恢复。
-     * 不能把历史接口成功但未匹配到订单当作“订单肯定未发送”；此方法只补充正向事实。
-     */
-
-
     private List<Object> pendingIdentity(QuantStrategyPositionState state) {
         return Arrays.asList(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(), state.getPendingClientOrderId(), state.getPendingOrderTime(),
          state.getStatus(), state.getPositionQty(), state.getPendingNotFoundConfirmations());
