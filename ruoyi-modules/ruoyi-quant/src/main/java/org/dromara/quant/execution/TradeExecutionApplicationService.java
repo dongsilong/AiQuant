@@ -532,6 +532,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     /**
      * 读取必需数据，不满足条件时抛出异常。
      */
+    @Override
     public ExchangeGateway.Credential requireExchangeCredential(Long credentialId) {
         return toCredential(requireCredential(credentialId));
     }
