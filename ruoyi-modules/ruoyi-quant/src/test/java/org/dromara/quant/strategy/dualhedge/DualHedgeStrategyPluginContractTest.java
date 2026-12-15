@@ -451,7 +451,7 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
-    void signalSessionRequiresComputeLeaseAndEvaluatesBothLegsFromOneHealthySnapshot() {
+    void signalSessionRequiresComputeLeaseAndPublishesTelemetryAfterEntryLeaseLoss() throws Exception {
         MarketStreamHub hub = mock(MarketStreamHub.class);
         @SuppressWarnings("unchecked")
         Consumer<ExchangeGateway.MarketEvent>[] events = new Consumer[1];
@@ -463,7 +463,10 @@ class DualHedgeStrategyPluginContractTest {
             return (AutoCloseable) () -> { };
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
 
-        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub), mock(StrategySlopeTelemetryHub.class));
+        StrategySlopeTelemetryHub telemetryHub = new StrategySlopeTelemetryHub();
+        List<org.dromara.quant.runtime.StrategySlopeTelemetry> telemetryEvents = new java.util.ArrayList<>();
+        AutoCloseable telemetrySubscription = telemetryHub.subscribe(100L, 221L, telemetryEvents::add);
+        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub), telemetryHub);
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyRuntimeInstanceContext missingLease = new StrategyRuntimeInstanceContext(120L, 220L, 320L);
         assertThrows(IllegalStateException.class, () -> session.start(plugin, missingLease, 100L,
@@ -524,7 +527,21 @@ class DualHedgeStrategyPluginContractTest {
             KLINE_OPEN_TIME.plusSeconds(5), false));
         assertEquals(2, received.size());
         assertFalse(context.canOpenEntries());
+
+        var latestTelemetry = telemetryEvents.getLast();
+        assertEquals(100L, latestTelemetry.strategyId());
+        assertEquals(121L, latestTelemetry.instanceId());
+        assertEquals(221L, latestTelemetry.credentialId());
+        assertEquals("BTCUSDT", latestTelemetry.symbol());
+        assertEquals("15m", latestTelemetry.interval());
+        assertEquals(new BigDecimal("104"), latestTelemetry.currentPrice());
+        assertEquals(new BigDecimal("100"), latestTelemetry.referenceOpenPrice());
+        assertTrue(latestTelemetry.slopeReady());
+        assertTrue(latestTelemetry.sequence() > 1L);
+        assertEquals("RUNTIME", latestTelemetry.dataSource());
+
         context.close();
+        telemetrySubscription.close();
     }
 
     @Test
