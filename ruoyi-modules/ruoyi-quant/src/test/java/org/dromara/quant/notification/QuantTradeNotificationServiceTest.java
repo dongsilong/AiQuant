@@ -1391,7 +1391,7 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
-    void positionReconciliationFactPersistenceFailureDoesNotEscapeToReconciliationCaller() {
+    void positionReconciliationFactPersistenceFailurePropagatesSoReconciliationCanRetry() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
                 "notification-position-reconciliation-fact-failure-test"), QuantNotification.class);
@@ -1403,7 +1403,7 @@ class QuantTradeNotificationServiceTest {
         credential.setRunMode("TESTNET");
         when(mapper.insert(any(QuantNotification.class))).thenThrow(new IllegalStateException("fact storage unavailable"));
 
-        assertDoesNotThrow(() -> service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1",
+        assertThrows(IllegalStateException.class, () -> service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1",
             "BTCUSDT", "SHORT", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.TEN,
             "USDT", null, null, "POSITION_RECONCILIATION:10:30:0", "交易所快照确认全部平仓"));
         verify(mapper).insert(any(QuantNotification.class));
