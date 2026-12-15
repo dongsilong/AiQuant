@@ -99,6 +99,7 @@ class DualHedgeStrategyRuntimePluginTest {
             new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
         verify(signalSession, org.mockito.Mockito.times(1)).start(eq(plugin), eq(context), eq(22L),
             eq("TESTNET"), eq("BTCUSDT"), any(), any(), any());
+        verify(leaseService).acquireComputeLease(eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
         verify(executionService, org.mockito.Mockito.never()).prepareOpenForRuntime(
             eq(22L), eq("BTCUSDT"), eq(10), eq("ISOLATED"));
         verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
