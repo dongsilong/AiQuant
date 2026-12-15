@@ -281,6 +281,11 @@ public class StrategyRuntimeExtensionCoordinator {
         }
     }
 
+    /** 将已关闭持仓周期的保护清理恢复委托给各策略；单个扩展失败不阻断其他策略。 */
+    public boolean recoverClosedProtectionCleanup() {
+        return forEach(StrategyRuntimeExtension::recoverClosedProtectionCleanup);
+    }
+
     public void renewActiveRuntimeLeases() {
         forEach(extension -> {
             try {

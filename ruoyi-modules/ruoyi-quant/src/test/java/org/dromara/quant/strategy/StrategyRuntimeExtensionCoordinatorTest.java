@@ -33,6 +33,21 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void closedProtectionCleanupRecoveryIsBroadcastAndIsolatesExtensionFailures() {
+        StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
+        when(failing.descriptor()).thenReturn(new StrategyDescriptor("failing_cleanup", "1", "test"));
+        when(healthy.descriptor()).thenReturn(new StrategyDescriptor("healthy_cleanup", "1", "test"));
+        doThrow(new IllegalStateException("cleanup unavailable"))
+            .when(failing).recoverClosedProtectionCleanup();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.recoverClosedProtectionCleanup());
+        verify(failing).recoverClosedProtectionCleanup();
+        verify(healthy).recoverClosedProtectionCleanup();
+    }
+
+    @Test
     void unresolvedFactLookupIsScopedToTheOwningPlugin() {
         StrategyRuntimeExtension target = mock(StrategyRuntimeExtension.class);
         StrategyRuntimeExtension unrelated = mock(StrategyRuntimeExtension.class);

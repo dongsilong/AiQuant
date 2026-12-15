@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.credential.domain.QuantCredential;
@@ -8,6 +8,8 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategy;

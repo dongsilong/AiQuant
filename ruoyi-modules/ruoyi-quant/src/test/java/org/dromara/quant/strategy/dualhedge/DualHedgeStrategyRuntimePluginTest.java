@@ -15,6 +15,7 @@ import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitor;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
+import org.dromara.quant.strategy.dualhedge.hedge.service.HedgeProtectionCleanupRecoveryService;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
 import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
@@ -88,7 +89,7 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
             leaseService, executionService, strategySymbolMapper, symbolMapper,
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
-            roundService, recoveryCoordinator, admissionFactsService);
+            roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
 
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
@@ -168,7 +169,7 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
             leaseService, executionService, strategySymbolMapper, symbolMapper,
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
-            roundService, recoveryCoordinator, admissionFactsService);
+            roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
 
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
@@ -216,6 +217,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(QuantStrategyHedgeRoundService.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
                 () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
+            applicationContext.registerBean(HedgeProtectionCleanupRecoveryService.class,
+                () -> mock(HedgeProtectionCleanupRecoveryService.class));
             applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,
                 () -> mock(DualHedgeRuntimeAdmissionFactsService.class));
             applicationContext.registerBean(StrategyPluginRegistry.class);

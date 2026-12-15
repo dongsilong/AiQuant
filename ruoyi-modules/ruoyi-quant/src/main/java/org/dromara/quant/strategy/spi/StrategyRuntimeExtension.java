@@ -115,6 +115,10 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     default void reconcileManagedPositions(Long instanceId) {
     }
 
+    /** 恢复该策略已关闭持仓周期遗留的保护单；由公共调度器通过扩展协调器广播。 */
+    default void recoverClosedProtectionCleanup() {
+    }
+
     /** 续期扩展运行时持有的租约。 */
     default void renewActiveRuntimeLeases() {
     }

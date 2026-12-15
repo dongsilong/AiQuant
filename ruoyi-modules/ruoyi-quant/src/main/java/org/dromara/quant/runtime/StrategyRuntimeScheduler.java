@@ -1,6 +1,7 @@
 package org.dromara.quant.runtime;
 
 import lombok.RequiredArgsConstructor;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class StrategyRuntimeScheduler {
     private final StrategyRuntimeService runtime;
-    private final HedgeProtectionCleanupRecoveryService hedgeProtectionCleanupRecovery;
+    private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
@@ -48,11 +49,11 @@ public class StrategyRuntimeScheduler {
     }
 
     /**
-     * 双向持仓按 LONG/SHORT 分别核实空仓并清理该腿保护单，不要求另一腿同时空仓。
+     * 将已关闭持仓周期的保护清理恢复委托给各策略扩展。
      */
     @Scheduled(fixedDelay = 5000, initialDelay = 20000)
-    public void recoverHedgeProtectionCleanup() {
-        hedgeProtectionCleanupRecovery.recoverPending();
+    public void recoverClosedProtectionCleanup() {
+        runtimeExtensionCoordinator.recoverClosedProtectionCleanup();
     }
 
     /**

@@ -18,6 +18,7 @@ import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
+import org.dromara.quant.strategy.dualhedge.hedge.service.HedgeProtectionCleanupRecoveryService;
 import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.springframework.stereotype.Service;
@@ -54,6 +55,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private final DualHedgePositionMonitorSession positionMonitorSession;
     private final QuantStrategyHedgeRoundService roundService;
     private final DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator;
+    private final HedgeProtectionCleanupRecoveryService protectionCleanupRecoveryService;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     private final Map<Long, RuntimeHandle> runtimes = new ConcurrentHashMap<>();
 
@@ -471,6 +473,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         signalSession.stop(handle.context);
         handle.sessionStarted = false;
         handle.marketHealthy = false;
+    }
+
+    @Override
+    public void recoverClosedProtectionCleanup() {
+        protectionCleanupRecoveryService.recoverPending();
     }
 
     @Override
