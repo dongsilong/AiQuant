@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
-import org.dromara.quant.runtime.extension.StrategyRuntimeExtensionCoordinator;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
