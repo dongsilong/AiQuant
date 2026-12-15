@@ -73,6 +73,8 @@ class DualHedgeStrategyRuntimePluginTest {
         when(binding.getSymbolId()).thenReturn(44L);
         when(binding.getStatus()).thenReturn("0");
         when(binding.getIntervalCode()).thenReturn("15m");
+        when(binding.getLeverage()).thenReturn(10);
+        when(binding.getMarginMode()).thenReturn("ISOLATED");
         when(strategySymbolMapper.selectById(33L)).thenReturn(binding);
         QuantSymbol symbol = mock(QuantSymbol.class);
         when(symbol.getSymbol()).thenReturn("BTCUSDT");
@@ -93,8 +95,12 @@ class DualHedgeStrategyRuntimePluginTest {
 
         verify(signalSession).start(eq(plugin), eq(context), eq(22L), eq("TESTNET"), eq("BTCUSDT"),
             any(), any(), any());
-        verify(leaseService, org.mockito.Mockito.never()).acquireComputeLease(
-            eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+        verify(signalSession, org.mockito.Mockito.times(1)).start(eq(plugin), eq(context), eq(22L),
+            eq("TESTNET"), eq("BTCUSDT"), any(), any(), any());
+        verify(executionService, org.mockito.Mockito.never()).prepareOpenForRuntime(
+            eq(22L), eq("BTCUSDT"), eq(10), eq("ISOLATED"));
         verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         plugin.stopInstance(11L);
         verify(subscription, org.mockito.Mockito.never()).close();
