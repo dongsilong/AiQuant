@@ -18,9 +18,10 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
     private final QuantStrategyHedgeCloseFactVerifier verifier = mock(QuantStrategyHedgeCloseFactVerifier.class);
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
     private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final DualHedgePositionStateService hedgePositions = mock(DualHedgePositionStateService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgeCloseSettlementCoordinator coordinator =
-        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, rounds);
+        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds);
 
     @Test
     void partialCloseReturnsLegToOpenAndUsesVerifiedCloseIdentity() {
@@ -29,9 +30,9 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         assertSame(facts, coordinator.settle(7L, "LONG"));
 
-        var order = inOrder(verifier, positions, rounds);
+        var order = inOrder(verifier, hedgePositions, rounds);
         order.verify(verifier).verify(7L, "LONG");
-        order.verify(positions).settleConfirmedHedgeLegClose(
+        order.verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "LONG", 101L, "cycle-a", "close-key", "client-close", new BigDecimal("3"), "CLOSE", new BigDecimal("7"));
         order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
         order.verifyNoMoreInteractions();
