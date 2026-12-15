@@ -428,8 +428,9 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             positionId, positionCycleKey, symbol, direction, requestedQuantity, closedQuantity, remainingQuantity,
             entryPrice, quoteAsset, maximumReturnRate, openTime, eventKey, reason);
         if (pendingTask == null) {
-            log.error("持仓变化通知事实未能持久化，保留持仓恢复门禁并等待后续对账重试 credentialId={} positionId={} eventKey={}",
+            log.error("持仓变化通知事实未能持久化，必须保留当前对账基线以便重试 credentialId={} positionId={} eventKey={}",
                 credential == null ? null : credential.getId(), positionId, eventKey);
+            throw new IllegalStateException("持仓变化通知事实未能持久化");
         }
     }
 
