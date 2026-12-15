@@ -58,6 +58,21 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void balanceSnapshotGateFailurePreservesItsActualReason() throws Exception {
+        var reason = "账户私有数据流未连接，等待后台校准及新的行情";
+        when(balances.requireSnapshot(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException(reason));
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(blocked.getMessage().contains("lastFailureStage=BALANCE_SNAPSHOT"));
+        assertTrue(blocked.getMessage().contains("lastFailureDetail=" + reason));
+        verify(gateway, never()).queryPositionMode(any());
+        verify(gateway, never()).querySymbolTradingSettings(any(), anyString());
+    }
+
+    @Test
     void testnetSettingsReadbackFailureExposesOnlyTypedSafeDiagnostic() throws Exception {
         ready();
         var failure = new ExchangeAccountPort.SymbolTradingSettingsException(
