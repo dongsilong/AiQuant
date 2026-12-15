@@ -4684,11 +4684,7 @@ class StrategyRuntimeSafetyTest {
         var plugin = mock(StrategyPlugin.class, withSettings().extraInterfaces(StrategyProtectionPolicy.class));
         when(plugin.evaluateExit(any(), anyMap())).thenReturn(List.of());
         when(((StrategyProtectionPolicy) plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of());
-        Class<?> runtimeClass =
-            Arrays.stream(StrategyRuntimeService.class.getDeclaredClasses()).filter(type -> type.getSimpleName().equals("ActiveRuntime")).findFirst().orElseThrow();
-        var runtimeConstructor = runtimeClass.getDeclaredConstructors()[0];
-        runtimeConstructor.setAccessible(true);
-        Object runtime = runtimeConstructor.newInstance(service, instance, strategy, symbolConfig, credential, symbol, plugin, Map.of());
+        Object runtime = new ActiveRuntime(instance, strategy, symbolConfig, credential, symbol, plugin, Map.of(), new MarketRuntime());
         var position = new QuantPosition();
         position.setId(4L);
         position.setEntryPrice(new BigDecimal("100"));
