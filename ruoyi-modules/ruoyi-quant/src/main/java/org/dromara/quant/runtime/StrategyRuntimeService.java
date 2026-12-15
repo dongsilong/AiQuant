@@ -2108,72 +2108,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     private static boolean matchesReservedManualClose(ActiveRuntime runtime, QuantStrategyPositionState state,
                                                        QuantExecutionRecord record) {
-        return matchesReservedManualCloseFacts(runtime.instance, runtime.credential, runtime.strategy, runtime.symbol,
-            runtime.position, runtime.state, state, record);
+        return StrategyManualCloseReservationFacts.matchesReservedManualCloseFacts(runtime.instance, runtime.credential,
+            runtime.strategy, runtime.symbol, runtime.position, runtime.state, state, record);
     }
 
-    static boolean matchesReservedManualCloseFacts(QuantStrategyInstance instance, QuantCredential credential,
-            QuantStrategy strategy, QuantSymbol symbol, QuantPosition position, QuantStrategyPositionState currentState,
-            QuantStrategyPositionState persistedState, QuantExecutionRecord record) {
-        if (instance == null || credential == null || strategy == null || symbol == null || position == null
-            || currentState == null || persistedState == null || record == null
-            || !Objects.equals(persistedState.getInstanceId(), instance.getId())
-            || !"EXIT_PENDING".equalsIgnoreCase(persistedState.getStatus())
-            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(persistedState.getPendingAction())
-            || persistedState.getPositionId() == null || !persistedState.getPositionId().equals(position.getId())
-            || !Objects.equals(persistedState.getPositionCycleKey(), currentState.getPositionCycleKey())
-            || persistedState.getPositionQty() == null || position.getQuantity() == null
-            || persistedState.getPositionQty().compareTo(position.getQuantity()) != 0
-            || persistedState.getDirection() == null
-            || !persistedState.getDirection().equalsIgnoreCase(position.getPositionSide())
-            || !("LONG".equalsIgnoreCase(persistedState.getDirection()) || "SHORT".equalsIgnoreCase(persistedState.getDirection()))
-            || record.getId() == null || !Objects.equals(record.getCredentialId(), credential.getId())
-            || !Objects.equals(record.getStrategyId(), strategy.getId())
-            || !Objects.equals(record.getStrategyInstanceId(), instance.getId())
-            || !symbol.getSymbol().equalsIgnoreCase(record.getSymbol())
-            || !Objects.equals(record.getPositionId(), persistedState.getPositionId())
-            || !Objects.equals(record.getPositionCycleKey(), persistedState.getPositionCycleKey())
-            || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
-            || record.getTargetQuantity().compareTo(persistedState.getPositionQty()) > 0
-            || !Objects.equals(record.getIdempotencyKey(), persistedState.getPendingIdempotencyKey())
-            || !Objects.equals(record.getClientOrderId(), persistedState.getPendingClientOrderId())
-            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
-            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
-            || record.getExchangeOrderId() != null) {
-            return false;
-        }
-        return true;
-    }
 
-    static boolean matchesReservedManualClosePositionFacts(QuantPosition reservedPosition,
-            QuantStrategyPositionState state, QuantExecutionRecord record, QuantPosition exchangePosition) {
-        if (reservedPosition == null || state == null || record == null || exchangePosition == null
-            || reservedPosition.getId() == null || !Objects.equals(reservedPosition.getId(), exchangePosition.getId())
-            || !Objects.equals(state.getPositionId(), reservedPosition.getId())
-            || !Objects.equals(record.getPositionId(), state.getPositionId())
-            || !Objects.equals(record.getPositionCycleKey(), state.getPositionCycleKey())
-            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
-            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(state.getPendingAction())
-            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
-            || !Objects.equals(state.getPendingIdempotencyKey(), record.getIdempotencyKey())
-            || !Objects.equals(state.getPendingClientOrderId(), record.getClientOrderId())
-            || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
-            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
-            || reservedPosition.getQuantity() == null || exchangePosition.getQuantity() == null
-            || reservedPosition.getQuantity().compareTo(state.getPositionQty()) != 0
-            || exchangePosition.getQuantity().compareTo(state.getPositionQty()) != 0
-            || record.getTargetQuantity().compareTo(exchangePosition.getQuantity()) > 0
-            || state.getDirection() == null || reservedPosition.getPositionSide() == null
-            || exchangePosition.getPositionSide() == null
-            || !state.getDirection().equalsIgnoreCase(reservedPosition.getPositionSide())
-            || !state.getDirection().equalsIgnoreCase(exchangePosition.getPositionSide())
-            || reservedPosition.getSymbol() == null || exchangePosition.getSymbol() == null
-            || !reservedPosition.getSymbol().equalsIgnoreCase(exchangePosition.getSymbol())
-            || !reservedPosition.getSymbol().equalsIgnoreCase(record.getSymbol())) {
-            return false;
-        }
-        return true;
-    }
+
+
 
     private void executeReservedManualClose(ActiveRuntime runtime, QuantExecutionRecord record, String claimToken) {
         AtomicBoolean renewing = new AtomicBoolean(true);
@@ -2328,11 +2269,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
-    static void syncRecoveredClosePositionQuantity(QuantStrategyPositionState state, QuantPosition position) {
-        if (state != null && position != null && position.getQuantity() != null) {
-            state.setPositionQty(position.getQuantity());
-        }
-    }
+
 
     /**
      * 根据共享行情流状态区分主行情决策门禁的阻断原因；只用于诊断，不改变门禁条件。
@@ -5264,7 +5201,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
                 // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
                 if (executed.signum() > 0 || concurrentProtectionFill != null) {
-                    syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
+                    StrategyManualCloseReservationFacts.syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
                 }
                 updateOtherRecoveryState(runtime.state, false, false);
             }
