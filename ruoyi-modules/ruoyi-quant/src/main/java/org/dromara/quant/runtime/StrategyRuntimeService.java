@@ -1145,7 +1145,7 @@ public class StrategyRuntimeService {
             }
             QuantStrategyPositionState expectedState;
             boolean expectedPending;
-            List<Object> expectedPendingIdentity;
+            PendingExecutionSnapshot expectedPendingIdentity;
             QuantPosition expectedPosition;
             BigDecimal expectedQuantity;
             synchronized (runtime) {
@@ -1160,7 +1160,7 @@ public class StrategyRuntimeService {
                 }
                 expectedState = runtime.state;
                 expectedPending = runtime.hasPendingAction();
-                expectedPendingIdentity = expectedState == null ? List.of() : pendingIdentity(expectedState);
+                expectedPendingIdentity = expectedState == null ? null : pendingIdentity(expectedState);
                 expectedPosition = runtime.position;
                 expectedQuantity = expectedPosition == null ? null : expectedPosition.getQuantity();
             }
@@ -1187,8 +1187,7 @@ public class StrategyRuntimeService {
                 if (runtime.closed) {
                     return;
                 }
-                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
-List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
+                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
                     runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
                     runtime.reconcileRequested.set(true);
                     return;
@@ -1230,8 +1229,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             boolean leaseHeld = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
             finalLeaseCheckMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             synchronized (runtime) {
-                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
-List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
+                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
                     runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
                     runtime.reconcileRequested.set(true);
                     return;
@@ -4158,7 +4156,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
      */
     private boolean reconcilePendingExecution(ActiveRuntime runtime) {
         QuantStrategyPositionState expectedState;
-        List<Object> expectedPending;
+        PendingExecutionSnapshot expectedPending;
         String expectedDirection;
         synchronized (runtime) {
             if (runtime.closed || !runtime.hasPendingAction()) {
@@ -4176,7 +4174,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         String closeNotExecutedReason = "NOT_ELIGIBLE";
         try {
             // 网络读取不持有行情锁；只有读取完成且待确认身份未变时才提交恢复结果。
-            String key = (String) expectedPending.get(1);
+            String key = expectedPending.pendingIdempotencyKey();
             QuantExecutionRecord execution = null;
             long queryStartedAt = System.nanoTime();
             try {
@@ -4185,8 +4183,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 timing.executionRecordMs += pendingExecutionElapsedMillis(queryStartedAt);
             }
             timing.executionFound = execution != null;
-            Long orderId = (Long) expectedPending.get(2);
-            String clientOrderId = (String) expectedPending.get(3);
+            Long orderId = expectedPending.pendingOrderId();
+            String clientOrderId = expectedPending.pendingClientOrderId();
             if (execution != null) {
                 if (orderId == null) {
                     orderId = execution.getExchangeOrderId();
@@ -4258,7 +4256,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 }
             }
             boolean exchangeFlatSnapshot = isVerifiedFlatSnapshot(snapshots, runtime.symbol.getSymbol());
-            String pendingAction = Objects.toString(expectedPending.get(0), "");
+            String pendingAction = Objects.toString(expectedPending.pendingAction(), "");
             if (order != null && isActivePendingOrder(order.status()) && !"OPEN".equalsIgnoreCase(pendingAction)
                 && exchangeFlatSnapshot && orderQueryFailure == null
                 && hasExactPendingOrderIdentity(order, runtime.symbol.getSymbol(), orderId, clientOrderId)) {
@@ -4308,8 +4306,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 }
             }
             boolean closedOpenProven = false;
-            if (order != null && "FILLED".equalsIgnoreCase(order.status()) && "OPEN".equals(expectedPending.get(0)) && snapshots != null && snapshots.stream().allMatch(p -> p.quantity() != null && p.quantity().signum() == 0)) {
-                Instant from = expectedPending.get(4) instanceof Long time ? Instant.ofEpochMilli(time) : order.updateTime();
+            if (order != null && "FILLED".equalsIgnoreCase(order.status()) && "OPEN".equals(expectedPending.pendingAction()) && snapshots != null && snapshots.stream().allMatch(p -> p.quantity() != null && p.quantity().signum() == 0)) {
+                Instant from = expectedPending.pendingOrderTime() != null ? Instant.ofEpochMilli(expectedPending.pendingOrderTime()) : order.updateTime();
                 Instant to = Instant.now();
                 // 成交接口窗口有限；缺少完整历史或双向持仓归属时保留 pending，不能仅凭空仓放行。
                 queryStartedAt = System.nanoTime();
@@ -4371,7 +4369,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             boolean closeOrderTerminal = order == null || isTerminalPendingOrder(order.status());
             boolean supportsCloseProof = "LIVE".equalsIgnoreCase(runtime.credential.getRunMode())
                 || "TESTNET".equalsIgnoreCase(runtime.credential.getRunMode());
-            if (closeOrderTerminal && supportsCloseProof && !"OPEN".equalsIgnoreCase((String) expectedPending.get(0))
+            if (closeOrderTerminal && supportsCloseProof && !"OPEN".equalsIgnoreCase(expectedPending.pendingAction())
                 && exchangeFlatSnapshot && expectedState.getPositionQty() != null
                 && expectedState.getPositionQty().signum() > 0 && from != null) {
                 try {
@@ -4452,7 +4450,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             } else if (closeOrderTerminal && supportsCloseProof) {
                 closeProofReason = !exchangeFlatSnapshot ? "POSITION_NOT_CONFIRMED_FLAT"
                     : expectedState.getPositionQty() == null || expectedState.getPositionQty().signum() <= 0 ? "LOCAL_POSITION_QUANTITY_INVALID"
-                    : expectedPending.get(0) == null || "OPEN".equalsIgnoreCase(String.valueOf(expectedPending.get(0))) ? "NOT_A_CLOSE_ACTION"
+                    : expectedPending.pendingAction() == null || "OPEN".equalsIgnoreCase(String.valueOf(expectedPending.pendingAction())) ? "NOT_A_CLOSE_ACTION"
                     : from == null ? "EXECUTION_TIME_MISSING" : "NOT_ELIGIBLE";
             }
             if (historicalOrderAbsenceConfirmed && order == null && orderQueryFailure == null
@@ -4539,7 +4537,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 }
             }
             int closeProofConfirmations = expectedState.getPendingNotFoundConfirmations() == null ? 0 : expectedState.getPendingNotFoundConfirmations();
-            if (closeOrderTerminal && supportsCloseProof && !"OPEN".equalsIgnoreCase((String) expectedPending.get(0))
+            if (closeOrderTerminal && supportsCloseProof && !"OPEN".equalsIgnoreCase(expectedPending.pendingAction())
                 && closeProofConfirmations % 6 == 0) {
                 log.warn("未知退出恢复核验诊断 instanceId={} symbol={} reason={} flatSnapshot={} tradeCount={} closeQty={} increaseQty={} remainingQty={} expectedCycleQty={} positionOpenedAt={} pendingOrderId={} clientOrderId={} executionId={} timeSource={} pendingOrderTime={} executionCreatedAt={} from={} to={} cutoff={} windowAgeMillis={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), closeProofReason, exchangeFlatSnapshot, closeProofTradeCount,
@@ -4591,7 +4589,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             long totalMs = pendingExecutionElapsedMillis(timing.startedAt);
             if (totalMs >= 1_000L) {
                 log.warn("待确认执行核实耗时拆分 instanceId={} credentialId={} symbol={} runMode={} action={} totalMs={} executionRecordMs={} credentialResolveMs={} exactOrderMs={} openOrdersMs={} historicalOrderMs={} positionSnapshotMs={} positionSnapshotQueries={} positionModeMs={} tradeHistoryMs={} decisionLogMs={} finalLeaseCheckMs={} stateApplyMs={} executionFound={} orderFound={} orderStatus={} queryFailure={} closeNotExecutedProven={} closeNotExecutedReason={} failure={}",
-                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(), expectedPending.get(0),
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(), expectedPending.pendingAction(),
                     totalMs, timing.executionRecordMs, timing.credentialResolveMs, timing.exactOrderMs, timing.openOrdersMs, timing.historicalOrderMs,
                     timing.positionSnapshotMs, timing.positionSnapshotQueries, timing.positionModeMs, timing.tradeHistoryMs, timing.decisionLogMs,
                     timing.finalLeaseCheckMs, timing.stateApplyMs, timing.executionFound,
@@ -4625,9 +4623,10 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         private String failure;
     }
 
-    private List<Object> pendingIdentity(QuantStrategyPositionState state) {
-        return Arrays.asList(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(), state.getPendingClientOrderId(), state.getPendingOrderTime(),
-         state.getStatus(), state.getPositionQty(), state.getPendingNotFoundConfirmations());
+    private PendingExecutionSnapshot pendingIdentity(QuantStrategyPositionState state) {
+        return new PendingExecutionSnapshot(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(),
+            state.getPendingClientOrderId(), state.getPendingOrderTime(), state.getStatus(), state.getPositionQty(),
+            state.getPendingNotFoundConfirmations());
     }
 
     private static boolean isVerifiedFlatSnapshot(List<ExchangeGateway.PositionSnapshot> snapshots, String symbol) {
