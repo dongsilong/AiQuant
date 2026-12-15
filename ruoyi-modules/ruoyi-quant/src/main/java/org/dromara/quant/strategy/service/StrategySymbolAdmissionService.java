@@ -70,13 +70,14 @@ public class StrategySymbolAdmissionService {
                 || stopLossRatio == null || stopLossRatio.signum() <= 0 || stopLossRatio.compareTo(BigDecimal.ONE) >= 0) {
                 throw new ServiceException(symbol.getSymbol() + " 开仓比例或止损比例无效");
             }
-            pluginRegistry.require(strategy.getPluginCode()).validateConfig(params);
             if (leverage < 1 || marginMode == null
                 || !("ISOLATED".equalsIgnoreCase(marginMode) || "CROSSED".equalsIgnoreCase(marginMode) || "CROSS".equalsIgnoreCase(marginMode))) {
                 throw new ServiceException(symbol.getSymbol() + " 杠杆或保证金模式配置无效");
             }
             Map<String, Object> params = parseParams(binding.getParamsJson() == null || binding.getParamsJson().isBlank()
                 ? strategy.getParamsJson() : binding.getParamsJson(), symbol.getSymbol());
+
+            pluginRegistry.require(strategy.getPluginCode()).validateConfig(params);
 
             for (QuantCredential credential : credentials) {
                 validateAccount(strategy, binding, symbol, credential, policy, leverage, openRatio, params);
