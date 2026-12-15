@@ -365,10 +365,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         long now = System.nanoTime();
         if (now >= handle.nextPreparationRequestAtNanos) {
             handle.nextPreparationRequestAtNanos = now + TimeUnit.SECONDS.toNanos(5);
-            executionService.prepareOpenForRuntime(credential.credentialId(), handle.symbol, leverage, marginMode);
+            executionService.prepareOpenForRuntime(credential.credentialId(), handle.symbol, handle.leverage, handle.marginMode);
         }
         RuntimeTradingPreparationSnapshot prepared =
-            executionService.requireReadyForRuntime(credential.credentialId(), handle.symbol, leverage, marginMode);
+            executionService.requireReadyForRuntime(credential.credentialId(), handle.symbol, handle.leverage, handle.marginMode);
         executionService.requireCurrentPreparationForRuntime(credential.credentialId(), handle.symbol, prepared);
 
         dispatchPendingOpenRounds(handle, prepared);
