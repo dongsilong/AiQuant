@@ -276,7 +276,8 @@ class StrategyPackageDependencyBoundaryTest {
         assertFalse(tradingAccess.contains("TradingPreparationService"),
             "稳定交易准备契约不得暴露准备服务实现类型");
         for (String operation : List.of(
-            "prepareOpenForRuntime(", "requireReadyForRuntime(", "requireCurrentPreparationForRuntime("
+            "prepareOpenForRuntime(", "requireReadyForRuntime(", "requireCurrentPreparationForRuntime(",
+            "retainPreparationForRuntime(", "releasePreparationForRuntime("
         )) {
             assertTrue(tradingAccess.contains(operation), operation + " 必须公开在公共交易准备契约中");
         }
@@ -354,6 +355,8 @@ class StrategyPackageDependencyBoundaryTest {
             "公共运行时必须通过保护能力接口管理止盈止损和恢复");
         assertFalse(runtimeSource.contains("ProtectionOrderService"),
             "公共运行时不得依赖保护单服务实现");
+        assertFalse(runtimeSource.contains("TradingPreparationService"),
+            "公共运行时不得依赖交易准备服务实现或其内部类型");
         assertTrue(runtimeSource.contains("ExchangeCredentialFactory.from("),
             "交易所凭证转换应由公共交易所适配工厂承担");
         assertFalse(runtimeSource.contains("TradeDecisionLogService"),
