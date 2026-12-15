@@ -4,7 +4,6 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.OpenCapacityService;
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +19,7 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
     private final OpenCapacityService capacity = mock(OpenCapacityService.class);
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final DualHedgePositionStateService positions = mock(DualHedgePositionStateService.class);
     private final QuantStrategyHedgeOpeningCoordinator coordinator =
         new QuantStrategyHedgeOpeningCoordinator(capacity, executions, rounds, positions);
 
