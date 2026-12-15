@@ -387,6 +387,28 @@ class UserDataStreamHubTest {
     }
 
     @Test
+    void staleLeaseUnregisterCannotRemoveNewEpochRegistration() {
+        var gateway = mock(ExchangeGateway.class);
+        var execution = mock(TradeExecutionApplicationService.class);
+        var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
+        when(lease.owns(81L, 2L)).thenReturn(true);
+        var hub = new UserDataStreamHub(gateway, execution,
+            mock(AccountPositionCache.class), mock(AccountBalanceCache.class),
+            mock(org.dromara.quant.execution.TradingPreparationService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
+        try {
+            hub.registerLeaseOwner(81L, 1L);
+            hub.registerLeaseOwner(81L, 2L);
+            hub.unregisterLeaseOwner(81L, 1L);
+
+            assertTrue(hub.hasLiveStreamOwnership(81L));
+            verify(lease).owns(81L, 2L);
+        } finally {
+            hub.destroy();
+        }
+    }
+
+    @Test
     void oldLeaseEpochCallbackCannotPublishAfterNewEpochTakesOwnership() throws Exception {
         var gateway = mock(ExchangeGateway.class);
         var execution = mock(TradeExecutionApplicationService.class);
