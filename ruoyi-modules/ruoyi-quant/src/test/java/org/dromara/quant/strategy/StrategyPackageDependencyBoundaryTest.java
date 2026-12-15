@@ -443,4 +443,17 @@ class StrategyPackageDependencyBoundaryTest {
         }
     }
 
+    @Test
+    void commonRuntimeDoesNotContainConcreteStrategyIdentifiers() throws IOException {
+        Path runtime = Path.of("src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java");
+        String source = withoutComments(Files.readString(runtime));
+        for (String strategyIdentifier : List.of(
+            "kline_slope_rate", "dual_hedge_slope",
+            "KlineSlopeRateStrategy", "DualHedgeStrategy"
+        )) {
+            assertFalse(source.contains(strategyIdentifier),
+                "公共运行时不得包含具体策略标识或实现名称：" + strategyIdentifier);
+        }
+    }
+
 }
