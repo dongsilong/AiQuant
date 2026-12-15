@@ -43,6 +43,7 @@ import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.runtime.service.StrategyPositionStateRecoveryService;
+import org.dromara.quant.runtime.service.StrategyPositionFactsReader;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
@@ -171,6 +172,7 @@ public class StrategyRuntimeService {
      */
     private final StrategyPositionStateService stateService;
     private final StrategyPositionStateRecoveryService positionStateRecoveryService;
+    private final StrategyPositionFactsReader positionFactsReader;
     /**
      * 交易执行应用服务。
      */
@@ -1429,13 +1431,7 @@ public class StrategyRuntimeService {
             }
             // 在REST前捕获数据库基线；慢查询或并发平仓后只能条件更新，不能覆盖新账本。
             phaseStartedAt = System.nanoTime();
-            List<QuantPosition> baseline =
-        positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, runtime.credential.getId()).eq(QuantPosition::getSymbol,
-            runtime.symbol.getSymbol())).stream().map(position -> {
-                QuantPosition copy = new QuantPosition();
-                BeanUtils.copyProperties(position, copy);
-                return copy;
-            }).toList();
+            List<QuantPosition> baseline = positionFactsReader.loadBaseline(runtime.credential.getId(), runtime.symbol.getSymbol());
             baselineQueryMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             phaseStartedAt = System.nanoTime();
             List<ExchangeGateway.PositionSnapshot> snapshots = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) ? null :
@@ -1471,7 +1467,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 return;
             }
-            QuantPosition refreshed = loadReconciledPosition(runtime, baseline, snapshots);
+            QuantPosition refreshed = positionFactsReader.loadReconciledPosition(runtime.credential.getRunMode(), runtime.credential.getId(), runtime.symbol.getSymbol(), baseline);
             BigDecimal firstExecuted = null;
             if (refreshed != null && expectedState != null && expectedState.getPositionCycleKey() != null && !Boolean.TRUE.equals(expectedState.getFirstTakeProfitTriggered()) && !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 refreshed.setProtectionCycleKey(expectedState.getPositionCycleKey());
@@ -6691,25 +6687,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         return loadPosition(credential, symbol, exchangeCredential, snapshots);
     }
 
-    /**
-     * 后台对账提交围栏保护的交易对快照，并读取提交后的持仓事实。
-     */
-    private QuantPosition loadReconciledPosition(ActiveRuntime runtime, List<QuantPosition> baseline, List<ExchangeGateway.PositionSnapshot> snapshots) {
-        if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-            List<QuantPosition> open = baseline.stream().filter(p -> p.getQuantity() != null && p.getQuantity().signum() > 0).toList();
-            if (open.size() > 1) {
-                throw new IllegalStateException("PAPER账户存在多个非零方向持仓，拒绝接管");
-            }
-            return open.isEmpty() ? null : open.get(0);
-        }
-        List<QuantPosition> open =
-        positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, runtime.credential.getId()).eq(QuantPosition::getSymbol,
-          runtime.symbol.getSymbol()).gt(QuantPosition::getQuantity, BigDecimal.ZERO));
-        if (open.size() > 1) {
-            throw new IllegalStateException("同一凭证同一交易对存在多个非零持仓方向，拒绝接管");
-        }
-        return open.isEmpty() ? null : open.get(0);
-    }
+
 
     private QuantPosition loadPosition(QuantCredential credential, String symbol, ExchangeGateway.Credential exchangeCredential, List<ExchangeGateway.PositionSnapshot> snapshots) {
         if ("PAPER".equalsIgnoreCase(credential.getRunMode())) {
