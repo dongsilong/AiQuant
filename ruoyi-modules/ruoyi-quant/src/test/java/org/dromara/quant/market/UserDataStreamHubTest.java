@@ -247,6 +247,8 @@ class UserDataStreamHubTest {
         var gateway = mock(ExchangeGateway.class);
         var execution = mock(TradeExecutionApplicationService.class);
         var cache = mock(AccountPositionCache.class);
+        var balanceCache = mock(AccountBalanceCache.class);
+        var preparation = mock(org.dromara.quant.execution.TradingPreparationService.class);
         var credential = new QuantCredential();
         credential.setId(1L);
         var exchange = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
@@ -258,24 +260,31 @@ class UserDataStreamHubTest {
             }, () -> {
             }, () -> true);
         });
-        var hub = new UserDataStreamHub(gateway, execution, cache, mock(AccountBalanceCache.class), mock(org.dromara.quant.execution.TradingPreparationService.class));
+        var hub = new UserDataStreamHub(gateway, execution, cache, balanceCache, preparation);
         try {
             var first = hub.subscribe(credential, event -> {
             });
             var second = hub.subscribe(credential, event -> {
             });
             verify(gateway, times(1)).subscribeUserData(eq(exchange), any());
-            var ordered = inOrder(cache, gateway);
+            var ordered = inOrder(cache, balanceCache, gateway);
             ordered.verify(cache).begin(eq(1L), eq(exchange), any());
+            ordered.verify(balanceCache).begin(eq(1L), eq(exchange), any());
             ordered.verify(gateway).subscribeUserData(eq(exchange), any());
+            verify(cache).onEvent(eq(1L), argThat(event -> "CONNECTED".equals(event.eventType())));
+            verify(balanceCache).onEvent(eq(1L), argThat(event -> "CONNECTED".equals(event.eventType())));
+            verify(preparation).onEvent(eq(1L), argThat(event -> "CONNECTED".equals(event.eventType())));
             var event = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}");
             receiver.get().accept(event);
             // 不等待异步消费队列，接收回调返回时缓存已处理该事件。
             verify(cache).onEvent(1L, event);
             first.close();
             verify(cache, never()).remove(1L);
+            verify(balanceCache, never()).remove(1L);
             second.close();
             verify(cache).remove(1L);
+            verify(balanceCache).remove(1L);
+            verify(preparation).remove(1L);
         } finally {
             hub.destroy();
         }
