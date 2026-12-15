@@ -1960,6 +1960,11 @@ jobs:
           -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,org.dromara.quant.runtime.StrategyRuntimeCalculationsTest,org.dromara.quant.runtime.StrategyManualCloseReservationRecoveryServiceTest,org.dromara.quant.runtime.StrategyCredentialLifecycleEventServiceTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
+          bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
+          -Dmaven.test.skip=false -DskipTests=false
+          -Dtest=StrategyCredentialLifecycleEventServiceTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+          test &&
           set -x &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           grep -q 'name="deletionRejectsRunningStrategyBeforeCheckingOrReleasingItsInstances"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
