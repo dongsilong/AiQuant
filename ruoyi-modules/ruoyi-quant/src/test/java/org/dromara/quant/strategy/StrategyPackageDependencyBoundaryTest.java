@@ -473,7 +473,8 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(Files.isRegularFile(hedgeStateService), "双向策略必须拥有独立的持仓状态转换服务");
         String hedgeSource = Files.readString(hedgeStateService);
         for (String operation : List.of(
-            "confirmHedgeLegOpen(", "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
+            "prepareHedgeLegOpen(", "failUnexecutedHedgeLegOpen(", "confirmHedgeLegOpen(",
+            "reserveHedgeLegClose(", "settleConfirmedHedgeLegClose("
         )) {
             assertTrue(hedgeSource.contains(operation), operation + " 必须由双向策略专属服务实现");
         }
