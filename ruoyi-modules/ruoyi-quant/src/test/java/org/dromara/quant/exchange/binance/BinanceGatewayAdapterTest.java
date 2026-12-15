@@ -13,8 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
-    void prefersOfficialSymbolConfigMarginTypeOverLegacyIsolatedFlag() {
-        var row = new SymbolConfigRow("ERAUSDT", "ISOLATED", 10, false);
+    void parsesOfficialSdkSymbolConfigurationResponse() {
+        var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
+            .symbol("ERAUSDT")
+            .marginType("ISOLATED")
+            .leverage(10L);
 
         var settings = BinanceGatewayAdapter.parseSymbolTradingSettings("ERAUSDT", List.of(row));
 
@@ -22,23 +25,24 @@ class BinanceGatewayAdapterTest {
         assertEquals(10, settings.leverage());
     }
 
-    public static final class SymbolConfigRow {
-        private final String symbol;
-        private final String marginType;
-        private final int leverage;
-        private final boolean isolated;
+    @Test
+    void rejectsConflictingSymbolConfigurationRowsWithDiagnosticValues() {
+        var first = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
+            .symbol("ERAUSDT")
+            .marginType("ISOLATED")
+            .leverage(10L);
+        var second = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
+            .symbol("ERAUSDT")
+            .marginType("CROSSED")
+            .leverage(20L);
 
-        public SymbolConfigRow(String symbol, String marginType, int leverage, boolean isolated) {
-            this.symbol = symbol;
-            this.marginType = marginType;
-            this.leverage = leverage;
-            this.isolated = isolated;
-        }
+        var failure = assertThrows(org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException.class,
+            () -> BinanceGatewayAdapter.parseSymbolTradingSettings("ERAUSDT", List.of(first, second)));
 
-        public String getSymbol() { return symbol; }
-        public String getMarginType() { return marginType; }
-        public int getLeverage() { return leverage; }
-        public boolean getIsolated() { return isolated; }
+        assertTrue(failure.getMessage().contains("firstMarginMode=ISOLATED"));
+        assertTrue(failure.getMessage().contains("firstLeverage=10"));
+        assertTrue(failure.getMessage().contains("currentMarginMode=CROSSED"));
+        assertTrue(failure.getMessage().contains("currentLeverage=20"));
     }
 
     @Test
