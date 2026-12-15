@@ -990,6 +990,14 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             throw new IllegalStateException("Binance 杠杆分层响应缺少数据载荷: symbol=" + expectedSymbol);
         }
 
+        return parseMaximumInitialLeverage(data, expectedSymbol);
+    }
+
+    static int parseMaximumInitialLeverage(NotionalAndLeverageBracketsResponse data, String symbol) {
+        String expectedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        if (data == null || data.getActualInstance() == null) {
+            throw new IllegalStateException("Binance 杠杆分层响应缺少数据载荷: symbol=" + expectedSymbol);
+        }
         Long initialLeverage = null;
         Object actual = data.getActualInstance();
         if (actual instanceof NotionalAndLeverageBracketsResponse1 rows) {
