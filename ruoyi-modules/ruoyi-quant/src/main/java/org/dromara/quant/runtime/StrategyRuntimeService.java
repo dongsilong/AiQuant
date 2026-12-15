@@ -1630,7 +1630,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (runtime.position != null && runtime.state != null) {
                     ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
                         syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECONCILE", runtime.symbol.getSymbol(),
  runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
@@ -1889,7 +1889,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
             referenceKlineLookbackBars(plugin, params));
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
-            initialMarket, properties.getMarket().getMaxEventAgeMillis());
+            initialMarket);
         runtime.protectionOnly = protectionOnly;
         updateLeaseSnapshot(runtime, leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
@@ -2814,7 +2814,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (!"TRADE".equalsIgnoreCase(event.type()) && !"KLINE".equalsIgnoreCase(event.type())) {
             return;
         }
-        BigDecimal price = event.price() != null ? event.price() : runtime.currentPrice();
+        BigDecimal price = event.price() != null ? event.price() : runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
         if (price == null || price.signum() <= 0) {
             publishSlopeUnavailable(runtime, "CURRENT_PRICE_MISSING", event.eventTime(), event.receivedAt());
             return;
@@ -3936,7 +3936,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (decisionLogs == null || event.replay() || !("TRADE".equals(event.type()) || "KLINE".equals(event.type()))) {
             return;
         }
-        BigDecimal price = event.price() == null ? runtime.currentPrice() : event.price();
+        BigDecimal price = event.price() == null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : event.price();
         if (price != null && price.signum() > 0) {
             logEntryDecision(runtime, buildContext(runtime, price, event), code, reason);
         }
@@ -5826,7 +5826,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 runtime.position.setProtectionCycleKey(recoveredState.getPositionCycleKey());
                 runtime.protectionDegraded = true;
                 ensureHardStop(runtime);
-                BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                 if (current != null && current.signum() > 0) {
                     syncPluginProtections(runtime, buildContext(runtime, current,
                         new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
@@ -6092,7 +6092,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     updateOtherRecoveryState(runtime.state, false, false);
                     stateService.save(runtime.state);
                     ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
                         syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
                          runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
@@ -6171,7 +6171,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     }
                     if (runtime.position != null) {
                         ensureHardStop(runtime);
-                        BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                        BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                         if (current != null && current.signum() > 0) {
                             syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
                              runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
@@ -6377,7 +6377,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     int leverage = runtime.strategySymbol.getLeverage() == null
                         ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
                     ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
                         syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
                             runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
@@ -6392,7 +6392,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     }
                 } else if (recoveredCloseFill) {
                     ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
                         syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
                             runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
@@ -6613,7 +6613,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, key, null, confirmedAt);
                 notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
                     "PAPER 未知执行恢复后确认本地结算成交");
-                BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice()
+                BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                     : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
                 StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
                     runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, confirmedAt));
@@ -6880,7 +6880,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                                 snapshot.setProtectionStopLossPrice(runtime.state.getStopLossPrice());
                             }
-                            BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : snapshot.getMarkPrice();
+                            BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : snapshot.getMarkPrice();
                             List<ProtectionSignal> signals = List.of();
                             RuntimeException signalFailure = null;
                             try {
@@ -6951,7 +6951,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             // 后续持仓核验再恢复缺失的交易所保护，不能用非硬止损请求拖延兜底。
                             log.error("Binance 硬止损尚未确认，跳过本轮非紧急保护同步并保留本地镜像保护 instanceId={} credentialId={} symbol={} positionId={} triggerPrice={} currentPrice={}",
                                 runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), work.position().getId(),
-                                work.position().getProtectionStopLossPrice(), runtime.currentPrice(), failure);
+                                work.position().getProtectionStopLossPrice(), runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()), failure);
                         } else {
                             try {
                                 if (work.signalFailure() != null) {
@@ -7050,7 +7050,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     && Objects.equals(runtime.position.getId(), work.position().getId())
                                     && Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey())
                                     && !runtime.hasPendingAction()) {
-                                    BigDecimal emergencyPrice = runtime.currentPrice() != null ? runtime.currentPrice()
+                                    BigDecimal emergencyPrice = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                                         : runtime.position.getMarkPrice() != null ? runtime.position.getMarkPrice() : runtime.position.getEntryPrice();
                                     if (emergencyPrice != null && emergencyPrice.signum() > 0) {
                                         emergencyContext = buildContext(runtime, emergencyPrice, new ExchangeGateway.MarketEvent(
@@ -7234,7 +7234,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             } else if (System.currentTimeMillis() - runtime.hardStopUnprotectedSince < 5_000L) {
                 retryVerification = true;
             } else if (!runtime.hasPendingAction() && !runtime.exitCoordinating.get()) {
-                BigDecimal price = runtime.currentPrice() != null ? runtime.currentPrice()
+                BigDecimal price = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                     : runtime.position.getMarkPrice() != null ? runtime.position.getMarkPrice() : runtime.position.getEntryPrice();
                 if (price != null && price.signum() > 0) {
                     emergencyContext = buildContext(runtime, price, new ExchangeGateway.MarketEvent(
