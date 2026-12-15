@@ -233,6 +233,8 @@
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/StrategyMarketDataReadinessServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPendingOrderFactsReaderTest.java</testInclude>
                                 <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>
                                 <testInclude>**/QuantityNormalizerTest.java</testInclude>
                                 <testInclude>**/StrategyFillAllocationServiceTest.java</testInclude>
@@ -252,6 +254,8 @@
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPositionPerformanceServiceTest.java</testInclude>
+                                <testInclude>**/TradingPreparationServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionStateServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderOwnershipMapperTest.java</testInclude>
@@ -265,6 +269,7 @@
                                 <testInclude>**/QuantStrategyHedgeRoundServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeProtectionCoordinatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeRuntimeRecoveryCoordinatorTest.java</testInclude>
+                                <testInclude>**/HedgeProtectionCleanupRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeProtectionPositionResolverTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeCloseServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeCloseFactVerifierTest.java</testInclude>
