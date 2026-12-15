@@ -203,6 +203,61 @@ public class QuantStrategyHedgeOpeningCoordinator {
         return true;
     }
 
+    /**
+     * 降级轮次中，对侧已失败时终止仍未发送的 RESERVED 腿。
+     * 必须同时锁定轮次和执行账本；只接受无领取租约、无交易所订单身份的预留。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abandonUnsentOpenForDegradedRound(Long roundId, String legKey) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("降级轮次未发送开仓腿终止参数无效");
+        }
+        QuantStrategyHedgeRound round = roundService.findByIdForUpdate(roundId);
+        if (round == null || !"DEGRADED".equals(round.getStatus())
+            || round.getLongOrderId() != null || round.getShortOrderId() != null
+            || round.getLongPositionId() != null || round.getShortPositionId() != null) {
+            return false;
+        }
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        String oppositeLegStatus = "LONG".equals(legKey) ? round.getShortLegStatus() : round.getLongLegStatus();
+        if (!"DISPATCHING".equals(legStatus) || !"FAILED".equals(oppositeLegStatus)) {
+            return false;
+        }
+        String idempotencyKey = "LONG".equals(legKey)
+            ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        String clientOrderId = "LONG".equals(legKey)
+            ? round.getLongClientOrderId() : round.getShortClientOrderId();
+        QuantExecutionRecord reservation = executionRecordService.findForUpdate(
+            round.getCredentialId(), idempotencyKey);
+        if (reservation == null || !Objects.equals(reservation.getStrategyId(), round.getStrategyId())
+            || !Objects.equals(reservation.getStrategyInstanceId(), round.getInstanceId())
+            || !Objects.equals(reservation.getSymbol(), round.getSymbol())
+            || !Objects.equals(reservation.getIdempotencyKey(), idempotencyKey)
+            || !Objects.equals(reservation.getClientOrderId(), clientOrderId)
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || reservation.getExchangeOrderId() != null
+            || reservation.getExchangeOrderStatus() != null && !reservation.getExchangeOrderStatus().isBlank()
+            || reservation.getClaimToken() != null
+            || reservation.getClaimUntil() != null
+            || reservation.getTargetQuantity() == null || reservation.getTargetQuantity().signum() <= 0) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String claimToken = UUID.randomUUID().toString();
+        if (!executionRecordService.claimReservedOpen(reservation, claimToken, now, now.plusSeconds(30))
+            || !executionRecordService.failReservedOpen(reservation, claimToken,
+                "对侧开仓腿已失败，降级轮次终止尚未发送的 RESERVED 开仓命令")) {
+            return false;
+        }
+        openCapacityService.releaseFailed(round.getCredentialId(), idempotencyKey);
+        positionStateService.failUnexecutedHedgeLegOpen(round.getInstanceId(), legKey,
+            idempotencyKey, clientOrderId);
+        roundService.updateLegStatus(roundId, legKey, "FAILED", round.getVersion());
+        roundService.abortFailedOpening(roundId);
+        return true;
+    }
+
     /** 两条腿均确定未发送且没有订单/持仓身份时，结束该失败轮次。 */
     @Transactional(rollbackFor = Exception.class)
     public boolean abortFailedOpening(Long roundId) {
