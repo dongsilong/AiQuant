@@ -446,7 +446,6 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     }
 
     private void tryReplaceLostComputeLease(RuntimeHandle handle) {
-        stopSignalSession(handle);
         if (!handle.allowNewEntries
             || admissionFactsService.inspect(handle.instance.getId()).classification()
                 != DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR) {
