@@ -34,7 +34,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Binance USDⓈ-M Futures SDK 12.x 适配器。SDK 类型只允许出现在本类。
+ * Binance USDⓈ-M Futures SDK 13.x 适配器。SDK 类型只允许出现在本类。
  */
 @Component
 @Slf4j
@@ -974,6 +974,55 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     /**
      * 查询账户持仓模式。
      */
+    /**
+     * 查询账户在指定交易对的最高初始杠杆。
+     */
+    @Override
+    public Integer queryMaximumInitialLeverage(Credential credential, String symbol) {
+        requireCredential(credential);
+        if (!TradingSymbolValidator.isValid(symbol)) {
+            throw new IllegalArgumentException("交易对格式无效");
+        }
+        String expectedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        NotionalAndLeverageBracketsResponse data = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
+            client -> client.notionalAndLeverageBrackets(expectedSymbol, RECV_WINDOW_MILLIS).getData());
+        if (data == null || data.getActualInstance() == null) {
+            throw new IllegalStateException("Binance 杠杆分层响应缺少数据载荷: symbol=" + expectedSymbol);
+        }
+
+        Long initialLeverage = null;
+        Object actual = data.getActualInstance();
+        if (actual instanceof NotionalAndLeverageBracketsResponse1 rows) {
+            List<NotionalAndLeverageBracketsResponse1Inner> matches = rows.stream()
+                .filter(row -> expectedSymbol.equalsIgnoreCase(row.getSymbol())).toList();
+            if (matches.size() != 1 || matches.getFirst().getBrackets() == null) {
+                throw new IllegalStateException("Binance 杠杆分层响应缺少唯一交易对或档位: symbol=" + expectedSymbol);
+            }
+            var firstBrackets = matches.getFirst().getBrackets().stream()
+                .filter(bracket -> Long.valueOf(1L).equals(bracket.getBracket())).toList();
+            if (firstBrackets.size() != 1) {
+                throw new IllegalStateException("Binance 杠杆分层响应缺少唯一第一档: symbol=" + expectedSymbol);
+            }
+            initialLeverage = firstBrackets.getFirst().getInitialLeverage();
+        } else if (actual instanceof NotionalAndLeverageBracketsResponse2 row) {
+            if (!expectedSymbol.equalsIgnoreCase(row.getSymbol()) || row.getBrackets() == null) {
+                throw new IllegalStateException("Binance 杠杆分层响应交易对不匹配或档位缺失: symbol=" + expectedSymbol);
+            }
+            var firstBrackets = row.getBrackets().stream()
+                .filter(bracket -> Long.valueOf(1L).equals(bracket.getBracket())).toList();
+            if (firstBrackets.size() != 1) {
+                throw new IllegalStateException("Binance 杠杆分层响应缺少唯一第一档: symbol=" + expectedSymbol);
+            }
+            initialLeverage = firstBrackets.getFirst().getInitialLeverage();
+        } else {
+            throw new IllegalStateException("Binance 杠杆分层响应类型不受支持: symbol=" + expectedSymbol);
+        }
+        if (initialLeverage == null || initialLeverage < 1L || initialLeverage > Integer.MAX_VALUE) {
+            throw new IllegalStateException("Binance 杠杆分层第一档初始杠杆无效: symbol=" + expectedSymbol);
+        }
+        return Math.toIntExact(initialLeverage);
+    }
+
     @Override
     public PositionMode queryPositionMode(Credential credential) {
         requireCredential(credential);
