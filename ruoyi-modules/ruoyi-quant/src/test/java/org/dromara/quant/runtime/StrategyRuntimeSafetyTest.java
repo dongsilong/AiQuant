@@ -31,6 +31,10 @@ import static org.mockito.Mockito.*;
 
 @org.junit.jupiter.api.Tag("dev")
 class StrategyRuntimeSafetyTest {
+    private void closeRuntime(Fixture fixture) {
+        Object shutdownService = ReflectionTestUtils.getField(fixture.service, "runtimeShutdownService");
+        ReflectionTestUtils.invokeMethod(shutdownService, "closeRuntime", fixture.runtime);
+    }
     @Test
     void closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery() {
         var state = new QuantStrategyPositionState();
@@ -210,7 +214,7 @@ class StrategyRuntimeSafetyTest {
             assertFalse(state.getUnsafeRecovery());
             verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -242,7 +246,7 @@ class StrategyRuntimeSafetyTest {
             assertEquals("OPEN", state.getStatus());
             verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -314,7 +318,7 @@ class StrategyRuntimeSafetyTest {
             order.verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
             order.verify(stateService).markClosed(state);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -350,7 +354,7 @@ class StrategyRuntimeSafetyTest {
             // Local journal cancellation is insufficient while the exchange still reports an active algo order.
             verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -382,7 +386,7 @@ class StrategyRuntimeSafetyTest {
             verify(stateService, never()).markClosed(state);
             verify(stateService).save(state);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -425,7 +429,7 @@ class StrategyRuntimeSafetyTest {
             verify(stateService, never()).markClosed(state);
             verify(protection).cancelActiveProtectionOrders(3L, 4L, true);
         } finally {
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
         }
     }
 
@@ -903,7 +907,7 @@ class StrategyRuntimeSafetyTest {
             runtimes.clear();
 
             long started = System.nanoTime();
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
             long elapsedMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 
             assertTrue(elapsedMillis < 3_500L, "shutdown must be bounded when lease renewal is stuck");
@@ -938,7 +942,7 @@ class StrategyRuntimeSafetyTest {
             var closeFailure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
             Thread closer = Thread.ofVirtual().start(() -> {
                 try {
-                    ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+                    closeRuntime(f);
                 } catch (Throwable ex) {
                     closeFailure.set(ex);
                 }
@@ -970,7 +974,7 @@ class StrategyRuntimeSafetyTest {
                 .thenReturn(null);
             ReflectionTestUtils.setField(f.runtime, "protectionTask", protectionTask);
 
-            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+            closeRuntime(f);
 
             verify(lease).acquireOrRenew(1L, 3L, "BTCUSDT", 1L);
             verify(lease).release(1L, 3L, "BTCUSDT");
@@ -1741,7 +1745,7 @@ class StrategyRuntimeSafetyTest {
         try {
             ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            var closing = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime));
+            var closing = executor.submit(() -> closeRuntime(f));
             Thread.sleep(100);
             verify(lease, never()).release(any(), any(), any());
             assertFalse(closing.isDone());
@@ -1763,7 +1767,7 @@ class StrategyRuntimeSafetyTest {
         var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
         try {
             ReflectionTestUtils.setField(f.runtime, "manualCloseTask", task);
-            var closing = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime));
+            var closing = executor.submit(() -> closeRuntime(f));
             Thread.sleep(100);
             verify(lease, never()).release(any(), any(), any());
             assertFalse(closing.isDone());
