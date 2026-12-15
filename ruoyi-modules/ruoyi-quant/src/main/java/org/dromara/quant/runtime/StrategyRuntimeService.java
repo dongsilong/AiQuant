@@ -4887,6 +4887,57 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             blockCloseCandleAtExchangeTime(runtime, order.updateTime());
         }
         if (runtime.position != null) {
+            return reconcileFilledOrderWithPosition(runtime, execution, order, pendingKey, concurrentProtectionFill);
+        }
+        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            log.warn("退出订单已终态但完整平仓证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), order.status());
+            return true;
+        }
+        if ("OPEN".equals(runtime.state.getPendingAction())) {
+            if (closedOpenProven && cancelStaleProtection(runtime)) {
+                blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                stateService.markClosedClearingOtherRecovery(runtime.state);
+                runtime.state = stateService.findByInstance(runtime.instance.getId());
+                log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                return true;
+            }
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return true;
+        }
+        BigDecimal closedQuantity = order.executedQuantity();
+        BigDecimal entryPrice = runtime.state.getEntryPrice();
+        BigDecimal closePrice = order.averagePrice();
+        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, closedQuantity);
+        BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+            : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+        Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+        Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+        if (runtime.state.getPendingOrderId() == null) {
+            runtime.state.setPendingOrderId(order.orderId());
+        }
+        if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), closedQuantity,
+            entryPrice, closePrice, profitAmount, profitRate, runtime.state.getPendingAction(),
+            "策略平仓订单经异步恢复确认全部成交",
+            "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closedQuantity)) {
+            return true;
+        }
+        if (concurrentProtectionFill != null) {
+            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+        }
+        return true;
+    }
+
+    /**
+     * 处理交易所仍有持仓时的已成交订单恢复；开仓确认与减仓确认均保留原有状态转换顺序。
+     */
+    private boolean reconcileFilledOrderWithPosition(ActiveRuntime runtime, QuantExecutionRecord execution,
+            ExchangeGateway.OrderSnapshot order, String pendingKey,
+            ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill) {
+        if (runtime.position != null) {
             if ("OPEN".equals(runtime.state.getPendingAction())) {
                 runtime.state.setPositionId(runtime.position.getId());
                 runtime.state.setPositionQty(runtime.position.getQuantity());
@@ -5003,46 +5054,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             }
             return true;
         }
-        if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
-            updateOtherRecoveryState(runtime.state, true, true);
-            stateService.save(runtime.state);
-            log.warn("退出订单已终态但完整平仓证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={}",
-                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), order.status());
-            return true;
-        }
-        if ("OPEN".equals(runtime.state.getPendingAction())) {
-            if (closedOpenProven && cancelStaleProtection(runtime)) {
-                blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                stateService.markClosedClearingOtherRecovery(runtime.state);
-                runtime.state = stateService.findByInstance(runtime.instance.getId());
-                log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                return true;
-            }
-            updateOtherRecoveryState(runtime.state, true, true);
-            stateService.save(runtime.state);
-            return true;
-        }
-        BigDecimal closedQuantity = order.executedQuantity();
-        BigDecimal entryPrice = runtime.state.getEntryPrice();
-        BigDecimal closePrice = order.averagePrice();
-        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, closedQuantity);
-        BigDecimal profitRate = closePrice == null || entryPrice == null ? null
-            : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
-        Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-        Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
-        if (runtime.state.getPendingOrderId() == null) {
-            runtime.state.setPendingOrderId(order.orderId());
-        }
-        if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), closedQuantity,
-            entryPrice, closePrice, profitAmount, profitRate, runtime.state.getPendingAction(),
-            "策略平仓订单经异步恢复确认全部成交",
-            "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closedQuantity)) {
-            return true;
-        }
-        if (concurrentProtectionFill != null) {
-            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
-        }
-        return true;
     }
 
     private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
