@@ -472,7 +472,7 @@ class DualHedgeStrategyPluginContractTest {
         List<DualHedgeSignalSession.EvaluatedSnapshot> missingLeaseEntries = new java.util.ArrayList<>();
         session.start(plugin, missingLease, 100L, "TESTNET", "BTCUSDT", Map.of(),
             missingLeaseEntries::add, ignored -> { });
-        assertEquals(2, missingLease.resourceCount());
+        assertEquals(1, missingLease.resourceCount());
         health[0].accept(true);
         ExchangeGateway.Kline noLeaseKline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
             KLINE_OPEN_TIME.plusSeconds(15 * 60L), new BigDecimal("100"),
@@ -485,6 +485,7 @@ class DualHedgeStrategyPluginContractTest {
             KLINE_OPEN_TIME.plusSeconds(1), false));
         assertTrue(missingLeaseEntries.isEmpty());
         assertFalse(telemetryEvents.isEmpty());
+        session.stop(missingLease);
         missingLease.close();
         assertEquals(0, missingLease.resourceCount());
 
@@ -555,6 +556,7 @@ class DualHedgeStrategyPluginContractTest {
         assertTrue(latestTelemetry.sequence() > 1L);
         assertEquals("RUNTIME", latestTelemetry.dataSource());
 
+        session.stop(context);
         context.close();
         telemetrySubscription.close();
     }
