@@ -35,6 +35,10 @@ public class StrategyRuntimeTelemetryService {
         this.marketDataReadinessService = marketDataReadinessService;
     }
 
+    private static StrategySlopeTelemetryCapability slopeTelemetry(StrategyPlugin plugin) {
+        return plugin instanceof StrategySlopeTelemetryCapability telemetry ? telemetry : null;
+    }
+
     public boolean supports(StrategyPlugin plugin) {
         return plugin instanceof StrategySlopeTelemetryCapability;
     }
