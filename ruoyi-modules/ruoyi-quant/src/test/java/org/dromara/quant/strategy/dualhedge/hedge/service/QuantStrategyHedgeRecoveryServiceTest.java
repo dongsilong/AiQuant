@@ -133,7 +133,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class), admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
 
         var actual = coordinator.recoverBeforeAdmission(1L);
 
@@ -161,7 +162,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class), admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
 
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
@@ -190,7 +192,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of());
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class), admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
 
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
@@ -209,7 +212,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
         QuantStrategyHedgeCloseSettlementCoordinator closeSettlement = mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class), admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
 
         assertThrows(IllegalArgumentException.class, () -> coordinator.recoverBeforeAdmission(null));
 
