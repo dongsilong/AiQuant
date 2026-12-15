@@ -24,7 +24,6 @@ import java.util.concurrent.locks.ReentrantLock;
  * 单个策略实例在当前 JVM 节点上的活动运行上下文。
  */
 final class ActiveRuntime {
-    final long maxEventAgeMillis;
     final DecisionLogCursor decisionLogCursor = new DecisionLogCursor();
     /**
      * 交易对，例如 BTCUSDT。
@@ -195,8 +194,7 @@ final class ActiveRuntime {
      * 创建单个策略实例的活动 Runtime 上下文。
      */
     ActiveRuntime(QuantStrategyInstance instance, QuantStrategy strategy, QuantStrategySymbol strategySymbol, QuantCredential credential, QuantSymbol symbol,
-StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial, long maxEventAgeMillis) {
-        this.maxEventAgeMillis = maxEventAgeMillis;
+StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
         this.instance = instance;
         this.strategy = strategy;
         this.strategySymbol = strategySymbol;
@@ -232,7 +230,7 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial, long m
     /**
      * 返回策略决策使用的当前实时价格。
      */
-    BigDecimal currentPrice() {
+    BigDecimal currentPrice(long maxEventAgeMillis) {
         Instant deadline = Instant.now().minusMillis(Math.max(1, maxEventAgeMillis));
         if (latestTradePrice != null && latestTradeEventAt != null && !latestTradeEventAt.isBefore(deadline) && (market.lastKlineEventAt == null || !latestTradeEventAt.isBefore(market.lastKlineEventAt))) {
             return latestTradePrice;
