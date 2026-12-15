@@ -1957,7 +1957,7 @@ jobs:
           test &&
           bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false -DskipTests=false
-          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
+          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,org.dromara.quant.runtime.StrategyRuntimeCalculationsTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
           set -x &&
@@ -2038,6 +2038,8 @@ jobs:
           grep -q 'name="stoppingInstanceReleasesContextAfterPersistentPositionFactsAreResolved"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           grep -q 'name="computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
+          grep -q 'name="calculatesLongAndShortReturnRatesAtTheExistingPrecision"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
+          grep -q 'name="calculatesLongAndShortProfitAmounts"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeCalculationsTest.xml &&
