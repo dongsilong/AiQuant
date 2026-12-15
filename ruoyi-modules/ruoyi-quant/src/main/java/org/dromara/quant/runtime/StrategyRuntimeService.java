@@ -13,7 +13,6 @@ import org.dromara.quant.decision.DecisionLogCursor;
 import org.dromara.quant.decision.DecisionLogEvent;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeCredentialFactory;
-import org.dromara.quant.exchange.ExchangeHistoryCollector;
 import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.execution.ExecutionRecordService;
@@ -44,6 +43,7 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.runtime.service.StrategyPositionStateRecoveryService;
 import org.dromara.quant.runtime.service.StrategyPositionFactsReader;
+import org.dromara.quant.runtime.service.StrategyPendingOrderFactsReader;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
@@ -144,6 +144,7 @@ public class StrategyRuntimeService {
     private final org.dromara.quant.market.AccountBalanceCache balanceCache;
     private final org.dromara.quant.risk.OpenCapacityService openCapacityService;
     private final TradingReconciliationService reconciliationService;
+    private final StrategyPendingOrderFactsReader pendingOrderFactsReader;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /** 周期性扫描数据库中的 RESERVED 命令，弥补 Redis Pub/Sub 消息丢失。 */
     private final java.util.concurrent.ScheduledExecutorService manualCloseReservationRecoveryScheduler =
@@ -4947,7 +4948,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 if (order == null && orderQueryFailure == null && (priorNotFound + 1) % 3 == 0) {
                     queryStartedAt = System.nanoTime();
                     try {
-                        order = findPendingOrderInOpenOrders(credential, runtime.symbol.getSymbol(), orderId, clientOrderId);
+                        order = pendingOrderFactsReader.findInOpenOrders(credential, runtime.symbol.getSymbol(), orderId, clientOrderId);
                     } catch (RuntimeException ex) {
                         orderQueryFailure = "openOrders " + ex.getClass().getSimpleName();
                     } finally {
@@ -4960,7 +4961,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 if (order == null && orderQueryFailure == null && (priorNotFound + 1) % 6 == 0) {
                     queryStartedAt = System.nanoTime();
                     try {
-                        order = findPendingOrderInHistory(credential, runtime.symbol.getSymbol(), orderId, clientOrderId,
+                        order = pendingOrderFactsReader.findInHistory(credential, runtime.symbol.getSymbol(), orderId, clientOrderId,
                             expectedState.getPendingOrderTime());
                     } catch (RuntimeException ex) {
                         orderQueryFailure = "orderHistory " + ex.getClass().getSimpleName();
@@ -5354,78 +5355,13 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
      * 精确查询返回订单不存在时，扫描当前活动订单作为只读备用发现路径。
      * 只有交易所返回的订单身份与本地待确认身份完全匹配才接受；该路径不会改变 UNKNOWN 的终态判定。
      */
-    private ExchangeGateway.OrderSnapshot findPendingOrderInOpenOrders(ExchangeGateway.Credential credential, String symbol,
-                                                                        Long orderId, String clientOrderId) {
-        if ((orderId == null) && (clientOrderId == null || clientOrderId.isBlank())) {
-            return null;
-        }
-        List<ExchangeGateway.OrderSnapshot> openOrders = gateway.queryOrders(credential, symbol);
-        if (openOrders == null || openOrders.isEmpty()) {
-            return null;
-        }
-        List<ExchangeGateway.OrderSnapshot> matches = openOrders.stream()
-            .filter(Objects::nonNull)
-            .filter(candidate -> candidate.symbol() != null && candidate.symbol().equalsIgnoreCase(symbol))
-            .filter(candidate -> candidate.orderId() != null)
-            .filter(candidate -> orderId == null || orderId.equals(candidate.orderId()))
-            .filter(candidate -> clientOrderId == null || clientOrderId.isBlank()
-                || clientOrderId.equals(candidate.clientOrderId()))
-            .toList();
-        if (matches.size() != 1) {
-            if (!matches.isEmpty()) {
-                log.warn("待确认订单备用发现结果不唯一，继续保持 UNKNOWN symbol={} orderId={} clientOrderId={} matches={}",
-                    symbol, orderId, clientOrderId, matches.size());
-            }
-            return null;
-        }
-        ExchangeGateway.OrderSnapshot matched = matches.get(0);
-        log.info("待确认订单通过活动订单列表精确发现 symbol={} orderId={} clientOrderId={} status={}",
-            symbol, matched.orderId(), matched.clientOrderId(), matched.status());
-        return matched;
-    }
+
 
     /**
      * 在活动订单未发现时，从交易所历史订单中按完整订单身份补偿恢复。
      * 不能把历史接口成功但未匹配到订单当作“订单肯定未发送”；此方法只补充正向事实。
      */
-    private ExchangeGateway.OrderSnapshot findPendingOrderInHistory(ExchangeGateway.Credential credential, String symbol,
-                                                                      Long orderId, String clientOrderId, Long pendingOrderTime) {
-        if (orderId == null && (clientOrderId == null || clientOrderId.isBlank())) {
-            return null;
-        }
-        Instant now = Instant.now();
-        Instant from = pendingOrderTime == null
-            ? now.minusSeconds(24 * 3600L)
-            : Instant.ofEpochMilli(pendingOrderTime).minusSeconds(60L);
-        // Binance 历史订单查询窗口有上限；超出可查询范围时不能将“未找到”解释成终态。
-        if (from.isBefore(now.minusSeconds(6 * 24 * 3600L))) {
-            from = now.minusSeconds(6 * 24 * 3600L);
-        }
-        List<ExchangeGateway.OrderSnapshot> history = ExchangeHistoryCollector.collect(from, now, range ->
-            gateway.queryOrderHistory(credential, symbol, range, 1000L));
-        if (history == null || history.isEmpty()) {
-            return null;
-        }
-        List<ExchangeGateway.OrderSnapshot> matches = history.stream()
-            .filter(Objects::nonNull)
-            .filter(candidate -> candidate.symbol() != null && candidate.symbol().equalsIgnoreCase(symbol))
-            .filter(candidate -> candidate.orderId() != null)
-            .filter(candidate -> orderId == null || orderId.equals(candidate.orderId()))
-            .filter(candidate -> clientOrderId == null || clientOrderId.isBlank()
-                || clientOrderId.equals(candidate.clientOrderId()))
-            .toList();
-        if (matches.size() != 1) {
-            if (!matches.isEmpty()) {
-                log.warn("待确认订单历史发现结果不唯一，继续保持 UNKNOWN symbol={} orderId={} clientOrderId={} matches={}",
-                    symbol, orderId, clientOrderId, matches.size());
-            }
-            return null;
-        }
-        ExchangeGateway.OrderSnapshot matched = matches.get(0);
-        log.info("待确认订单通过历史订单精确发现 symbol={} orderId={} clientOrderId={} status={}",
-            symbol, matched.orderId(), matched.clientOrderId(), matched.status());
-        return matched;
-    }
+
 
     private List<Object> pendingIdentity(QuantStrategyPositionState state) {
         return Arrays.asList(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(), state.getPendingClientOrderId(), state.getPendingOrderTime(),
