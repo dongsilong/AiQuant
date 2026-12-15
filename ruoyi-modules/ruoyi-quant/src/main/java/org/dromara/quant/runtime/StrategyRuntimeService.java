@@ -412,10 +412,6 @@ public class StrategyRuntimeService {
         return StrategyMarketDataCapability.resolve(plugin);
     }
 
-    private static StrategyMarketDataRequirement marketDataRequirement(StrategyPlugin plugin, Map<String, Object> params) {
-        StrategyMarketDataCapability capability = marketDataCapability(plugin);
-        return capability == null ? StrategyMarketDataRequirement.NONE : capability.marketDataRequirement(params);
-    }
 
     private static int referenceKlineLookbackBars(StrategyPlugin plugin, Map<String, Object> params) {
         StrategyMarketDataCapability capability = marketDataCapability(plugin);
@@ -1750,6 +1746,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 确保指定策略实例拥有有效运行上下文和租约。
      * FIXED: 策略/凭证/交易对被停用但存在未平仓持仓时，进入保护模式而不是完全停止。
      */
+    private void configureEntryMaMarket(ActiveRuntime runtime) {
+        entryMarketDataService.configure(runtime, this::scheduleEntryMaRecoveryEvaluation);
+    }
+
+    private void onEntryMaMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        entryMarketDataService.onEntryMaMarketEvent(runtime, event, this::scheduleEntryMaRecoveryEvaluation);
+    }
+
+    private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+        return marketDataReadinessService.entryMaMarketBlockReason(runtime, snapshot);
+    }
+
+    private String marketEventFreshnessFailure(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        return marketDataReadinessService.marketEventFreshnessFailure(runtime, event);
+    }
+
     private boolean ensureRuntime(QuantStrategyInstance instance) {
         Long strategySymbolId = instance.getStrategySymbolId();
         if (strategySymbolId == null) return ensureRuntimeLocked(instance);
@@ -2073,121 +2085,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     /**
      * 为策略遥测持续采集插件声明的市场数据；是否参与开仓过滤由插件市场数据能力决定。
      */
-    private void configureEntryMaMarket(ActiveRuntime runtime) {
-        synchronized (runtime) {
-            StrategyMarketDataRequirement requirement = marketDataRequirement(runtime.plugin, runtime.params);
-            boolean required = requirement.requiresData();
-            runtime.entryMaEnabled = required;
-            if (!required) {
-                if (runtime.entryMaSubscription != null) {
-                    try {
-                        runtime.entryMaSubscription.close();
-                    } catch (Exception ignored) {
-                    }
-                    runtime.entryMaSubscription = null;
-                }
-                runtime.entryMa.clear();
-                return;
-            }
-            if (runtime.entryMaSubscription == null) {
-                runtime.entryMaSubscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), requirement.interval(),
-                    event -> onEntryMaMarketEvent(runtime, event), ready -> {
-                        // Hub 仅在历史恢复完成且当前K线与MARK通过新鲜度校验后才报告健康；
-                        // 该握手也可补足订阅队列中被旧连接代次丢弃的KLINE_READY通知。
-                        if (ready) {
-                            runtime.entryMa.setHistoryReady(true);
-                        }
-                    }, event -> event != null && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
-                        || "KLINE_READY".equals(event.type()) || "CONNECTED".equals(event.type())
-                        || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
-                        || "ERROR".equals(event.type())));
-            }
-        }
-    }
 
     /** 只更新 1 分钟均线行情，不驱动策略开平仓。 */
-    private void onEntryMaMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        if (runtime == null || event == null || runtime.closed || !runtime.entryMaEnabled) return;
-        if (marketEventFreshnessFailure(runtime, event) != null) {
-            return;
-        }
-        if ("CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type()) || "ERROR".equals(event.type())) {
-            EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            runtime.entryMa.markUnready();
-            EntryMaSnapshot current = runtime.entryMa.snapshot();
-            if (previous.ready()) {
-                log.warn("策略1分钟MA K线恢复状态关闭行情门禁 instanceId={} mode={} symbol={} eventType={} eventReplay={} closedKlines={}/7",
-                    runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), event.type(), event.replay(),
-                    previous.closedKlines());
-            }
-            logEntryMaMarketEventDiagnostic(runtime, event, current);
-            publishSlopeTelemetryForMaUpdate(runtime);
-            // 保留已收盘K线缓存，恢复期间继续从当前游标补偿。
-            return;
-        }
-        if ("KLINE_READY".equals(event.type())) {
-            EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
-            runtime.entryMa.setHistoryReady(true);
-            EntryMaSnapshot current = runtime.entryMa.snapshot();
-            log.info("策略1分钟MA K线历史恢复完成 instanceId={} mode={} symbol={} closedKlines={}/7 ma5={} ma7={} liveMarketEventSeen={}",
-                runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), current.closedKlines(),
-                current.ma5(), current.ma7(), current.eventTime() != null && current.receivedAt() != null);
-            logEntryMaMarketEventDiagnostic(runtime, event, current);
-            publishSlopeTelemetryForMaUpdate(runtime);
-            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
-                scheduleEntryMaRecoveryEvaluation(runtime);
-            }
-            return;
-        }
-        if (event.kline() != null || "MARK".equalsIgnoreCase(event.type()) || "CONNECTED".equals(event.type())) {
-            EntryMaSnapshot previous = runtime.entryMa.snapshot();
-            String previousBlockReason = marketDataReadinessService.entryMaMarketBlockReason(runtime, previous);
-            EntryMaSnapshot current = runtime.entryMa.update(event);
-            logEntryMaMarketEventDiagnostic(runtime, event, current);
-            if (!event.replay()) {
-                publishSlopeTelemetryForMaUpdate(runtime);
-            }
-            if (previousBlockReason != null && marketDataReadinessService.entryMaMarketBlockReason(runtime, current) == null) {
-                scheduleEntryMaRecoveryEvaluation(runtime);
-            }
-        }
-    }
 
     /** Runtime订阅者消费事件后的低频诊断；不参与行情状态或开仓门禁判定。 */
-    private void logEntryMaMarketEventDiagnostic(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, EntryMaSnapshot snapshot) {
-        String reason = marketDataReadinessService.entryMaMarketBlockReason(runtime, snapshot);
-        if (reason == null) {
-            reason = "READY";
-        }
-        boolean readinessEventAccepted = !event.replay() && event.eventTime() != null && event.receivedAt() != null
-            && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
-                || "CONNECTED".equalsIgnoreCase(event.type()));
-        long now = System.currentTimeMillis();
-        if (reason.equals(runtime.lastEntryMaDiagnosticReason) && now < runtime.nextEntryMaDiagnosticLogAt) {
-            return;
-        }
-        runtime.lastEntryMaDiagnosticReason = reason;
-        runtime.nextEntryMaDiagnosticLogAt = now + 30_000L;
-        log.info("策略Runtime一分钟MA事件消费诊断 instanceId={} mode={} symbol={} eventType={} eventReplay={} readinessEventAccepted={} eventTime={} receivedAt={} historyReady={} streamReady={} ready={} blockReason={} closedKlines={}/7 lastClosedKlineOpenTime={} klineOpenTime={} ma5={} ma7={}",
-            runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), event.type(), event.replay(), readinessEventAccepted,
-            event.eventTime(), event.receivedAt(), snapshot.historyReady(), snapshot.streamReady(), snapshot.ready(), reason,
-            snapshot.closedKlines(), snapshot.lastClosedKlineOpenTime(), event.kline() == null ? null : event.kline().openTime(),
-            snapshot.ma5(), snapshot.ma7());
-    }
 
-    private void publishSlopeTelemetryForMaUpdate(ActiveRuntime runtime) {
-        if (runtimeTelemetryService.supports(runtime.plugin)) {
-            EntryMaSnapshot snapshot = runtime.entryMa.snapshot();
-            // 新鲜 MA 只有在主策略下一次评估时才发布，避免终端提前显示策略尚未消费的 MA。
-            if (snapshot.ready()) {
-                return;
-            }
-            synchronized (runtime.slopeTelemetryLock) {
-                runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
-            }
-        }
-    }
 
     /**
      * MA门禁从阻断恢复后，仅重新评估最近一次因MA被阻断的原始行情事件。
@@ -2227,8 +2129,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
         });
     }
-
-    /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
 
     /** 将均线阻断原因与同一版本的行情快照写入决策日志。 */
     private String entryMaMarketDiagnostic(ActiveRuntime runtime, EntryMaSnapshot snapshot, String blockReason) {
@@ -2962,24 +2862,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         return false;
     }
 
-    static boolean isStaleLiveMarketEvent(ExchangeGateway.MarketEvent event) {
-        return event != null && !event.replay() && event.stale();
-    }
 
-    private String marketEventFreshnessFailure(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        String type = event.type();
-        if (event.replay() || !("TRADE".equalsIgnoreCase(type) || "MARK".equalsIgnoreCase(type) || "KLINE".equalsIgnoreCase(type))) {
-            return null;
-        }
-        if (isStaleLiveMarketEvent(event)) {
-            return "UPSTREAM_EVENT_STALE";
-        }
-        long offsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
-        Instant localNow = Instant.now();
-        Instant exchangeNow = localNow.plusMillis(offsetMillis);
-        return org.dromara.quant.market.MarketEventFreshness.rejectionReason(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis());
-    }
 
     private void reportExpiredMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, String reason, String stage, long callbackStartedNanos,
                                           long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos) {

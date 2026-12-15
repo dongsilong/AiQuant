@@ -4668,6 +4668,11 @@ class StrategyRuntimeSafetyTest {
         ReflectionTestUtils.setField(service, "runtimeTelemetryService",
             new StrategyRuntimeTelemetryService(properties, gateway,
                 (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), readinessService));
+        ReflectionTestUtils.setField(service, "entryMarketDataService",
+            new StrategyEntryMarketDataService(
+                (MarketStreamHub) ReflectionTestUtils.getField(service, "marketStreamHub"),
+                readinessService,
+                (StrategyRuntimeTelemetryService) ReflectionTestUtils.getField(service, "runtimeTelemetryService")));
         var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(service, "leaseService");
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());

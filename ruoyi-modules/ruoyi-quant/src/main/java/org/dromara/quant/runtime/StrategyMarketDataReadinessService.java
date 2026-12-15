@@ -22,10 +22,30 @@ public class StrategyMarketDataReadinessService {
         this.gateway = gateway;
     }
 
-    public String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+    public StrategyMarketDataRequirement marketDataRequirement(ActiveRuntime runtime) {
         StrategyMarketDataCapability capability = StrategyMarketDataCapability.resolve(runtime.plugin);
-        StrategyMarketDataRequirement requirement = capability == null ? StrategyMarketDataRequirement.NONE
+        return capability == null ? StrategyMarketDataRequirement.NONE
             : capability.marketDataRequirement(runtime.params);
+    }
+
+    public String marketEventFreshnessFailure(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        String type = event.type();
+        if (event.replay() || !("TRADE".equalsIgnoreCase(type) || "MARK".equalsIgnoreCase(type)
+            || "KLINE".equalsIgnoreCase(type))) {
+            return null;
+        }
+        if (event.stale()) {
+            return "UPSTREAM_EVENT_STALE";
+        }
+        long offsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
+        Instant localNow = Instant.now();
+        Instant exchangeNow = localNow.plusMillis(offsetMillis);
+        return MarketEventFreshness.rejectionReason(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
+            properties.getMarket().getMaxEventAgeMillis());
+    }
+
+    public String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+        StrategyMarketDataRequirement requirement = marketDataRequirement(runtime);
         if (!requirement.supportedByCurrentMarketProvider()) {
             return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
         }
