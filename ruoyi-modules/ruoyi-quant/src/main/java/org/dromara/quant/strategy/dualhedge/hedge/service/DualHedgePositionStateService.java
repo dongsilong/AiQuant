@@ -31,6 +31,122 @@ public class DualHedgePositionStateService {
         return legKey;
     }
 
+    /** 在双腿共同派发事务中，为指定持仓腿建立不可变开仓周期身份。 */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState prepareHedgeLegOpen(Long instanceId, String legKey,
+            String idempotencyKey, String clientOrderId, BigDecimal quantity, BigDecimal entryPrice,
+            Integer leverage, BigDecimal initialMargin, String strategyParamsSnapshot) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128
+            || clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 128
+            || quantity == null || quantity.signum() <= 0
+            || entryPrice == null || entryPrice.signum() <= 0
+            || leverage == null || leverage <= 0
+            || initialMargin == null || initialMargin.signum() <= 0
+            || strategyParamsSnapshot == null || strategyParamsSnapshot.isBlank()) {
+            throw new IllegalArgumentException("双腿开仓状态缺少有效的实例、订单身份或冻结参数");
+        }
+
+        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state != null && "OPEN_PENDING".equals(state.getStatus()) && "OPEN".equals(state.getPendingAction())
+            && idempotencyKey.equals(state.getPendingIdempotencyKey())
+            && clientOrderId.equals(state.getPendingClientOrderId())
+            && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()
+            && state.getPositionId() == null) {
+            if (!normalizedLegKey.equals(state.getDirection()) || state.getPositionQty() == null
+                || state.getPositionQty().compareTo(quantity) != 0 || state.getEntryPrice() == null
+                || state.getEntryPrice().compareTo(entryPrice) != 0 || !leverage.equals(state.getFrozenLeverage())
+                || state.getInitialMargin() == null || state.getInitialMargin().compareTo(initialMargin) != 0
+                || !strategyParamsSnapshot.equals(state.getStrategyParamsSnapshot())) {
+                throw new IllegalStateException("双腿相同开仓幂等身份对应的冻结事实发生变化，拒绝复用持仓周期");
+            }
+            return state;
+        }
+        if (state != null && (!"CLOSED".equals(state.getStatus())
+            || state.getPositionQty() == null || state.getPositionQty().signum() != 0
+            || state.getPendingAction() != null
+            || !Boolean.FALSE.equals(state.getRecoveryRequired())
+            || !Boolean.FALSE.equals(state.getUnsafeRecovery())
+            || !Boolean.FALSE.equals(state.getOtherRecoveryRequired())
+            || !Boolean.FALSE.equals(state.getOtherUnsafeRecovery())
+            || !Boolean.FALSE.equals(state.getProtectionRecoveryRequired())
+            || !Boolean.FALSE.equals(state.getProtectionUnsafeRecovery()))) {
+            throw new IllegalStateException("双腿旧持仓周期尚未完成关闭或恢复清理，拒绝覆盖");
+        }
+
+        if (state == null) {
+            state = new QuantStrategyPositionState();
+            state.setInstanceId(instanceId);
+            state.setLegKey(normalizedLegKey);
+        } else {
+            resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
+        }
+        state.setPositionId(null);
+        state.setPositionCycleKey(java.util.UUID.randomUUID().toString());
+        state.setFrozenLeverage(leverage);
+        state.setFrozenSymbolStopLossRatio(null);
+        state.setFirstTakeProfitTargetQty(null);
+        state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
+        state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
+        state.setStatus("OPEN_PENDING");
+        state.setDirection(normalizedLegKey);
+        state.setEntryPrice(entryPrice);
+        state.setEntryAtr(null);
+        state.setPositionQty(quantity);
+        state.setInitialPositionQty(BigDecimal.ZERO);
+        state.setInitialMargin(initialMargin);
+        state.setFrozenStopLossRatio(null);
+        state.setStrategyParamsSnapshot(strategyParamsSnapshot);
+        state.setHighestPriceSinceEntry(entryPrice);
+        state.setLowestPriceSinceEntry(entryPrice);
+        state.setHighestStep(0);
+        state.setConfirmedProtectionStep(0);
+        state.setFirstTakeProfitTriggered(false);
+        state.setStopLossPrice(null);
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey(idempotencyKey);
+        state.setPendingClientOrderId(clientOrderId);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setRecoveryRequired(false);
+        state.setUnsafeRecovery(false);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setProtectionRecoveryRequired(false);
+        state.setProtectionUnsafeRecovery(false);
+        state.setPendingNotFoundConfirmations(0);
+        state.setOpenedAt(null);
+        save(state);
+        return state;
+    }
+
+    /**
+     * 只在公共执行账本已原子转为 FAILED 后，清理双腿开仓未发送时建立的 OPEN_PENDING。
+     * 必须匹配腿、幂等键、客户端订单号和未生成交易所持仓的完整状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void failUnexecutedHedgeLegOpen(Long instanceId, String legKey,
+                                           String idempotencyKey, String clientOrderId) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new IllegalArgumentException("双腿未发送开仓清理身份无效");
+        }
+        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state == null || !"OPEN_PENDING".equals(state.getStatus())
+            || !"OPEN".equals(state.getPendingAction())
+            || !idempotencyKey.equals(state.getPendingIdempotencyKey())
+            || !clientOrderId.equals(state.getPendingClientOrderId())
+            || state.getPositionId() != null || state.getPendingOrderId() != null
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0) {
+            throw new IllegalStateException("双腿待确认持仓不再是精确的未发送 OPEN_PENDING，拒绝清理");
+        }
+        markClosedClearingOtherRecovery(state);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState confirmHedgeLegOpen(QuantStrategyPositionState state,
             String legKey, String idempotencyKey, String clientOrderId, Long exchangeOrderId,
