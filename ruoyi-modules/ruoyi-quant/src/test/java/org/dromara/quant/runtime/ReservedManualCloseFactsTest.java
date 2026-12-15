@@ -78,6 +78,32 @@ class ReservedManualCloseFactsTest {
     }
 
     @Test
+    void acceptsMatchingReservedAndExchangePositionFacts() {
+        PositionFacts facts = positionFacts();
+
+        assertTrue(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(
+            facts.reservedPosition, facts.state, facts.record, facts.exchangePosition));
+    }
+
+    @Test
+    void rejectsExchangePositionQuantityMismatch() {
+        PositionFacts facts = positionFacts();
+        facts.exchangePosition.setQuantity(new BigDecimal("0.40"));
+
+        assertFalse(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(
+            facts.reservedPosition, facts.state, facts.record, facts.exchangePosition));
+    }
+
+    @Test
+    void rejectsExchangePositionDirectionMismatch() {
+        PositionFacts facts = positionFacts();
+        facts.exchangePosition.setPositionSide("SHORT");
+
+        assertFalse(StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(
+            facts.reservedPosition, facts.state, facts.record, facts.exchangePosition));
+    }
+
+    @Test
     void recoveredPartialCloseUsesConfirmedRemainingPositionQuantity() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setPositionQty(new BigDecimal("1.00"));
@@ -133,6 +159,41 @@ class ReservedManualCloseFactsTest {
         record.setOperationType("CLOSE");
         record.setExecutionStatus("RESERVED");
         return new Facts(instance, credential, strategy, symbol, position, currentState, persistedState, record);
+    }
+
+    private static PositionFacts positionFacts() {
+        QuantPosition reservedPosition = new QuantPosition();
+        reservedPosition.setId(5L);
+        reservedPosition.setQuantity(new BigDecimal("1.00"));
+        reservedPosition.setPositionSide("LONG");
+        reservedPosition.setSymbol("BTCUSDT");
+        QuantPosition exchangePosition = new QuantPosition();
+        exchangePosition.setId(5L);
+        exchangePosition.setQuantity(new BigDecimal("1.00"));
+        exchangePosition.setPositionSide("LONG");
+        exchangePosition.setSymbol("BTCUSDT");
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setPositionId(5L);
+        state.setPositionCycleKey("cycle-1");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("MANUAL_CLOSE_RESERVED");
+        state.setPendingIdempotencyKey("manual-key");
+        state.setPendingClientOrderId("manual-client");
+        state.setPositionQty(new BigDecimal("1.00"));
+        state.setDirection("LONG");
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setPositionId(5L);
+        record.setPositionCycleKey("cycle-1");
+        record.setExecutionStatus("RESERVED");
+        record.setIdempotencyKey("manual-key");
+        record.setClientOrderId("manual-client");
+        record.setTargetQuantity(new BigDecimal("0.50"));
+        record.setSymbol("BTCUSDT");
+        return new PositionFacts(reservedPosition, state, record, exchangePosition);
+    }
+
+    private record PositionFacts(QuantPosition reservedPosition, QuantStrategyPositionState state,
+                                 QuantExecutionRecord record, QuantPosition exchangePosition) {
     }
 
     private record Facts(QuantStrategyInstance instance, QuantCredential credential, QuantStrategy strategy,
