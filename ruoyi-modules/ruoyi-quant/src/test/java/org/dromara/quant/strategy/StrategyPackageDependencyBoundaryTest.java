@@ -392,6 +392,8 @@ class StrategyPackageDependencyBoundaryTest {
             "统一交易执行服务不得依赖日志服务实现或其静态工具方法");
         assertFalse(executionSource.contains("QuantTradeNotificationService"),
             "统一交易执行服务不得依赖通知服务实现");
+        assertFalse(executionSource.contains("reserveDualHedgeOpenCapacityForRuntime"),
+            "公共执行应用服务不得暴露未使用的双向策略专属容量 API");
 
         Path protection = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
         assertTrue(Files.readString(protection).contains("StrategyDecisionLogCapability decisionLogs"),
