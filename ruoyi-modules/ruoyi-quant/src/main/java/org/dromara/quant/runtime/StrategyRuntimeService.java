@@ -162,6 +162,7 @@ public class StrategyRuntimeService {
      * 策略运行租约服务。
      */
     private final StrategyRuntimeLeaseService leaseService;
+    private final StrategyRuntimeShutdownService runtimeShutdownService;
     /**
      * 同 K 线开仓保护服务。
      */
@@ -822,7 +823,7 @@ public class StrategyRuntimeService {
         activeRuntimes.keySet().removeIf(id -> {
             if (!activeIds.contains(id)) {
                 ActiveRuntime runtime = activeRuntimes.remove(id);
-                closeRuntime(runtime);
+                runtimeShutdownService.closeRuntime(runtime);
                 return true;
             }
             return false;
@@ -849,7 +850,7 @@ public class StrategyRuntimeService {
                     log.error("交易凭证已变更/删除，旧 Runtime 停止继续访问交易所；现有持仓需由新凭证核实 instanceId={} credentialId={} symbol={}",
                         runtime.instance.getId(), credentialId, runtime.symbol.getSymbol());
                 }
-                closeRuntime(runtime);
+                runtimeShutdownService.closeRuntime(runtime);
             }
         }
     }
@@ -881,7 +882,7 @@ public class StrategyRuntimeService {
                         || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()));
             }
             if (!retainForRecovery && activeRuntimes.remove(entry.getKey(), runtime)) {
-                closeRuntime(runtime);
+                runtimeShutdownService.closeRuntime(runtime);
             }
         }
     }
@@ -977,7 +978,7 @@ public class StrategyRuntimeService {
                     || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()));
         }
         if (!retainForRecovery && activeRuntimes.remove(instanceId, runtime)) {
-            closeRuntime(runtime);
+            runtimeShutdownService.closeRuntime(runtime);
         }
     }
     static boolean hasProtectionRecoverySource(QuantStrategyPositionState state) {
@@ -1867,7 +1868,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return true;
         }
         if (current != null) {
-            closeRuntime(current);
+            runtimeShutdownService.closeRuntime(current);
             activeRuntimes.remove(instance.getId(), current);
             leaseSnapshot = leaseService.acquireOrRenewSnapshot(instance.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
             if (leaseSnapshot == null) return false;
@@ -1951,7 +1952,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             // not leave a half-initialized runtime with a live market socket.
             activeRuntimes.remove(instance.getId(), runtime);
             try {
-                closeRuntime(runtime);
+                runtimeShutdownService.closeRuntime(runtime);
             } catch (RuntimeException cleanupError) {
                 ex.addSuppressed(cleanupError);
             }
@@ -2011,7 +2012,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void stopInactiveRuntime(Long instanceId) {
         ActiveRuntime runtime = activeRuntimes.remove(instanceId);
         if (runtime != null) {
-            closeRuntime(runtime);
+            runtimeShutdownService.closeRuntime(runtime);
         }
     }
 
@@ -2316,7 +2317,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             try {
                 // Keep submission and Future publication under the Runtime monitor.
-                // closeRuntime must observe and drain this task before releasing its lease.
+                // runtime shutdown must observe and drain this task before releasing its lease.
                 runtime.manualCloseTask = recoveryExecutor.submit(() -> executeReservedManualClose(runtime, record, claimToken));
                 return true;
             } catch (java.util.concurrent.RejectedExecutionException ex) {
@@ -6918,154 +6919,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * 关闭运行实例并释放订阅、租约和调度资源。
      */
     private void stopAll() {
-        activeRuntimes.values().forEach(this::closeRuntime);
+        activeRuntimes.values().forEach(runtimeShutdownService::closeRuntime);
         activeRuntimes.clear();
-    }
-
-    /**
-     * 释放单个 Runtime 的订阅和租约资源。
-     */
-    private void closeRuntime(ActiveRuntime runtime) {
-        if (runtime == null) {
-            return;
-        }
-        executionService.releasePreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
-        java.util.concurrent.Future<?> protectionTask;
-        java.util.concurrent.Future<?> exitTask;
-        java.util.concurrent.Future<?> manualCloseTask;
-        synchronized (runtime) {
-            runtime.closed = true;
-            if (runtimeTelemetryService.supports(runtime.plugin)) {
-                slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                    runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
-            }
-            protectionTask = runtime.protectionTask;
-            exitTask = runtime.exitTask;
-            manualCloseTask = runtime.manualCloseTask;
-            if (runtime.subscription != null) {
-                try {
-                    runtime.subscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.subscription = null;
-            }
-            if (runtime.entryMaSubscription != null) {
-                try { runtime.entryMaSubscription.close(); } catch (Exception ignored) { }
-                runtime.entryMaSubscription = null;
-            }
-            if (runtime.userSubscription != null) {
-                try {
-                    runtime.userSubscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.userSubscription = null;
-            }
-        }
-        // Drain in-flight protection/exit work without the market lock. Keep renewing the
-        // lease while waiting so another node cannot take over a still-running task.
-        boolean interrupted = false;
-        if (protectionTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("保护任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-                return;
-            }
-        }
-        if (exitTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-                return;
-            }
-        }
-        if (manualCloseTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, manualCloseTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("人工平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-                return;
-            }
-        }
-        boolean leaseLockAcquired = false;
-        try {
-            // Never block shutdown indefinitely behind a hung lease-renewal database call.
-            leaseLockAcquired = runtime.leaseOperationLock.tryLock(2, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (InterruptedException ex) {
-            interrupted = true;
-        }
-        if (!leaseLockAcquired) {
-            invalidateLeaseSnapshot(runtime);
-            log.error("策略运行租约操作仍在途，停止等待并保留租约直至自然过期 instanceId={} credentialId={} symbol={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-            return;
-        }
-        try {
-            leaseService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
-        } finally {
-            runtime.leaseOperationLock.unlock();
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    /**
-     * Waits for a trading task while renewing the lease every three seconds. Interruption is
-     * remembered but does not abandon an in-flight exchange side effect or release its lease.
-     */
-    private boolean awaitTaskWithLeaseRenewal(ActiveRuntime runtime, java.util.concurrent.Future<?> task) {
-        boolean interrupted = false;
-        for (;;) {
-            try {
-                task.get(3, java.util.concurrent.TimeUnit.SECONDS);
-                return interrupted;
-            } catch (java.util.concurrent.TimeoutException timeout) {
-                if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-                    boolean leaseLockAcquired = false;
-                    try {
-                        leaseLockAcquired = runtime.leaseOperationLock.tryLock(1, java.util.concurrent.TimeUnit.SECONDS);
-                    } catch (InterruptedException ex) {
-                        interrupted = true;
-                    }
-                    if (!leaseLockAcquired) {
-                        invalidateLeaseSnapshot(runtime);
-                        log.error("关闭运行时等待在途交易期间无法取得租约续期锁，继续等待交易结果且不释放租约 instanceId={} credentialId={} symbol={}",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
-                        continue;
-                    }
-                    try {
-                        boolean renewed = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
-                        if (!renewed) {
-                            invalidateLeaseSnapshot(runtime);
-                            log.error("关闭运行时等待在途交易期间租约续期失败，保持关闭并禁止接管假设 instanceId={} credentialId={} symbol={}",
-                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
-                        }
-                    } finally {
-                        runtime.leaseOperationLock.unlock();
-                    }
-                }
-            } catch (InterruptedException ex) {
-                interrupted = true;
-            } catch (java.util.concurrent.ExecutionException ex) {
-                return interrupted;
-            } catch (java.util.concurrent.CancellationException ex) {
-                throw ex;
-            }
-        }
     }
 
     private record ProtectionWork(Long credentialId, QuantPosition position, QuantStrategyPositionState state, BigDecimal ratio, BigDecimal initialQuantity,
