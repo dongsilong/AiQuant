@@ -403,8 +403,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason, null);
     }
 
-    private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
-                                      BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason, String eventKey) {
+    private boolean sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                         BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason, String eventKey) {
         String subject = "量化开仓通知 - " + symbol + " " + cnDirection(direction);
         String content = "【量化开仓通知】\n" + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n" + "账户: " + safe(credential == null ? null :
             credential.getAccountName()) + "\n" + "交易对: " + symbol + "\n" + "方向: " + cnDirection(direction) + "\n" + "开仓数量: " + plain(quantity) + "\n" + "开仓价格: " + plain(price) + "\n" + "杠杆倍数: " + leverage + "倍\n" + "开仓比例: " + plain(openRatio) + "\n" + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
