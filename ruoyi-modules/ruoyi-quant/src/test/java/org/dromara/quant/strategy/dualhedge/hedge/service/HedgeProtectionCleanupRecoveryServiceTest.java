@@ -55,6 +55,11 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         closedLong.setPositionCycleKey("long-cycle");
         closedLong.setProtectionRecoveryRequired(true);
 
+        when(stateService.findByInstance(21L, "LONG")).thenReturn(closedLong);
+        when(stateService.findByInstance(21L, "LONG")).thenReturn(closedLong);
+    }
+
+    private void stubDualHedgeRuntimeIdentity() {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(21L);
         instance.setStrategyId(71L);
@@ -72,12 +77,11 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         when(symbolMapper.selectById(61L)).thenReturn(symbol);
         when(executionService.requireRuntimeCredential(41L)).thenReturn(
             new RuntimeCredentialSnapshot(41L, "TESTNET", "1", 1L));
-        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
-        when(stateService.findByInstance(21L, "LONG")).thenReturn(closedLong);
     }
 
     @Test
     void clearsClosedLongWhileShortPositionAndProtectionRemainOpen() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
@@ -107,6 +111,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenTargetLongPositionStillExists() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
@@ -121,6 +126,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenLocalProtectionCancellationIsUnknown() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
@@ -134,6 +140,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenExchangePositionQueryReturnsNull() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(null);
@@ -146,6 +153,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenExchangePositionDirectionIsUnknown() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of(
@@ -160,6 +168,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenExchangePositionQueryThrows() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenThrow(new IllegalStateException("exchange unavailable"));
@@ -172,6 +181,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenExchangeProtectionQueryReturnsNull() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
@@ -186,6 +196,12 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenStrategyPluginIsNotDualHedgeSlope() {
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(21L);
+        instance.setStrategyId(71L);
+        instance.setCredentialId(41L);
+        instance.setStrategySymbolId(51L);
+        when(instanceMapper.selectById(21L)).thenReturn(instance);
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         QuantStrategy strategy = new QuantStrategy();
@@ -200,6 +216,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenLegacyLongConditionalOrderRemains() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
@@ -214,6 +231,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenLegacyOpenOrdersQueryReturnsNull() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
@@ -228,6 +246,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @Test
     void keepsRecoveryGateWhenTargetSideExchangeProtectionRemains() {
+        stubDualHedgeRuntimeIdentity();
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
         when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
