@@ -485,7 +485,7 @@ class DualHedgeStrategyPluginContractTest {
             KLINE_OPEN_TIME.plusSeconds(1), false));
         assertTrue(missingLeaseEntries.isEmpty());
         assertFalse(telemetryEvents.isEmpty());
-        session.stop(missingLease);
+        missingLease.close();
         assertEquals(0, missingLease.resourceCount());
 
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(121L, 221L, 321L);
