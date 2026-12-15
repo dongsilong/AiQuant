@@ -312,10 +312,10 @@ class StrategyPackageDependencyBoundaryTest {
             assertFalse(runtimeCredentialSource.contains(sensitiveField),
                 "非敏感凭证快照不得暴露密钥字段：" + sensitiveField);
         }
+        Map<String, Path> concretePackages = concreteStrategyPackages(strategyRoot);
         try (Stream<Path> strategyFiles = Files.walk(strategyRoot)) {
             assertFalse(strategyFiles.filter(file -> file.toString().endsWith(".java"))
-                .filter(file -> file.startsWith(strategyRoot.resolve("dualhedge"))
-                    || file.startsWith(strategyRoot.resolve("klineslope")))
+                .filter(file -> concretePackages.values().stream().anyMatch(file::startsWith))
                 .filter(file -> !file.startsWith(strategyRoot.resolve("klineslope/controller")))
                 .anyMatch(file -> {
                     try {
