@@ -216,7 +216,7 @@ public class TradingPreparationService {
             throw new OpenCapacityService.CapacityBlockedException("交易准备状态已失效，拒绝创建双腿入场轮次");
         }
         synchronized (state) {
-            if (state.prepared != prepared || System.nanoTime() >= prepared.expiresAtNanos()) {
+            if (!prepared.equals(state.prepared) || System.nanoTime() >= prepared.expiresAtNanos()) {
                 throw new OpenCapacityService.CapacityBlockedException("交易准备令牌已失效或配置已变化，拒绝创建双腿入场轮次");
             }
         }
