@@ -73,7 +73,7 @@ class StrategyRuntimeSafetyTest {
         var postAttemptTrade = new ExchangeGateway.TradeSnapshot("JCTUSDT", 2L, 12L, "BUY",
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, attempt.plusMillis(1));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(false),
             List.of(), List.of(postAttemptTrade), List.of(position), attempt, from, to);
 
@@ -91,7 +91,7 @@ class StrategyRuntimeSafetyTest {
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
             10, null, null);
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(true),
             List.of(), List.of(), List.of(hedgeShort), attempt, from, to);
 
@@ -108,16 +108,16 @@ class StrategyRuntimeSafetyTest {
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
             10, null, null);
 
-        var changed = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var changed = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(false),
             List.of(), List.of(), List.of(changedPosition), attempt, from, to);
-        var activeOrder = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var activeOrder = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(false),
             java.util.Collections.singletonList(null), List.of(),
             List.of(new ExchangeGateway.PositionSnapshot("JCTUSDT", "BOTH", quantity.negate(),
                 BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 10, null, null)), attempt, from, to);
-        var unknownTrades = StrategyRuntimeService.evaluatePendingCloseNotExecutedProof(
+        var unknownTrades = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseNotExecutedProof(
             "JCTUSDT", "SHORT", quantity, new ExchangeGateway.PositionMode(false),
             List.of(), null,
             List.of(new ExchangeGateway.PositionSnapshot("JCTUSDT", "BOTH", quantity.negate(),

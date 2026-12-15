@@ -20,7 +20,7 @@ final class StrategyPendingExecutionProofEvaluator {
     private StrategyPendingExecutionProofEvaluator() {
     }
 
-static Instant resolveCloseProofStartTime(LocalDateTime openedAt, Long pendingOrderTime,
+    static Instant resolveCloseProofStartTime(LocalDateTime openedAt, Long pendingOrderTime,
                                                  LocalDateTime executionCreatedAt) {
         Instant openedAtInstant = openedAt == null ? null
             : openedAt.minusSeconds(60).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
@@ -136,6 +136,10 @@ static Instant resolveCloseProofStartTime(LocalDateTime openedAt, Long pendingOr
         return evaluatePendingCloseProof(symbol, direction, expectedCycleQuantity, positionMode, trades, from, to).proven();
     }
 
+    /**
+     * 证明未知退出订单对应的仓位已由交易所成交记录完全平掉。
+     * Binance 成交接口单次最多返回 1000 条；达到上限视为可能截断，不作为恢复依据。
+     */
     static CloseProofResult evaluatePendingCloseProof(String symbol, String direction, BigDecimal expectedCycleQuantity,
                                                        ExchangeGateway.PositionMode positionMode,
                                                        List<ExchangeGateway.TradeSnapshot> trades, Instant from, Instant to) {

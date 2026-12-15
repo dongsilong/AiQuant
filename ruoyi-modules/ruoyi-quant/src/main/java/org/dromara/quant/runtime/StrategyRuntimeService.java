@@ -5395,10 +5395,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
     }
 
     /**
-     * 证明未知退出订单对应的仓位已由交易所成交记录完全平掉。
-     * Binance 成交接口单次最多返回 1000 条；达到上限视为可能截断，不作为恢复依据。
-     */
-    /**
      * 根据已确认的订单与成交推进等待中的策略动作。
      */
     private boolean applyPendingExecution(ActiveRuntime runtime, QuantExecutionRecord execution, ExchangeGateway.OrderSnapshot order,
