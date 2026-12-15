@@ -2161,7 +2161,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 QuantPosition exchangePosition = loadPosition(runtime.credential, runtime.symbol.getSymbol(),
                     ExchangeCredentialFactory.from(runtime.credential));
-                if (!matchesReservedManualClosePositionFacts(reservedPosition, reservedState, record, exchangePosition)) {
+                if (!StrategyManualCloseReservationFacts.matchesReservedManualClosePositionFacts(reservedPosition, reservedState, record, exchangePosition)) {
                     throw new IllegalStateException("人工平仓派发前交易所持仓身份或数量已变化，原预留数量不再安全，命令未发送");
                 }
             }
