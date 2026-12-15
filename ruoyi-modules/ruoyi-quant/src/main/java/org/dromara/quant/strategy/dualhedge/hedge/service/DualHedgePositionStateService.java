@@ -183,7 +183,7 @@ public class DualHedgePositionStateService {
             positionId, cycleKey, version, idempotencyKey, clientOrderId, remainingQuantity, pendingAction,
             firstTakeProfitExecuted, firstTakeProfitTriggered,
             LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
-            throw new StateConflictException(instanceId);
+            throw new StrategyPositionStateService.StateConflictException(instanceId);
         }
         boolean fullyClosed = remainingQuantity.signum() == 0;
         state.setStatus(fullyClosed ? "CLOSED" : "OPEN");
