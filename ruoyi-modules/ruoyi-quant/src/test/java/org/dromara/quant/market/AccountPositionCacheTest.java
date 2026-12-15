@@ -49,15 +49,24 @@ class AccountPositionCacheTest {
         var cache = new AccountPositionCache(gateway);
         cache.begin(1L, credential, () -> true);
 
-        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("CONNECTED", Instant.now(), null));
         cache.refresh(1L).get(2, TimeUnit.SECONDS);
         assertTrue(cache.requirePositions(1L).isEmpty());
 
         cache.disconnect(1L);
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requirePositions(1L));
 
+        var queryStarted = new CountDownLatch(1);
+        var releaseQuery = new CountDownLatch(1);
+        when(gateway.queryPositions(credential, null)).thenAnswer(invocation -> {
+            queryStarted.countDown();
+            assertTrue(releaseQuery.await(2, TimeUnit.SECONDS));
+            return List.of();
+        });
         cache.onEvent(1L, new ExchangeGateway.UserDataEvent("CONNECTED", Instant.now(), null));
-        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+        assertTrue(queryStarted.await(2, TimeUnit.SECONDS));
+        var refresh = cache.refresh(1L);
+        releaseQuery.countDown();
+        refresh.get(2, TimeUnit.SECONDS);
 
         assertTrue(cache.requirePositions(1L).isEmpty());
         verify(gateway, times(2)).queryPositions(credential, null);
