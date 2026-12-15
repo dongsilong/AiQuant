@@ -22,53 +22,53 @@ public class StrategyMarketDataReadinessService {
         this.gateway = gateway;
     }
 
-        public String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
-            StrategyMarketDataCapability capability = StrategyMarketDataCapability.resolve(runtime.plugin);
-            StrategyMarketDataRequirement requirement = capability == null ? StrategyMarketDataRequirement.NONE
-                : capability.marketDataRequirement(runtime.params);
-            if (!requirement.supportedByCurrentMarketProvider()) {
-                return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
-            }
-            if (!snapshot.historyReady()) {
-                return "HISTORY_NOT_READY";
-            }
-            if (!snapshot.streamReady()) {
-                return "STREAM_NOT_READY";
-            }
-            if (snapshot.closedKlines() < requirement.minimumClosedKlines()) {
-                return "INSUFFICIENT_CLOSED_KLINES";
-            }
-            if ((requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null)
-                || (requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null)) {
-                return "REQUIRED_MOVING_AVERAGE_MISSING";
-            }
-            if (snapshot.eventTime() == null) {
-                return "EVENT_TIME_MISSING";
-            }
-            if (snapshot.receivedAt() == null) {
-                return "RECEIVED_AT_MISSING";
-            }
-            Instant now = Instant.now();
-            Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-            if (!MarketEventFreshness.isFresh(snapshot.eventTime(), snapshot.receivedAt(), now, exchangeNow,
-                Math.max(1, properties.getMarket().getMaxEventAgeMillis()))) {
-                return "STALE_EVENT";
-            }
-            Instant lastClosedKlineOpenTime = snapshot.lastClosedKlineOpenTime();
-            if (lastClosedKlineOpenTime == null) {
-                return "LATEST_CLOSED_KLINE_MISSING";
-            }
-            Instant currentMinuteOpen = exchangeNow.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-            Instant expectedLastClosedKlineOpenTime = currentMinuteOpen.minusSeconds(60L);
-            if (!lastClosedKlineOpenTime.equals(expectedLastClosedKlineOpenTime)) {
-                // Binance 1m K线的 closeTime 是开盘时间后 59.999 秒；兼容刚好处于分钟结束边界的最终收盘事件。
-                Instant currentMinuteCloseTime = currentMinuteOpen.plusSeconds(60L).minusMillis(1L);
-                boolean justClosedCurrentMinute = lastClosedKlineOpenTime.equals(currentMinuteOpen)
-                    && !exchangeNow.isBefore(currentMinuteCloseTime);
-                if (!justClosedCurrentMinute) {
-                    return "LATEST_CLOSED_KLINE_STALE";
-                }
-            }
-            return null;
+    public String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+        StrategyMarketDataCapability capability = StrategyMarketDataCapability.resolve(runtime.plugin);
+        StrategyMarketDataRequirement requirement = capability == null ? StrategyMarketDataRequirement.NONE
+            : capability.marketDataRequirement(runtime.params);
+        if (!requirement.supportedByCurrentMarketProvider()) {
+            return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
         }
+        if (!snapshot.historyReady()) {
+            return "HISTORY_NOT_READY";
+        }
+        if (!snapshot.streamReady()) {
+            return "STREAM_NOT_READY";
+        }
+        if (snapshot.closedKlines() < requirement.minimumClosedKlines()) {
+            return "INSUFFICIENT_CLOSED_KLINES";
+        }
+        if ((requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null)
+            || (requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null)) {
+            return "REQUIRED_MOVING_AVERAGE_MISSING";
+        }
+        if (snapshot.eventTime() == null) {
+            return "EVENT_TIME_MISSING";
+        }
+        if (snapshot.receivedAt() == null) {
+            return "RECEIVED_AT_MISSING";
+        }
+        Instant now = Instant.now();
+        Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
+        if (!MarketEventFreshness.isFresh(snapshot.eventTime(), snapshot.receivedAt(), now, exchangeNow,
+            Math.max(1, properties.getMarket().getMaxEventAgeMillis()))) {
+            return "STALE_EVENT";
+        }
+        Instant lastClosedKlineOpenTime = snapshot.lastClosedKlineOpenTime();
+        if (lastClosedKlineOpenTime == null) {
+            return "LATEST_CLOSED_KLINE_MISSING";
+        }
+        Instant currentMinuteOpen = exchangeNow.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        Instant expectedLastClosedKlineOpenTime = currentMinuteOpen.minusSeconds(60L);
+        if (!lastClosedKlineOpenTime.equals(expectedLastClosedKlineOpenTime)) {
+            // Binance 1m K线的 closeTime 是开盘时间后 59.999 秒；兼容刚好处于分钟结束边界的最终收盘事件。
+            Instant currentMinuteCloseTime = currentMinuteOpen.plusSeconds(60L).minusMillis(1L);
+            boolean justClosedCurrentMinute = lastClosedKlineOpenTime.equals(currentMinuteOpen)
+                && !exchangeNow.isBefore(currentMinuteCloseTime);
+            if (!justClosedCurrentMinute) {
+                return "LATEST_CLOSED_KLINE_STALE";
+            }
+        }
+        return null;
+    }
 }
