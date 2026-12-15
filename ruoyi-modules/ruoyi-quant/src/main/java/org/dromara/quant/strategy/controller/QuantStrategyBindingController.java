@@ -110,6 +110,79 @@ public class QuantStrategyBindingController {
         return R.ok();
     }
 
+    private java.util.Map<Long, QuantSymbol> normalizeSymbolBindings(Long strategyId, QuantStrategy strategy,
+                                                                         List<QuantStrategySymbol> items,
+                                                                         List<QuantStrategySymbol> existing) {
+        var incomingIds = new java.util.HashSet<Long>();
+        var symbolsById = new java.util.HashMap<Long, QuantSymbol>();
+        for (QuantStrategySymbol item : items) {
+            if (item == null || item.getSymbolId() == null || !incomingIds.add(item.getSymbolId())) {
+                throw new IllegalArgumentException("交易对配置为空或包含重复交易对");
+            }
+            QuantSymbol symbol = quantSymbolMapper.selectById(item.getSymbolId());
+            if (symbol == null || !"0".equals(symbol.getStatus())) {
+                throw new IllegalArgumentException("交易对不存在或不可交易: " + item.getSymbolId());
+            }
+            symbolsById.put(symbol.getId(), symbol);
+            item.setStrategyId(strategyId);
+            if (item.getIntervalCode() == null || item.getIntervalCode().isBlank()) item.setIntervalCode(strategy.getDefaultInterval());
+            if (item.getOpenRatio() == null) item.setOpenRatio(strategy.getDefaultOpenRatio());
+            if (item.getStopLossRatio() == null) item.setStopLossRatio(strategy.getDefaultStopLossRatio());
+            if (item.getHardStopMarginLossRatio() == null) item.setHardStopMarginLossRatio(strategy.getHardStopMarginLossRatio());
+            if (item.getLeverage() == null) item.setLeverage(strategy.getDefaultLeverage());
+            if (item.getMarginMode() == null || item.getMarginMode().isBlank()) item.setMarginMode(strategy.getDefaultMarginMode());
+            if (item.getParamsJson() == null || item.getParamsJson().isBlank()) item.setParamsJson(strategy.getParamsJson());
+            if (item.getStatus() == null || item.getStatus().isBlank()) item.setStatus("0");
+            QuantStrategySymbol old = existing.stream()
+                .filter(existingItem -> java.util.Objects.equals(existingItem.getSymbolId(), item.getSymbolId()))
+                .findFirst().orElse(null);
+            if (item.getRuntimeEnabled() == null) {
+                item.setRuntimeEnabled(old == null ? Boolean.TRUE : old.getRuntimeEnabled());
+            }
+        }
+        return symbolsById;
+    }
+
+    private List<QuantCredential> resolveCredentials(List<Long> credentialIds) {
+        Long userId = LoginHelper.getUserId();
+        var credentials = new java.util.ArrayList<QuantCredential>();
+        for (Long credentialId : credentialIds == null ? List.<Long>of() : credentialIds.stream().filter(java.util.Objects::nonNull).distinct().toList()) {
+            QuantCredential credential = credentialMapper.selectById(credentialId);
+            if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !userId.equals(credential.getUserId()))) {
+                throw new ServiceException("策略账户不存在或无权访问: " + credentialId);
+            }
+            credentials.add(credential);
+        }
+        return credentials;
+    }
+
+    /**
+     * 添加/编辑交易对时执行只读准入校验，不保存配置也不修改交易所设置。
+     */
+    @SaCheckPermission("quant:strategy:edit")
+    @PostMapping("/{strategyId}/symbols/preflight")
+    public R<Void> preflightSymbols(@PathVariable Long strategyId, @RequestBody StrategySymbolAdmissionRequest request) {
+        checkStrategy(strategyId);
+        QuantStrategy strategy = strategyMapper.selectById(strategyId);
+        if (strategy == null) {
+            throw new IllegalArgumentException("策略不存在");
+        }
+        if ("1".equals(strategy.getStatus())) {
+            throw new ServiceException("运行中的策略必须先停止，才能修改交易对配置");
+        }
+        List<QuantStrategySymbol> items = request == null || request.items() == null ? List.of() : request.items();
+        var existing = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
+            .eq(QuantStrategySymbol::getStrategyId, strategyId));
+        var symbolsById = normalizeSymbolBindings(strategyId, strategy, items, existing);
+        List<Long> credentialIds = request == null || request.credentialIds() == null
+            ? accountMapper.selectList(new LambdaQueryWrapper<QuantStrategyAccount>()
+                .eq(QuantStrategyAccount::getStrategyId, strategyId).eq(QuantStrategyAccount::getStatus, "0"))
+                .stream().map(QuantStrategyAccount::getCredentialId).toList()
+            : request.credentialIds();
+        symbolAdmissionService.validate(strategy, items, resolveCredentials(credentialIds), symbolsById);
+        return R.ok();
+    }
+
     /**
      * 批量保存交易对覆盖配置，空字段继承策略公共默认值。
      */
@@ -124,67 +197,15 @@ public class QuantStrategyBindingController {
         if ("1".equals(strategy.getStatus())) {
             throw new ServiceException("运行中的策略必须先停止，才能修改交易对配置");
         }
-
         List<QuantStrategySymbol> items = request == null || request.items() == null ? List.of() : request.items();
         var existing = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
             .eq(QuantStrategySymbol::getStrategyId, strategyId));
-        var incomingIds = new java.util.HashSet<Long>();
-        var symbolsById = new java.util.HashMap<Long, QuantSymbol>();
-        for (QuantStrategySymbol item : items) {
-            if (item == null || item.getSymbolId() == null || !incomingIds.add(item.getSymbolId())) {
-                throw new IllegalArgumentException("交易对配置为空或包含重复交易对");
-            }
-            QuantSymbol symbol = quantSymbolMapper.selectById(item.getSymbolId());
-            if (symbol == null || !"0".equals(symbol.getStatus())) {
-                throw new IllegalArgumentException("交易对不存在或不可交易: " + item.getSymbolId());
-            }
-            symbolsById.put(symbol.getId(), symbol);
-            item.setStrategyId(strategyId);
-            if (item.getIntervalCode() == null || item.getIntervalCode().isBlank()) {
-                item.setIntervalCode(strategy.getDefaultInterval());
-            }
-            if (item.getOpenRatio() == null) {
-                item.setOpenRatio(strategy.getDefaultOpenRatio());
-            }
-            if (item.getStopLossRatio() == null) {
-                item.setStopLossRatio(strategy.getDefaultStopLossRatio());
-            }
-            if (item.getHardStopMarginLossRatio() == null) {
-                item.setHardStopMarginLossRatio(strategy.getHardStopMarginLossRatio());
-            }
-            if (item.getLeverage() == null) {
-                item.setLeverage(strategy.getDefaultLeverage());
-            }
-            if (item.getMarginMode() == null || item.getMarginMode().isBlank()) {
-                item.setMarginMode(strategy.getDefaultMarginMode());
-            }
-            if (item.getParamsJson() == null || item.getParamsJson().isBlank()) {
-                item.setParamsJson(strategy.getParamsJson());
-            }
-            if (item.getStatus() == null || item.getStatus().isBlank()) {
-                item.setStatus("0");
-            }
-            QuantStrategySymbol old = existing.stream()
-                .filter(e -> java.util.Objects.equals(e.getSymbolId(), item.getSymbolId())).findFirst().orElse(null);
-            // 编辑其他交易对参数时，未提交运行开关就保留原值，避免意外恢复已暂停的交易对。
-            if (item.getRuntimeEnabled() == null) {
-                item.setRuntimeEnabled(old == null ? Boolean.TRUE : old.getRuntimeEnabled());
-            }
-        }
-
+        var symbolsById = normalizeSymbolBindings(strategyId, strategy, items, existing);
         if (!items.isEmpty()) {
-            Long userId = LoginHelper.getUserId();
             var accountBindings = accountMapper.selectList(new LambdaQueryWrapper<QuantStrategyAccount>()
                 .eq(QuantStrategyAccount::getStrategyId, strategyId).eq(QuantStrategyAccount::getStatus, "0"));
-            var credentials = new java.util.ArrayList<QuantCredential>();
-            for (QuantStrategyAccount account : accountBindings) {
-                QuantCredential credential = credentialMapper.selectById(account.getCredentialId());
-                if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !userId.equals(credential.getUserId()))) {
-                    throw new ServiceException("策略账户不存在或无权访问: " + account.getCredentialId());
-                }
-                credentials.add(credential);
-            }
-            symbolAdmissionService.validate(strategy, items, credentials, symbolsById);
+            List<Long> credentialIds = accountBindings.stream().map(QuantStrategyAccount::getCredentialId).toList();
+            symbolAdmissionService.validate(strategy, items, resolveCredentials(credentialIds), symbolsById);
         }
 
         symbolBindingPersistenceService.replace(strategyId, items);
