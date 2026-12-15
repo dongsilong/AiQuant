@@ -34,6 +34,13 @@ public interface ExchangeAccountPort {
     ExchangeGateway.PositionMode queryPositionMode(ExchangeGateway.Credential credential);
 
     /**
+     * 查询账户在指定交易对的最高初始杠杆；无法取得明确交易所事实时必须抛出异常。
+     */
+    default Integer queryMaximumInitialLeverage(ExchangeGateway.Credential credential, String symbol) {
+        throw new UnsupportedOperationException("交易所未提供交易对最大初始杠杆查询");
+    }
+
+    /**
      * 设置账户持仓模式。
      */
     void setPositionMode(ExchangeGateway.Credential credential, boolean hedgeMode);
