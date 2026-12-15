@@ -92,10 +92,6 @@ public class StrategyRuntimeService {
     /** 用于跨节点串行化交易对暂停操作与开仓派单。 */
     private final RedissonClient redissonClient;
     /** 凭证身份变化的跨节点即时失效通知；数据库版本轮询作为消息丢失兜底。 */
-    private RTopic credentialInvalidationTopic;
-    private RTopic credentialDisableTopic;
-    private int credentialInvalidationListenerId = -1;
-    private int credentialDisableListenerId = -1;
     private final Set<Long> credentialLifecyclePending = ConcurrentHashMap.newKeySet();
     /**
      * 策略实例 Mapper。
@@ -155,6 +151,7 @@ public class StrategyRuntimeService {
     private final StrategyRuntimeLeaseService leaseService;
     private final StrategyRuntimeShutdownService runtimeShutdownService;
     private final StrategyManualCloseReservationRecoveryService manualCloseReservationRecoveryService;
+    private final StrategyCredentialLifecycleEventService credentialLifecycleEventService;
     /**
      * 同 K 线开仓保护服务。
      */
@@ -595,12 +592,7 @@ public class StrategyRuntimeService {
 
     @PostConstruct
     public void subscribeCredentialLifecycleEvents() {
-        credentialInvalidationTopic = redissonClient.getTopic("quant:credential-runtime-invalidation");
-        credentialInvalidationListenerId = credentialInvalidationTopic.addListener(Long.class,
-            (channel, credentialId) -> scheduleCredentialLifecycleAction(credentialId, false));
-        credentialDisableTopic = redissonClient.getTopic("quant:credential-runtime-disable");
-        credentialDisableListenerId = credentialDisableTopic.addListener(Long.class,
-            (channel, credentialId) -> scheduleCredentialLifecycleAction(credentialId, true));
+        credentialLifecycleEventService.start(this::scheduleCredentialLifecycleAction);
         manualCloseReservationRecoveryService.start(recoveryExecutor,
             () -> List.copyOf(activeRuntimes.keySet()), this::dispatchReservedManualClose);
     }
@@ -621,7 +613,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
-        publishCredentialLifecycleEvent(credentialInvalidationTopic, credentialId);
+        credentialLifecycleEventService.publishInvalidation(credentialId);
         scheduleCredentialLifecycleAction(credentialId, false);
     }
 
@@ -630,7 +622,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
-        publishCredentialLifecycleEvent(credentialDisableTopic, credentialId);
+        credentialLifecycleEventService.publishDisable(credentialId);
         scheduleCredentialLifecycleAction(credentialId, true);
     }
 
@@ -653,16 +645,6 @@ public class StrategyRuntimeService {
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             credentialLifecyclePending.remove(credentialId);
             log.warn("凭证生命周期失效任务未能提交 credentialId={} executorShutdown={}", credentialId, recoveryExecutor.isShutdown());
-        }
-    }
-
-    private void publishCredentialLifecycleEvent(RTopic topic, Long credentialId) {
-        try {
-            if (topic != null) {
-                topic.publish(credentialId);
-            }
-        } catch (RuntimeException ex) {
-            log.error("凭证生命周期跨节点通知发送失败 credentialId={}；数据库版本轮询将负责兜底", credentialId, ex);
         }
     }
 
@@ -6829,12 +6811,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     @PreDestroy
     public void destroy() {
-        if (credentialInvalidationTopic != null && credentialInvalidationListenerId >= 0) {
-            credentialInvalidationTopic.removeListener(credentialInvalidationListenerId);
-        }
-        if (credentialDisableTopic != null && credentialDisableListenerId >= 0) {
-            credentialDisableTopic.removeListener(credentialDisableListenerId);
-        }
+        credentialLifecycleEventService.close();
         manualCloseReservationRecoveryService.close();
         stopAll();
         runtimeExtensionCoordinator.stopAll();
