@@ -84,13 +84,13 @@ class ReservedManualCloseFactsTest {
         QuantPosition remaining = new QuantPosition();
         remaining.setQuantity(new BigDecimal("0.40"));
 
-        StrategyRuntimeService.syncRecoveredClosePositionQuantity(state, remaining);
+        StrategyManualCloseReservationFacts.syncRecoveredClosePositionQuantity(state, remaining);
 
         assertEquals(0, new BigDecimal("0.40").compareTo(state.getPositionQty()));
     }
 
     private static boolean matches(Facts facts) {
-        return StrategyRuntimeService.matchesReservedManualCloseFacts(facts.instance, facts.credential,
+        return StrategyManualCloseReservationFacts.matchesReservedManualCloseFacts(facts.instance, facts.credential,
             facts.strategy, facts.symbol, facts.position, facts.currentState, facts.persistedState, facts.record);
     }
 
