@@ -18,6 +18,7 @@ import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -136,11 +137,14 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
         configuration.addMapper(QuantExecutionRecordMapper.class);
         configuration.addMapper(QuantStrategyPositionStateMapper.class);
+        configuration.addMapper(QuantStrategyHedgePositionStateMapper.class);
         configuration.setEnvironment(new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
         for (String mapperPath : new String[] {
             "mapper/quant/OpenCapacityMapper.xml",
             "mapper/quant/QuantExecutionRecordMapper.xml",
-            "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml"
+            "mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml",
+            "mapper/quant/QuantStrategyPositionStateMapper.xml",
+            "mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml"
         }) {
             var resource = new ClassPathResource(mapperPath);
             try (var input = resource.getInputStream()) {
@@ -158,7 +162,9 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk);
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
-        var positionStates = mock(DualHedgePositionStateService.class);
+        var commonPositionStates = new StrategyPositionStateService(positionStateMapper);
+        var positionStates = new DualHedgePositionStateService(commonPositionStates,
+            session.getMapper(QuantStrategyHedgePositionStateMapper.class));
         var executionRecords = new ExecutionRecordService(executionRecordMapper);
         var target = new QuantStrategyHedgeOpeningCoordinator(capacity, executionRecords, rounds, positionStates);
         var proxyFactory = new ProxyFactory(target);
