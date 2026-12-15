@@ -214,10 +214,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     private RuntimeHandle registerRuntime(QuantStrategyInstance instance, StrategyRuntimeInstanceContext context) {
         RuntimeHandle handle = new RuntimeHandle(instance, context);
-        context.register(() -> {
-            stopSignalSession(handle);
-            runtimes.remove(instance.getId(), handle);
-        });
+        // DualHedgeSignalSession 自己注册了实例上下文关闭回调；这里仅清理插件索引，
+        // 避免同一关闭事件重复调用 signalSession.stop(context)。
+        context.register(() -> runtimes.remove(instance.getId(), handle));
         return handle;
     }
 
