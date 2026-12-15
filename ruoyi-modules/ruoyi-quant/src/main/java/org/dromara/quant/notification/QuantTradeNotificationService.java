@@ -398,7 +398,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             execution.positionAveragePrice(), leverage, openRatio, execution.confirmedAt(), reason, execution.idempotencyKey());
     }
 
-    private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+    private boolean sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
                                       BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason) {
         sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason, null);
     }
@@ -408,7 +408,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         String subject = "量化开仓通知 - " + symbol + " " + cnDirection(direction);
         String content = "【量化开仓通知】\n" + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n" + "账户: " + safe(credential == null ? null :
             credential.getAccountName()) + "\n" + "交易对: " + symbol + "\n" + "方向: " + cnDirection(direction) + "\n" + "开仓数量: " + plain(quantity) + "\n" + "开仓价格: " + plain(price) + "\n" + "杠杆倍数: " + leverage + "倍\n" + "开仓比例: " + plain(openRatio) + "\n" + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
-        send(credential == null ? null : credential.getId(), subject, content, eventKey);
+        return send(credential == null ? null : credential.getId(), subject, content, eventKey);
     }
 
     /**
@@ -1265,12 +1265,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             task.put("leverage", leverage);
             task.put("openRatio", openRatio == null ? null : openRatio.toPlainString());
             task.put("orderId", String.valueOf(orderId));
+            task.put("eventKey", eventKey == null || eventKey.isBlank() ? "OPEN:ORDER:" + orderId : eventKey);
             task.put("reason", reason);
             QuantNotification pending = new QuantNotification();
             pending.setCredentialId(credential.getId());
             pending.setChannel("FACT_PENDING");
             pending.setRecipient(taskKey);
-            pending.setEventKey(eventKey);
+            pending.setEventKey(eventKey == null || eventKey.isBlank() ? "OPEN:ORDER:" + orderId : eventKey);
             pending.setSubject("开仓成交事实待核验");
             pending.setContent(QuantJsonMapper.writeMap(task));
             pending.setStatus("PENDING");
@@ -1379,13 +1380,20 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                     if (openTime == null) {
                         retryCloseFactTask(task, "开仓订单成交明细尚未完整，无法确认最早成交时间");
                     } else {
-                        sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
+                        String eventKey = data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey"));
+                        if (eventKey == null || eventKey.isBlank()) {
+                            eventKey = "OPEN:ORDER:" + data.get("orderId");
+                        }
+                        if (sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
                             decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")));
-                        task.setStatus("SENT");
-                        task.setSentAt(LocalDateTime.now());
-                        task.setNextRetryAt(null);
-                        task.setLastError(null);
+                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), eventKey)) {
+                            task.setStatus("SENT");
+                            task.setSentAt(LocalDateTime.now());
+                            task.setNextRetryAt(null);
+                            task.setLastError(null);
+                        } else {
+                            retryCloseFactTask(task, "开仓通知 Outbox 持久化不完整");
+                        }
                     }
                 } else {
                 String symbol = String.valueOf(data.get("symbol"));
