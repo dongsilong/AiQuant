@@ -9,6 +9,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeCredentialFactory;
+import org.dromara.quant.exchange.ExchangeCredentialAccess;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.AccountPositionCache;
@@ -33,7 +34,7 @@ import java.math.BigDecimal;
  */
 @RequiredArgsConstructor
 @Service
-public class TradeExecutionApplicationService implements org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability {
+public class TradeExecutionApplicationService implements org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability, ExchangeCredentialAccess {
     /**
      * 交易凭证 Mapper。
      */
@@ -531,6 +532,10 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     /**
      * 读取必需数据，不满足条件时抛出异常。
      */
+    public ExchangeGateway.Credential requireExchangeCredential(Long credentialId) {
+        return toCredential(requireCredential(credentialId));
+    }
+
     public QuantCredential requireCredential(Long credentialId) {
         QuantCredential credential = credentialMapper.selectById(credentialId);
         if (credential == null) {
