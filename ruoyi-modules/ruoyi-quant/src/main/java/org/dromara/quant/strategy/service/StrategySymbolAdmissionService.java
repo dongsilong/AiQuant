@@ -14,6 +14,8 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.spi.StrategyOpeningSizingPolicy;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -34,6 +36,7 @@ public class StrategySymbolAdmissionService {
     private final PaperTradingService paperTradingService;
     private final List<StrategyOpeningSizingPolicy> sizingPolicies;
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(QuantStrategy strategy, List<QuantStrategySymbol> bindings,
                          List<QuantCredential> credentials, Map<Long, QuantSymbol> symbols) {
         List<QuantStrategySymbol> enabled = bindings.stream()
