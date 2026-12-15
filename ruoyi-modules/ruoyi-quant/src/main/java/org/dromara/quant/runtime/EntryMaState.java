@@ -11,7 +11,7 @@ record EntryMaSnapshot(boolean ready, boolean historyReady, boolean streamReady,
 /**
  * MA行情状态独立于ActiveRuntime主锁，更新和读取通过同一监视器形成一致快照。
  */
-static final class EntryMaState {
+final class EntryMaState {
     final MarketRuntime market = new MarketRuntime();
     boolean historyReady;
     boolean streamReady;
