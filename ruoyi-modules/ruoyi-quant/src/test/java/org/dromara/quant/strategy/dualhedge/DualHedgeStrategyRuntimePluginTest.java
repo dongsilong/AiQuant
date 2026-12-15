@@ -67,6 +67,7 @@ class DualHedgeStrategyRuntimePluginTest {
         when(instance.getId()).thenReturn(11L);
         when(instance.getCredentialId()).thenReturn(22L);
         when(instance.getStrategySymbolId()).thenReturn(33L);
+        when(instance.getStrategyId()).thenReturn(22L);
 
         QuantStrategySymbol binding = mock(QuantStrategySymbol.class);
         when(binding.getStrategyId()).thenReturn(22L);
@@ -142,6 +143,7 @@ class DualHedgeStrategyRuntimePluginTest {
         when(instance.getId()).thenReturn(11L);
         when(instance.getCredentialId()).thenReturn(22L);
         when(instance.getStrategySymbolId()).thenReturn(33L);
+        when(instance.getStrategyId()).thenReturn(22L);
 
         QuantStrategySymbol binding = new QuantStrategySymbol();
         binding.setStrategyId(22L);
