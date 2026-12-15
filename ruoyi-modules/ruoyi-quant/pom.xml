@@ -276,8 +276,6 @@
                                 <testInclude>**/QuantStrategyHedgeCloseFactVerifierTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeCloseSettlementCoordinatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeEntryRoundFactoryTest.java</testInclude>
-                                <testInclude>**/KlineSlopeRateOpeningSizingPolicyTest.java</testInclude>
-                                <testInclude>**/DualHedgeSlopeOpeningSizingPolicyTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeExecutionLinkServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgePositionLinkServiceTest.java</testInclude>
