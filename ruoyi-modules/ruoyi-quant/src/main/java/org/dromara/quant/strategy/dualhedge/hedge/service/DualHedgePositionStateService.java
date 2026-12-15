@@ -48,7 +48,7 @@ public class DualHedgePositionStateService {
             throw new IllegalArgumentException("双腿开仓状态缺少有效的实例、订单身份或冻结参数");
         }
 
-        QuantStrategyPositionState state = positionStateService.positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state != null && "OPEN_PENDING".equals(state.getStatus()) && "OPEN".equals(state.getPendingAction())
             && idempotencyKey.equals(state.getPendingIdempotencyKey())
             && clientOrderId.equals(state.getPendingClientOrderId())
@@ -80,7 +80,7 @@ public class DualHedgePositionStateService {
             state.setInstanceId(instanceId);
             state.setLegKey(normalizedLegKey);
         } else {
-            positionStateService.positionStateService.resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
+            positionStateService.resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
         }
         state.setPositionId(null);
         state.setPositionCycleKey(java.util.UUID.randomUUID().toString());
@@ -117,7 +117,7 @@ public class DualHedgePositionStateService {
         state.setProtectionUnsafeRecovery(false);
         state.setPendingNotFoundConfirmations(0);
         state.setOpenedAt(null);
-        positionStateService.positionStateService.save(state);
+        positionStateService.save(state);
         return state;
     }
 
@@ -134,7 +134,7 @@ public class DualHedgePositionStateService {
             || clientOrderId == null || clientOrderId.isBlank()) {
             throw new IllegalArgumentException("双腿未发送开仓清理身份无效");
         }
-        QuantStrategyPositionState state = positionStateService.positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state == null || !"OPEN_PENDING".equals(state.getStatus())
             || !"OPEN".equals(state.getPendingAction())
             || !idempotencyKey.equals(state.getPendingIdempotencyKey())
@@ -144,7 +144,7 @@ public class DualHedgePositionStateService {
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0) {
             throw new IllegalStateException("双腿待确认持仓不再是精确的未发送 OPEN_PENDING，拒绝清理");
         }
-        positionStateService.positionStateService.markClosedClearingOtherRecovery(state);
+        positionStateService.markClosedClearingOtherRecovery(state);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -195,7 +195,7 @@ public class DualHedgePositionStateService {
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
         state.setOpenedAt(LocalDateTime.now(ZoneOffset.UTC));
-        positionStateService.positionStateService.save(state);
+        positionStateService.save(state);
         return state;
     }
 
@@ -221,7 +221,7 @@ public class DualHedgePositionStateService {
             || clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 128) {
             throw new IllegalArgumentException("双腿平仓预留缺少有效的持仓身份、数量或订单幂等信息");
         }
-        QuantStrategyPositionState state = positionStateService.positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state == null || !positionId.equals(state.getPositionId()) || !cycleKey.equals(state.getPositionCycleKey())) {
             throw new IllegalStateException("双腿平仓持仓身份与当前持仓状态不匹配");
         }
@@ -273,7 +273,7 @@ public class DualHedgePositionStateService {
             || remainingQuantity == null || remainingQuantity.signum() < 0) {
             throw new IllegalArgumentException("已确认双腿平仓结算参数无效");
         }
-        QuantStrategyPositionState state = positionStateService.positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state == null || !positionId.equals(state.getPositionId())
             || !cycleKey.equals(state.getPositionCycleKey())
             || !"EXIT_PENDING".equals(state.getStatus()) || !pendingAction.equals(state.getPendingAction())
