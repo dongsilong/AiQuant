@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.strategy.EntrySignal;
+import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
@@ -464,10 +465,10 @@ class DualHedgeStrategyPluginContractTest {
             return (AutoCloseable) () -> { };
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
 
-        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub));
+        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub), mock(StrategySlopeTelemetryHub.class));
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyRuntimeInstanceContext missingLease = new StrategyRuntimeInstanceContext(120L, 220L, 320L);
-        assertThrows(IllegalStateException.class, () -> session.start(plugin, missingLease,
+        assertThrows(IllegalStateException.class, () -> session.start(plugin, missingLease, 100L,
             "TESTNET", "BTCUSDT", Map.of(), ignored -> { }, ignored -> { }));
         assertEquals(0, missingLease.resourceCount());
 
@@ -476,9 +477,9 @@ class DualHedgeStrategyPluginContractTest {
         context.registerEntryLease(lease);
         List<DualHedgeSignalSession.EvaluatedSnapshot> received = new java.util.ArrayList<>();
         List<Boolean> healthStates = new java.util.ArrayList<>();
-        session.start(plugin, context, "TESTNET", "BTCUSDT", Map.of(), received::add, healthStates::add);
+        session.start(plugin, context, 100L, "TESTNET", "BTCUSDT", Map.of(), received::add, healthStates::add);
         int registeredResources = context.resourceCount();
-        assertThrows(IllegalStateException.class, () -> session.start(plugin, context,
+        assertThrows(IllegalStateException.class, () -> session.start(plugin, context, 100L,
             "TESTNET", "BTCUSDT", Map.of(), received::add, healthStates::add));
         assertEquals(registeredResources, context.resourceCount());
         ExchangeGateway.Kline kline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
