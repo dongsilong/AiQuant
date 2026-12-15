@@ -197,8 +197,7 @@ class DualHedgeStrategyPluginContractTest {
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
-        instance.setId(105L);
-        instance.setCredentialId(205L);
+        instance.setId(105L);        instance.setCredentialId(205L);
         instance.setStrategySymbolId(305L);
 
         assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
@@ -397,8 +396,7 @@ class DualHedgeStrategyPluginContractTest {
         events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
             null, nextKline, nextKline.openTime(), null, nextKline.openTime(), false));
         assertEquals(1, snapshots.size());
-        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
-            new BigDecimal("106"), null, nextKline.openTime().plusSeconds(1), null,
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",            new BigDecimal("106"), null, nextKline.openTime().plusSeconds(1), null,
             nextKline.openTime().plusSeconds(1), false));
         assertEquals(2, snapshots.size());
         assertEquals(new BigDecimal("105"), snapshots.get(1).klineOpenPrice());
@@ -543,12 +541,13 @@ class DualHedgeStrategyPluginContractTest {
             return subscription;
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
 
-        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub));
+        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub),
+            mock(org.dromara.quant.runtime.StrategySlopeTelemetryHub.class));
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(122L, 222L, 322L);
         context.registerEntryLease(new TestEntryLease());
         List<DualHedgeSignalSession.EvaluatedSnapshot> received = new java.util.ArrayList<>();
-        session.start(plugin, context, "TESTNET", "BTCUSDT", Map.of(), received::add, ignored -> { });
+        session.start(plugin, context, 100L, "TESTNET", "BTCUSDT", Map.of(), received::add, ignored -> { });
         health[0].accept(true);
 
         session.stop(context);
@@ -597,8 +596,7 @@ class DualHedgeStrategyPluginContractTest {
 
         @Override
         public void requireCurrent() {
-            if (!isValid()) {
-                throw new IllegalStateException("计算租约失效");
+            if (!isValid()) {                throw new IllegalStateException("计算租约失效");
             }
         }
 
