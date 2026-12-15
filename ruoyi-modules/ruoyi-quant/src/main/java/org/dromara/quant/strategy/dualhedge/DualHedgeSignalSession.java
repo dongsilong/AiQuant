@@ -39,7 +39,7 @@ public final class DualHedgeSignalSession {
     }
 
     /**
-     * 启动一个绑定实例上下文的实时信号会话。调用前必须先向 context 注册有效 COMPUTE 租约。
+     * 启动绑定实例生命周期的实时信号会话；COMPUTE 租约只约束入场回调，不约束行情遥测。
      */
     public void start(DualHedgeStrategyPlugin plugin, StrategyRuntimeInstanceContext context,
                       Long strategyId, String runMode, String symbol, Map<String, Object> params,
@@ -48,9 +48,8 @@ public final class DualHedgeSignalSession {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(listener, "listener");
         Objects.requireNonNull(health, "health");
-        context.requireCurrentEntryLease();
-        if (!context.canOpenEntries()) {
-            throw new IllegalStateException("双向策略 COMPUTE 租约无效，不能启动信号会话 instanceId="
+        if (context.isClosed()) {
+            throw new IllegalStateException("双向策略实例上下文已关闭，不能启动信号会话 instanceId="
                 + context.instanceId());
         }
 
