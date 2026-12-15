@@ -1659,13 +1659,20 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                             strategy = new QuantStrategy();
                             strategy.setStrategyName(String.valueOf(data.get("strategyName")));
                         }
-                        sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
+                        String eventKey = data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey"));
+                        if (eventKey == null || eventKey.isBlank()) {
+                            eventKey = "OPEN:ORDER:" + data.get("orderId");
+                        }
+                        if (sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
                             decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")));
-                        task.setStatus("SENT");
-                        task.setSentAt(LocalDateTime.now());
-                        task.setNextRetryAt(null);
-                        task.setLastError(null);
+                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), eventKey)) {
+                            task.setStatus("SENT");
+                            task.setSentAt(LocalDateTime.now());
+                            task.setNextRetryAt(null);
+                            task.setLastError(null);
+                        } else {
+                            retryCloseFactTask(task, "开仓通知 Outbox 持久化不完整");
+                        }
                     }
                 } catch (Exception ex) {
                     retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
