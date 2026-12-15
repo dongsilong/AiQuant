@@ -5144,6 +5144,38 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         return new TerminalCloseFillReconciliation(true, concurrentProtectionFill);
     }
 
+    private TerminalCloseFillReconciliation reconcileTerminalZeroFillClose(ActiveRuntime runtime,
+            QuantExecutionRecord execution, BigDecimal beforeQty) {
+        if (beforeQty == null || runtime.state.getDirection() == null) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+        if (actualRemaining.compareTo(beforeQty) > 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
+        ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
+        if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+            concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+            if (concurrentProtectionFill == null) {
+                updateOtherRecoveryState(runtime.state, true, true);
+                stateService.save(runtime.state);
+                log.warn("人工平仓订单未成交但持仓已减少，缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} additionalClosed={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), additionalProtectedClose);
+                return new TerminalCloseFillReconciliation(false, null);
+            }
+        } else if (additionalProtectedClose.signum() > 0) {
+            updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
+            return new TerminalCloseFillReconciliation(false, null);
+        }
+        return new TerminalCloseFillReconciliation(true, concurrentProtectionFill);
+    }
+
     private boolean reconcileTerminalPendingOrder(ActiveRuntime runtime, QuantExecutionRecord execution,
             ExchangeGateway.OrderSnapshot order, List<ExchangeGateway.PositionSnapshot> snapshots,
             ExchangeGateway.Credential credential, String pendingKey, boolean closedCloseProven, String status) {
@@ -5182,32 +5214,11 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     return true;
                 }
             } else {
-                if (beforeQty == null || runtime.state.getDirection() == null) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
+                TerminalCloseFillReconciliation closeFill = reconcileTerminalZeroFillClose(runtime, execution, beforeQty);
+                if (!closeFill.confirmed()) {
                     return true;
                 }
-                BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                if (actualRemaining.compareTo(beforeQty) > 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                }
-                BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
-                if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
-                    if (concurrentProtectionFill == null) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        log.warn("人工平仓订单未成交但持仓已减少，缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} additionalClosed={}",
-                            runtime.instance.getId(), runtime.symbol.getSymbol(), additionalProtectedClose);
-                        return true;
-                    }
-                } else if (additionalProtectedClose.signum() > 0) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                }
+                concurrentProtectionFill = closeFill.concurrentProtectionFill();
             }
         }
         if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
