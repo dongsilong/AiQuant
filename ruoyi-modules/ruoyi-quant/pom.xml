@@ -254,6 +254,7 @@
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPositionStateSnapshotMergerTest.java</testInclude>
                                 <testInclude>**/StrategyPositionPerformanceServiceTest.java</testInclude>
                                 <testInclude>**/TradingPreparationServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionStateServiceTest.java</testInclude>
