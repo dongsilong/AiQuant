@@ -10,7 +10,7 @@ import java.util.Deque;
 /**
  * 单个策略 Runtime 维护的实时市场状态缓存。
  */
-static final class MarketRuntime {
+final class MarketRuntime {
     /**
      * 当前实时 K 线快照。
      */
