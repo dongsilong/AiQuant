@@ -449,7 +449,8 @@ class StrategyPackageDependencyBoundaryTest {
         String source = withoutComments(Files.readString(runtime));
         for (String strategyIdentifier : List.of(
             "kline_slope_rate", "dual_hedge_slope",
-            "KlineSlopeRateStrategy", "DualHedgeStrategy"
+            "KlineSlopeRateStrategy", "DualHedgeStrategy",
+            "entryMaDirectionFilterEnabled", "MA5/MA7"
         )) {
             assertFalse(source.contains(strategyIdentifier),
                 "公共运行时不得包含具体策略标识或实现名称：" + strategyIdentifier);
