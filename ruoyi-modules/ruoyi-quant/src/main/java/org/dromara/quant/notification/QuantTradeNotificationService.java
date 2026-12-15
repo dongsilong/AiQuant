@@ -1423,15 +1423,16 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 Map<String, Object> data = QuantJsonMapper.readMap(task.getContent());
                 Long credentialId = Long.valueOf(String.valueOf(data.get("credentialId")));
                 QuantCredential credential = credentialMapper.selectById(credentialId);
-                if (credential == null) {
-                    throw new IllegalStateException("平仓通知待核验任务对应的交易凭证不存在");
+                String taskType = String.valueOf(data.get("taskType"));
+                if (credential == null && !"POSITION_RECONCILIATION".equalsIgnoreCase(taskType)) {
+                    throw new IllegalStateException("通知待核验任务对应的交易凭证不存在");
                 }
                 QuantStrategy strategy = null;
                 if (data.get("strategyName") != null) {
                     strategy = new QuantStrategy();
                     strategy.setStrategyName(String.valueOf(data.get("strategyName")));
                 }
-                if ("POSITION_RECONCILIATION".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                if ("POSITION_RECONCILIATION".equalsIgnoreCase(taskType)) {
                     if (credential == null) {
                         task.setStatus("FAILED");
                         task.setNextRetryAt(null);
