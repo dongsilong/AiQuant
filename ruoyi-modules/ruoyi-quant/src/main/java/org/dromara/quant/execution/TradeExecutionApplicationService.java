@@ -471,6 +471,16 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
+    public void retainPreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner) {
+        preparationService.retain(credentialId, symbol, runtimeOwner);
+    }
+
+    @Override
+    public void releasePreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner) {
+        preparationService.release(credentialId, symbol, runtimeOwner);
+    }
+
+    @Override
     public OpenPositionCommand buildOpenReservedCommand(
         Long credentialId, Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
