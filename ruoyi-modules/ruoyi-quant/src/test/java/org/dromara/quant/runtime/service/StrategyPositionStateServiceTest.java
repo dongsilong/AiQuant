@@ -343,4 +343,16 @@ class StrategyPositionStateServiceTest {
             "position identity must close the linked SINGLE, LONG and SHORT states");
     }
 
+
+    private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
+        var state = new QuantStrategyPositionState();
+        state.setId(1L);
+        state.setInstanceId(2L);
+        state.setStatus(status);
+        state.setPositionQty(BigDecimal.ONE);
+        state.setPendingAction(pendingAction);
+        state.setRecoveryRequired(recoveryRequired);
+        state.setUnsafeRecovery(unsafeRecovery);
+        return state;
+    }
 }
