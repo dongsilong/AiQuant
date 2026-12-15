@@ -19,8 +19,6 @@ import org.dromara.quant.strategy.service.QuantStrategyService;
 import org.dromara.quant.runtime.StrategyRuntimeService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -51,6 +49,7 @@ public class QuantStrategyBindingController {
     private final StrategyRuntimeService runtimeService;
     private final TradeExecutionApplicationService executionService;
     private final org.dromara.quant.strategy.service.StrategySymbolAdmissionService symbolAdmissionService;
+    private final org.dromara.quant.strategy.service.StrategySymbolBindingPersistenceService symbolBindingPersistenceService;
 
     private void checkStrategy(Long strategyId) {
         strategyService.checkAccess(strategyMapper.selectById(strategyId));
@@ -59,14 +58,11 @@ public class QuantStrategyBindingController {
     /**
      * 策略交易对配置提交后，异步准备已变更杠杆/保证金模式的账户交易对。
      */
-    private void prepareTradingSettingsAfterCommit(Long strategyId, java.util.Set<Long> symbolIds) {
+    private void prepareTradingSettings(Long strategyId, java.util.Set<Long> symbolIds) {
         if (symbolIds.isEmpty()) {
             return;
         }
         java.util.Set<Long> changedIds = java.util.Set.copyOf(symbolIds);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
                 QuantStrategy strategy = strategyMapper.selectById(strategyId);
                 if (strategy == null) {
                     return;
@@ -107,8 +103,6 @@ public class QuantStrategyBindingController {
                             () -> executionService.prepareOpenForRuntime(credentialId, symbolCode, targetLeverage, targetMarginMode));
                     }
                 }
-            }
-        });
     }
 
     /**
@@ -171,7 +165,6 @@ public class QuantStrategyBindingController {
     /**
      * 批量保存交易对覆盖配置，空字段继承策略公共默认值。
      */
-    @Transactional(rollbackFor = Exception.class)
     @SaCheckPermission("quant:strategy:edit")
     @PutMapping("/{strategyId}/symbols")
     public R<Void> replaceSymbols(@PathVariable Long strategyId, @RequestBody StrategySymbolBatchRequest request) {
@@ -246,29 +239,8 @@ public class QuantStrategyBindingController {
             symbolAdmissionService.validate(strategy, items, credentials, symbolsById);
         }
 
-        var changedTradingSymbols = new java.util.HashSet<Long>();
-        for (QuantStrategySymbol old : existing) {
-            if (!incomingIds.contains(old.getSymbolId())) {
-                symbolMapper.deleteById(old.getId());
-            }
-        }
-        for (QuantStrategySymbol item : items) {
-            QuantStrategySymbol old = existing.stream()
-                .filter(e -> java.util.Objects.equals(e.getSymbolId(), item.getSymbolId())).findFirst().orElse(null);
-            if ("0".equals(item.getStatus()) && !Boolean.FALSE.equals(item.getRuntimeEnabled())
-                && (old == null || !java.util.Objects.equals(old.getLeverage(), item.getLeverage())
-                    || !java.util.Objects.equals(old.getMarginMode(), item.getMarginMode()))) {
-                changedTradingSymbols.add(item.getSymbolId());
-            }
-            if (old == null) {
-                item.setId(null);
-                symbolMapper.insert(item);
-            } else {
-                item.setId(old.getId());
-                symbolMapper.updateById(item);
-            }
-        }
-        prepareTradingSettingsAfterCommit(strategyId, changedTradingSymbols);
+        java.util.Set<Long> changedTradingSymbols = symbolBindingPersistenceService.replace(strategyId, items);
+        prepareTradingSettings(strategyId, changedTradingSymbols);
         return R.ok();
     }
 
