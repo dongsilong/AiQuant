@@ -124,12 +124,13 @@ public class TradingPreparationService {
     }
 
     private static String safeFailureDetail(Exception failure) {
-        if (failure instanceof ExchangeMarketPort.UnsupportedTradingSymbolException
+        if (failure instanceof OpenCapacityService.CapacityBlockedException
+            || failure instanceof ExchangeMarketPort.UnsupportedTradingSymbolException
             || failure instanceof ExchangeAccountPort.SymbolTradingSettingsException
             || failure instanceof ExchangeTradingPort.ExchangeRequestException) {
             return failure.getMessage();
         }
-        return null;
+        return failure.getClass().getSimpleName();
     }
 
     private static void updateLoadingStage(State state, String stage) {
