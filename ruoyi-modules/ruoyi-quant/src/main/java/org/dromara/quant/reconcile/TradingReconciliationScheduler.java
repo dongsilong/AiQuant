@@ -30,6 +30,7 @@ public class TradingReconciliationScheduler {
     private static final long MAX_RETRY_DELAY_MILLIS = 30_000L;
     private final QuantCredentialMapper credentialMapper;
     private final TradingReconciliationService reconciliationService;
+    private final LiveUserStreamLeaseService liveUserStreamLeaseService;
     private final QuantProperties properties;
     private final ScheduledExecutorService retryExecutor = Executors.newSingleThreadScheduledExecutor(
         Thread.ofPlatform().daemon().name("quant-reconciliation-retry").factory());
@@ -60,6 +61,12 @@ public class TradingReconciliationScheduler {
     private void runReconciliation(QuantCredential credential, int historyHours) {
         Long credentialId = credential.getId();
         if (credentialId == null || !properties.getReconcile().isEnabled()) {
+            return;
+        }
+        if ("LIVE".equalsIgnoreCase(credential.getRunMode())
+            && !liveUserStreamLeaseService.ownsCurrentLease(credentialId)) {
+            clearRetry(credentialId);
+            log.debug("当前节点不是 LIVE 用户数据流租约持有者，跳过账户事实对账 credentialId={}", credentialId);
             return;
         }
         ScheduledFuture<?> pending = retryTasks.get(credentialId);
