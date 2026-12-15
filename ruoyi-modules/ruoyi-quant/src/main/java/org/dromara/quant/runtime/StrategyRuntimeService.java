@@ -5480,10 +5480,12 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             return reconcileActivePendingOrder(runtime, order, snapshots, credential);
         }
         if ("FILLED".equalsIgnoreCase(status)) {
-            return reconcileFilledPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,\n                closedOpenProven, closedCloseProven);
+            return reconcileFilledPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,
+                closedOpenProven, closedCloseProven);
         }
         if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
-            return reconcileTerminalPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,\n                closedCloseProven, status);
+            return reconcileTerminalPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,
+                closedCloseProven, status);
         }
         return true;
     }
