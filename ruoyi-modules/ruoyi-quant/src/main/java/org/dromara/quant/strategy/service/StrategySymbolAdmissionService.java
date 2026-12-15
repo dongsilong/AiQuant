@@ -11,6 +11,7 @@ import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.spi.StrategyOpeningSizingPolicy;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,7 @@ public class StrategySymbolAdmissionService {
     private final ExchangeGateway gateway;
     private final OpenCapacityService openCapacityService;
     private final PaperTradingService paperTradingService;
+    private final StrategyPluginRegistry pluginRegistry;
     private final List<StrategyOpeningSizingPolicy> sizingPolicies;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -62,7 +64,13 @@ public class StrategySymbolAdmissionService {
             }
             int leverage = binding.getLeverage() == null ? defaultLeverage(strategy) : binding.getLeverage();
             BigDecimal openRatio = binding.getOpenRatio() == null ? strategy.getDefaultOpenRatio() : binding.getOpenRatio();
+            BigDecimal stopLossRatio = binding.getStopLossRatio() == null ? strategy.getDefaultStopLossRatio() : binding.getStopLossRatio();
             String marginMode = binding.getMarginMode() == null ? strategy.getDefaultMarginMode() : binding.getMarginMode();
+            if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0
+                || stopLossRatio == null || stopLossRatio.signum() <= 0 || stopLossRatio.compareTo(BigDecimal.ONE) >= 0) {
+                throw new ServiceException(symbol.getSymbol() + " 开仓比例或止损比例无效");
+            }
+            pluginRegistry.require(strategy.getPluginCode()).validateConfig(params);
             if (leverage < 1 || marginMode == null
                 || !("ISOLATED".equalsIgnoreCase(marginMode) || "CROSSED".equalsIgnoreCase(marginMode) || "CROSS".equalsIgnoreCase(marginMode))) {
                 throw new ServiceException(symbol.getSymbol() + " 杠杆或保证金模式配置无效");
