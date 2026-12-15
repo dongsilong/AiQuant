@@ -419,7 +419,7 @@ class UserDataStreamHubTest {
         var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
         org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
         var oldEvents = new java.util.concurrent.atomic.AtomicInteger();
-        var newEvents = new java.util.concurrent.atomic.AtomicInteger();
+        var newEventReceived = new CountDownLatch(1);
         try {
             hub.registerLeaseOwner(78L, 1L);
             hub.subscribe(credential, ignored -> oldEvents.incrementAndGet());
@@ -437,7 +437,7 @@ class UserDataStreamHubTest {
 
             var currentEvent = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{\"new\":true}");
             newCallback.get().accept(currentEvent);
-            assertEquals(1, newEvents.get());
+            assertTrue(newEventReceived.await(2, TimeUnit.SECONDS));
             verify(positions).onEvent(78L, currentEvent);
             verify(balances).onEvent(78L, currentEvent);
             verify(preparation).onEvent(78L, currentEvent);
@@ -508,7 +508,7 @@ class UserDataStreamHubTest {
 
             hub.unregisterLeaseOwner(80L, 1L);
             hub.registerLeaseOwner(80L, 2L);
-            hub.subscribe(credential, event -> newEvents.incrementAndGet());
+            hub.subscribe(credential, event -> newEventReceived.countDown());
             releaseListener.countDown();
 
             verify(positions, after(250).never()).disconnect(80L);
