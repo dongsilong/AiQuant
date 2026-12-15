@@ -6,7 +6,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.config.QuantProperties;
-import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.domain.RuntimeCredentialSnapshot;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketEventFreshness;
 import org.dromara.quant.market.MarketStreamHub;
@@ -53,24 +53,24 @@ public class KlineSlopeMonitorService {
     /**
      * 为一个 SSE 客户端加入策略/账户监控会话；同一策略和账户的多个客户端共享行情订阅。
      */
-    public AutoCloseable subscribe(QuantStrategy strategy, QuantCredential credential, String fallbackInterval) {
+    public AutoCloseable subscribe(QuantStrategy strategy, RuntimeCredentialSnapshot credential, String fallbackInterval) {
         if (strategy == null || credential == null || !KlineSlopeRateStrategy.CODE.equals(strategy.getPluginCode())) {
             return () -> {
             };
         }
-        Key key = new Key(strategy.getId(), credential.getId(), fallbackInterval == null ? "" : fallbackInterval.trim());
+        Key key = new Key(strategy.getId(), credential.credentialId(), fallbackInterval == null ? "" : fallbackInterval.trim());
         Session session = sessions.compute(key, (ignored, current) -> {
             if (current != null) {
                 current.references++;
                 log.info("实时斜率SSE监控会话 action=REUSE strategyId={} credentialId={} fallbackInterval={} references={} monitorCount={}",
-                    strategy.getId(), credential.getId(), key.fallbackInterval(), current.references, current.monitors.size());
+                    strategy.getId(), credential.credentialId(), key.fallbackInterval(), current.references, current.monitors.size());
                 return current;
             }
             Session created = new Session();
             startMonitors(created, strategy, credential, fallbackInterval);
             created.references = 1;
             log.info("实时斜率SSE监控会话 action=CREATE strategyId={} credentialId={} fallbackInterval={} references=1 monitorCount={}",
-                strategy.getId(), credential.getId(), key.fallbackInterval(), created.monitors.size());
+                strategy.getId(), credential.credentialId(), key.fallbackInterval(), created.monitors.size());
             return created;
         });
         AtomicBoolean released = new AtomicBoolean();
@@ -82,10 +82,10 @@ public class KlineSlopeMonitorService {
                     }
                     current.references--;
                     log.info("实时斜率SSE监控会话 action=RELEASE strategyId={} credentialId={} fallbackInterval={} references={} monitorCount={}",
-                        strategy.getId(), credential.getId(), key.fallbackInterval(), current.references, current.monitors.size());
+                        strategy.getId(), credential.credentialId(), key.fallbackInterval(), current.references, current.monitors.size());
                     if (current.references == 0) {
                         log.info("实时斜率SSE监控会话 action=CLOSE strategyId={} credentialId={} fallbackInterval={} monitorCount={}",
-                            strategy.getId(), credential.getId(), key.fallbackInterval(), current.monitors.size());
+                            strategy.getId(), credential.credentialId(), key.fallbackInterval(), current.monitors.size());
                         current.close();
                         return null;
                     }
@@ -95,7 +95,7 @@ public class KlineSlopeMonitorService {
         };
     }
 
-    private void startMonitors(Session session, QuantStrategy strategy, QuantCredential credential, String fallbackInterval) {
+    private void startMonitors(Session session, QuantStrategy strategy, RuntimeCredentialSnapshot credential, String fallbackInterval) {
         List<QuantStrategySymbol> bindings;
         try {
             bindings = strategySymbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
@@ -139,12 +139,12 @@ public class KlineSlopeMonitorService {
                 int leverage = binding.getLeverage() != null && binding.getLeverage() > 0
                     ? binding.getLeverage()
                     : strategy.getDefaultLeverage() == null || strategy.getDefaultLeverage() <= 0 ? 1 : strategy.getDefaultLeverage();
-                Monitor monitor = new Monitor(strategy.getId(), credential.getId(), credential.getRunMode(),
+                Monitor monitor = new Monitor(strategy.getId(), credential.credentialId(), credential.runMode(),
                     symbol.getSymbol(), interval, leverage, params);
                 publish(monitor);
                 try {
                     monitor.subscriptions.add(marketStreamHub.subscribe(
-                        credential.getRunMode(), symbol.getSymbol(), interval, event -> {
+                        credential.runMode(), symbol.getSymbol(), interval, event -> {
                             try {
                                 monitor.onMarketEvent(event);
                             } catch (RuntimeException ex) {
@@ -159,7 +159,7 @@ public class KlineSlopeMonitorService {
                             || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
                             || "ERROR".equals(event.type()));
                         monitor.subscriptions.add(marketStreamHub.subscribe(
-                            credential.getRunMode(), symbol.getSymbol(), "1m", event -> {
+                            credential.runMode(), symbol.getSymbol(), "1m", event -> {
                                 try {
                                     monitor.onMaMarketEvent(event);
                                 } catch (RuntimeException ex) {
@@ -177,7 +177,7 @@ public class KlineSlopeMonitorService {
                 }
             } catch (Exception ex) {
                 log.warn("实时斜率监控订阅失败 strategyId={} credentialId={} symbol={} interval={}",
-                    strategy.getId(), credential.getId(), symbol == null ? binding.getSymbolId() : symbol.getSymbol(), interval, ex);
+                    strategy.getId(), credential.credentialId(), symbol == null ? binding.getSymbolId() : symbol.getSymbol(), interval, ex);
             }
         }
     }
