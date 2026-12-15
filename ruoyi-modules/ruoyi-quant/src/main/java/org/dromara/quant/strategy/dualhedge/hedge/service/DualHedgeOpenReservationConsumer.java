@@ -176,6 +176,11 @@ public class DualHedgeOpenReservationConsumer {
         if (!"DISPATCHING".equals(legStatus)) {
             return;
         }
+        if (!"OPENING".equals(round.getStatus())) {
+            // DEGRADED 轮次只允许事实恢复，不再领取 RESERVED 并向交易所派单。
+            syncLegFromExecutionFact(round, positionSide, idempotencyKey);
+            return;
+        }
         try {
             context.requireCurrentEntryLease();
             long currentEpoch = context.requireCurrentComputeEpoch();
@@ -247,6 +252,12 @@ public class DualHedgeOpenReservationConsumer {
                 syncLegFromExecutionFact(round, positionSide, idempotencyKey);
             } catch (RuntimeException syncEx) {
                 ex.addSuppressed(syncEx);
+            }
+            if (ex instanceof QuantStrategyHedgeRoundService.RoundConflictException) {
+                // 轮次在读取快照后被其他执行推进属于正常并发结果；禁止基于旧快照重派。
+                log.debug("双向策略开仓轮次已推进，跳过过期预留派发 instanceId={} symbol={} legKey={} idempotencyKey={}",
+                    round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey);
+                return;
             }
             // 仍为 RESERVED 的命令待领取租约过期后重试；FAILED/UNKNOWN/已接受事实推进到对应腿状态。
             log.warn("双向策略单腿开仓预留暂未能派发，保留执行账本事实 instanceId={} symbol={} legKey={} idempotencyKey={}",
