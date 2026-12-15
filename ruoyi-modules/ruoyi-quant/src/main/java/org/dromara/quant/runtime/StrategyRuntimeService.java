@@ -7541,41 +7541,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
     }
 
-    /** 重载完整状态时只合并同一持仓周期的未落库极值，绝不把旧数量、待确认动作或恢复位覆盖回去。 */
+    /** 重载完整状态时保留同一持仓周期内尚未落库的极值，不覆盖持久化的新数量、待执行动作和恢复位。 */
     private void replaceRuntimeStatePreservingExtrema(ActiveRuntime runtime, QuantStrategyPositionState latest) {
-        if (latest == null) {
-            throw new IllegalStateException("策略持仓状态行缺失，禁止按本地旧状态恢复: instanceId=" + runtime.instance.getId());
-        }
-        QuantStrategyPositionState previous = runtime.state;
-        boolean sameCycle = previous != null && previous.getPositionCycleKey() != null
-            && previous.getPositionId() != null && Objects.equals(previous.getPositionCycleKey(), latest.getPositionCycleKey())
-            && Objects.equals(previous.getPositionId(), latest.getPositionId()) && Objects.equals(previous.getDirection(), latest.getDirection())
-            && !"CLOSED".equals(latest.getStatus()) && latest.getPositionQty() != null && latest.getPositionQty().signum() > 0;
-        if (runtime.extremaPersistencePending && sameCycle) {
-            if (previous.getHighestPriceSinceEntry() != null) {
-                latest.setHighestPriceSinceEntry(latest.getHighestPriceSinceEntry() == null ? previous.getHighestPriceSinceEntry()
-                    : latest.getHighestPriceSinceEntry().max(previous.getHighestPriceSinceEntry()));
-            }
-            if (previous.getLowestPriceSinceEntry() != null) {
-                latest.setLowestPriceSinceEntry(latest.getLowestPriceSinceEntry() == null ? previous.getLowestPriceSinceEntry()
-                    : latest.getLowestPriceSinceEntry().min(previous.getLowestPriceSinceEntry()));
-            }
-            // 加仓/部分成交可能改变成本和杠杆；旧阶梯只有在收益率口径相同时才能继承。
-            if (previous.getHighestStep() != null && previous.getEntryPrice() != null && latest.getEntryPrice() != null
-                && previous.getEntryPrice().compareTo(latest.getEntryPrice()) == 0 && Objects.equals(previous.getFrozenLeverage(), latest.getFrozenLeverage())) {
-                latest.setHighestStep(Math.max(previous.getHighestStep(), latest.getHighestStep() == null ? 0 : latest.getHighestStep()));
-            }
-        } else {
-            runtime.extremaPersistencePending = false;
-            runtime.extremaPriceEventPending = false;
-        }
-        if (sameCycle && previous.getMaximumReturnRate() != null) {
-            latest.setMaximumReturnRate(latest.getMaximumReturnRate() == null ? previous.getMaximumReturnRate()
-                : latest.getMaximumReturnRate().max(previous.getMaximumReturnRate()));
-        } else if (!sameCycle) {
-            runtime.maximumReturnRatePersistencePending = false;
-        }
-        runtime.state = latest;
+        StrategyPositionStateSnapshotMerger.MergeResult merged = StrategyPositionStateSnapshotMerger.merge(
+            runtime.instance.getId(), runtime.state, latest,
+            runtime.extremaPersistencePending, runtime.extremaPriceEventPending,
+            runtime.maximumReturnRatePersistencePending);
+        runtime.state = merged.state();
+        runtime.extremaPersistencePending = merged.extremaPersistencePending();
+        runtime.extremaPriceEventPending = merged.extremaPriceEventPending();
+        runtime.maximumReturnRatePersistencePending = merged.maximumReturnRatePersistencePending();
         runtime.partialOpenProtectionVerified = false;
     }
 
