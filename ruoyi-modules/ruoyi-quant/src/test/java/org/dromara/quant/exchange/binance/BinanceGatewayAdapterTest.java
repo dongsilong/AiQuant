@@ -13,6 +13,35 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
+    void prefersOfficialSymbolConfigMarginTypeOverLegacyIsolatedFlag() {
+        var row = new SymbolConfigRow("ERAUSDT", "ISOLATED", 10, false);
+
+        var settings = BinanceGatewayAdapter.parseSymbolTradingSettings("ERAUSDT", List.of(row));
+
+        assertEquals("ISOLATED", settings.marginMode());
+        assertEquals(10, settings.leverage());
+    }
+
+    public static final class SymbolConfigRow {
+        private final String symbol;
+        private final String marginType;
+        private final int leverage;
+        private final boolean isolated;
+
+        public SymbolConfigRow(String symbol, String marginType, int leverage, boolean isolated) {
+            this.symbol = symbol;
+            this.marginType = marginType;
+            this.leverage = leverage;
+            this.isolated = isolated;
+        }
+
+        public String getSymbol() { return symbol; }
+        public String getMarginType() { return marginType; }
+        public int getLeverage() { return leverage; }
+        public boolean getIsolated() { return isolated; }
+    }
+
+    @Test
     void mapsKnownUsdMarginedFuturesEndpointWeights() {
         assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").build()));
