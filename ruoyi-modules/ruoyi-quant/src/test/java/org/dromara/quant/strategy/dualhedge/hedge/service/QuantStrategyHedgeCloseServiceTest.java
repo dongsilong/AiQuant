@@ -1,6 +1,5 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -16,7 +15,7 @@ import static org.mockito.Mockito.*;
 class QuantStrategyHedgeCloseServiceTest {
 
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
-    private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final DualHedgePositionStateService stateService = mock(DualHedgePositionStateService.class);
     private final ExecutionRecordService executionRecordService = mock(ExecutionRecordService.class);
     private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(roundMapper, stateService, executionRecordService);
 
