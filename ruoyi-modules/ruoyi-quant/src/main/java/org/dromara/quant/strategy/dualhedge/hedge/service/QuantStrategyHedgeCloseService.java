@@ -3,7 +3,6 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.springframework.stereotype.Service;
@@ -20,7 +19,6 @@ import java.time.LocalDateTime;
 public class QuantStrategyHedgeCloseService {
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
-    private final StrategyPositionStateService positionStateService;
     private final DualHedgePositionStateService hedgePositionStateService;
     private final ExecutionRecordService executionRecordService;
 
@@ -103,7 +101,7 @@ public class QuantStrategyHedgeCloseService {
             throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
         }
         ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
-        positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+        hedgePositionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
             targetQuantity, idempotencyKey, clientOrderId, pendingAction);
 
         LocalDateTime now = LocalDateTime.now();
