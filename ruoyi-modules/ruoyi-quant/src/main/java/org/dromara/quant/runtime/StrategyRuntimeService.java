@@ -42,6 +42,7 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.service.StrategyPositionStateRecoveryService;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
@@ -169,6 +170,7 @@ public class StrategyRuntimeService {
      * 策略持仓状态服务。
      */
     private final StrategyPositionStateService stateService;
+    private final StrategyPositionStateRecoveryService positionStateRecoveryService;
     /**
      * 交易执行应用服务。
      */
@@ -6782,26 +6784,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * 根据持仓事实恢复策略运行状态。
      */
     private QuantStrategyPositionState recoverState(ActiveRuntime runtime) {
-        QuantStrategyPositionState state = new QuantStrategyPositionState();
-        state.setInstanceId(runtime.instance.getId());
-        state.setPositionId(runtime.position.getId());
-        state.setStatus("OPEN");
-        state.setDirection(runtime.position.getPositionSide());
-        state.setEntryPrice(runtime.position.getEntryPrice());
-        state.setPositionQty(runtime.position.getQuantity());
-        state.setInitialPositionQty(runtime.position.getQuantity());
-        state.setInitialMargin(runtime.position.getMargin());
-        state.setFrozenStopLossRatio(resolveHardStopRatio(runtime));
-        state.setStrategyParamsSnapshot(writeParams(positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params)));
-        state.setOtherRecoveryRequired(true);
-        state.setOtherUnsafeRecovery(true);
-        state.setRecoveryRequired(true);
-        state.setUnsafeRecovery(true);
-        state.setOpenedAt(null);
         log.error("历史持仓缺少冻结参数和首次止盈事实，保留已有保护并暂停自动接管 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-        stateService.save(state);
-        stateService.updateOtherRecoveryState(state.getId(), true, true);
-        return stateService.findByInstance(runtime.instance.getId());
+        return positionStateRecoveryService.recover(runtime.instance.getId(), runtime.position,
+            resolveHardStopRatio(runtime),
+            writeParams(positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params)));
     }
 
     /**
