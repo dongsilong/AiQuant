@@ -187,7 +187,7 @@ public class QuantStrategyBindingController {
             symbolAdmissionService.validate(strategy, items, credentials, symbolsById);
         }
 
-        java.util.Set<Long> changedTradingSymbols = symbolBindingPersistenceService.replace(strategyId, items);
+        symbolBindingPersistenceService.replace(strategyId, items);
         // 配置保存仅执行只读准入校验；交易所杠杆/保证金模式由运行准备流程负责，不在编辑时修改。
         return R.ok();
     }
