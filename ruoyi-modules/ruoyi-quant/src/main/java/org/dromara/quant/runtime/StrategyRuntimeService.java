@@ -141,7 +141,6 @@ public class StrategyRuntimeService {
     private final UserDataStreamHub userDataStreamHub;
     private final org.dromara.quant.market.AccountBalanceCache balanceCache;
     private final org.dromara.quant.risk.OpenCapacityService openCapacityService;
-    private final org.dromara.quant.execution.TradingPreparationService preparationService;
     private final TradingReconciliationService reconciliationService;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /** 周期性扫描数据库中的 RESERVED 命令，弥补 Redis Pub/Sub 消息丢失。 */
@@ -1922,7 +1921,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         try {
             synchronized (runtime) {
-                preparationService.retain(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
+                executionService.retainPreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
                 activeRuntimes.put(instance.getId(), runtime);
                 if (supportsSlopeTelemetry(runtime.plugin)) {
                     slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
@@ -3493,7 +3492,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             try {
                 balanceSnapshot = balanceCache.requireSnapshot(runtime.credential.getId());
                 availableBalance = openCapacityService.availableBalance(runtime.credential.getId(), balanceSnapshot);
-                preparationService.requireReady(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, effectiveMarginMode(runtime));
+                executionService.requireReadyForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, effectiveMarginMode(runtime));
             } catch (RuntimeException ex) {
                 logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex));
                 log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
@@ -7788,7 +7787,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (runtime == null) {
             return;
         }
-        preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
+        executionService.releasePreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
         java.util.concurrent.Future<?> manualCloseTask;
