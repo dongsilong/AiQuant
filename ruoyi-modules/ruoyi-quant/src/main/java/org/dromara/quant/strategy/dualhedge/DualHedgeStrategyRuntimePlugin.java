@@ -179,8 +179,16 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 log.warn("双向策略实时持仓监督订阅暂不可用，保留持仓恢复和保护单监督 instanceId={}",
                     instance.getId(), ex);
             }
-            if (!admission.allowNewEntries()) {
+            try {
+                if (!ensureSignalSession(handle)) {
+                    return true;
+                }
+            } catch (RuntimeException ex) {
                 stopSignalSession(handle);
+                log.warn("双向策略行情遥测会话启动条件暂不可用 instanceId={}", instance.getId(), ex);
+                return true;
+            }
+            if (!admission.allowNewEntries()) {
                 try {
                     reconcileStaleOpenRounds(handle);
                 } catch (RuntimeException ex) {
@@ -193,16 +201,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             try {
                 return ensureEntryRuntime(handle);
             } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
-                if (!handle.context.canOpenEntries()) {
-                    stopSignalSession(handle);
-                }
                 log.debug("双向策略交易准备暂不可用，保持开仓关闭 instanceId={} reason={}",
                     instance.getId(), ex.getMessage());
                 return true;
             } catch (RuntimeException ex) {
-                if (!handle.context.canOpenEntries()) {
-                    stopSignalSession(handle);
-                }
                 log.warn("双向策略开仓Runtime暂不可用，保留实例持仓管理上下文 instanceId={}",
                     instance.getId(), ex);
                 return true;
@@ -294,7 +296,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             handle.runMode, handle.symbol);
     }
 
-    private boolean ensureEntryRuntime(RuntimeHandle handle) {
+    private boolean ensureSignalSession(RuntimeHandle handle) {
         RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
         Long credentialVersion = credential.credentialRuntimeVersion();
         if (credentialVersion == null || credentialVersion <= 0
@@ -305,7 +307,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (handle.credentialRuntimeVersion != null
             && !handle.credentialRuntimeVersion.equals(credentialVersion)) {
             stopSignalSession(handle);
-            return true;
+            return false;
         }
 
         QuantStrategySymbol binding = strategySymbolMapper.selectById(handle.instance.getStrategySymbolId());
@@ -333,7 +335,18 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         handle.runMode = credential.runMode().toUpperCase(java.util.Locale.ROOT);
         handle.leverage = leverage;
         handle.marginMode = marginMode;
+        if (!handle.sessionStarted) {
+            signalSession.start(this, handle.context, handle.strategy.getId(), handle.runMode, handle.symbol,
+                handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
+                healthy -> handle.marketHealthy = healthy);
+            handle.sessionStarted = true;
+        }
+        return true;
+    }
 
+    private boolean ensureEntryRuntime(RuntimeHandle handle) {
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(handle.instance.getCredentialId());
+        Long credentialVersion = credential.credentialRuntimeVersion();
         if (handle.computeLease == null) {
             StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
                 handle.instance.getId(), handle.strategy.getId(), credential.credentialId(), handle.symbol, credentialVersion);
@@ -346,15 +359,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             tryReplaceLostComputeLease(handle);
         }
         if (!handle.context.canOpenEntries()) {
-            stopSignalSession(handle);
             return true;
-        }
-
-        if (!handle.sessionStarted) {
-            signalSession.start(this, handle.context, handle.strategy.getId(), handle.runMode, handle.symbol,
-                handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
-                healthy -> handle.marketHealthy = healthy);
-            handle.sessionStarted = true;
         }
 
         long now = System.nanoTime();
@@ -566,7 +571,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     @Override
     public void onComputeLeaseLost(Long instanceId) {
-        stopInstance(instanceId);
+        RuntimeHandle handle = runtimes.get(instanceId);
+        if (handle != null) {
+            handle.allowNewEntries = false;
+            handle.marketHealthy = false;
+        }
     }
 
     @Override
@@ -577,8 +586,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                     try {
                         tryReplaceLostComputeLease(handle);
                     } catch (RuntimeException ex) {
-                        stopSignalSession(handle);
-                        log.warn("双向策略COMPUTE租约恢复失败，继续保留持仓管理上下文 instanceId={}",
+                        handle.allowNewEntries = false;
+                        handle.marketHealthy = false;
+                        log.warn("双向策略COMPUTE租约恢复失败，继续保留行情遥测和持仓管理上下文 instanceId={}",
                             handle.instance.getId(), ex);
                     }
                 }
