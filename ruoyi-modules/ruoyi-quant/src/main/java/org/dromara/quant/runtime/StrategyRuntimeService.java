@@ -45,6 +45,7 @@ import org.dromara.quant.runtime.service.StrategyPositionStateRecoveryService;
 import org.dromara.quant.runtime.service.StrategyPositionFactsReader;
 import org.dromara.quant.runtime.service.StrategyPendingOrderFactsReader;
 import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeEvaluation;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
 import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
