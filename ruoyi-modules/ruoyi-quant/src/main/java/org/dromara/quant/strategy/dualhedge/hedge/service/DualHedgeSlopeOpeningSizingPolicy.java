@@ -47,7 +47,8 @@ public class DualHedgeSlopeOpeningSizingPolicy implements StrategyOpeningSizingP
             || quantity.multiply(input.price()).compareTo(input.rule().minNotional()) < 0) {
             throw new IllegalArgumentException("双向策略每条腿按市价数量步进规范化后不满足交易所数量或最小名义金额规则");
         }
-        return new SizingResult(quantity, marginPerLeg.multiply(BigDecimal.valueOf(2)));
+        BigDecimal reservedMarginPerLeg = notionalPerLeg.divide(BigDecimal.valueOf(input.leverage()), SNAPSHOT_SCALE, RoundingMode.UP);
+        return new SizingResult(quantity, reservedMarginPerLeg.multiply(BigDecimal.valueOf(2)));
     }
 
     private static void requirePositive(BigDecimal value, String name) {
