@@ -485,6 +485,14 @@ class DualHedgeStrategyPluginContractTest {
             KLINE_OPEN_TIME.plusSeconds(1), false));
         assertTrue(missingLeaseEntries.isEmpty());
         assertFalse(telemetryEvents.isEmpty());
+        var noLeaseTelemetry = telemetryEvents.getLast();
+        assertEquals(120L, noLeaseTelemetry.instanceId());
+        assertEquals(new BigDecimal("102"), noLeaseTelemetry.currentPrice());
+        assertEquals(new BigDecimal("100"), noLeaseTelemetry.referenceOpenPrice());
+        assertTrue(noLeaseTelemetry.slopeReady());
+        assertTrue(noLeaseTelemetry.entryApproved());
+        assertTrue(noLeaseTelemetry.degrees().compareTo(noLeaseTelemetry.entryThreshold()) > 0);
+        assertEquals("RUNTIME", noLeaseTelemetry.dataSource());
         session.stop(missingLease);
         missingLease.close();
         assertEquals(0, missingLease.resourceCount());
