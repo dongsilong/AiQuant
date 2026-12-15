@@ -24,4 +24,10 @@ public interface StrategyRuntimeTradingAccess {
     void requireCurrentPreparationForRuntime(
         Long credentialId, String symbol, RuntimeTradingPreparationSnapshot prepared
     );
+
+    /** 保留实例持有的交易准备资源，防止运行中被其他实例过早回收。 */
+    void retainPreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner);
+
+    /** 释放指定实例持有的交易准备资源。 */
+    void releasePreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner);
 }
