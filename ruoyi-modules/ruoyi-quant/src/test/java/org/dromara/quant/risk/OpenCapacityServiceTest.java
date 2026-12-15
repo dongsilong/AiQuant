@@ -181,7 +181,7 @@ class OpenCapacityServiceTest {
         var session = new org.mybatis.spring.SqlSessionTemplate(Objects.requireNonNull(factoryBean.getObject()));
         var roundService = new org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService(
             session.getMapper(org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
-        var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var positionStates = mock(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionStateService.class);
         var coordinator = new org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, mock(org.dromara.quant.execution.ExecutionRecordService.class), roundService, positionStates);
         var outer = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(source));
 
