@@ -316,6 +316,7 @@ class StrategyPackageDependencyBoundaryTest {
             assertFalse(strategyFiles.filter(file -> file.toString().endsWith(".java"))
                 .filter(file -> file.startsWith(strategyRoot.resolve("dualhedge"))
                     || file.startsWith(strategyRoot.resolve("klineslope")))
+                .filter(file -> !file.startsWith(strategyRoot.resolve("klineslope/controller")))
                 .anyMatch(file -> {
                     try {
                         String source = withoutComments(Files.readString(file));
@@ -338,6 +339,17 @@ class StrategyPackageDependencyBoundaryTest {
         )) {
             assertTrue(protectionContract.contains(operation), operation + " 必须公开在策略保护契约中");
         }
+        Path slopeMonitor = Path.of("src/main/java/org/dromara/quant/strategy/klineslope/KlineSlopeMonitorService.java");
+        String slopeMonitorSource = Files.readString(slopeMonitor);
+        assertTrue(slopeMonitorSource.contains("RuntimeCredentialSnapshot"),
+            "斜率监控只能接收非敏感凭证快照");
+        assertFalse(slopeMonitorSource.contains("QuantCredential"),
+            "斜率监控不得依赖含密钥的凭证实体");
+        String slopeController = Files.readString(Path.of(
+            "src/main/java/org/dromara/quant/strategy/klineslope/controller/StrategySlopeTelemetryController.java"));
+        assertTrue(slopeController.contains("new RuntimeCredentialSnapshot("),
+            "SSE 控制器完成账户访问校验后必须向策略监控传递非敏感凭证快照");
+
         Path protectionService = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
         assertTrue(Files.readString(protectionService).contains("implements StrategyProtectionCapability"),
             "公共保护服务必须实现策略保护 SPI");
