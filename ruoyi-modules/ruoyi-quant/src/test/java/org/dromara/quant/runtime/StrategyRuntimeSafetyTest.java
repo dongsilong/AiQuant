@@ -1911,8 +1911,9 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
-    @Test
-    void filledManualCloseAttributesConcurrentProtectionFillSeparately() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FILLED", "CANCELED"})
+    void filledManualCloseAttributesConcurrentProtectionFillSeparately(String status) throws Exception {
         Fixture f = fixture();
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
@@ -1936,7 +1937,7 @@ class StrategyRuntimeSafetyTest {
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
                 ReflectionTestUtils.getField(f.service, "notificationService");
-            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "FILLED",
+            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", status,
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
 
             ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
