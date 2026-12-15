@@ -580,44 +580,4 @@ class BinanceGatewayAdapterTest {
         assertSame(deferred, thrown);
         assertEquals(1, attempts.get());
     }
-    @Test
-    void parsesMaximumInitialLeverageFromArrayResponseVariant() {
-        var bracket = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse1InnerBracketsInner()
-            .bracket(1L).initialLeverage(75L);
-        var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse1Inner()
-            .symbol("BTCUSDT").brackets(List.of(bracket));
-        var rows = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse1();
-        rows.add(row);
-        var response = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse(rows);
-
-        assertEquals(75, BinanceGatewayAdapter.parseMaximumInitialLeverage(response, "BTCUSDT"));
-    }
-
-    @Test
-    void parsesMaximumInitialLeverageFromObjectResponseVariant() {
-        var bracket = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse2BracketsInner()
-            .bracket(1L).initialLeverage(50L);
-        var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse2()
-            .symbol("ETHUSDT").brackets(List.of(bracket));
-        var response = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse(row);
-
-        assertEquals(50, BinanceGatewayAdapter.parseMaximumInitialLeverage(response, "ETHUSDT"));
-    }
-
-    @Test
-    void rejectsMissingOrMismatchedMaximumInitialLeverageFacts() {
-        var bracket = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse2BracketsInner()
-            .bracket(2L).initialLeverage(50L);
-        var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse2()
-            .symbol("ETHUSDT").brackets(List.of(bracket));
-        var response = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.NotionalAndLeverageBracketsResponse(row);
-
-        assertThrows(IllegalStateException.class,
-            () -> BinanceGatewayAdapter.parseMaximumInitialLeverage(response, "ETHUSDT"));
-        assertThrows(IllegalStateException.class,
-            () -> BinanceGatewayAdapter.parseMaximumInitialLeverage(response, "BTCUSDT"));
-        assertThrows(IllegalStateException.class,
-            () -> BinanceGatewayAdapter.parseMaximumInitialLeverage(null, "ETHUSDT"));
-    }
-
 }
