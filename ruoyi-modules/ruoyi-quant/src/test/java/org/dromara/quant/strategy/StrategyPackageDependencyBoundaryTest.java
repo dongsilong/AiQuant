@@ -478,4 +478,35 @@ class StrategyPackageDependencyBoundaryTest {
         }
     }
 
+    @Test
+    void hedgePositionStateMapperAndXmlAreOwnedByTheDualHedgePackage() throws IOException {
+        Path commonMapper = Path.of("src/main/java/org/dromara/quant/runtime/mapper/QuantStrategyPositionStateMapper.java");
+        String commonMapperSource = withoutComments(Files.readString(commonMapper));
+        Path commonMapperXml = Path.of("src/main/resources/mapper/quant/QuantStrategyPositionStateMapper.xml");
+        String commonMapperXmlSource = Files.readString(commonMapperXml);
+        for (String operation : List.of("reserveHedgeLegClose(", "settleConfirmedHedgeLegClose(")) {
+            assertFalse(commonMapperSource.contains(operation),
+                "公共持仓 Mapper 不得暴露双腿专属操作：" + operation);
+            assertFalse(commonMapperXmlSource.contains("id=\"" + operation.substring(0, operation.length() - 1) + "\""),
+                "公共持仓 Mapper XML 不得包含双腿专属 SQL：" + operation);
+        }
+
+        Path hedgeMapper = Path.of(
+            "src/main/java/org/dromara/quant/strategy/dualhedge/hedge/mapper/QuantStrategyHedgePositionStateMapper.java");
+        Path hedgeMapperXml = Path.of(
+            "src/main/resources/mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml");
+        assertTrue(Files.isRegularFile(hedgeMapper), "双向策略必须拥有专属持仓状态 Mapper");
+        assertTrue(Files.isRegularFile(hedgeMapperXml), "双向策略专属 Mapper XML 必须位于策略资源目录");
+        String hedgeMapperSource = Files.readString(hedgeMapper);
+        String hedgeMapperXmlSource = Files.readString(hedgeMapperXml);
+        assertTrue(hedgeMapperXmlSource.contains(
+            "org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper"),
+            "双向策略 Mapper XML namespace 必须指向策略专属 Mapper");
+        for (String operation : List.of("reserveHedgeLegClose(", "settleConfirmedHedgeLegClose(")) {
+            assertTrue(hedgeMapperSource.contains(operation), operation + " 必须由双向策略 Mapper 暴露");
+            assertTrue(hedgeMapperXmlSource.contains("id=\"" + operation.substring(0, operation.length() - 1) + "\""),
+                operation + " 必须由双向策略 Mapper XML 实现");
+        }
+    }
+
 }
