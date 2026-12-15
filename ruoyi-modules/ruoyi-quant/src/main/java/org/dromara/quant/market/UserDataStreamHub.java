@@ -250,13 +250,8 @@ public class UserDataStreamHub {
             if (closed) {
                 throw new IllegalStateException("用户数据流已关闭");
             }
-            StreamEventConsumer<ExchangeGateway.UserDataEvent> consumer = new StreamEventConsumer<>(2048, listener, ex -> {
-                positionCache.disconnect(credential.getId());
-                balanceCache.disconnect(credential.getId());
-                preparationService.invalidate(credential.getId());
-                log.warn("用户事件消费者失败 credentialId={}", credential.getId(), ex);
-                scheduler.execute(() -> onEvent(new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null)));
-            }, () -> scheduler.execute(() -> onEvent(new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null))));
+            StreamEventConsumer<ExchangeGateway.UserDataEvent> consumer = new StreamEventConsumer<>(
+                2048, listener, this::handleConsumerFailure, this::handleConsumerOverflow);
             listeners.add(consumer);
             if (session == null) {
                 start();
@@ -354,6 +349,35 @@ public class UserDataStreamHub {
                         credential.getId(), ex.getClass().getSimpleName(), retryDelayMillis, startFailureCount);
                 }
             }
+        }
+
+        private synchronized void handleConsumerFailure(RuntimeException error) {
+            if (closed) {
+                return;
+            }
+            positionCache.disconnect(credential.getId());
+            balanceCache.disconnect(credential.getId());
+            preparationService.invalidate(credential.getId());
+            log.warn("用户事件消费者失败 credentialId={}", credential.getId(), error);
+            scheduleConsumerDisconnectEvent();
+        }
+
+        private synchronized void handleConsumerOverflow() {
+            if (!closed) {
+                scheduleConsumerDisconnectEvent();
+            }
+        }
+
+        private void scheduleConsumerDisconnectEvent() {
+            long attempt = generation;
+            scheduler.execute(() -> {
+                synchronized (SharedUserStream.this) {
+                    if (closed || attempt != generation) {
+                        return;
+                    }
+                    onEvent(new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
+                }
+            });
         }
 
         private void onEvent(ExchangeGateway.UserDataEvent event) {

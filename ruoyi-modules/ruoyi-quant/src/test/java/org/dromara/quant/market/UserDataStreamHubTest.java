@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -446,6 +448,82 @@ class UserDataStreamHubTest {
         }
     }
 
+
+    @Test
+    void lateOldConsumerFailureCannotInvalidateReplacementAccountCaches() throws Exception {
+        var gateway = mock(ExchangeGateway.class);
+        var execution = mock(TradeExecutionApplicationService.class);
+        var positions = mock(AccountPositionCache.class);
+        var balances = mock(AccountBalanceCache.class);
+        var preparation = mock(org.dromara.quant.execution.TradingPreparationService.class);
+        var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
+        when(lease.owns(80L, 1L)).thenReturn(true);
+        when(lease.owns(80L, 2L)).thenReturn(true);
+        var credential = new QuantCredential();
+        credential.setId(80L);
+        credential.setRunMode("LIVE");
+        var exchange = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(execution.toCredential(credential)).thenReturn(exchange);
+        var oldCallback = new AtomicReference<Consumer<ExchangeGateway.UserDataEvent>>();
+        var newCallback = new AtomicReference<Consumer<ExchangeGateway.UserDataEvent>>();
+        var oldSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        var newSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        when(oldSession.isConnected()).thenReturn(true);
+        when(newSession.isConnected()).thenReturn(true);
+        when(gateway.subscribeUserData(eq(exchange), any())).thenAnswer(invocation -> {
+            Consumer<ExchangeGateway.UserDataEvent> callback = invocation.getArgument(1);
+            if (oldCallback.get() == null) {
+                oldCallback.set(callback);
+                return oldSession;
+            }
+            newCallback.set(callback);
+            return newSession;
+        });
+        var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
+        var listenerEntered = new CountDownLatch(1);
+        var releaseListener = new CountDownLatch(1);
+        var newEvents = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            hub.registerLeaseOwner(80L, 1L);
+            hub.subscribe(credential, event -> {
+                listenerEntered.countDown();
+                boolean interrupted = false;
+                while (true) {
+                    try {
+                        releaseListener.await();
+                        break;
+                    } catch (InterruptedException ex) {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("old stream consumer failed after close");
+            });
+
+            oldCallback.get().accept(new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
+            assertTrue(listenerEntered.await(2, TimeUnit.SECONDS));
+
+            hub.unregisterLeaseOwner(80L, 1L);
+            hub.registerLeaseOwner(80L, 2L);
+            hub.subscribe(credential, event -> newEvents.incrementAndGet());
+            releaseListener.countDown();
+
+            verify(positions, after(250).never()).disconnect(80L);
+            verify(balances, after(250).never()).disconnect(80L);
+            verify(preparation, after(250).never()).invalidate(80L);
+            verify(oldSession).close();
+            verify(newSession, never()).close();
+
+            newCallback.get().accept(new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
+            assertEquals(1, newEvents.get());
+        } finally {
+            releaseListener.countDown();
+            hub.destroy();
+        }
+    }
 
     @Test
     void leaseDisconnectEventCompletesBeforeReplacementStreamCanSubscribe() throws Exception {
