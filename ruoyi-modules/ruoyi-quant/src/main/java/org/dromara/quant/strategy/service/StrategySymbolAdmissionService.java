@@ -50,6 +50,9 @@ public class StrategySymbolAdmissionService {
         if (credentials.isEmpty()) {
             throw new ServiceException("请先绑定并启用策略账户，再添加启用状态的交易对");
         }
+        if (strategy.getPluginCode() == null || strategy.getPluginCode().isBlank()) {
+            throw new ServiceException("策略插件编码缺失，无法校验开仓数量");
+        }
         Map<String, StrategyOpeningSizingPolicy> policies = sizingPolicies.stream()
             .collect(Collectors.toUnmodifiableMap(StrategyOpeningSizingPolicy::strategyCode, Function.identity()));
         StrategyOpeningSizingPolicy policy = policies.get(strategy.getPluginCode());
@@ -80,13 +83,12 @@ public class StrategySymbolAdmissionService {
             pluginRegistry.require(strategy.getPluginCode()).validateConfig(params);
 
             for (QuantCredential credential : credentials) {
-                validateAccount(strategy, binding, symbol, credential, policy, leverage, openRatio, params);
+                validateAccount(symbol, credential, policy, leverage, openRatio, params);
             }
         }
     }
 
-    private void validateAccount(QuantStrategy strategy, QuantStrategySymbol binding, QuantSymbol symbol,
-                                 QuantCredential credential, StrategyOpeningSizingPolicy policy,
+    private void validateAccount(QuantSymbol symbol, QuantCredential credential, StrategyOpeningSizingPolicy policy,
                                  int leverage, BigDecimal openRatio, Map<String, Object> params) {
         String accountName = credential.getAccountName() == null ? String.valueOf(credential.getId()) : credential.getAccountName();
         String runMode = credential.getRunMode() == null ? "" : credential.getRunMode().trim().toUpperCase(java.util.Locale.ROOT);
