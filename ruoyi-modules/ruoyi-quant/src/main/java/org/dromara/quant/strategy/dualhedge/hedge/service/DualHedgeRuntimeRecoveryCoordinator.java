@@ -54,8 +54,18 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
 
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
-            if (round != null && round.getId() != null && instanceId.equals(round.getInstanceId())) {
-                protectionCoordinator.reconcileExistingHardStops(round.getId());
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
+                continue;
+            }
+            QuantStrategyHedgeRound current = roundService.findById(round.getId());
+            if (current == null || !instanceId.equals(current.getInstanceId())) {
+                continue;
+            }
+            if ("OPEN".equals(current.getLongLegStatus())) {
+                protectionCoordinator.reconcileExistingHardStop(current.getId(), "LONG");
+            }
+            if ("OPEN".equals(current.getShortLegStatus())) {
+                protectionCoordinator.reconcileExistingHardStop(current.getId(), "SHORT");
             }
         }
         return admissionFactsService.inspect(instanceId);
