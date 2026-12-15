@@ -72,15 +72,21 @@ public class AccountBalanceCache {
      */
     public SnapshotView requireSnapshotView(Long id) {
         Account account = accounts.get(id);
-        if (account != null) {
-            synchronized (account) {
-                if (account.connected && account.healthy.getAsBoolean() && account.snapshot != null && account.snapshot.fresh()) {
-                    return new SnapshotView(account.snapshot, account.revision, account.generation, account.snapshotAt);
-                }
+        if (account == null) {
+            throw new OpenCapacityService.CapacityBlockedException("账户余额缓存未初始化，等待账户私有数据流建立");
+        }
+        synchronized (account) {
+            boolean healthy = account.healthy.getAsBoolean();
+            if (account.connected && healthy && account.snapshot != null && account.snapshot.fresh()) {
+                return new SnapshotView(account.snapshot, account.revision, account.generation, account.snapshotAt);
             }
             refresh(id);
+            String reason = !account.connected ? "账户私有数据流未连接"
+                : !healthy ? "账户私有数据流不健康"
+                : account.snapshot == null ? "账户余额快照缺失"
+                : "账户余额快照已过期";
+            throw new OpenCapacityService.CapacityBlockedException(reason + "，等待后台校准及新的行情");
         }
-        throw new OpenCapacityService.CapacityBlockedException("账户可用余额未就绪、过期或断线，等待后台校准及新的行情");
     }
 
     /**
