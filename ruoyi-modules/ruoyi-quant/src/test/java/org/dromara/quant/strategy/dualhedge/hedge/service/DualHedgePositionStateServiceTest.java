@@ -1,0 +1,116 @@
+package org.dromara.quant.strategy.dualhedge.hedge.service;
+
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.*;
+
+class DualHedgePositionStateServiceTest {
+
+    private final StrategyPositionStateService commonStateService = mock(StrategyPositionStateService.class);
+    private final QuantStrategyHedgePositionStateMapper mapper = mock(QuantStrategyHedgePositionStateMapper.class);
+    private final DualHedgePositionStateService service =
+        new DualHedgePositionStateService(commonStateService, mapper);
+
+    @Test
+    void preparesIndependentHedgeLegOpenStateInStrategyPackage() {
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(null);
+
+        QuantStrategyPositionState state = service.prepareHedgeLegOpen(
+            7L, "LONG", "open-long", "client-long", new BigDecimal("2"),
+            new BigDecimal("100"), 10, new BigDecimal("20"), "{\"entryAngleDegrees\":45}");
+
+        assertEquals("LONG", state.getLegKey());
+        assertEquals("LONG", state.getDirection());
+        assertEquals("OPEN_PENDING", state.getStatus());
+        assertEquals("OPEN", state.getPendingAction());
+        assertEquals("open-long", state.getPendingIdempotencyKey());
+        assertEquals("client-long", state.getPendingClientOrderId());
+        assertTrue(state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank());
+        verify(commonStateService).save(state);
+    }
+
+    @Test
+    void reservesCloseIntentThroughHedgeMapper() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(11L);
+        state.setInstanceId(7L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionId(91L);
+        state.setPositionCycleKey("short-cycle");
+        state.setStatus("OPEN");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setVersion(3);
+        when(commonStateService.findByInstanceForUpdate(7L, "SHORT")).thenReturn(state);
+        when(mapper.reserveHedgeLegClose(eq(11L), eq(7L), eq("SHORT"), eq(91L), eq("short-cycle"),
+            eq(3), eq("close-short"), eq("client-close-short"), eq(new BigDecimal("1")),
+            eq("CLOSE"), any())).thenReturn(1);
+
+        QuantStrategyPositionState reserved = service.reserveHedgeLegClose(
+            7L, "SHORT", 91L, "short-cycle", BigDecimal.ONE, "close-short", "client-close-short");
+
+        assertEquals("EXIT_PENDING", reserved.getStatus());
+        assertEquals("CLOSE", reserved.getPendingAction());
+        assertEquals(4, reserved.getVersion());
+        verify(mapper).reserveHedgeLegClose(eq(11L), eq(7L), eq("SHORT"), eq(91L), eq("short-cycle"),
+            eq(3), eq("close-short"), eq("client-close-short"), eq(BigDecimal.ONE), eq("CLOSE"), any());
+    }
+
+    @Test
+    void settlesOnlyVerifiedFirstTakeProfitExecutionQuantity() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(12L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(92L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("EXIT_PENDING");
+        state.setPositionQty(new BigDecimal("1"));
+        state.setVersion(5);
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("tp-long");
+        state.setPendingClientOrderId("client-tp-long");
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.1"));
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+        when(mapper.settleConfirmedHedgeLegClose(eq(12L), eq(7L), eq("LONG"), eq(92L), eq("long-cycle"),
+            eq(5), eq("tp-long"), eq("client-tp-long"), eq(new BigDecimal("0.6")),
+            eq("FIRST_TAKE_PROFIT"), eq(new BigDecimal("0.5")), eq(true), any())).thenReturn(1);
+
+        QuantStrategyPositionState settled = service.settleConfirmedHedgeLegClose(
+            7L, "LONG", 92L, "long-cycle", "tp-long", "client-tp-long",
+            new BigDecimal("0.6"), "FIRST_TAKE_PROFIT", new BigDecimal("0.4"));
+
+        assertEquals("OPEN", settled.getStatus());
+        assertEquals(new BigDecimal("0.6"), settled.getPositionQty());
+        assertEquals(new BigDecimal("0.5"), settled.getFirstTakeProfitExecutedQty());
+        assertTrue(settled.getFirstTakeProfitTriggered());
+        assertEquals(6, settled.getVersion());
+    }
+
+    @Test
+    void failedUnsentOpenClearsOnlyExactPendingHedgeLeg() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setInstanceId(7L);
+        state.setLegKey("SHORT");
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-short");
+        state.setPendingClientOrderId("client-open-short");
+        state.setPositionCycleKey("short-cycle");
+        state.setPositionQty(BigDecimal.ONE);
+        when(commonStateService.findByInstanceForUpdate(7L, "SHORT")).thenReturn(state);
+
+        service.failUnexecutedHedgeLegOpen(7L, "SHORT", "open-short", "client-open-short");
+
+        verify(commonStateService).markClosedClearingOtherRecovery(state);
+    }
+}
