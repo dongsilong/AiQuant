@@ -312,14 +312,18 @@ class StrategyPackageDependencyBoundaryTest {
             assertFalse(runtimeCredentialSource.contains(sensitiveField),
                 "非敏感凭证快照不得暴露密钥字段：" + sensitiveField);
         }
-        for (String strategyFile : List.of(
-            "dualhedge/DualHedgeStrategyRuntimePlugin.java",
-            "dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java",
-            "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java",
-            "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java"
-        )) {
-            assertFalse(Files.readString(strategyRoot.resolve(strategyFile)).contains("QuantCredential"),
-                strategyFile + " 不得读取含密钥的凭证实体");
+        try (Stream<Path> strategyFiles = Files.walk(strategyRoot)) {
+            assertFalse(strategyFiles.filter(file -> file.toString().endsWith(".java"))
+                .filter(file -> file.startsWith(strategyRoot.resolve("dualhedge"))
+                    || file.startsWith(strategyRoot.resolve("klineslope")))
+                .anyMatch(file -> {
+                    try {
+                        String source = withoutComments(Files.readString(file));
+                        return source.contains("QuantCredential") || source.contains("ExchangeCredentialAccess");
+                    } catch (IOException exception) {
+                        throw new java.io.UncheckedIOException(exception);
+                    }
+                }), "具体策略不得依赖包含密钥的凭证实体或交易所凭证访问端口");
         }
 
         String protectionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/protection/spi/StrategyProtectionCapability.java"));
