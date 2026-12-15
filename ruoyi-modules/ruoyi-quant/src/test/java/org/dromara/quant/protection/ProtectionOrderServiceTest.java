@@ -56,8 +56,7 @@ class ProtectionOrderServiceTest {
         when(execution.requireSymbol("BTCUSDT")).thenReturn(symbol);
         when(execution.symbolRule(symbol)).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0" +
             ".001"), BigDecimal.ONE, "TRADING"));
-        when(execution.requireCredential(1L)).thenReturn(credential);
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
         when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
             new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(false));
@@ -346,7 +345,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void testnetProtectionAlsoUsesPersistentDispatchAndExactConfirmation() {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null));
@@ -414,7 +413,7 @@ class ProtectionOrderServiceTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"PREPARED", "REJECTED"})
     void preparedProtectionIntentWithoutDispatchTicketIsRecoveredWithoutExchangeLookup(String status) {
         position.setProtectionCycleKey("cycle");
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
         QuantProtectionOrder prepared = order();
         prepared.setStatus(status);
         prepared.setExchangeOrderId(null);
@@ -498,7 +497,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void protectionModeMustMatchCredentialEnvironment() {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
 
         assertThrows(IllegalStateException.class, () -> service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
@@ -659,7 +658,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void intentIsDurableBeforeSendingProtectionOrder() {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
         when(gateway.placeProtectionOrder(any())).thenAnswer(invocation -> {
             verify(mapper).insert(any(QuantProtectionOrder.class));
             return new ExchangeGateway.ProtectionOrderResult(55L, invocation.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW");
@@ -1332,7 +1331,7 @@ class ProtectionOrderServiceTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"TESTNET", "LIVE"})
     void hardStopUsesSameCalculationAndActualEnvironment(String mode) {
         position.setMargin(new BigDecimal("30")); // 追加保证金不改变冻结杠杆回报率触发价。
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", mode));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", mode));
         when(gateway.placeProtectionOrder(any())).thenAnswer(invocation -> new ExchangeGateway.ProtectionOrderResult(55L,
             invocation.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(invocation -> snapshot(55L, invocation.getArgument(2), BigDecimal.ONE, "NEW", null));
@@ -1604,7 +1603,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void blockedCancelDispatchReturnsPendingWithoutSendingBinanceRequest() {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
         QuantProtectionOrder local = order();
         when(mapper.selectList(any())).thenReturn(List.of(local));
         doThrow(new LiveOrderDispatcher.DispatchBlockedException("同账户交易对存在未完成交易所操作，订单未发送"))
@@ -1760,7 +1759,7 @@ class ProtectionOrderServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"LIVE", "TESTNET"})
     void confirmedHardStopCoversIdenticalLocalMirror(String mode) {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", mode));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", mode));
         var hard = scopedStop("HARD_STOP", "99");
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(hard)));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
@@ -2630,7 +2629,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void paperProtectionMustNotConfirmWhenAcceptedStateCannotBePersisted() {
-        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
+        when(execution.requireExchangeCredential(1L)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
         ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
         ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
         when(targets.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
