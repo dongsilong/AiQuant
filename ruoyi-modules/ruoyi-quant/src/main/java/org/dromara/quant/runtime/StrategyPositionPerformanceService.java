@@ -63,7 +63,7 @@ public class StrategyPositionPerformanceService {
         BigDecimal ladderMaximumReturnRate = null;
         if (state.getEntryPrice() != null && state.getEntryPrice().signum() > 0 && favorablePrice != null
             && state.getFrozenLeverage() != null && state.getFrozenLeverage() > 0) {
-            BigDecimal performanceReturnRate = positionPerformancePolicy(runtime.plugin).positionPerformanceReturnRate(
+            BigDecimal performanceReturnRate = StrategyPositionPerformancePolicy.resolve(runtime.plugin).positionPerformanceReturnRate(
                 state.getDirection(), favorablePrice, state.getEntryPrice(), state.getFrozenLeverage());
             ladderMaximumReturnRate = performanceReturnRate == null ? null
                 : performanceReturnRate.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
