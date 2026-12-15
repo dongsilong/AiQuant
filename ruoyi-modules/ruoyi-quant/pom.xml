@@ -225,6 +225,7 @@
                                 <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/UnifiedTradeExecutionServiceTest.java</testInclude>
                                 <testInclude>**/TradeDecisionLogTest.java</testInclude>
+                                <testInclude>**/TradeDecisionLogSupportTest.java</testInclude>
                                 <testInclude>**/StrictBinanceIncomeCollectorTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenOrderValidationTest.java</testInclude>
                                 <testInclude>**/PaperTradingServiceTest.java</testInclude>
