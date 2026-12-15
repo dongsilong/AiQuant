@@ -232,7 +232,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "position_cycle_key", "cycle-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
         positionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, positionStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
+            roundMapper, positionStateService, mock(DualHedgePositionStateService.class), allocationMapper, orderMapper, positionMapper, symbolMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
