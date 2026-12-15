@@ -397,6 +397,8 @@ class TradingPreparationServiceTest {
     @Test
     void timedOutMarginMutationQuarantinesDurableSlotAndNeverChangesLeverage() throws Exception {
         ready();
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 10));
         var dispatcher = liveDispatcher();
         service.setLiveOrderDispatcher(dispatcher);
         doThrow(new IllegalStateException("Binance timeout")).when(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
