@@ -1886,7 +1886,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
         plugin.validateConfig(params);
         validateProtectionRatios(strategy, strategySymbol);
-        ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params);
+        MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
+            referenceKlineLookbackBars(plugin, params));
+        ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
+            initialMarket, properties.getMarket().getMaxEventAgeMillis());
         runtime.protectionOnly = protectionOnly;
         updateLeaseSnapshot(runtime, leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
@@ -7941,9 +7944,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * @param value 内部状态值
      */
     private record QuantExecutionRecordStatus(String value) {
-    }
-
-    private record SlopeContextSnapshot(StrategyContext context, Instant receivedAt, String source, String eventType) {
     }
 
     /**
