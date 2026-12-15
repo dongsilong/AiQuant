@@ -4,7 +4,6 @@ import org.dromara.quant.runtime.StrategySlopeTelemetry;
 import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -69,7 +68,7 @@ public final class DualHedgeSignalSession {
         AutoCloseable subscription;
         try {
             subscription = marketDataSubscription.subscribeSnapshots(context, runMode, normalizedSymbol, snapshot -> {
-                if (!active.get() || !context.canOpenEntries()) {
+                if (!active.get()) {
                     return;
                 }
                 plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
