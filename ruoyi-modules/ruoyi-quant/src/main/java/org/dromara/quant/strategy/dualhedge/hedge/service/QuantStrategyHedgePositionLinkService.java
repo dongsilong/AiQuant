@@ -39,6 +39,7 @@ public class QuantStrategyHedgePositionLinkService {
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final StrategyPositionStateService positionStateService;
+    private final DualHedgePositionStateService hedgePositionStateService;
     private final StrategyFillAllocationMapper fillAllocationMapper;
     private final QuantOrderMapper orderMapper;
     private final QuantPositionMapper positionMapper;
@@ -166,7 +167,7 @@ public class QuantStrategyHedgePositionLinkService {
         }
 
         if (openPending) {
-            state = positionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
+            state = hedgePositionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
                 orderId, position.getId(), allocatedQuantity, position.getEntryPrice());
         } else if (firstTakeProfitTargetInitialized) {
             positionStateService.save(state);
