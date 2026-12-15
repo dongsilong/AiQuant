@@ -254,7 +254,9 @@ public class QuantStrategyHedgeOpeningCoordinator {
         positionStateService.failUnexecutedHedgeLegOpen(round.getInstanceId(), legKey,
             idempotencyKey, clientOrderId);
         roundService.updateLegStatus(roundId, legKey, "FAILED", round.getVersion());
-        roundService.abortFailedOpening(roundId);
+        if (!roundService.abortFailedOpening(roundId)) {
+            throw new IllegalStateException("降级轮次两腿均已确认未发送，但无法原子结束失败轮次");
+        }
         return true;
     }
 
