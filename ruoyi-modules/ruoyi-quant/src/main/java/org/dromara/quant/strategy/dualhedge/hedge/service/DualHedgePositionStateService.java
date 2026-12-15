@@ -16,7 +16,7 @@ import java.time.ZoneOffset;
  * 双向策略持仓腿的状态转换。
  *
  * <p>通用持仓状态查询和持久化仍由 StrategyPositionStateService 提供；
- * 双腿开仓确认、平仓预留和结算规则只属于双向策略。</p>
+ * 双腿开仓准备、确认、未发送清理以及平仓预留和结算规则只属于双向策略。</p>
  */
 @RequiredArgsConstructor
 @Service
