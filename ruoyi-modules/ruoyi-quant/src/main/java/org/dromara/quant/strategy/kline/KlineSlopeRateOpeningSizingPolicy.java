@@ -33,7 +33,7 @@ public class KlineSlopeRateOpeningSizingPolicy implements StrategyOpeningSizingP
         BigDecimal quantity = QuantityNormalizer.quantity(rawQuantity, input.rule(), "MARKET");
         QuantityNormalizer.requireNotional(input.price(), quantity, input.rule());
         BigDecimal margin = quantity.multiply(input.price())
-            .divide(BigDecimal.valueOf(input.leverage()), 16, RoundingMode.HALF_UP);
+            .divide(BigDecimal.valueOf(input.leverage()), 16, RoundingMode.UP);
         requirePositive(margin, "计划保证金");
         return new SizingResult(quantity, margin);
     }
