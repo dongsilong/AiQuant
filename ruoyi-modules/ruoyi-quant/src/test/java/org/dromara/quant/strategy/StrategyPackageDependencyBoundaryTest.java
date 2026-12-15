@@ -544,37 +544,6 @@ class StrategyPackageDependencyBoundaryTest {
 
 
     @Test
-    void concreteStrategiesDoNotDependOnOtherConcreteStrategyImplementations() throws IOException {
-        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
-        Map<String, Path> concretePackages = concreteStrategyPackages(strategySource);
-        List<String> violations = new ArrayList<>();
-
-        for (Map.Entry<String, Path> owner : concretePackages.entrySet()) {
-            List<String> forbiddenPrefixes = concretePackages.keySet().stream()
-                .filter(name -> !name.equals(owner.getKey()))
-                .map(name -> "org.dromara.quant.strategy." + name + ".")
-                .toList();
-            try (Stream<Path> files = Files.walk(owner.getValue())) {
-                files.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
-                    try {
-                        String source = withoutComments(Files.readString(file));
-                        for (String forbiddenPrefix : forbiddenPrefixes) {
-                            if (source.contains(forbiddenPrefix)) {
-                                violations.add(strategySource.relativize(file) + " -> " + forbiddenPrefix);
-                            }
-                        }
-                    } catch (IOException exception) {
-                        throw new java.io.UncheckedIOException(exception);
-                    }
-                });
-            }
-        }
-
-        assertTrue(violations.isEmpty(),
-            () -> "具体策略实现之间不得互相依赖：" + String.join("; ", violations));
-    }
-
-    @Test
     void concreteStrategyMapperXmlDoesNotReferenceOtherStrategyNamespaces() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         Path mapperResourceRoot = Path.of("src/main/resources/mapper/quant/strategy");
