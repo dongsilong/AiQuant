@@ -152,6 +152,7 @@ public class StrategyRuntimeService {
     private final StrategyManualCloseReservationRecoveryService manualCloseReservationRecoveryService;
     private final StrategyCredentialLifecycleEventService credentialLifecycleEventService;
     private final StrategyClosedProtectionCleanupRecoveryService closedProtectionCleanupRecoveryService;
+    private final StrategyRuntimeCredentialVersionRefreshService credentialVersionRefreshService;
     /**
      * 同 K 线开仓保护服务。
      */
@@ -651,32 +652,7 @@ public class StrategyRuntimeService {
      * 只查询 ID、Runtime 版本和状态，不读取或加载 API Key/Secret。
      */
     public void refreshActiveRuntimeCredentialVersions() {
-        runtimeExtensionCoordinator.refreshCredentialVersions();
-        Map<Long, Set<Long>> runtimeVersions = new HashMap<>();
-        for (ActiveRuntime runtime : activeRuntimes.values()) {
-            if (runtime != null && !runtime.closed && runtime.credential.getId() != null) {
-                runtimeVersions.computeIfAbsent(runtime.credential.getId(), ignored -> new HashSet<>())
-                    .add(runtime.credential.getCredentialRuntimeVersion());
-            }
-        }
-        if (runtimeVersions.isEmpty()) {
-            return;
-        }
-        List<QuantCredential> credentials = credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>()
-            .select(QuantCredential::getId, QuantCredential::getCredentialRuntimeVersion, QuantCredential::getStatus)
-            .in(QuantCredential::getId, runtimeVersions.keySet()));
-        Map<Long, QuantCredential> latestById = new HashMap<>();
-        credentials.forEach(credential -> latestById.put(credential.getId(), credential));
-        runtimeVersions.forEach((credentialId, versions) -> {
-            QuantCredential latest = latestById.get(credentialId);
-            if (latest == null || !versions.contains(latest.getCredentialRuntimeVersion())) {
-                if (latest != null && "1".equals(latest.getStatus())) {
-                    scheduleCredentialLifecycleAction(credentialId, true);
-                } else {
-                    scheduleCredentialLifecycleAction(credentialId, false);
-                }
-            }
-        });
+        credentialVersionRefreshService.refresh(activeRuntimes.values(), this::scheduleCredentialLifecycleAction);
     }
 
     /**
