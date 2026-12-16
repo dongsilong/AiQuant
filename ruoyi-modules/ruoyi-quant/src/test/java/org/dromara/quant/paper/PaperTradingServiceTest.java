@@ -170,6 +170,54 @@ class PaperTradingServiceTest {
     }
 
     @Test
+    void paperOpenSettlementPersistsExactFactsAndReplayDoesNotOverwriteThem() {
+        var properties = paperEnabledProperties();
+        var accounts = mock(QuantPaperAccountMapper.class);
+        var positions = mock(QuantPositionMapper.class);
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var atomic = mock(PaperAtomicMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        var position = new org.dromara.quant.position.domain.QuantPosition();
+        position.setId(77L);
+        position.setCredentialId(10L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide("LONG");
+        position.setQuantity(new BigDecimal("0.25"));
+        position.setEntryPrice(new BigDecimal("90000"));
+        when(atomic.lockExecution(10L, "OPEN:77")).thenReturn(107L);
+        when(executions.selectById(107L)).thenReturn(record);
+        when(positions.selectOne(any())).thenReturn(null, position);
+        when(positions.insert(any())).thenAnswer(invocation -> {
+            var inserted = (org.dromara.quant.position.domain.QuantPosition) invocation.getArgument(0);
+            inserted.setId(77L);
+            return 1;
+        });
+        when(executions.updateById(record)).thenReturn(1);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+
+        var first = service.recordOpenFill(10L, "OPEN:77", "BTCUSDT", "LONG",
+            new BigDecimal("0.25"), new BigDecimal("90000"), 5);
+        var settledAt = record.getPaperOpenTime();
+        var replay = service.recordOpenFill(10L, "OPEN:77", "BTCUSDT", "LONG",
+            new BigDecimal("0.50"), new BigDecimal("91000"), 10);
+
+        assertEquals(77L, first.getId());
+        assertEquals(77L, replay.getId());
+        assertEquals(0, record.getPaperOpenQuantity().compareTo(new BigDecimal("0.25")));
+        assertEquals(0, record.getPaperOpenPrice().compareTo(new BigDecimal("90000")));
+        assertEquals("LONG", record.getPaperOpenDirection());
+        assertEquals(5, record.getPaperOpenLeverage());
+        assertTrue(record.getPaperOpenTime() != null);
+        assertEquals(settledAt, record.getPaperOpenTime());
+        assertEquals(77L, record.getPositionId());
+        verify(positions, times(1)).insert(any());
+        verify(executions, times(1)).updateById(record);
+    }
+
+    @Test
     void failedExecutionCannotCreatePaperOpenPosition() {
         var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
