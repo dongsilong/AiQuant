@@ -113,7 +113,10 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(stateService.findByInstanceForUpdate(2L, "SHORT")).thenReturn(state);
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 202L))
             .thenReturn(List.of(allocation("SHORT", "cycle-short", 202L)));
-        when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
+        var shortOrder = order("1.25");
+        shortOrder.setClientOrderId("open-short-client");
+        shortOrder.setStatus("CANCELED");
+        when(orderMapper.selectOne(any())).thenReturn(shortOrder);
         when(positionMapper.selectOne(any())).thenReturn(position("SHORT", 102L));
         when(roundMapper.attachShortPosition(eq(1L), eq(102L), eq(202L), eq(4), any())).thenReturn(1);
 
