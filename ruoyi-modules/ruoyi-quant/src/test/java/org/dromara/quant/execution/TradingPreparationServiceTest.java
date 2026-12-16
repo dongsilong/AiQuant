@@ -58,6 +58,34 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void preparationWaitsForInFlightInitialBalanceSnapshot() throws Exception {
+        var snapshot = new AccountBalanceSnapshot(1L, BigDecimal.TEN, Set.of(),
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+        var refresh = new java.util.concurrent.CompletableFuture<Void>();
+        when(balances.requireSnapshot(1L))
+            .thenThrow(new OpenCapacityService.CapacityBlockedException("账户余额快照缺失"))
+            .thenReturn(snapshot);
+        when(balances.refresh(1L)).thenReturn(refresh);
+        when(positions.requirePositions(1L)).thenReturn(List.of());
+        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+                new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
+
+        var preparation = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
+        verify(balances, timeout(1_000)).requireSnapshot(1L);
+        assertFalse(preparation.isDone(), "交易准备必须等待账户初始快照校准，而不是立即失败");
+        refresh.complete(null);
+        preparation.get(2, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(balances, times(4)).requireSnapshot(1L);
+        verify(balances, times(1)).refresh(1L);
+    }
+
+    @Test
     void balanceSnapshotGateFailurePreservesItsActualReason() throws Exception {
         var reason = "账户私有数据流未连接，等待后台校准及新的行情";
         when(balances.requireSnapshot(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException(reason));
