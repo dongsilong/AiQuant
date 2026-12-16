@@ -1,6 +1,9 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
+import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -10,6 +13,8 @@ import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -101,6 +106,31 @@ class QuantStrategyHedgeRecoveryServiceTest {
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
         verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "LONG", 4);
+    }
+
+    @Test
+    void confirmedOpenPositionEnqueuesOneLogicalOpenNotification() {
+        var before = round(4, "LONG", "OPEN", 88L);
+        before.setLeverage(10);
+        before.setMarginRatio(new BigDecimal("0.10"));
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
+        when(roundMapper.selectById(10L)).thenReturn(before);
+        when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("RECOVERED", "FILLED"));
+        var confirmed = new ConfirmedOpenExecution(3L, 2L, 1L, 101L, "long-key", "BTCUSDT", "LONG",
+            "TESTNET", new BigDecimal("1.25"), new BigDecimal("100"), new BigDecimal("1.25"),
+            new BigDecimal("100"), Instant.parse("2026-12-16T00:00:00Z"), 88L, "open-long-client",
+            ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER);
+        when(positionLink.attachConfirmedPosition(10L, "LONG", 4)).thenReturn(confirmed);
+        when(strategyMapper.selectById(2L)).thenReturn(new QuantStrategy());
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+
+        service.recoverConfirmedOpenLeg(10L, "LONG");
+
+        verify(notificationService).notifyOpen(confirmed, strategyMapper.selectById(2L), 3L, 10,
+            new BigDecimal("0.10"), "双向策略15m斜率信号开仓");
     }
 
     @Test
@@ -233,6 +263,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
         round.setStrategyId(2L);
         round.setInstanceId(1L);
         round.setSymbol("BTCUSDT");
+        round.setLeverage(10);
+        round.setMarginRatio(new BigDecimal("0.10"));
         round.setVersion(version);
         round.setStatus("DEGRADED");
         round.setLongLegStatus("LONG".equals(legKey) ? legStatus : "FAILED");
