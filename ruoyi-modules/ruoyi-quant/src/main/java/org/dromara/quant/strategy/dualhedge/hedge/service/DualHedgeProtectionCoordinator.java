@@ -68,6 +68,10 @@ public class DualHedgeProtectionCoordinator {
             if (facts != null) {
                 tradeNotifications.notifyProtectionFailure(facts.position().getCredentialId(), facts.position().getId(),
                     roundId, legKey, facts.position().getSymbol(), ex.getMessage());
+            } else if (ex instanceof DualHedgeProtectionPositionResolver.PositionConflictException conflict
+                && conflict.credentialId() != null && conflict.symbol() != null && !conflict.symbol().isBlank()) {
+                tradeNotifications.notifyProtectionFailure(conflict.credentialId(), conflict.positionId(),
+                    roundId, legKey, conflict.symbol(), ex.getMessage());
             }
             log.warn("双向策略单腿硬止损恢复核验失败，继续核验另一腿 roundId={} legKey={}", roundId, legKey, ex);
             return false;
