@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,7 @@ public class DualHedgeProtectionCoordinator {
     private final StrategyProtectionCapability protectionOrderService;
     private final StrategyPositionStateService positionStateService;
     private final StrategyRuntimeTradingAccess executionApplicationService;
+    private final StrategyTradeNotificationCapability tradeNotifications;
 
     /**
      * 只核实已有交易所硬止损，不创建、不替换、不重发任何订单。
@@ -48,9 +50,9 @@ public class DualHedgeProtectionCoordinator {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向保护恢复缺少有效轮次或持仓腿");
         }
+        DualHedgeProtectionPositionResolver.ProtectionPosition facts = null;
         try {
-            DualHedgeProtectionPositionResolver.ProtectionPosition facts =
-                positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
+            facts = positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
             QuantPosition position = facts.position();
             RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
             String runMode = credential == null ? null : credential.runMode();
@@ -59,6 +61,10 @@ public class DualHedgeProtectionCoordinator {
             positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
             return confirmed;
         } catch (RuntimeException ex) {
+            if (facts != null) {
+                tradeNotifications.notifyProtectionFailure(facts.position().getCredentialId(), facts.position().getId(),
+                    roundId, legKey, facts.position().getSymbol(), ex.getMessage());
+            }
             log.warn("双向策略单腿硬止损恢复核验失败，继续核验另一腿 roundId={} legKey={}", roundId, legKey, ex);
             return false;
         }
@@ -90,6 +96,8 @@ public class DualHedgeProtectionCoordinator {
             positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
             return true;
         } catch (RuntimeException ex) {
+            tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
+                roundId, legKey, position.getSymbol(), ex.getMessage());
             positionStateService.updateProtectionRecoveryState(facts.stateId(), true, false);
             throw ex;
         }
@@ -111,6 +119,8 @@ public class DualHedgeProtectionCoordinator {
                 throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
             }
         } catch (RuntimeException ex) {
+            tradeNotifications.notifyProtectionFailure(longPosition.getCredentialId(), longPosition.getId(),
+                roundId, "LONG", longPosition.getSymbol(), ex.getMessage());
             positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
             throw ex;
         }
@@ -129,6 +139,8 @@ public class DualHedgeProtectionCoordinator {
                 throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
             }
         } catch (RuntimeException ex) {
+            tradeNotifications.notifyProtectionFailure(shortPosition.getCredentialId(), shortPosition.getId(),
+                roundId, "SHORT", shortPosition.getSymbol(), ex.getMessage());
             positionStateService.updateProtectionRecoveryState(shortFacts.stateId(), true, false);
             throw ex;
         }
