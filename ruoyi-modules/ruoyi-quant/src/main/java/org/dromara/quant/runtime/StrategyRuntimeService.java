@@ -3500,9 +3500,11 @@ public class StrategyRuntimeService {
             if (runtime.protectionRule != null) {
                 target = org.dromara.quant.exchange.QuantityNormalizer.quantity(target, runtime.protectionRule, "MARKET");
             }
-            if (target.signum() <= 0) {
-                throw new IllegalStateException("首次止盈数量低于交易规则最小步长，需人工核查");
+            if (target.signum() < 0) {
+                throw new IllegalStateException("首次止盈目标数量不能为负数");
             }
+            // 数量低于交易所最小步长时，明确冻结为 0：跳过不可执行的首次分批止盈，
+            // 但不能因此阻断独立的整仓硬止损和后续阶梯保护同步。
             state.setFirstTakeProfitTargetQty(target);
         }
     }
