@@ -252,7 +252,16 @@ public class TradingPreparationService {
                         }
                         stage = "BALANCE_SNAPSHOT";
                         updateLoadingStage(state, stage);
-                        balances.requireSnapshot(state.id);
+                        try {
+                            balances.requireSnapshot(state.id);
+                        } catch (OpenCapacityService.CapacityBlockedException unavailable) {
+                            // 首次快照可能正在由账户连接事件异步校准；等待同一账户的刷新任务，避免把准备失败推迟到下一轮行情。
+                            CompletableFuture<Void> balanceRefresh = balances.refresh(state.id);
+                            if (balanceRefresh != null) {
+                                balanceRefresh.join();
+                            }
+                            balances.requireSnapshot(state.id);
+                        }
                         stage = "POSITION_SNAPSHOT";
                         updateLoadingStage(state, stage);
                         var active = positions.requirePositions(state.id);
