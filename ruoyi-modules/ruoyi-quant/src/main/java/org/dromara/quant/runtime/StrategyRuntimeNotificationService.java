@@ -94,6 +94,7 @@ public class StrategyRuntimeNotificationService {
             }
         } catch (RuntimeException ex) {
             log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}", runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
+            throw ex;
         }
     }
 }
