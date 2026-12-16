@@ -602,8 +602,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     }
 
     /**
-     * 对账已精确归属到本次持仓减少的多个保护子订单时，逐订单核验成交并使用独立幂等键通知。
-     * 不把多笔订单压成一个虚构的交易所订单，也不再通过数量猜测订单归属。
+     * 对账已精确归属到本次持仓减少的多个保护子订单时，逐订单核验成交事实，
+     * 再按一次逻辑平仓聚合为一组系统通知和邮件；保留真实交易所订单 ID 集合。
      */
     public void notifyCloseByProtectionOrders(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId,
                                               String positionCycleKey, String symbol, String direction,
