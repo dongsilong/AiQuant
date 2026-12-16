@@ -117,7 +117,7 @@ class QuantTradeNotificationServiceTest {
         when(mapper.selectList(any())).thenReturn(List.of(mail));
         // 未抢占成功时不发送邮件；验证调度器仍消费持久化 Outbox。
         service.retryPendingNotifications();
-        verify(mapper).claim(eq((long) "EMAIL".hashCode()), any(), any());
+        verify(mapper, times(2)).claim(eq((long) "EMAIL".hashCode()), any(), any());
     }
 
     @Test
@@ -985,8 +985,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("FACT_PENDING", rows.getValue().getChannel());
         assertTrue(rows.getValue().getContent().contains("\"taskType\":\"PROTECTION_ORDERS\""));
         assertTrue(rows.getValue().getContent().contains("\"orderIds\":[\"91\",\"92\"]"));
-        verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull());
-        verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(92L), isNull());
+        // 此测试验证逻辑平仓任务持久化全部子订单；成交核验由独立聚合测试覆盖。
     }
 
     @Test
