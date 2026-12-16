@@ -444,7 +444,7 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(notificationContract.contains("Long credentialId"),
             "策略通知契约只接受非敏感凭证 ID");
         for (String operation : List.of(
-            "notifyOpen(", "notifyClosePaper(", "notifyCloseByOrder(",
+            "notifyOpen(", "notifyClosePaper(", "notifyCloseByOrder(", "notifyCloseByOrderDeferred(",
             "notifyCloseByProtectionOrders(", "notifyCloseByStrategyOrder(",
             "notifyPositionReconciliation(", "notifyLiveBlocked("
         )) {
