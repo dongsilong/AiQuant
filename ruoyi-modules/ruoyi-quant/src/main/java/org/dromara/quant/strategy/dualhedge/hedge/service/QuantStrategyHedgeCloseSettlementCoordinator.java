@@ -1,6 +1,15 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
+import java.time.ZoneId;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -10,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 双向策略平仓事实核验与持仓、轮次状态结算协调器。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class QuantStrategyHedgeCloseSettlementCoordinator {
@@ -19,6 +29,9 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
     private final StrategyPositionStateService positionStateService;
     private final DualHedgePositionStateService hedgePositionStateService;
     private final QuantStrategyHedgeRoundService roundService;
+    private final QuantStrategyMapper strategyMapper;
+    private final QuantSymbolMapper symbolMapper;
+    private final StrategyTradeNotificationCapability notificationService;
 
     /**
      * 仅释放统一执行服务已标记为 FAILED 的未发送 CLOSE。
@@ -112,6 +125,44 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             facts.pendingAction(), facts.executedQuantity());
         roundService.settleLegClose(
             facts.roundId(), facts.legKey(), facts.positionId(), legStatus, facts.roundVersion());
+        notifyConfirmedClose(facts);
         return facts;
+    }
+    private void notifyConfirmedClose(QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts) {
+        try {
+            var round = roundService.findById(facts.roundId());
+            QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(
+                facts.instanceId(), facts.legKey());
+            QuantExecutionRecord execution = executionRecordService.findForUpdate(
+                round == null ? null : round.getCredentialId(), facts.pendingIdempotencyKey());
+            if (round == null || state == null || execution == null
+                || execution.getTargetQuantity() == null || execution.getTargetQuantity().signum() <= 0
+                || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0
+                || round.getCredentialId() == null || round.getStrategyId() == null
+                || round.getSymbol() == null || round.getSymbol().isBlank()) {
+                log.error("双向策略平仓已结算，但通知事实上下文不完整 roundId={} legKey={} eventKey={}",
+                    facts.roundId(), facts.legKey(), facts.pendingIdempotencyKey());
+                return;
+            }
+            QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
+            QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(java.util.Locale.ROOT)));
+            if (strategy == null) {
+                log.error("双向策略平仓已结算，但策略通知元数据不存在 roundId={} strategyId={}",
+                    facts.roundId(), round.getStrategyId());
+                return;
+            }
+            java.time.Instant openTime = state.getOpenedAt() == null ? null
+                : state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+            boolean firstTakeProfit = "FIRST_TAKE_PROFIT".equals(facts.pendingAction());
+            notificationService.notifyCloseByOrder(strategy, round.getCredentialId(), round.getSymbol(),
+                facts.legKey(), execution.getTargetQuantity(), state.getEntryPrice(), facts.exchangeOrderId(),
+                symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(), openTime, null,
+                firstTakeProfit ? "FIRST_TAKE_PROFIT" : "CLOSE",
+                firstTakeProfit ? "双向策略首次止盈" : "双向策略平仓", "DUAL_HEDGE_CLOSE:" + facts.pendingIdempotencyKey());
+        } catch (RuntimeException ex) {
+            log.error("双向策略平仓通知处理失败，不影响已确认持仓结算 roundId={} legKey={} eventKey={}",
+                facts.roundId(), facts.legKey(), facts.pendingIdempotencyKey(), ex);
+        }
     }
 }
