@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.junit.jupiter.api.Test;
@@ -18,8 +19,9 @@ class DualHedgeProtectionCoordinatorTest {
     private final StrategyProtectionCapability protectionService = mock(StrategyProtectionCapability.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
+    private final StrategyTradeNotificationCapability tradeNotifications = mock(StrategyTradeNotificationCapability.class);
     private final DualHedgeProtectionCoordinator coordinator =
-        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService);
+        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService, tradeNotifications);
 
     @Test
     void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
