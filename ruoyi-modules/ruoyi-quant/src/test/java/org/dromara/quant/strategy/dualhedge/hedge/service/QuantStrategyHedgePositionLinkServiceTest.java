@@ -4,8 +4,6 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -37,9 +35,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
-    private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final QuantStrategyHedgePositionLinkService service =
-        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, hedgeStateService, allocationMapper, orderMapper, positionMapper, symbolMapper, credentialMapper);
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, hedgeStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
 
     @org.junit.jupiter.api.BeforeEach
     void prepareExecutedOrderQuantity() {
@@ -54,10 +51,6 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
         when(positionMapper.selectOne(any())).thenReturn(position("LONG", 101L));
-        var credential = new QuantCredential();
-        credential.setId(3L);
-        credential.setRunMode("TESTNET");
-        when(credentialMapper.selectById(3L)).thenReturn(credential);
     }
 
     @Test
