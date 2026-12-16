@@ -78,6 +78,31 @@ class DualHedgePositionExitMonitorTest {
     }
 
     @Test
+    void zeroFirstTakeProfitTargetDoesNotBlockHardStop() {
+        QuantStrategyPositionState state = openLong();
+        state.setFirstTakeProfitTargetQty(BigDecimal.ZERO);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("96"));
+
+        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
+            eq(BigDecimal.ONE), anyString(), anyString(), eq("CLOSE"));
+    }
+
+    @Test
+    void zeroFirstTakeProfitTargetSkipsOnlyPartialTakeProfit() {
+        QuantStrategyPositionState state = openLong();
+        state.setFirstTakeProfitTargetQty(BigDecimal.ZERO);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
+
+        verifyNoInteractions(closes);
+    }
+
+    @Test
     void hardStopClosesTheWholeLeg() {
         when(positions.findByInstance(7L, "LONG")).thenReturn(openLong());
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
