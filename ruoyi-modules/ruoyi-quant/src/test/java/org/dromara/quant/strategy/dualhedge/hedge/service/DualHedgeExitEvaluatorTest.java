@@ -31,6 +31,16 @@ class DualHedgeExitEvaluatorTest {
     }
 
     @Test
+    void skipsUnexecutableFirstTakeProfitWhenNormalizedQuantityIsZero() {
+        var decision = evaluator.evaluate(new BigDecimal("5"), new BigDecimal("5"), false,
+            QTY, BigDecimal.ZERO);
+
+        assertEquals(DualHedgeExitEvaluator.Action.NONE, decision.action());
+        assertEquals(BigDecimal.ZERO, decision.quantity());
+        assertNull(decision.triggerRoi());
+    }
+
+    @Test
     void trailingFloorUsesFivePercentUntilTenPercentPeak() {
         var decision = evaluator.evaluate(new BigDecimal("4.99"), new BigDecimal("9.99"), true, QTY, HALF);
 
