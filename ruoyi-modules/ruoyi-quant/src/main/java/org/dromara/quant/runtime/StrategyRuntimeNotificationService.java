@@ -93,8 +93,10 @@ public class StrategyRuntimeNotificationService {
                 }
             }
         } catch (RuntimeException ex) {
-            log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}", runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
-            throw ex;
+            // 平仓事实已确认；通知失败不能阻断持仓状态结算或后续保护清理。
+            // Outbox 已成功入队的通知仍由后台任务重试，入队失败则保留完整错误日志供恢复处理。
+            log.error("已确认平仓通知处理失败，不阻断平仓状态结算 instanceId={} symbol={} closeType={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
         }
     }
 }
