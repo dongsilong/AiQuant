@@ -131,15 +131,22 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
     private void notifyConfirmedClose(QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts) {
         try {
             var round = roundService.findById(facts.roundId());
+            if (round == null || round.getCredentialId() == null || round.getStrategyId() == null
+                || round.getSymbol() == null || round.getSymbol().isBlank()
+                || !facts.instanceId().equals(round.getInstanceId())) {
+                log.error("双向策略平仓已结算，但轮次通知身份不完整 roundId={} legKey={} eventKey={}",
+                    facts.roundId(), facts.legKey(), facts.pendingIdempotencyKey());
+                return;
+            }
             QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(
                 facts.instanceId(), facts.legKey());
             QuantExecutionRecord execution = executionRecordService.findForUpdate(
-                round == null ? null : round.getCredentialId(), facts.pendingIdempotencyKey());
-            if (round == null || state == null || execution == null
+                round.getCredentialId(), facts.pendingIdempotencyKey());
+            if (state == null || !facts.positionId().equals(state.getPositionId())
+                || !facts.positionCycleKey().equals(state.getPositionCycleKey())
+                || execution == null || !facts.exchangeOrderId().equals(execution.getExchangeOrderId())
                 || execution.getTargetQuantity() == null || execution.getTargetQuantity().signum() <= 0
-                || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0
-                || round.getCredentialId() == null || round.getStrategyId() == null
-                || round.getSymbol() == null || round.getSymbol().isBlank()) {
+                || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0) {
                 log.error("双向策略平仓已结算，但通知事实上下文不完整 roundId={} legKey={} eventKey={}",
                     facts.roundId(), facts.legKey(), facts.pendingIdempotencyKey());
                 return;
