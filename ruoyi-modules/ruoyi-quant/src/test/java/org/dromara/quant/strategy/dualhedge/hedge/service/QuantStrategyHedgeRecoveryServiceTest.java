@@ -1,6 +1,9 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -20,8 +23,11 @@ class QuantStrategyHedgeRecoveryServiceTest {
     private final QuantStrategyHedgeExecutionLinkService executionLink = mock(QuantStrategyHedgeExecutionLinkService.class);
     private final QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgePositionLinkService positionLink = mock(QuantStrategyHedgePositionLinkService.class);
+    private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
+    private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
+    private final StrategyTradeNotificationCapability notificationService = mock(StrategyTradeNotificationCapability.class);
     private final QuantStrategyHedgeRecoveryService service =
-        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink);
+        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink, strategyMapper, credentialMapper, notificationService);
 
     @Test
     void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
