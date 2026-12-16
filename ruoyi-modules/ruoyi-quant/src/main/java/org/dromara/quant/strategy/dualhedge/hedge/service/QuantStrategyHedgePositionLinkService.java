@@ -156,12 +156,12 @@ public class QuantStrategyHedgePositionLinkService {
             }
             firstTakeProfitTarget = allocatedQuantity.multiply(new BigDecimal("0.5"))
                 .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
-            if (firstTakeProfitTarget.signum() <= 0 || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
+            if (firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
                 throw new PositionLinkConflictException(roundId, legKey, "初始持仓数量按市价步进规范化后无法形成有效首次止盈数量");
             }
             state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
             firstTakeProfitTargetInitialized = true;
-        } else if (firstTakeProfitTarget.signum() <= 0
+        } else if (firstTakeProfitTarget.signum() < 0
             || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
             throw new PositionLinkConflictException(roundId, legKey, "已冻结首次止盈目标数量与初始成交数量冲突");
         }
