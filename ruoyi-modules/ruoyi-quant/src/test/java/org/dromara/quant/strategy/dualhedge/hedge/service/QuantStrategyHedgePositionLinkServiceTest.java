@@ -107,6 +107,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 202L))
             .thenReturn(List.of(allocation("SHORT", "cycle-short", 202L)));
         var shortOrder = order("1.25");
+        shortOrder.setExchangeOrderId(202L);
         shortOrder.setClientOrderId("open-short-client");
         shortOrder.setStatus("CANCELED");
         when(orderMapper.selectOne(any())).thenReturn(shortOrder);
