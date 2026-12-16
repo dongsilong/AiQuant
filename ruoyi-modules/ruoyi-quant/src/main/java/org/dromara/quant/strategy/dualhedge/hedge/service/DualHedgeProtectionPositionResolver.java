@@ -33,7 +33,12 @@ public class DualHedgeProtectionPositionResolver {
 
         public PositionConflictException(Long roundId, String legKey, Long credentialId, Long positionId,
                                           String symbol, String reason) {
-            super("双向策略保护持仓身份校验失败: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason);
+            this(roundId, legKey, credentialId, positionId, symbol, reason, null);
+        }
+
+        public PositionConflictException(Long roundId, String legKey, Long credentialId, Long positionId,
+                                          String symbol, String reason, Throwable cause) {
+            super("双向策略保护持仓身份校验失败: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason, cause);
             this.credentialId = credentialId;
             this.positionId = positionId;
             this.symbol = symbol;
@@ -90,7 +95,13 @@ public class DualHedgeProtectionPositionResolver {
                 round.getSymbol(), "该腿未确认OPEN或缺少持仓ID");
         }
 
-        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
+        QuantStrategyPositionState state;
+        try {
+            state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
+        } catch (RuntimeException ex) {
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "读取策略持仓状态失败: " + ex.getMessage(), ex);
+        }
         if (state == null || state.getId() == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
@@ -108,7 +119,13 @@ public class DualHedgeProtectionPositionResolver {
                 round.getSymbol(), "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
         }
 
-        QuantPosition position = positionMapper.selectById(roundPositionId);
+        QuantPosition position;
+        try {
+            position = positionMapper.selectById(roundPositionId);
+        } catch (RuntimeException ex) {
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "读取本地持仓失败: " + ex.getMessage(), ex);
+        }
         if (position == null || !roundPositionId.equals(position.getId()) || !round.getCredentialId().equals(position.getCredentialId())
             || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
             || !legKey.equals(position.getPositionSide())
