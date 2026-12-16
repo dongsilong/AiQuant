@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.decision.DecisionLogEvent;
 import org.dromara.quant.decision.spi.StrategyDecisionLogCapability;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -26,7 +25,6 @@ public class StrategyTradeFillLifecycleService {
     private final StrategyOrderIntentMapper orderIntents;
     private final QuantStrategyMapper strategies;
     private final StrategyDecisionLogCapability decisionLogs;
-    private final StrategyTradeNotificationCapability notifications;
 
     /** Publish one actual private-stream fill after matching its immutable strategy order intent. */
     public void onPrivateFill(Long credentialId, String runMode, ExchangeGateway.OrderFill fill) {
@@ -105,12 +103,6 @@ public class StrategyTradeFillLifecycleService {
         } catch (RuntimeException loggingFailure) {
             log.warn("策略成交日志记录失败，不影响成交通知 credentialId={} symbol={} tradeId={}",
                 credentialId, fill.symbol(), fill.tradeId(), loggingFailure);
-        }
-        try {
-            notifications.notifyFill(confirmed);
-        } catch (RuntimeException ex) {
-            log.error("已确认策略成交通知入队失败 credentialId={} symbol={} orderId={} tradeId={}",
-                credentialId, fill.symbol(), fill.orderId(), fill.tradeId(), ex);
         }
     }
 
