@@ -71,7 +71,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         coordinator.settle(7L, "LONG");
 
-        verify(notificationService).notifyCloseByOrder(any(QuantStrategy.class), eq(3L), eq("BTCUSDT"),
+        verify(notificationService).notifyCloseByOrderDeferred(any(QuantStrategy.class), eq(3L), eq("BTCUSDT"),
             eq("LONG"), eq(new BigDecimal("7")), eq(new BigDecimal("100")), eq(500L), eq("USDT"),
             eq(new BigDecimal("0.12")), any(), isNull(), eq("CLOSE"), eq("双向策略平仓"),
             eq("DUAL_HEDGE_CLOSE:close-key"));
