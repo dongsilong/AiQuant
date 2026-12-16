@@ -14,6 +14,9 @@ import org.springframework.core.io.ClassPathResource;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -207,6 +210,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         order.setStrategyInstanceId(INSTANCE_ID);
         order.setSymbol(SYMBOL);
         order.setExchangeOrderId(ORDER_ID);
+        order.setClientOrderId(CLIENT_ORDER_ID);
+        order.setStatus("FILLED");
         order.setExecutedQuantity(new BigDecimal("1.25"));
         when(orderMapper.selectOne(any())).thenReturn(order);
 
@@ -234,12 +239,15 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "fill_role", "OPEN",
             "position_cycle_key", "cycle-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
+        var credentialMapper = mock(QuantCredentialMapper.class);
         positionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, positionStateService, hedgePositionStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
+            roundMapper, positionStateService, hedgePositionStateService, allocationMapper, orderMapper,
+            positionMapper, symbolMapper, credentialMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
-            roundMapper, executionLink, roundService, positionLink));
+            roundMapper, executionLink, roundService, positionLink, mock(QuantStrategyMapper.class),
+            credentialMapper, mock(StrategyTradeNotificationCapability.class)));
     }
 
     @AfterEach
