@@ -281,7 +281,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     @Override
     public void notifyProtectionFailure(Long credentialId, Long positionId, Long roundId, String legKey, String symbol, String reason) {
         long minuteBucket = System.currentTimeMillis() / 60_000L;
-        String eventKey = "PROTECTION_FAILURE:DUAL_HEDGE:" + positionId + ":" + minuteBucket;
+        String subjectKey = positionId == null ? "ROUND:" + roundId + ":" + safe(legKey) : "POSITION:" + positionId;
+        String eventKey = "PROTECTION_FAILURE:DUAL_HEDGE:" + subjectKey + ":" + minuteBucket;
         String subject = "双向策略硬止损保护异常 - " + safe(symbol) + " " + safe(legKey);
         String content = "双向策略硬止损保护未能确认\n"
             + "轮次 ID: " + safe(String.valueOf(roundId)) + "\n"
