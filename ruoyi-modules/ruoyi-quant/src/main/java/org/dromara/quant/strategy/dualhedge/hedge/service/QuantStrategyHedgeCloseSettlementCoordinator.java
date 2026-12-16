@@ -162,7 +162,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             java.time.Instant openTime = state.getOpenedAt() == null ? null
                 : state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
             boolean firstTakeProfit = "FIRST_TAKE_PROFIT".equals(facts.pendingAction());
-            notificationService.notifyCloseByOrder(strategy, round.getCredentialId(), round.getSymbol(),
+            notificationService.notifyCloseByOrderDeferred(strategy, round.getCredentialId(), round.getSymbol(),
                 facts.legKey(), execution.getTargetQuantity(), state.getEntryPrice(), facts.exchangeOrderId(),
                 symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(), openTime, null,
                 firstTakeProfit ? "FIRST_TAKE_PROFIT" : "CLOSE",
