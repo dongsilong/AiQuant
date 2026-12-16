@@ -1,6 +1,7 @@
 package org.dromara.quant.notification.spi;
 
 import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.execution.ConfirmedTradeFill;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
 import java.math.BigDecimal;
@@ -23,6 +24,11 @@ public interface StrategyTradeNotificationCapability {
 
     void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
+
+    /** 成交明细仅用于账务与决策日志，不按成交逐笔发送交易通知。 */
+    default void notifyFill(ConfirmedTradeFill fill) {
+        // 交易通知以一次开仓或一次逻辑平仓为单位。
+    }
 
     void notifyPositionReconciliation(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
                                      Long positionId, String positionCycleKey, String symbol, String direction,
