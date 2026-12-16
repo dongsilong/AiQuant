@@ -955,7 +955,7 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
-    void verifiedProtectionChildOrdersCreateIndependentIdempotentCloseFacts() {
+    void verifiedProtectionChildOrdersShareOneLogicalCloseFactAndNotificationKey() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
                 "notification-protection-child-close-facts-test"), QuantNotification.class);
@@ -982,17 +982,18 @@ class QuantTradeNotificationServiceTest {
             "POSITION:10:51:0");
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, times(2)).insert(rows.capture());
-        assertEquals(List.of("91", "92"), rows.getAllValues().stream().map(QuantNotification::getRecipient).toList());
-        assertTrue(rows.getAllValues().stream().allMatch(row -> "FACT_PENDING".equals(row.getChannel())));
-        assertEquals(List.of("POSITION:10:51:0:PROTECTION_ORDER:91", "POSITION:10:51:0:PROTECTION_ORDER:92"),
-            rows.getAllValues().stream().map(QuantNotification::getEventKey).toList());
+        verify(mapper, times(1)).insert(rows.capture());
+        assertEquals("PROTECTION:21:cycle-abc:POSITION:10:51:0", rows.getValue().getRecipient());
+        assertEquals("POSITION:10:51:0", rows.getValue().getEventKey());
+        assertEquals("FACT_PENDING", rows.getValue().getChannel());
+        assertTrue(rows.getValue().getContent().contains("\"taskType\":\"PROTECTION_ORDERS\""));
+        assertTrue(rows.getValue().getContent().contains("\"orderIds\":[\"91\",\"92\"]"));
         verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull());
         verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(92L), isNull());
     }
 
     @Test
-    void singleProtectionChildCloseUsesChildScopedEventKey() {
+    void singleProtectionChildCloseUsesLogicalCloseEventKey() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
                 "notification-single-protection-child-close-fact-test"), QuantNotification.class);
@@ -1019,9 +1020,10 @@ class QuantTradeNotificationServiceTest {
 
         var row = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(row.capture());
-        assertEquals("91", row.getValue().getRecipient());
-        assertEquals("POSITION:10:51:0:PROTECTION_ORDER:91", row.getValue().getEventKey());
+        assertEquals("PROTECTION:21:cycle-abc:POSITION:10:51:0", row.getValue().getRecipient());
+        assertEquals("POSITION:10:51:0", row.getValue().getEventKey());
         assertEquals("FACT_PENDING", row.getValue().getChannel());
+        assertTrue(row.getValue().getContent().contains("\"orderIds\":[\"91\"]"));
         verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull());
     }
 
