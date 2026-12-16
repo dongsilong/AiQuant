@@ -63,8 +63,11 @@ class DualHedgeProtectionPositionResolverTest {
         round.setLongPositionId(null);
         when(roundMapper.selectById(1L)).thenReturn(round);
 
-        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+        var failure = assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
             () -> resolver.requirePosition(1L, "LONG"));
+        assertEquals(3L, failure.credentialId());
+        assertNull(failure.positionId());
+        assertEquals("BTCUSDT", failure.symbol());
         verifyNoInteractions(stateService, positionMapper);
     }
 
