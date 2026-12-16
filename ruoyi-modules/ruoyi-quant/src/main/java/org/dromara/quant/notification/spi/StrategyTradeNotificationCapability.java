@@ -20,6 +20,8 @@ public interface StrategyTradeNotificationCapability {
 
     void notifyLiveBlocked(Long credentialId, String symbol, String reason);
 
+    void notifyProtectionFailure(Long credentialId, Long positionId, Long roundId, String legKey, String symbol, String reason);
+
     void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
 
