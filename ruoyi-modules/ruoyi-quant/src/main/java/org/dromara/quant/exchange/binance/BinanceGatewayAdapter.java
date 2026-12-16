@@ -887,7 +887,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      */
     @Override
     public AccountSnapshot queryAccountFresh(Credential credential) {
-        return queryAccountShared(credential, RestRequestScheduler.Kind.ACCOUNT);
+        // 余额覆盖校准必须取得本次调用发起后的交易所响应，不能加入更早启动的共享查询。
+        return queryAccountFromExchange(credential, RestRequestScheduler.Kind.ACCOUNT);
     }
 
     @Override
