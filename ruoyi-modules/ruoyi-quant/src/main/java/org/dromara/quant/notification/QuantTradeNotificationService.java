@@ -31,6 +31,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -893,6 +895,56 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             }
         } catch (RuntimeException ex) {
             log.warn("平仓成交事实核验失败，保留后台补偿任务 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId, ex);
+        }
+    }
+
+    @Override
+    public void notifyCloseByOrderDeferred(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                           BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
+                                           BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                                           String closeType, String reason, String eventKey) {
+        QuantCredential credential = notificationCredential(credentialId);
+        if (credential == null || orderId == null || entryPrice == null || entryPrice.signum() <= 0) {
+            log.warn("延迟平仓通知缺少账户、订单或开仓价 credentialId={} symbol={} orderId={}", credentialId, symbol, orderId);
+            return;
+        }
+        String resolvedEventKey = eventKey == null || eventKey.isBlank() ? "CLOSE:ORDER:" + orderId : eventKey;
+        QuantNotification pendingTask = enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity,
+            entryPrice, orderId, null, null, quoteAsset, maximumReturnRate, openTime, triggerReturnRate,
+            closeType, reason, resolvedEventKey);
+        if (pendingTask == null || "SENT".equalsIgnoreCase(pendingTask.getStatus())) {
+            return;
+        }
+        Runnable dispatch = () -> {
+            try {
+                notificationExecutor.execute(() -> {
+                    try {
+                        if (tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice,
+                            orderId, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey)) {
+                            markCloseFactSent(pendingTask);
+                        } else {
+                            log.warn("延迟平仓成交事实尚未完整确认，保留后台补偿任务 credentialId={} symbol={} orderId={}",
+                                credentialId, symbol, orderId);
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("延迟平仓通知核验失败，保留后台补偿任务 credentialId={} symbol={} orderId={}",
+                            credentialId, symbol, orderId, ex);
+                    }
+                });
+            } catch (RuntimeException ex) {
+                log.warn("延迟平仓通知任务提交失败，保留持久化补偿任务 credentialId={} symbol={} orderId={}",
+                    credentialId, symbol, orderId, ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatch.run();
+                }
+            });
+        } else {
+            dispatch.run();
         }
     }
 
