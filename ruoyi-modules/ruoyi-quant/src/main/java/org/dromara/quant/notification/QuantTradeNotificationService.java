@@ -10,7 +10,6 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
-import org.dromara.quant.execution.ConfirmedTradeFill;
 import org.dromara.quant.execution.CloseNotificationEvent;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
@@ -288,26 +287,6 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                            int leverage, BigDecimal openRatio, String reason) {
         notifyOpen(execution, strategy, notificationCredential(credentialId), leverage, openRatio, reason);
-    }
-
-    @Override
-    public void notifyFill(ConfirmedTradeFill fill) {
-        String action = "OPEN".equals(fill.role()) ? "开仓" : "平仓";
-        String subject = "策略成交通知 - " + (fill.strategyName() == null || fill.strategyName().isBlank()
-            ? "策略" + fill.strategyId() : fill.strategyName());
-        String content = "策略: " + (fill.strategyName() == null || fill.strategyName().isBlank()
-                ? "策略" + fill.strategyId() : fill.strategyName()) + "\n"
-            + "账户模式: " + fill.runMode() + "\n"
-            + "交易对: " + fill.symbol() + "\n"
-            + "动作: " + action + "\n"
-            + "持仓方向: " + fill.positionSide() + "\n"
-            + "订单号: " + fill.orderId() + "\n"
-            + "成交编号: " + fill.tradeId() + "\n"
-            + "本次成交数量: " + fill.quantity().stripTrailingZeros().toPlainString() + "\n"
-            + "当前订单累计成交数量: " + fill.cumulativeQuantity().stripTrailingZeros().toPlainString() + "\n"
-            + "成交价格: " + fill.price().stripTrailingZeros().toPlainString() + "\n"
-            + "成交时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.ofInstant(fill.filledAt(), NOTIFICATION_ZONE));
-        send(fill.credentialId(), subject, content, fill.eventKey());
     }
 
     @Override
