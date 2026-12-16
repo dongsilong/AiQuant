@@ -123,6 +123,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
 
         Process authorization = null;
         Process release = null;
+        Process staleNode = null;
         try {
             DataSource dataSource = new DriverManagerDataSource(databaseUrl, username, password);
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -163,7 +164,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 WHERE credential_id=2 AND symbol='BTCUSDT'
                   AND lease_type='COMPUTE' AND scope_strategy_id=9
                 """);
-            Process staleNode = startNodeProcess("authorize-once", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
+            staleNode = startNodeProcess("authorize-once", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             try (BufferedReader staleOutput = new BufferedReader(
                 new InputStreamReader(staleNode.getInputStream(), StandardCharsets.UTF_8))) {
                 assertTrue(staleNode.waitFor(10, TimeUnit.SECONDS), "stale node check did not finish");
@@ -177,6 +178,9 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             }
             if (release != null && release.isAlive()) {
                 release.destroyForcibly();
+            }
+            if (staleNode != null && staleNode.isAlive()) {
+                staleNode.destroyForcibly();
             }
             try (var connection = DriverManager.getConnection(baseUrl, username, password);
                  var statement = connection.createStatement()) {
