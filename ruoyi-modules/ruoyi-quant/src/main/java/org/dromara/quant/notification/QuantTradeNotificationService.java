@@ -745,13 +745,47 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         String feeText = !commissionComplete || commissions.isEmpty() ? "N/A（成交手续费字段不完整）" :
             commissions.entrySet().stream().map(entry -> fee4(entry.getValue()) + " " + entry.getKey())
                 .collect(java.util.stream.Collectors.joining(", "));
+        ExchangeGateway.AccountSnapshot account = null;
         if (withinCloseSnapshotWindow(closeTime)) {
             Long snapshotOrderId = orderIds.getLast();
             QuantNotification snapshotTask = enqueuePendingCloseSnapshot(credential.getId(), symbol, snapshotOrderId,
                 null, closeTime, null, null, null, null);
-            if (snapshotTask != null && captureCloseEquitySnapshot(credential.getId(), exchangeCredential,
-                symbol, snapshotOrderId, null, closeTime, null, null, null, null)) {
-                markCloseFactSent(snapshotTask);
+            String ownerToken = UUID.randomUUID().toString();
+            LocalDateTime leaseUntil = LocalDateTime.now().plusSeconds(30);
+            boolean snapshotClaimed = snapshotTask != null && snapshotTask.getId() != null
+                && notificationMapper.claim(snapshotTask.getId(), ownerToken, leaseUntil) == 1;
+            if (snapshotClaimed) {
+                snapshotTask.setStatus("SENDING");
+                snapshotTask.setOwnerToken(ownerToken);
+                snapshotTask.setLeaseUntil(leaseUntil);
+                Instant restRequestStartedAt = Instant.now();
+                try {
+                    account = gateway.queryAccountFresh(exchangeCredential);
+                    Instant restResponseReceivedAt = Instant.now();
+                    boolean persisted = withinCloseSnapshotWindow(closeTime)
+                        && persistCloseEquitySnapshot(credential.getId(), symbol, snapshotOrderId, account,
+                            "REST_CLOSE_QUERY", closeTime, null, null, null, restRequestStartedAt, restResponseReceivedAt);
+                    if (persisted && hasCompleteCloseEquitySnapshot(credential.getId(), symbol, snapshotOrderId)) {
+                        snapshotTask.setStatus("SENT");
+                        snapshotTask.setSentAt(LocalDateTime.now());
+                        snapshotTask.setNextRetryAt(null);
+                        snapshotTask.setLastError(null);
+                    } else {
+                        retryCloseFactTask(snapshotTask, "聚合平仓后的 REST 资金采样尚未完整");
+                    }
+                } catch (RuntimeException ex) {
+                    retryCloseFactTask(snapshotTask, "聚合平仓后的账户资金快照获取或持久化失败: " + ex.getClass().getSimpleName());
+                    log.warn("聚合平仓后的账户资金快照获取或持久化失败 credentialId={} orderIds={}",
+                        credential.getId(), orderIds, ex);
+                } finally {
+                    updateClaimedFactPendingTask(snapshotTask, ownerToken);
+                }
+            } else if (snapshotTask != null) {
+                try {
+                    account = gateway.queryAccountFresh(exchangeCredential);
+                } catch (RuntimeException ex) {
+                    log.warn("聚合平仓并发资金快照兜底查询失败 credentialId={} orderIds={}", credential.getId(), orderIds, ex);
+                }
             }
         }
         String asset = safe(quoteAsset);
@@ -773,7 +807,10 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "最大回报率: " + percentage(maximumReturnRate) + "\n"
             + "交易所已实现盈亏（未扣手续费）: " + amount2(realizedPnl) + " " + asset + "\n"
             + "手续费: " + feeText + "\n"
-            + "平仓后账户资金: 待核实\n"
+            + "平仓后账户资金\n"
+            + "钱包余额: " + (account == null ? "待核实" : amount2(account.walletBalance()) + " " + asset) + "\n"
+            + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
+            + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
             + "时间: " + LocalDateTime.now();
         return send(credential.getId(), subject, content, eventKey);
     }
