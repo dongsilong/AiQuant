@@ -414,7 +414,7 @@ class QuantTradeNotificationServiceTest {
                 BigDecimal.TEN, 99L, "USDT", null, Instant.parse("2026-12-16T00:00:00Z"),
                 null, "STOP", "test close", "dual-close-99");
 
-            verify(mapper).insert(argThat(row -> "FACT_PENDING".equals(row.getChannel())
+            verify(mapper).insert(argThat((QuantNotification row) -> "FACT_PENDING".equals(row.getChannel())
                 && "dual-close-99".equals(row.getEventKey())));
             verifyNoInteractions(gateway, executor);
 
