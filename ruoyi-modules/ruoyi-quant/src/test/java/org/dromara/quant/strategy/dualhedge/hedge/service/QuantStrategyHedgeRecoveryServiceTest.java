@@ -3,9 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.strategy.domain.QuantStrategy;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -30,10 +28,9 @@ class QuantStrategyHedgeRecoveryServiceTest {
     private final QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgePositionLinkService positionLink = mock(QuantStrategyHedgePositionLinkService.class);
     private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
-    private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final StrategyTradeNotificationCapability notificationService = mock(StrategyTradeNotificationCapability.class);
     private final QuantStrategyHedgeRecoveryService service =
-        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink, strategyMapper, credentialMapper, notificationService);
+        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink, strategyMapper, notificationService);
 
     @Test
     void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
@@ -123,10 +120,6 @@ class QuantStrategyHedgeRecoveryServiceTest {
             ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER);
         when(positionLink.attachConfirmedPosition(10L, "LONG", 4)).thenReturn(confirmed);
         when(strategyMapper.selectById(2L)).thenReturn(new QuantStrategy());
-        var credential = new QuantCredential();
-        credential.setId(3L);
-        credential.setRunMode("TESTNET");
-        when(credentialMapper.selectById(3L)).thenReturn(credential);
 
         service.recoverConfirmedOpenLeg(10L, "LONG");
 
