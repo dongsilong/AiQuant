@@ -72,6 +72,29 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void attachesPositionWhenFirstTakeProfitIsBelowMarketStep() {
+        var round = round();
+        var state = state("LONG", 101L, "cycle-long");
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("0");
+        symbol.setExchangeStatus("TRADING");
+        symbol.setMarketQuantityStep(new BigDecimal("1"));
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
+
+        service.attachConfirmedPosition(1L, "LONG", 4);
+
+        assertEquals(BigDecimal.ZERO, state.getFirstTakeProfitTargetQty());
+        verify(stateService).save(state);
+        verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
+    }
+
+    @Test
     void attachesShortPositionThroughItsIndependentRoundColumn() {
         var round = round();
         round.setShortLegStatus("OPEN");
