@@ -391,6 +391,7 @@ class QuantTradeNotificationServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var jdbc = mock(QuantTradeNotificationQueryMapper.class);
         var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("trades@example.test");
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
             mock(MessageService.class), jdbc, gateway, mock(TaskExecutor.class));
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
@@ -423,9 +424,16 @@ class QuantTradeNotificationServiceTest {
             99L, "USDT", new BigDecimal("5.86351456"), null, null, "MANUAL", "test close", "manual-close-99");
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, times(3)).insert(rows.capture());
+        verify(mapper, times(4)).insert(rows.capture());
         var notifications = rows.getAllValues();
-        var content = notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow().getContent();
+        var systemNotice = notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow();
+        var emailNotice = notifications.stream().filter(row -> "EMAIL".equals(row.getChannel())).findFirst().orElseThrow();
+        var content = systemNotice.getContent();
+        assertEquals("manual-close-99", systemNotice.getEventKey());
+        assertEquals(systemNotice.getEventKey(), emailNotice.getEventKey());
+        assertEquals(1, notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).count());
+        assertEquals(1, notifications.stream().filter(row -> "EMAIL".equals(row.getChannel())).count());
+        assertTrue(content.contains("平仓数量: 2"));
         var factTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
             && "99".equals(row.getRecipient())).findFirst().orElseThrow();
         var snapshotTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
