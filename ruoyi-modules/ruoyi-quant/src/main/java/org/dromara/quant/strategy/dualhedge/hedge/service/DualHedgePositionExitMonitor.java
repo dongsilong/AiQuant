@@ -91,9 +91,6 @@ public class DualHedgePositionExitMonitor {
             BigDecimal executed = state.getFirstTakeProfitExecutedQty() == null
                 ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
             remainingFirstTakeProfitQty = remainingFirstTakeProfitQty.subtract(executed);
-            if (remainingFirstTakeProfitQty.signum() <= 0) {
-                return;
-            }
         }
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
             roi, maximum, firstTakeProfitTriggered, state.getPositionQty(), remainingFirstTakeProfitQty);
