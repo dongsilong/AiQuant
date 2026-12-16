@@ -993,6 +993,63 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void multipleProtectionOrdersProduceOneAggregatedSystemAndEmailNotification() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-protection-child-aggregate-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var properties = new org.dromara.quant.config.QuantProperties();
+        properties.getNotification().setDefaultEmails("trades@example.test");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
+        var inserted = new java.util.ArrayList<QuantNotification>();
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            var row = (QuantNotification) invocation.getArgument(0);
+            row.setId((long) inserted.size() + 1);
+            inserted.add(row);
+            return 1;
+        });
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test");
+        credential.setApiKey("test-key");
+        credential.setSecretKey("test-secret");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("LIVE");
+        var closeTime = Instant.parse("2026-12-07T01:00:00Z");
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), anyLong(), isNull())).thenAnswer(invocation -> {
+            Long orderId = invocation.getArgument(2);
+            return new ExchangeGateway.OrderSnapshot("BTCUSDT", orderId, "client-" + orderId, "SELL",
+                "STOP_MARKET", "FILLED", BigDecimal.ZERO, new BigDecimal("0.5"), new BigDecimal("0.5"),
+                closeTime, new BigDecimal("100"));
+        });
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), anyLong(), any(), eq(1000L))).thenAnswer(invocation -> {
+            Long orderId = invocation.getArgument(2);
+            return List.of(new ExchangeGateway.TradeSnapshot("BTCUSDT", orderId, orderId, "SELL",
+                new BigDecimal("0.5"), new BigDecimal(orderId == 91L ? "100" : "102"),
+                new BigDecimal("0.01"), new BigDecimal("1"), closeTime, "USDT"));
+        });
+
+        service.notifyCloseByProtectionOrders(null, credential, 21L, "cycle-abc", "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.valueOf(100), List.of(91L, 92L), "USDT", null,
+            Instant.parse("2026-12-07T00:00:00Z"), null, "EXCHANGE_PROTECTION", "two child orders",
+            "POSITION:10:51:close-2");
+
+        var system = inserted.stream().filter(row -> "SYSTEM".equals(row.getChannel())).toList();
+        var email = inserted.stream().filter(row -> "EMAIL".equals(row.getChannel())).toList();
+        assertEquals(1, system.size());
+        assertEquals(1, email.size());
+        assertEquals(system.getFirst().getEventKey(), email.getFirst().getEventKey());
+        assertEquals("POSITION:10:51:close-2", system.getFirst().getEventKey());
+        assertTrue(system.getFirst().getContent().contains("平仓订单: 91, 92"));
+        assertTrue(system.getFirst().getContent().contains("平仓数量: 1"));
+        assertTrue(system.getFirst().getContent().contains("实际平仓均价: 101"));
+        assertTrue(system.getFirst().getContent().contains("交易所已实现盈亏（未扣手续费）: 2.00 USDT"));
+        assertEquals(1, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
+    }
+
+    @Test
     void singleProtectionChildCloseUsesLogicalCloseEventKey() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
