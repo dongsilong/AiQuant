@@ -1,6 +1,13 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
@@ -16,6 +23,7 @@ import java.util.Set;
  * 双向开仓恢复编排：只接受已精确恢复且交易所订单已终结的 OPEN 执行事实。
  * 订单身份、腿状态和持仓身份在同一事务中推进；任一成交或持仓事实不完整时整体回滚。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class QuantStrategyHedgeRecoveryService {
@@ -32,6 +40,9 @@ public class QuantStrategyHedgeRecoveryService {
     private final QuantStrategyHedgeExecutionLinkService executionLinkService;
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgePositionLinkService positionLinkService;
+    private final QuantStrategyMapper strategyMapper;
+    private final QuantCredentialMapper credentialMapper;
+    private final StrategyTradeNotificationCapability notificationService;
 
     /**
      * 恢复一条已由交易所精确确认的开仓腿，并绑定该腿的真实持仓。
@@ -92,6 +103,27 @@ public class QuantStrategyHedgeRecoveryService {
         if (!"OPEN".equals(confirmedLegStatus)) {
             throw new RecoveryConflictException(roundId, legKey, "持仓腿未进入 OPEN 状态");
         }
-        positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
+        ConfirmedOpenExecution confirmedOpen = positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
+        notifyConfirmedOpen(round, confirmedOpen, legKey);
+    }
+    private void notifyConfirmedOpen(QuantStrategyHedgeRound round, ConfirmedOpenExecution execution, String legKey) {
+        if (execution == null) {
+            return;
+        }
+        QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
+        QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
+        if (strategy == null || credential == null || round.getLeverage() == null || round.getLeverage() <= 0
+            || round.getMarginRatio() == null || round.getMarginRatio().signum() <= 0) {
+            log.error("双向策略开仓已确认，但通知上下文不完整，等待后续恢复 roundId={} legKey={} positionId={}",
+                round.getId(), legKey, execution.positionId());
+            return;
+        }
+        try {
+            notificationService.notifyOpen(execution, strategy, credential.getId(), round.getLeverage(),
+                round.getMarginRatio(), "双向策略15m斜率信号开仓");
+        } catch (RuntimeException ex) {
+            log.error("双向策略开仓通知入队失败，不影响已确认持仓及保护恢复 roundId={} legKey={} positionId={}",
+                round.getId(), legKey, execution.positionId(), ex);
+        }
     }
 }
