@@ -691,7 +691,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             return notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getCredentialId, credential.getId()).eq(QuantNotification::getChannel, "FACT_PENDING")
                 .eq(QuantNotification::getRecipient, taskKey).last("LIMIT 1"));
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             log.error("多保护子订单逻辑平仓待核验任务持久化失败 credentialId={} taskKey={}", credential.getId(), taskKey, ex);
             return null;
         }
