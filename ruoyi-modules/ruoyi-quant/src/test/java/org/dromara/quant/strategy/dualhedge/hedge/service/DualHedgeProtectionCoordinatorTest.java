@@ -71,6 +71,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
 
         verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT", "双向策略 SHORT 腿硬止损尚未确认，持仓保持保护阻断");
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
     }
 
@@ -100,6 +101,7 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 11L, 1L, "LONG", "BTCUSDT", "双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
         verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
     }
 
