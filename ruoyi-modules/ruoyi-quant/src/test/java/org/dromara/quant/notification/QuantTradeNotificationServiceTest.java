@@ -86,12 +86,9 @@ class QuantTradeNotificationServiceTest {
         var properties = new QuantProperties();
         properties.getNotification().setDefaultEmails("test@example.invalid");
         var executor = mock(TaskExecutor.class);
-        var dispatched = new java.util.concurrent.atomic.AtomicInteger();
         org.mockito.Mockito.doAnswer(invocation -> {
             Runnable task = invocation.getArgument(0);
-            if (dispatched.getAndIncrement() == 0) {
-                task.run();
-            }
+            task.run();
             return null;
         }).when(executor).execute(any(Runnable.class));
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
