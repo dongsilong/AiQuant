@@ -3728,6 +3728,11 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
         if (exit == null || runtime.position == null || runtime.hasPendingAction()) {
             return;
         }
+        if (exit.markFirstTakeProfitTriggered() && runtime.state != null
+            && runtime.state.getFirstTakeProfitTargetQty() != null
+            && runtime.state.getFirstTakeProfitTargetQty().signum() == 0) {
+            return;
+        }
         // 部分退出不能与仍在挂载的快照保护并行，否则撤掉旧条件单后可能被异步重新挂回。
         if (exit.quantityRate() != null && exit.quantityRate().compareTo(BigDecimal.ONE) < 0 && runtime.protectionSyncing.get()) {
             return;
