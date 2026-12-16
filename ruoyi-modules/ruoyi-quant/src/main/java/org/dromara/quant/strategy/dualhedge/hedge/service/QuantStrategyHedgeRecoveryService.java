@@ -2,9 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
-import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -41,7 +39,6 @@ public class QuantStrategyHedgeRecoveryService {
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgePositionLinkService positionLinkService;
     private final QuantStrategyMapper strategyMapper;
-    private final QuantCredentialMapper credentialMapper;
     private final StrategyTradeNotificationCapability notificationService;
 
     /**
@@ -103,23 +100,22 @@ public class QuantStrategyHedgeRecoveryService {
         if (!"OPEN".equals(confirmedLegStatus)) {
             throw new RecoveryConflictException(roundId, legKey, "持仓腿未进入 OPEN 状态");
         }
-        ConfirmedOpenExecution confirmedOpen = positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
+        ConfirmedOpenPosition confirmedOpen = positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
         notifyConfirmedOpen(round, confirmedOpen, legKey);
     }
-    private void notifyConfirmedOpen(QuantStrategyHedgeRound round, ConfirmedOpenExecution execution, String legKey) {
+    private void notifyConfirmedOpen(QuantStrategyHedgeRound round, ConfirmedOpenPosition execution, String legKey) {
         if (execution == null) {
             return;
         }
         try {
             QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
-            QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
-            if (strategy == null || credential == null || round.getLeverage() == null || round.getLeverage() <= 0
+            if (strategy == null || round.getLeverage() == null || round.getLeverage() <= 0
                 || round.getMarginRatio() == null || round.getMarginRatio().signum() <= 0) {
                 log.error("双向策略开仓已确认，但通知上下文不完整 roundId={} legKey={} positionId={}",
                     round.getId(), legKey, execution.positionId());
                 return;
             }
-            notificationService.notifyOpen(execution, strategy, credential.getId(), round.getLeverage(),
+            notificationService.notifyOpen(execution, strategy, round.getCredentialId(), round.getLeverage(),
                 round.getMarginRatio(), "双向策略15m斜率信号开仓");
         } catch (RuntimeException ex) {
             log.error("双向策略开仓通知入队失败，不影响已确认持仓及保护恢复 roundId={} legKey={} positionId={}",
