@@ -10,6 +10,7 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.CloseNotificationEvent;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
@@ -300,6 +301,24 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                            int leverage, BigDecimal openRatio, String reason) {
         notifyOpen(execution, strategy, notificationCredential(credentialId), leverage, openRatio, reason);
+    }
+
+    @Override
+    public void notifyOpen(ConfirmedOpenPosition position, QuantStrategy strategy, Long credentialId,
+                           int leverage, BigDecimal openRatio, String reason) {
+        Objects.requireNonNull(position, "已核验开仓持仓事实不能为空");
+        QuantCredential credential = notificationCredential(credentialId);
+        if (credential == null || !Objects.equals(position.credentialId(), credentialId)
+            || credential.getRunMode() == null || credential.getRunMode().isBlank()) {
+            log.error("已核验开仓通知缺少有效凭证运行模式 credentialId={} positionId={}", credentialId, position.positionId());
+            return;
+        }
+        ConfirmedOpenExecution execution = new ConfirmedOpenExecution(position.credentialId(), position.strategyId(),
+            position.strategyInstanceId(), position.positionId(), position.idempotencyKey(), position.symbol(),
+            position.direction(), credential.getRunMode(), position.orderExecutedQuantity(), position.orderAveragePrice(),
+            position.positionQuantity(), position.positionAveragePrice(), position.confirmedAt(),
+            position.exchangeOrderId(), position.clientOrderId(), position.source());
+        notifyOpen(execution, strategy, credentialId, leverage, openRatio, reason);
     }
 
     @Override
