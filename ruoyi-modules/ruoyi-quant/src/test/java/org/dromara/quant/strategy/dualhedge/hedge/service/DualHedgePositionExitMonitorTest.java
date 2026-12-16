@@ -95,6 +95,8 @@ class DualHedgePositionExitMonitorTest {
         QuantStrategyPositionState state = openLong();
         state.setFirstTakeProfitTargetQty(BigDecimal.ZERO);
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(positions.updateMaximumReturnRate(eq(7L), eq("LONG"), eq(31L), eq("cycle-long"), any()))
+            .thenReturn(1);
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
 
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
