@@ -81,7 +81,7 @@ class TradingPreparationServiceTest {
         preparation.get(2, TimeUnit.SECONDS);
 
         assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
-        verify(balances, times(4)).requireSnapshot(1L);
+        verify(balances, times(5)).requireSnapshot(1L);
         verify(balances, times(1)).refresh(1L);
     }
 
