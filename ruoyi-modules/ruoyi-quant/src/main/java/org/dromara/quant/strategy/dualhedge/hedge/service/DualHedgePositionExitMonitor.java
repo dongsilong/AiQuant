@@ -40,19 +40,20 @@ public class DualHedgePositionExitMonitor {
             return;
         }
         try {
-            evaluateLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot.markPrice());
+            evaluateLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot);
         } catch (RuntimeException ex) {
             log.warn("双向策略 LONG 腿退出评估失败，继续监督 SHORT 腿 instanceId={} symbol={}", instanceId, symbol, ex);
         }
         try {
-            evaluateLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot.markPrice());
+            evaluateLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot);
         } catch (RuntimeException ex) {
             log.warn("双向策略 SHORT 腿退出评估失败，保留原持仓事实 instanceId={} symbol={}", instanceId, symbol, ex);
         }
     }
 
     private void evaluateLeg(Long instanceId, Long strategyId, Long credentialId, String symbol,
-                             String legKey, BigDecimal markPrice) {
+                             String legKey, DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
+        BigDecimal markPrice = snapshot.markPrice();
         QuantStrategyPositionState state = positionStateService.findByInstance(instanceId, legKey);
         if (!isOpen(state) || !legKey.equals(state.getLegKey())
             || !legKey.equalsIgnoreCase(state.getDirection()) || state.getPositionId() == null
@@ -99,6 +100,11 @@ public class DualHedgePositionExitMonitor {
         if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
             return;
         }
+        DualHedgeSlopeSignalEvaluator.DisplayEvaluation slope = DualHedgeSlopeSignalEvaluator.evaluateDisplay(
+            markPrice, snapshot.klineOpenPrice(), java.util.Map.of()).orElse(null);
+        log.info("双向策略实时平仓信号 instanceId={} symbol={} legKey={} price={} slopePercent={} degrees={} action={}",
+            instanceId, symbol, legKey, markPrice, slope == null ? null : slope.slopePercent(),
+            slope == null ? null : slope.angleDegrees(), decision.action());
         QuantStrategyHedgeRound round = findOpenRound(
             instanceId, strategyId, credentialId, symbol, legKey, state.getPositionId());
         if (round == null) {

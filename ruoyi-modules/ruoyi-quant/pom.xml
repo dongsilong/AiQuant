@@ -187,6 +187,9 @@
                                 <testInclude>**/StrategyFillSyncCursorMapperTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenNotificationTest.java</testInclude>
+                                <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>
+                                <testInclude>**/StrategyTradeFillNotificationTest.java</testInclude>
+                                <testInclude>**/StrategyTradeFillLifecycleServiceTest.java</testInclude>
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeExtensionCoordinatorTest.java</testInclude>

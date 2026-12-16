@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
+    void parsesOnlyActualOrderTradeUpdatesAsTypedFills() {
+        var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
+        String filled = "{\"e\":\"ORDER_TRADE_UPDATE\",\"E\":1796461200000,\"o\":{\"x\":\"TRADE\",\"s\":\"BTCUSDT\",\"S\":\"BUY\",\"i\":101,\"t\":501,\"l\":\"0.02\",\"z\":\"0.05\",\"L\":\"91000.5\",\"T\":1796461200000,\"ps\":\"LONG\"}}";
+        String statusOnly = "{\"e\":\"ORDER_TRADE_UPDATE\",\"E\":1796461200000,\"o\":{\"x\":\"NEW\",\"s\":\"BTCUSDT\",\"S\":\"BUY\",\"i\":101,\"t\":-1,\"l\":\"0\",\"z\":\"0\",\"L\":\"0\",\"T\":1796461200000,\"ps\":\"LONG\"}}";
+
+        var tradeEvent = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "parseUserDataEvent", filled);
+        var statusEvent = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "parseUserDataEvent", statusOnly);
+
+        var fill = ((ExchangeGateway.UserDataEvent) tradeEvent).fill();
+        assertNotNull(fill);
+        assertEquals(501L, fill.tradeId());
+        assertEquals(101L, fill.orderId());
+        assertEquals("BTCUSDT", fill.symbol());
+        assertEquals(new java.math.BigDecimal("0.02"), fill.quantity());
+        assertEquals(new java.math.BigDecimal("0.05"), fill.cumulativeQuantity());
+        assertNull(((ExchangeGateway.UserDataEvent) statusEvent).fill());
+    }
+
+    @Test
     void parsesOfficialSdkSymbolConfigurationResponse() {
         var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
             .symbol("ERAUSDT")
@@ -519,6 +538,21 @@ class BinanceGatewayAdapterTest {
             }
             return "ok";
         }, RestRequestScheduler.Kind.ACCOUNT, "LIVE");
+
+        assertEquals("ok", result);
+        assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void retriesHttp2StreamResetIoFailure() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        String result = BinanceGatewayAdapter.executeWithNetworkRetries(() -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("SDK HTTP/2 request failure",
+                    new java.io.IOException("stream was reset: CANCEL"));
+            }
+            return "ok";
+        }, RestRequestScheduler.Kind.BACKGROUND, "LIVE");
 
         assertEquals("ok", result);
         assertEquals(2, attempts.get());

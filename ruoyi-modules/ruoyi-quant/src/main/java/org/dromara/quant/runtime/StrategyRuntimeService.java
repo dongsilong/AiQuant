@@ -186,6 +186,7 @@ public class StrategyRuntimeService {
      * 交易通知服务。
      */
     private final StrategyTradeNotificationCapability notificationService;
+    private final StrategyRuntimeNotificationService runtimeNotificationService;
     /**
      * 用于执行需要数据库原子语义的 SQL 操作。
      */
@@ -253,7 +254,7 @@ public class StrategyRuntimeService {
                                             String closeType, String reason, boolean markFirstTakeProfitTriggered,
                                             BigDecimal firstTakeProfitQuantity, List<Long> confirmedProtectionOrderIds) {
         if (closedQuantity != null && closedQuantity.signum() > 0) {
-            notifyCloseSafely(runtime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason,
+            runtimeNotificationService.notifyClose(runtime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason,
                 confirmedProtectionOrderIds);
         }
         blockCloseCandle(runtime, klineOpenTime);
@@ -279,78 +280,6 @@ public class StrategyRuntimeService {
         stateService.updateOtherRecoveryState(runtime.state.getId(), false, false);
         return true;
     }
-
-    private void notifyPositionReconciliationSafely(ActiveRuntime runtime, QuantPosition previousPosition,
-                                                    BigDecimal closedQuantity, BigDecimal remainingQuantity, String reason) {
-        if (runtime.state == null || previousPosition.getId() == null
-            || runtime.state.getPositionCycleKey() == null || runtime.state.getPositionCycleKey().isBlank()
-            || previousPosition.getEntryPrice() == null || previousPosition.getEntryPrice().signum() <= 0) {
-            log.warn("持仓变化已确认，但缺少周期或开仓参考价，暂不能生成待核实通知 instanceId={} positionId={} symbol={}",
-                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        String eventKey = "POSITION_RECONCILIATION:" + runtime.credential.getId() + ":" + previousPosition.getId()
-            + ":" + remainingQuantity.stripTrailingZeros().toPlainString();
-        Instant openTime = runtime.state.getOpenedAt() == null ? null
-            : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-        try {
-            notificationService.notifyPositionReconciliation(runtime.strategy, runtime.credential.getId(), runtime.instance.getId(),
-                previousPosition.getId(), runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(),
-                previousPosition.getPositionSide(), previousPosition.getQuantity(), closedQuantity, remainingQuantity,
-                previousPosition.getEntryPrice(), runtime.symbol.getQuoteAsset(), runtime.state.getMaximumReturnRate(),
-                openTime, eventKey, reason);
-        } catch (RuntimeException ex) {
-            log.error("持仓变化待核实通知处理失败 instanceId={} positionId={} symbol={}",
-                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), ex);
-            throw ex;
-        }
-    }
-
-    private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
-                                   BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
-        notifyCloseSafely(runtime, direction, quantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason, null);
-    }
-
-    private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
-                                   BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason,
-                                   List<Long> confirmedProtectionOrderIds) {
-        try {
-            BigDecimal maximumReturnRate = runtime.state == null ? null : runtime.state.getMaximumReturnRate();
-            String eventKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
-            if ((eventKey == null || eventKey.isBlank()) && runtime.state != null && runtime.state.getPositionId() != null) {
-                BigDecimal remaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                eventKey = "POSITION:" + runtime.credential.getId() + ":" + runtime.state.getPositionId() + ":"
-                    + (remaining == null ? "0" : remaining.stripTrailingZeros().toPlainString());
-            }
-            Instant openTime = runtime.state == null || runtime.state.getOpenedAt() == null ? null
-                : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-            if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-                var account = paperTradingService.find(runtime.credential.getId());
-                notificationService.notifyClosePaper(runtime.strategy, runtime.credential.getId(), runtime.symbol.getSymbol(), direction, quantity, entryPrice,
-                    closePrice, profitAmount, runtime.symbol.getQuoteAsset(), account == null ? null : account.getBalance(),
-                    account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(), maximumReturnRate,
-                    openTime, Instant.now(), profitRate, closeType, reason, eventKey);
-            } else {
-                Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
-                if (confirmedProtectionOrderIds != null && !confirmedProtectionOrderIds.isEmpty()) {
-                    notificationService.notifyCloseByProtectionOrders(runtime.strategy, runtime.credential.getId(), runtime.instance.getId(),
-                        runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, confirmedProtectionOrderIds, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate,
-                        closeType, reason, eventKey);
-                } else if (orderId != null) {
-                    notificationService.notifyCloseByOrder(runtime.strategy, runtime.credential.getId(), runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, orderId, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason, eventKey);
-                } else {
-                    notificationService.notifyCloseByStrategyOrder(runtime.strategy, runtime.credential.getId(), runtime.instance.getId(),
-                        runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason, eventKey);
-                }
-            }
-        } catch (RuntimeException ex) {
-            log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}", runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
-        }
-    }
-
 
     /** 更新普通恢复来源，并在内存中同步聚合门禁，避免 PAPER 恢复覆盖保护恢复状态。 */
     private void updateOtherRecoveryState(QuantStrategyPositionState state, boolean recoveryRequired, boolean unsafeRecovery) {
@@ -1270,7 +1199,7 @@ public class StrategyRuntimeService {
                         } else {
                             updateOtherRecoveryState(runtime.state, true, true);
                             try {
-                                notifyPositionReconciliationSafely(runtime, previousPosition, closedQty,
+                                runtimeNotificationService.notifyPositionReconciliation(runtime, previousPosition, closedQty,
                                     runtime.position.getQuantity(), "交易所快照确认持仓减少，但未找到数量完全匹配的成交明细");
                             } catch (RuntimeException ex) {
                                 runtime.position = previousPosition;
@@ -1325,7 +1254,7 @@ public class StrategyRuntimeService {
                         } else {
                             updateOtherRecoveryState(runtime.state, true, true);
                             try {
-                                notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
+                                runtimeNotificationService.notifyPositionReconciliation(runtime, previousPosition, closedQty, BigDecimal.ZERO,
                                     "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
                             } catch (RuntimeException ex) {
                                 runtime.position = previousPosition;
@@ -1914,6 +1843,10 @@ public class StrategyRuntimeService {
         if (runtime == null || event == null) {
             return;
         }
+        if (!event.replay() && event.price() != null) {
+            log.info("策略收到实时行情 instanceId={} symbol={} price={} eventType={}", runtime.instance.getId(),
+                runtime.symbol.getSymbol(), event.price(), event.type());
+        }
         long callbackStartedNanos = System.nanoTime();
         String freshnessFailure = marketEventFreshnessFailure(runtime, event);
         if (freshnessFailure != null) {
@@ -2377,6 +2310,11 @@ public class StrategyRuntimeService {
         EntryMaSnapshot decisionMaSnapshot = runtime.entryMa.snapshot();
         StrategySlopeEvaluation decisionSlope = runtimeTelemetryService.supports(runtime.plugin)
             ? runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params) : null;
+        if (decisionSlope != null) {
+            log.info("****** ++++策略实时斜率 instanceId={} symbol={} price={} slopePercent={} degrees={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), price,
+                decisionSlope.slopePercent(), decisionSlope.degrees());
+        }
         if (decisionLogs != null && runtimeTelemetryService.supports(runtime.plugin)) {
             if (decisionSlope == null || !decisionSlope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
@@ -2472,7 +2410,7 @@ public class StrategyRuntimeService {
             logEntryDecision(runtime, context, "POSITION_OPEN", "该策略实例已有持仓，不重复开仓");
             log.debug("持仓处理：跳过开仓并检查退出条件和保护单 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
             // 先处理已经越过阈值的本地退出，避免先挂已穿价的条件单。
-            evaluateExit(runtime, context);
+            evaluateExit(runtime, context, decisionSlope);
             if (runtime.position != null && !runtime.hasPendingAction() && System.currentTimeMillis() >= runtime.nextProtectionSyncAt) {
                 runtime.nextProtectionSyncAt = System.currentTimeMillis() + 2000;
                 syncPluginProtections(runtime, context);
@@ -2914,7 +2852,7 @@ public class StrategyRuntimeService {
             return;
         }
         if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
+            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前K 线时间");
             return;
         }
         if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
@@ -3245,10 +3183,12 @@ public class StrategyRuntimeService {
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
             ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, idempotencyKey, paper ? null : filledOpen, openTime);
             notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio, signal.get().reason());
-            log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
-             context.currentPrice(), quantity, signal.get().reason());
+            log.info("******实时策略开仓 instanceId={} symbol={} direction={} price={} slopePercent={} degrees={} quantity={} reason={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), direction, context.currentPrice(),
+                decisionSlope == null ? null : decisionSlope.slopePercent(),
+                decisionSlope == null ? null : decisionSlope.degrees(), quantity, signal.get().reason());
             if (positionLifecyclePolicy(runtime.plugin).evaluateExitAfterOpen()) {
-                evaluateExit(runtime, openedContext);
+                evaluateExit(runtime, openedContext, decisionSlope);
             }
             if (!runtime.exitCoordinating.get()) {
                 syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
@@ -3631,10 +3571,19 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
      * 根据当前持仓和实时价格计算退出信号。
      */
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context) {
-        evaluateExit(runtime, context, false);
+        evaluateExit(runtime, context, false, null);
+    }
+
+    private void evaluateExit(ActiveRuntime runtime, StrategyContext context, StrategySlopeEvaluation slope) {
+        evaluateExit(runtime, context, false, slope);
     }
 
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop) {
+        evaluateExit(runtime, context, forceHardStop, null);
+    }
+
+    private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop,
+                              StrategySlopeEvaluation slope) {
         synchronized (runtime) {
             List<ExitSignal> evaluated = forceHardStop
                 ? List.of(new ExitSignal("HARD_STOP_LOSS", BigDecimal.ONE, "硬止损超过 5 秒仍未确认生效，按未保护持仓执行紧急退出",
@@ -3691,7 +3640,7 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
                         return;
                     }
                     // 触发事实已经锁定；确认窗口中即便价格反弹仍完成该保护意图，不追用旧信号开仓。
-                    executeProtectedExit(runtime, context, leaseHeld, evaluated.getFirst());
+                    executeProtectedExit(runtime, context, leaseHeld, evaluated.getFirst(), slope);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 } catch (TradingReconciliationService.SnapshotSupersededException ex) {
@@ -3763,7 +3712,8 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
     /**
      * 在持仓租约和新鲜账户事实有效时提交保护退出。
      */
-    private void executeProtectedExit(ActiveRuntime runtime, StrategyContext context, AtomicBoolean leaseHeld, ExitSignal exit) {
+    private void executeProtectedExit(ActiveRuntime runtime, StrategyContext context, AtomicBoolean leaseHeld, ExitSignal exit,
+                                     StrategySlopeEvaluation slope) {
         if (exit == null || runtime.position == null || runtime.hasPendingAction()) {
             return;
         }
@@ -3880,8 +3830,9 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
                 syncPluginProtections(runtime, buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
                     runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime())));
             }
-            log.info("实时策略平仓 instanceId={} symbol={} type={} price={} quantity={} maximumReturnRate={} reason={}", runtime.instance.getId(),
-                runtime.symbol.getSymbol(), exit.type(), context.currentPrice(), quantity,
+            log.info("实时策略平仓 instanceId={} symbol={} type={} price={} slopePercent={} degrees={} quantity={} maximumReturnRate={} reason={}", runtime.instance.getId(),
+                runtime.symbol.getSymbol(), exit.type(), context.currentPrice(),
+                slope == null ? null : slope.slopePercent(), slope == null ? null : slope.degrees(), quantity,
                 maximumReturnRateBeforeClose == null ? "N/A" : maximumReturnRateBeforeClose.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%",
                 exit.reason());
             if (runtime.position == null) {
@@ -3996,7 +3947,7 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
                     updateOtherRecoveryState(runtime.state, true, true);
                 }
                 try {
-                    notifyPositionReconciliationSafely(runtime, before, before.getQuantity(), BigDecimal.ZERO,
+                    runtimeNotificationService.notifyPositionReconciliation(runtime, before, before.getQuantity(), BigDecimal.ZERO,
                         "交易所保护退出后已确认空仓，但未找到数量完全匹配的已验证成交明细");
                 } catch (RuntimeException ex) {
                     runtime.position = before;
@@ -5180,7 +5131,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             if (runtime.state.getPendingOrderId() == null) {
                 runtime.state.setPendingOrderId(order.orderId());
             }
-            notifyCloseSafely(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
+            runtimeNotificationService.notifyClose(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
                 order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单部分成交后终止，经交易所确认");
         }
         boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
@@ -5486,7 +5437,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, fill.quantity());
         BigDecimal profitRate = closePrice == null || entryPrice == null ? null
             : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
-        notifyCloseSafely(runtime, runtime.state.getDirection(), fill.quantity(), entryPrice, closePrice,
+        runtimeNotificationService.notifyClose(runtime, runtime.state.getDirection(), fill.quantity(), entryPrice, closePrice,
             profitAmount, profitRate, "EXCHANGE_PROTECTION",
             "人工平仓执行期间同一持仓周期的保护子订单独立成交", fill.orderIds());
     }

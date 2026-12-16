@@ -10,8 +10,10 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -30,8 +32,14 @@ class DualHedgeOpenReservationConsumerTest {
     private final ExecutionRecordService executionRecords = mock(ExecutionRecordService.class);
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
+    private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
     private final DualHedgeOpenReservationConsumer consumer = new DualHedgeOpenReservationConsumer(
-        rounds, opening, execution, executionRecords, balances, positions);
+        rounds, opening, execution, executionRecords, balances, positions, leases);
+
+    @BeforeEach
+    void acquireTradeLeaseByDefault() {
+        when(leases.acquireOrRenew(anyLong(), anyLong(), anyString(), anyLong())).thenReturn(true);
+    }
 
     @Test
     void rejectsOpeningWhenTheInstanceHasNoCurrentComputeLease() {
@@ -168,6 +176,20 @@ class DualHedgeOpenReservationConsumerTest {
 
         consumer.consume(11L, context(17L), 3L, preparation());
 
+        verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
+            anyInt(), anyString(), any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsReservedLegWhenTradeLeaseCannotBeProven() {
+        when(rounds.findById(11L)).thenReturn(round("OPENING"));
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 3L)).thenReturn(false);
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString());
         verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
             anyInt(), anyString(), any(), any(), any(), any());
     }

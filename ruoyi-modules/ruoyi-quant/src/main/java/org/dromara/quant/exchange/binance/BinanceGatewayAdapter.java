@@ -14,14 +14,6 @@ import com.binance.connector.client.derivatives_trading_usds_futures.rest.api.De
 import com.binance.connector.client.derivatives_trading_usds_futures.rest.model.*;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import lombok.extern.slf4j.Slf4j;
-import org.bouncycastle.crypto.CryptoException;
-import org.dromara.quant.config.QuantProperties;
-import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.exchange.ExchangeMarketPort;
-import org.dromara.quant.exchange.TradingSymbolValidator;
-import org.springframework.stereotype.Component;
-
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -32,6 +24,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.crypto.CryptoException;
+import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.ExchangeMarketPort;
+import org.dromara.quant.exchange.TradingSymbolValidator;
+import org.springframework.stereotype.Component;
 
 /**
  * Binance USDⓈ-M Futures SDK 13.x 适配器。SDK 类型只允许出现在本类。
@@ -535,7 +534,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
 
     private ExchangeInfo queryExchangeInfo(Credential credential, RestRequestScheduler.Kind requestKind) {
         try {
-            ApiResponse<ExchangeInformationResponse> response = api(credential, requestKind).exchangeInformation();
+            String runMode = credential == null ? "LIVE" : credential.runMode();
+            ApiResponse<ExchangeInformationResponse> response = executeWithNetworkRetries(
+                () -> api(credential, requestKind).exchangeInformation(), requestKind, runMode);
             List<SymbolRule> rules = new ArrayList<>();
             for (ExchangeInformationResponseSymbolsInner symbol : response.getData().getSymbols()) {
                 if (!"TRADING".equals(symbol.getStatus())) {
@@ -1211,7 +1212,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 || current instanceof java.security.cert.CertPathBuilderException) {
                 return false;
             }
-            if (current instanceof java.io.EOFException
+            if (current instanceof java.io.IOException
                 || current instanceof java.net.SocketException
                 || current instanceof java.net.SocketTimeoutException
                 || current instanceof java.net.ConnectException
@@ -2139,7 +2140,42 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         JsonObject json = gson.fromJson(text, JsonObject.class);
         String type = json.has("e") ? json.get("e").getAsString() : "UNKNOWN";
         Instant time = json.has("E") ? Instant.ofEpochMilli(json.get("E").getAsLong()) : Instant.now();
-        return new UserDataEvent(type, time, text, Instant.now());
+        return new UserDataEvent(type, time, text, Instant.now(), parseOrderFill(json));
+    }
+
+    private static ExchangeGateway.OrderFill parseOrderFill(JsonObject json) {
+        if (!json.has("o") || !json.get("o").isJsonObject()) {
+            return null;
+        }
+        JsonObject order = json.getAsJsonObject("o");
+        if (!order.has("x") || !"TRADE".equalsIgnoreCase(order.get("x").getAsString())) {
+            return null;
+        }
+        if (!order.has("s") || !order.has("i") || !order.has("t") || !order.has("S")
+            || !order.has("l") || !order.has("z") || !order.has("L") || !order.has("T")) {
+            return null;
+        }
+        try {
+            String symbol = order.get("s").getAsString();
+            long orderId = order.get("i").getAsLong();
+            long tradeId = order.get("t").getAsLong();
+            String side = order.get("S").getAsString();
+            String positionSide = order.has("ps") ? order.get("ps").getAsString() : null;
+            BigDecimal quantity = order.get("l").getAsBigDecimal();
+            BigDecimal cumulativeQuantity = order.get("z").getAsBigDecimal();
+            BigDecimal price = order.get("L").getAsBigDecimal();
+            Instant time = Instant.ofEpochMilli(order.get("T").getAsLong());
+            if (symbol.isBlank() || orderId <= 0 || tradeId <= 0
+                || !("BUY".equalsIgnoreCase(side) || "SELL".equalsIgnoreCase(side))
+                || quantity.signum() <= 0 || cumulativeQuantity.compareTo(quantity) < 0
+                || price.signum() <= 0) {
+                return null;
+            }
+            return new ExchangeGateway.OrderFill(symbol, orderId, tradeId, side, positionSide,
+                quantity, cumulativeQuantity, price, time);
+        } catch (RuntimeException invalidFill) {
+            return null;
+        }
     }
 
     /**

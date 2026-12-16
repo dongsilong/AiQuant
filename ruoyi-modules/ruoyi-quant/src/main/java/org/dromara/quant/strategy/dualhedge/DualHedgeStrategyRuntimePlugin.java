@@ -420,8 +420,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
                     prepared, evaluated, computeEpoch, handle.params);
                 handle.lastProcessedKline = klineOpenTime;
+                log.info("******  双向策略实时开仓 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
+                    handle.instance.getId(), evaluated.snapshot().symbol(), evaluated.evaluation().currentPrice(),
+                    evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
             } catch (RuntimeException ex) {
-                log.warn("双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
+                log.warn("******* 双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
                     handle.instance.getId(), evaluated.snapshot().symbol(), klineOpenTime, ex);
                 return;
             }

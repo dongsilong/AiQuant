@@ -63,6 +63,8 @@ public class UserDataStreamHub {
     private org.dromara.quant.reconcile.LivePositionEventCoordinator positionEvents;
     @Autowired(required = false)
     private QuantTradeNotificationService tradeNotifications;
+    @Autowired(required = false)
+    private org.dromara.quant.execution.StrategyTradeFillLifecycleService tradeFillLifecycle;
 
     /**
      * Called only after the resident subscriber acquired the DB lease.
@@ -420,6 +422,9 @@ public class UserDataStreamHub {
                     || "DISCONNECTED".equals(eventType) || "listenKeyExpired".equalsIgnoreCase(eventType))) {
                 tradeNotifications.captureCloseSnapshotFromUserDataEvent(
                     credential.getId(), executionService.toCredential(credential), event);
+            }
+            if (tradeFillLifecycle != null && event.fill() != null) {
+                tradeFillLifecycle.onPrivateFill(credential.getId(), credential.getRunMode(), event.fill());
             }
             if ("LIVE".equalsIgnoreCase(credential.getRunMode()) && positionEvents != null) {
                 positionEvents.onUserDataEvent(credential.getId(), event);

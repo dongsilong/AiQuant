@@ -12,6 +12,7 @@ import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
@@ -41,6 +42,7 @@ public class DualHedgeOpenReservationConsumer {
     private final ExecutionRecordService executionRecordService;
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
+    private final StrategyRuntimeLeaseService leaseService;
 
     /**
      * 先原子预留双腿容量并推进轮次，再在事务外逐腿领取并派发。
@@ -120,9 +122,11 @@ public class DualHedgeOpenReservationConsumer {
             }
         }
 
-        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
+        boolean requiresTradeLease = "LIVE".equalsIgnoreCase(credential.runMode())
+            || "TESTNET".equalsIgnoreCase(credential.runMode());
+        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
             "LONG", round.getLongIdempotencyKey());
-        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
+        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
             "SHORT", round.getShortIdempotencyKey());
     }
 
@@ -170,7 +174,7 @@ public class DualHedgeOpenReservationConsumer {
 
     private void dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
                              Long expectedCredentialRuntimeVersion, long computeEpoch,
-                             FrozenExecutionSnapshot frozen, String positionSide,
+                             FrozenExecutionSnapshot frozen, boolean requiresTradeLease, String positionSide,
                              String idempotencyKey) {
         String legStatus = "LONG".equals(positionSide) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!"DISPATCHING".equals(legStatus)) {
@@ -192,6 +196,10 @@ public class DualHedgeOpenReservationConsumer {
             long currentEpoch = context.requireCurrentComputeEpoch();
             if (currentEpoch != computeEpoch) {
                 throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝派发");
+            }
+            if (requiresTradeLease && !leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
+                round.getSymbol(), expectedCredentialRuntimeVersion)) {
+                throw new IllegalStateException("无法取得当前交易租约，保留开仓预留等待恢复");
             }
             requireDispatchCredential(round, expectedCredentialRuntimeVersion);
             var claimed = openingCoordinator.claimReservedOpenForDispatch(

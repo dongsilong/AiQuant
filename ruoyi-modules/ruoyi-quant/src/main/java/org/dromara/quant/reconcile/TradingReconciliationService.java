@@ -124,6 +124,8 @@ public class TradingReconciliationService {
     private TradeHistoryMapper tradeHistoryMapper;
     @Autowired(required = false)
     private org.dromara.quant.execution.TradeCycleProjectionService tradeCycleProjectionService;
+    @Autowired(required = false)
+    private org.dromara.quant.execution.StrategyTradeFillLifecycleService tradeFillLifecycle;
     private final StrictBinanceTradeCollector tradeCollector;
     private final org.dromara.quant.execution.StrictBinanceIncomeCollector incomeCollector;
     private final StrategyFillJournalService fillJournal;
@@ -1488,6 +1490,8 @@ public class TradingReconciliationService {
      */
     private int syncTrades(QuantCredential credential, List<ExchangeGateway.TradeSnapshot> snapshots) {
         Map<Long, RecentFilledOrder> recentFilledOrders = new LinkedHashMap<>();
+        Map<FillIdentity, java.math.BigDecimal> cumulativeFillQuantities = tradeFillLifecycle == null
+            ? Map.of() : cumulativeFillQuantities(credential, snapshots);
         int acceptedTradeCount = 0;
         Instant postFillBalanceCutoff = Instant.now().minus(POST_FILL_BALANCE_CAPTURE_WINDOW);
         boolean live = "LIVE".equalsIgnoreCase(credential.getRunMode());
@@ -1656,9 +1660,14 @@ public class TradingReconciliationService {
                 projectionDirty |= attributionChanged || commissionAssetChanged || positionSideChanged;
             }
 
+            boolean strategyAttributionConfirmed = !live && sourceOrder != null
+                && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null
+                && Objects.equals(entity.getStrategyId(), sourceOrder.getStrategyId())
+                && Objects.equals(entity.getStrategyInstanceId(), sourceOrder.getStrategyInstanceId());
             if (live && sourceOrder != null && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null) {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
                 if ("ATTRIBUTED".equals(status)) {
+                    strategyAttributionConfirmed = true;
                     if (mergeStrategyAttribution(entity, sourceOrder)) {
                         if (tradeMapper.updateById(entity) != 1) {
                             throw new IllegalStateException("策略成交归属已确认，但主成交账本归属写入失败：credentialId="
@@ -1670,6 +1679,10 @@ public class TradingReconciliationService {
                     log.error("本地事实核验后，LIVE 成交归属出现冲突；主成交账本保留未确认的策略归属 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
                 }
+            }
+            if (strategyAttributionConfirmed && tradeFillLifecycle != null) {
+                tradeFillLifecycle.onReconciledFill(credential.getId(), credential.getRunMode(), s,
+                    cumulativeFillQuantities.get(new FillIdentity(s.symbol().toUpperCase(Locale.ROOT), s.tradeId())), sourceOrder);
             }
             acceptedTradeCount++;
             // Only fills observed in the recent window can have a meaningful post-fill
@@ -1699,6 +1712,51 @@ public class TradingReconciliationService {
             tradeCycleProjectionService.markDirty(credential.getId(), snapshots.getFirst().symbol());
         }
         return acceptedTradeCount;
+    }
+
+    /** Compute the order cumulative quantity at each historical fill, excluding replayed ledger rows. */
+    private Map<FillIdentity, BigDecimal> cumulativeFillQuantities(QuantCredential credential,
+                                                                   List<ExchangeGateway.TradeSnapshot> snapshots) {
+        Map<String, List<ExchangeGateway.TradeSnapshot>> byOrder = new LinkedHashMap<>();
+        for (ExchangeGateway.TradeSnapshot snapshot : snapshots) {
+            if (snapshot != null && snapshot.symbol() != null && snapshot.orderId() != null && snapshot.tradeId() != null
+                && snapshot.time() != null && snapshot.quantity() != null && snapshot.quantity().signum() > 0) {
+                String key = snapshot.symbol().toUpperCase(Locale.ROOT) + ":" + snapshot.orderId();
+                byOrder.computeIfAbsent(key, ignored -> new ArrayList<>()).add(snapshot);
+            }
+        }
+        Map<FillIdentity, BigDecimal> result = new HashMap<>();
+        for (List<ExchangeGateway.TradeSnapshot> orderFills : byOrder.values()) {
+            ExchangeGateway.TradeSnapshot first = orderFills.getFirst();
+            Map<Long, ExchangeGateway.TradeSnapshot> incoming = new HashMap<>();
+            orderFills.forEach(fill -> incoming.put(fill.tradeId(), fill));
+            List<FillQuantityPoint> orderedFills = new ArrayList<>();
+            tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, credential.getId())
+                    .eq(QuantTrade::getSymbol, first.symbol())
+                    .eq(QuantTrade::getExchangeOrderId, first.orderId()))
+                .stream().filter(stored -> !incoming.containsKey(stored.getExchangeTradeId())
+                    && stored.getQuantity() != null && stored.getTradeTime() != null)
+                .map(stored -> new FillQuantityPoint(stored.getExchangeTradeId(), stored.getQuantity(),
+                    stored.getTradeTime().toInstant(ZoneOffset.UTC), false)).forEach(orderedFills::add);
+            incoming.values().stream().map(fill -> new FillQuantityPoint(fill.tradeId(), fill.quantity(), fill.time(), true))
+                .forEach(orderedFills::add);
+            orderedFills.sort(Comparator.comparing(FillQuantityPoint::time).thenComparing(FillQuantityPoint::tradeId));
+            BigDecimal cumulative = BigDecimal.ZERO;
+            for (FillQuantityPoint fill : orderedFills) {
+                cumulative = cumulative.add(fill.quantity());
+                if (fill.incoming()) {
+                    result.put(new FillIdentity(first.symbol().toUpperCase(Locale.ROOT), fill.tradeId()), cumulative);
+                }
+            }
+        }
+        return result;
+    }
+
+    private record FillQuantityPoint(Long tradeId, BigDecimal quantity, Instant time, boolean incoming) {
+    }
+
+    private record FillIdentity(String symbol, Long tradeId) {
     }
 
     private static void assertImmutableTradeFacts(QuantTrade stored, ExchangeGateway.TradeSnapshot incoming) {
