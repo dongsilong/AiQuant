@@ -359,6 +359,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         execution.setClientOrderId(SHORT_CLIENT_ORDER_ID);
         execution.setExchangeOrderId(SHORT_ORDER_ID);
         order.setExchangeOrderId(SHORT_ORDER_ID);
+        order.setClientOrderId(SHORT_CLIENT_ORDER_ID);
         positionState.setLegKey("SHORT");
         positionState.setPositionId(SHORT_POSITION_ID);
         positionState.setPositionCycleKey("cycle-short-998877665544332821");
