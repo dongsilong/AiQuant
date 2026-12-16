@@ -88,6 +88,7 @@ class DualHedgeProtectionCoordinatorTest {
         verify(protectionService, never()).ensureMarginHardStop(
             anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
         verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verifyNoInteractions(tradeNotifications);
     }
 
     @Test
