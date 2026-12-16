@@ -215,8 +215,12 @@ class QuantTradeNotificationServiceTest {
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, atLeastOnce()).insert(rows.capture());
-        var systemNotice = rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow();
-        assertTrue(systemNotice.getContent().contains("开仓时间: 2026-11-10 10:00:00"));
+        var systemNotices = rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).toList();
+        var emailNotices = rows.getAllValues().stream().filter(row -> "EMAIL".equals(row.getChannel())).toList();
+        assertEquals(1, systemNotices.size());
+        assertEquals(1, emailNotices.size());
+        assertEquals(systemNotices.getFirst().getEventKey(), emailNotices.getFirst().getEventKey());
+        assertTrue(systemNotices.getFirst().getContent().contains("开仓时间: 2026-11-10 10:00:00"));
         verify(mapper).updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any());
         verify(jdbc).clearNotificationLastError(47L);
     }
