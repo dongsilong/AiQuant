@@ -260,7 +260,7 @@ class BinanceGatewayAccountQueryTest {
 
 
     @Test
-    void coalescesSameKindAccountQueriesButKeepsPositionVerificationSeparate() throws Exception {
+    void freshAccountSnapshotDoesNotJoinEarlierSharedAccountQuery() throws Exception {
         var accountCalls = new java.util.concurrent.atomic.AtomicInteger();
         var firstAccountEntered = new java.util.concurrent.CountDownLatch(1);
         var secondAccountEntered = new java.util.concurrent.CountDownLatch(1);
@@ -272,7 +272,7 @@ class BinanceGatewayAccountQueryTest {
             String path = exchange.getRequestURI().getPath();
             String body;
             if (path.endsWith("/time")) {
-                body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+                body = "{\\"serverTime\\":" + System.currentTimeMillis() + "}";
             } else if (path.endsWith("/account")) {
                 int count = accountCalls.incrementAndGet();
                 if (count == 1) {
@@ -286,8 +286,8 @@ class BinanceGatewayAccountQueryTest {
                 } else if (count == 2) {
                     secondAccountEntered.countDown();
                 }
-                body = "{\"totalWalletBalance\":\"100\",\"availableBalance\":\"90\","
-                    + "\"totalMarginBalance\":\"100\",\"totalUnrealizedProfit\":\"0\"}";
+                body = "{\\"totalWalletBalance\\":\\"100\\",\\"availableBalance\\":\\"90\\","
+                    + "\\"totalMarginBalance\\":\\"100\\",\\"totalUnrealizedProfit\\":\\"0\\"}";
             } else {
                 body = "{}";
             }
@@ -306,24 +306,17 @@ class BinanceGatewayAccountQueryTest {
             var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccount(credential));
             assertTrue(firstAccountEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
 
-            var sameKindResult = new java.util.concurrent.CompletableFuture<ExchangeGateway.AccountSnapshot>();
-            var sameKindWaiter = new Thread(() -> sameKindResult.complete(gateway.queryAccountFresh(credential)));
-            sameKindWaiter.start();
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while (sameKindWaiter.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
-                Thread.onSpinWait();
-            }
-            assertEquals(Thread.State.TIMED_WAITING, sameKindWaiter.getState());
+            var fresh = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccountFresh(credential));
+            assertTrue(secondAccountEntered.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "fresh balance query must start independently while an earlier shared query is pending");
 
             var position = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccountForPosition(credential));
-            assertTrue(secondAccountEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
             releaseFirstAccount.countDown();
 
             assertTrue(first.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
-            assertTrue(sameKindResult.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
+            assertTrue(fresh.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
             assertTrue(position.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
-            sameKindWaiter.join(5_000);
-            assertEquals(2, accountCalls.get(), "ACCOUNT 合并一次，POSITION_VERIFY 独立请求一次");
+            assertEquals(3, accountCalls.get(), "普通查询、余额新鲜查询和持仓核验必须分别保留各自的请求边界");
         } finally {
             releaseFirstAccount.countDown();
             server.stop(0);
