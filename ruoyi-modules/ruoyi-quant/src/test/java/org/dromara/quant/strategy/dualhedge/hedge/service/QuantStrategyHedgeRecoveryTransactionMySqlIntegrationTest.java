@@ -480,11 +480,12 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         shortOrder.setSymbol(SYMBOL);
         shortOrder.setExchangeOrderId(SHORT_ORDER_ID);
         shortOrder.setClientOrderId(SHORT_CLIENT_ORDER_ID);
+        shortOrder.setPositionSide("SHORT");
         shortOrder.setStatus("FILLED");
         shortOrder.setExecutedQuantity(new BigDecimal("1.25"));
         when(orderMapper.selectOne(any())).thenAnswer(invocation -> {
             var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) invocation.getArgument(0);
-            return wrapper.getParamNameValuePairs().containsValue("SHORT") ? shortOrder : order;
+            return wrapper.getParamNameValuePairs().containsValue(SHORT_ORDER_ID) ? shortOrder : order;
         });
 
         when(allocationMapper.findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, SHORT_ORDER_ID)).thenReturn(List.of(Map.of(
