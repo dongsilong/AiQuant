@@ -33,6 +33,16 @@ class PositionProtectionStateTest {
     }
 
     @Test
+    void zeroFirstProfitTargetHasNoExecutableRemainingQuantity() {
+        var state = new QuantStrategyPositionState();
+        PositionProtectionState.startCycle(state, 10, null, BigDecimal.TEN);
+        state.setFirstTakeProfitTargetQty(BigDecimal.ZERO);
+
+        assertEquals(BigDecimal.ZERO, PositionProtectionState.remainingFirstProfit(state));
+        assertFalse(state.getFirstTakeProfitTriggered());
+    }
+
+    @Test
     void partialFirstProfitOnlySupplementsRemainingAndRepeatedExchangeSnapshotIsIdempotent() {
         var s = new QuantStrategyPositionState();
         PositionProtectionState.startCycle(s, 10, null, BigDecimal.TEN);
