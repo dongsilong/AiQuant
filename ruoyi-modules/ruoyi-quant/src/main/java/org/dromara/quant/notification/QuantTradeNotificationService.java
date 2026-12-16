@@ -721,6 +721,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         BigDecimal quoteAmount = BigDecimal.ZERO;
         BigDecimal realizedPnl = BigDecimal.ZERO;
         Instant closeTime = null;
+        Long snapshotOrderId = null;
         java.util.Map<String, BigDecimal> commissions = new java.util.TreeMap<>();
         boolean commissionComplete = true;
         for (Long orderId : orderIds) {
@@ -741,7 +742,10 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 filledQuantity = filledQuantity.add(fill.quantity());
                 quoteAmount = quoteAmount.add(fill.quantity().multiply(fill.price()));
                 realizedPnl = realizedPnl.add(fill.realizedPnl());
-                closeTime = closeTime == null || fill.time().isAfter(closeTime) ? fill.time() : closeTime;
+                if (closeTime == null || fill.time().isAfter(closeTime)) {
+                    closeTime = fill.time();
+                    snapshotOrderId = orderId;
+                }
                 if (fill.commission() == null || fill.commissionAsset() == null || fill.commissionAsset().isBlank()) {
                     commissionComplete = false;
                 } else {
@@ -757,7 +761,6 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 .collect(java.util.stream.Collectors.joining(", "));
         ExchangeGateway.AccountSnapshot account = null;
         if (withinCloseSnapshotWindow(closeTime)) {
-            Long snapshotOrderId = orderIds.getLast();
             QuantNotification snapshotTask = enqueuePendingCloseSnapshot(credential.getId(), symbol, snapshotOrderId,
                 null, closeTime, null, null, null, null);
             String ownerToken = UUID.randomUUID().toString();
