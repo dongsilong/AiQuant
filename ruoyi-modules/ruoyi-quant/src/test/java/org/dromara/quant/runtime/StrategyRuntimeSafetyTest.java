@@ -4684,6 +4684,9 @@ class StrategyRuntimeSafetyTest {
             (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(service, "executionService"),
             (StrategyRuntimeTelemetryService) ReflectionTestUtils.getField(service, "runtimeTelemetryService"),
             (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), lease));
+        ReflectionTestUtils.setField(service, "runtimeNotificationService", new StrategyRuntimeNotificationService(
+            (org.dromara.quant.paper.PaperTradingService) ReflectionTestUtils.getField(service, "paperTradingService"),
+            (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService")));
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
         var instance = new QuantStrategyInstance();
