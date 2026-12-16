@@ -367,6 +367,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
         order.setStrategyInstanceId(2L);
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(201L);
+        order.setClientOrderId("open-long-client");
+        order.setStatus("FILLED");
         order.setExecutedQuantity(new BigDecimal(executedQuantity));
         return order;
     }
