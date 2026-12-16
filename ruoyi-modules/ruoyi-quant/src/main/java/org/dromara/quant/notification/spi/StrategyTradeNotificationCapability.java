@@ -1,7 +1,6 @@
 package org.dromara.quant.notification.spi;
 
 import org.dromara.quant.execution.ConfirmedOpenExecution;
-import org.dromara.quant.execution.ConfirmedTradeFill;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
 import java.math.BigDecimal;
@@ -24,9 +23,6 @@ public interface StrategyTradeNotificationCapability {
 
     void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
-
-    /** Notify one exchange-confirmed strategy fill, keyed by its stable exchange trade ID. */
-    void notifyFill(ConfirmedTradeFill fill);
 
     void notifyPositionReconciliation(QuantStrategy strategy, Long credentialId, Long strategyInstanceId,
                                      Long positionId, String positionCycleKey, String symbol, String direction,
