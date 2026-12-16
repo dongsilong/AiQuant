@@ -86,12 +86,14 @@ public class DualHedgeProtectionCoordinator {
         DualHedgeProtectionPositionResolver.ProtectionPosition facts =
             positionResolver.requireProtectionPosition(roundId, legKey);
         QuantPosition position = facts.position();
+        boolean exchangeProtectionApplicable = false;
         try {
             RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
             String runMode = credential == null ? null : credential.runMode();
             if (!("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
                 throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
             }
+            exchangeProtectionApplicable = true;
             protectionOrderService.ensureMarginHardStop(
                 position.getCredentialId(), position, facts.marginLossRatio(), true);
             if (!protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
@@ -100,8 +102,10 @@ public class DualHedgeProtectionCoordinator {
             positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
             return true;
         } catch (RuntimeException ex) {
-            tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
-                roundId, legKey, position.getSymbol(), ex.getMessage());
+            if (exchangeProtectionApplicable) {
+                tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
+                    roundId, legKey, position.getSymbol(), ex.getMessage());
+            }
             positionStateService.updateProtectionRecoveryState(facts.stateId(), true, false);
             throw ex;
         }
