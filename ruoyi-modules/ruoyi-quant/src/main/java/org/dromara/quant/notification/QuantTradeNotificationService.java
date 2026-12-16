@@ -1864,10 +1864,10 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             .and(query -> query.in(QuantNotification::getStatus, "PENDING", "RETRY").le(QuantNotification::getNextRetryAt, now)
                 .or().eq(QuantNotification::getStatus, "SENDING").lt(QuantNotification::getLeaseUntil, now))
             .orderByAsc(QuantNotification::getCreatedAt).last("LIMIT 50"));
-        String ownerToken = UUID.randomUUID().toString();
-        LocalDateTime leaseUntil = LocalDateTime.now().plusMinutes(2);
         for (QuantNotification notification : pending) {
-            claimAndDeliver(notification, ownerToken, leaseUntil);
+            if (notification.getId() != null) {
+                dispatchNotification(notification.getId());
+            }
         }
     }
 
@@ -1905,19 +1905,34 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             notificationMapper.updateById(notification);
         } catch (RuntimeException ex) {
             int retry = (notification.getRetryCount() == null ? 0 : notification.getRetryCount()) + 1;
+            boolean permanentlyFailed = retry >= 5;
             notification.setRetryCount(retry);
-            notification.setStatus("RETRY");
+            notification.setStatus(permanentlyFailed ? "FAILED" : "RETRY");
             notification.setOwnerToken(null);
             notification.setLeaseUntil(null);
             notification.setLastError(ex.getMessage());
-            long delaySeconds = Math.min(1800L, 30L * (1L << Math.min(retry - 1, 6)));
-            notification.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
-            try {
-                notificationMapper.updateById(notification);
-            } catch (RuntimeException dbEx) {
-                log.error("更新通知重试状态失败 notificationId={}", notification.getId(), dbEx);
+            if (permanentlyFailed) {
+                notification.setNextRetryAt(null);
+            } else {
+                long delaySeconds = Math.min(1800L, 30L * (1L << Math.min(retry - 1, 6)));
+                notification.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
             }
-            log.error("量化交易通知发送失败，将自动重试 notificationId={} channel={} recipient={} subject={}", notification.getId(), notification.getChannel(), notification.getRecipient(), notification.getSubject(), ex);
+            try {
+                if (notificationMapper.updateById(notification) == 1 && permanentlyFailed) {
+                    send(notification.getCredentialId(), "量化交易通知连续投递失败",
+                        "通知已达到最大重试次数并转为 FAILED。\\n"
+                            + "通知编号: " + notification.getId() + "\\n"
+                            + "渠道: " + notification.getChannel() + "\\n"
+                            + "收件人: " + notification.getRecipient() + "\\n"
+                            + "主题: " + notification.getSubject() + "\\n"
+                            + "最近错误: " + notification.getLastError(),
+                        "NOTIFICATION_FAILED:" + notification.getId());
+                }
+            } catch (RuntimeException dbEx) {
+                log.error("更新通知重试状态或发送失败告警失败 notificationId={}", notification.getId(), dbEx);
+            }
+            log.error("量化交易通知投递失败 notificationId={} channel={} recipient={} subject={} retry={} permanentlyFailed={}",
+                notification.getId(), notification.getChannel(), notification.getRecipient(), notification.getSubject(), retry, permanentlyFailed, ex);
         }
     }
 
