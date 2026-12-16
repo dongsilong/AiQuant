@@ -1918,7 +1918,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 notification.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
             }
             try {
-                if (notificationMapper.updateById(notification) == 1 && permanentlyFailed) {
+                if (notificationMapper.updateById(notification) == 1 && permanentlyFailed
+                    && (notification.getEventKey() == null || !notification.getEventKey().startsWith("NOTIFICATION_FAILED:"))) {
                     send(notification.getCredentialId(), "量化交易通知连续投递失败",
                         "通知已达到最大重试次数并转为 FAILED。\\n"
                             + "通知编号: " + notification.getId() + "\\n"
