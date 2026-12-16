@@ -23,8 +23,32 @@ public class DualHedgeProtectionPositionResolver {
     }
 
     public static final class PositionConflictException extends IllegalStateException {
+        private final Long credentialId;
+        private final Long positionId;
+        private final String symbol;
+
         public PositionConflictException(Long roundId, String legKey, String reason) {
+            this(roundId, legKey, null, null, null, reason);
+        }
+
+        public PositionConflictException(Long roundId, String legKey, Long credentialId, Long positionId,
+                                          String symbol, String reason) {
             super("双向策略保护持仓身份校验失败: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason);
+            this.credentialId = credentialId;
+            this.positionId = positionId;
+            this.symbol = symbol;
+        }
+
+        public Long credentialId() {
+            return credentialId;
+        }
+
+        public Long positionId() {
+            return positionId;
+        }
+
+        public String symbol() {
+            return symbol;
         }
     }
 
@@ -62,7 +86,8 @@ public class DualHedgeProtectionPositionResolver {
         String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
         Long roundPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
         if (!"OPEN".equals(legStatus) || roundPositionId == null || roundPositionId <= 0) {
-            throw new PositionConflictException(roundId, legKey, "该腿未确认OPEN或缺少持仓ID");
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "该腿未确认OPEN或缺少持仓ID");
         }
 
         QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
@@ -79,7 +104,8 @@ public class DualHedgeProtectionPositionResolver {
             || (allowProtectionRecovery && Boolean.TRUE.equals(state.getRecoveryRequired())
                 && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
             || (!allowProtectionRecovery && Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))) {
-            throw new PositionConflictException(roundId, legKey, "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
         }
 
         QuantPosition position = positionMapper.selectById(roundPositionId);
@@ -89,7 +115,8 @@ public class DualHedgeProtectionPositionResolver {
             || position.getQuantity() == null || position.getQuantity().signum() <= 0
             || state.getPositionQty().compareTo(position.getQuantity()) != 0
             || position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
-            throw new PositionConflictException(roundId, legKey, "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
         }
 
         position.setProtectionCycleKey(state.getPositionCycleKey());
