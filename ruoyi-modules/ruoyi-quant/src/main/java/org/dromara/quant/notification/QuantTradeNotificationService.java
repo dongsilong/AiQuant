@@ -24,6 +24,8 @@ import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.dromara.system.api.MessageService;
 import org.dromara.system.api.domain.PushPayloadDTO;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +80,14 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     @Autowired
     private StrategyOrderIntentMapper strategyOrderIntentMapper;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> blockedNoticeTimes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void validateDefaultNotificationRecipients() {
+        if (properties.getNotification() == null || properties.getNotification().getDefaultEmails() == null
+            || properties.getNotification().getDefaultEmails().isBlank()) {
+            log.warn("系统默认交易通知邮箱未配置；只有配置账户级通知邮箱的交易账户才能收到邮件通知");
+        }
+    }
     private final Set<String> activeStreamCloseCaptures = ConcurrentHashMap.newKeySet();
 
     /**
