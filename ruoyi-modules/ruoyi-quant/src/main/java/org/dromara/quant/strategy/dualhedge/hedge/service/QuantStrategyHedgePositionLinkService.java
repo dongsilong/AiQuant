@@ -70,7 +70,7 @@ public class QuantStrategyHedgePositionLinkService {
         String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
         String clientOrderId = isLong ? round.getLongClientOrderId() : round.getShortClientOrderId();
         if (!"OPEN".equals(legStatus) || orderId == null || orderId <= 0
-            || idempotencyKey == null || clientOrderId == null) {
+            || idempotencyKey == null || clientOrderId == null || clientOrderId.isBlank()) {
             throw new PositionLinkConflictException(roundId, legKey, "该腿尚无已确认开仓成交及完整订单身份");
         }
 
@@ -98,7 +98,11 @@ public class QuantStrategyHedgePositionLinkService {
             .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId())
             .eq(QuantOrder::getPositionSide, legKey)
             .last("FOR UPDATE"));
-        if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
+        if (order == null || !Objects.equals(orderId, order.getExchangeOrderId())
+            || !clientOrderId.equals(order.getClientOrderId())
+            || !List.of("FILLED", "CANCELED", "EXPIRED").contains(
+                order.getStatus() == null ? "" : order.getStatus().toUpperCase(Locale.ROOT))
+            || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
             throw new PositionLinkConflictException(roundId, legKey, "无法锁定具有有效累计成交数量的本地订单");
         }
 
