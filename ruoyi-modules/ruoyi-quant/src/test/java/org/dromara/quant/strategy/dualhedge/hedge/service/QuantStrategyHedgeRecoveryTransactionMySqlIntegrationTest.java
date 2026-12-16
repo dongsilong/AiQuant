@@ -630,7 +630,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             sessionTemplate.getMapper(QuantStrategyHedgePositionStateMapper.class));
         var realPositionLink = new QuantStrategyHedgePositionLinkService(
             roundMapper, realPositionStateService, realHedgePositionStateService,
-            allocationMapper, orderMapper, positionMapper, symbolMapper, credentialMapper);
+            allocationMapper, orderMapper, positionMapper, symbolMapper);
         var proxyFactory = new ProxyFactory(realPositionLink);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
