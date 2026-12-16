@@ -37,12 +37,16 @@ public final class DualHedgeExitEvaluator {
             return new Decision(Action.CLOSE_ALL, positionQuantity, HARD_STOP_ROI);
         }
 
-        if (!firstTakeProfitTriggered && currentRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0
-            && normalizedFirstTakeProfitQuantity != null && normalizedFirstTakeProfitQuantity.signum() > 0) {
-            if (normalizedFirstTakeProfitQuantity.compareTo(positionQuantity) > 0) {
-                throw new IllegalArgumentException("首次止盈目标数量超过当前持仓数量");
+        if (!firstTakeProfitTriggered && currentRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
+            if (normalizedFirstTakeProfitQuantity == null) {
+                throw new IllegalArgumentException("首次止盈目标数量尚未初始化");
             }
-            return new Decision(Action.CLOSE_HALF, normalizedFirstTakeProfitQuantity, FIRST_TAKE_PROFIT_ROI);
+            if (normalizedFirstTakeProfitQuantity.signum() > 0) {
+                if (normalizedFirstTakeProfitQuantity.compareTo(positionQuantity) > 0) {
+                    throw new IllegalArgumentException("首次止盈目标数量超过当前持仓数量");
+                }
+                return new Decision(Action.CLOSE_HALF, normalizedFirstTakeProfitQuantity, FIRST_TAKE_PROFIT_ROI);
+            }
         }
 
         if (firstTakeProfitTriggered && effectiveMaximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
