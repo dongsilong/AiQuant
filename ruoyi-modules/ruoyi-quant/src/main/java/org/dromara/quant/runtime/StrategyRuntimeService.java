@@ -3182,7 +3182,7 @@ public class StrategyRuntimeService {
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
             ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, idempotencyKey, paper ? null : filledOpen, openTime);
-            notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio, signal.get().reason());
+            notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, signal.get().reason());
             log.info("******实时策略开仓 instanceId={} symbol={} direction={} price={} slopePercent={} degrees={} quantity={} reason={}",
                 runtime.instance.getId(), runtime.symbol.getSymbol(), direction, context.currentPrice(),
                 decisionSlope == null ? null : decisionSlope.slopePercent(),
@@ -4898,8 +4898,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                         runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
                 } else {
                     ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                        "未知执行恢复后确认开仓成交");
+                    notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "未知执行恢复后确认开仓成交");
                 }
         return true;
     }
@@ -5174,8 +5173,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                         runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
                 } else {
                     ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                    notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                        "开仓订单终态部分成交后确认持仓");
+                    notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "开仓订单终态部分成交后确认持仓");
                 }
             } else if (recoveredCloseFill) {
                 ensureHardStop(runtime);
@@ -5607,8 +5605,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 int leverage = runtime.strategySymbol.getLeverage() == null
                     ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
                 ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, key, null, confirmedAt);
-                notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential.getId(), leverage, openRatio,
-                    "PAPER 未知执行恢复后确认本地结算成交");
+                notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "PAPER 未知执行恢复后确认本地结算成交");
                 BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                     : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
                 StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
@@ -5764,6 +5761,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         return positionStateRecoveryService.recover(runtime.instance.getId(), runtime.position,
             resolveHardStopRatio(runtime),
             writeParams(positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params)));
+    }
+
+    /**
+     * 通知属于交易事实的旁路投递；通知设施故障不得跳过开仓后的硬止损和动态保护同步。
+     */
+    private void notifyOpenSafely(ConfirmedOpenExecution execution, ActiveRuntime runtime, int leverage,
+                                  BigDecimal openRatio, String reason) {
+        try {
+            notificationService.notifyOpen(execution, runtime.strategy, runtime.credential.getId(), leverage, openRatio, reason);
+        } catch (RuntimeException ex) {
+            log.error("开仓成交已确认，但开仓通知入队失败；继续执行止盈止损保护同步 instanceId={} symbol={} positionId={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.position == null ? null : runtime.position.getId(), ex);
+        }
     }
 
     /**
