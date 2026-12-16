@@ -3,6 +3,9 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.StrategyFillJournalService;
 import org.dromara.quant.reconcile.StrategyFillSyncCursorService;
@@ -179,14 +182,16 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             fillSyncCursor);
         orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
-        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds);
+        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds,
+            mock(QuantStrategyMapper.class), mock(QuantSymbolMapper.class), mock(StrategyTradeNotificationCapability.class));
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
             new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
         coordinator = (QuantStrategyHedgeCloseSettlementCoordinator) proxyFactory.getProxy();
 
-        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, executions, positions, hedgePositions, rounds);
+        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, executions, positions, hedgePositions, rounds,
+            mock(QuantStrategyMapper.class), mock(QuantSymbolMapper.class), mock(StrategyTradeNotificationCapability.class));
         var realProxyFactory = new ProxyFactory(realTarget);
         realProxyFactory.setProxyTargetClass(true);
         realProxyFactory.addAdvice(new TransactionInterceptor(
