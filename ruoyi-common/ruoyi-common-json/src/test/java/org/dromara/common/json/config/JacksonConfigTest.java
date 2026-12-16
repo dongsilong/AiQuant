@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.util.Date;
 
@@ -24,6 +25,11 @@ class JacksonConfigTest {
 
         assertEquals("9007199254740991", mapper.writeValueAsString(9_007_199_254_740_991L));
         assertEquals("\"9007199254740992\"", mapper.writeValueAsString(9_007_199_254_740_992L));
+        assertEquals("12345678901234567890", mapper.writeValueAsString(new BigInteger("12345678901234567890")));
+        assertEquals("\"18446744073709551616\"",
+            mapper.writeValueAsString(new BigInteger("18446744073709551616")));
+        assertEquals("\"-18446744073709551616\"",
+            mapper.writeValueAsString(new BigInteger("-18446744073709551616")));
         assertEquals("\"1234567890.123456789\"",
             mapper.writeValueAsString(new BigDecimal("1234567890.123456789")));
         assertEquals("\"23.0546822307066408\"",
