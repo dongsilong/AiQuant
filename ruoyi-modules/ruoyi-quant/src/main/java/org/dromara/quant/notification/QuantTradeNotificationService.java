@@ -619,12 +619,154 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         if (exactOrderIds.stream().anyMatch(orderId -> orderId == null || orderId <= 0)) {
             throw new IllegalArgumentException("已核实的保护子订单 ID 无效，拒绝生成平仓通知");
         }
-        for (Long orderId : exactOrderIds) {
-            String orderEventKey = eventKey == null || eventKey.isBlank()
-                ? null : eventKey + ":PROTECTION_ORDER:" + orderId;
-            notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
-                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, orderEventKey);
+        QuantNotification pendingTask = enqueuePendingProtectionCloseFact(strategy, credential, symbol, direction,
+            requestedQuantity, entryPrice, strategyInstanceId, positionCycleKey, exactOrderIds, quoteAsset,
+            maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
+        if (pendingTask == null) {
+            log.error("多保护子订单平仓通知待核验任务未能持久化 credentialId={} symbol={} eventKey={}",
+                credential == null ? null : credential.getId(), symbol, eventKey);
+            return;
         }
+        try {
+            if (tryNotifyCloseByProtectionOrders(strategy, credential, symbol, direction, requestedQuantity, entryPrice,
+                exactOrderIds, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey)) {
+                markCloseFactSent(pendingTask);
+            } else {
+                log.warn("多保护子订单平仓事实尚未完整确认，保留单一逻辑平仓补偿任务 credentialId={} symbol={} orderIds={}",
+                    credential.getId(), symbol, exactOrderIds);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("多保护子订单平仓事实核验失败，保留单一逻辑平仓补偿任务 credentialId={} symbol={} orderIds={}",
+                credential.getId(), symbol, exactOrderIds, ex);
+        }
+    }
+
+    private QuantNotification enqueuePendingProtectionCloseFact(QuantStrategy strategy, QuantCredential credential,
+            String symbol, String direction, BigDecimal requestedQuantity, BigDecimal entryPrice, Long strategyInstanceId,
+            String positionCycleKey, List<Long> orderIds, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+            BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        if (credential == null || credential.getId() == null || strategyInstanceId == null
+            || eventKey == null || eventKey.isBlank() || entryPrice == null || entryPrice.signum() <= 0) {
+            log.error("多保护子订单平仓通知缺少稳定身份或开仓价格 credentialId={} strategyInstanceId={} eventKey={}",
+                credential == null ? null : credential.getId(), strategyInstanceId, eventKey);
+            return null;
+        }
+        String taskKey = "PROTECTION:" + strategyInstanceId + ":" + (positionCycleKey == null ? "UNKNOWN" : positionCycleKey) + ":" + eventKey;
+        try {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId()).eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey).last("LIMIT 1"));
+            if (existing != null) return existing;
+            Map<String, Object> task = new LinkedHashMap<>();
+            task.put("taskType", "PROTECTION_ORDERS");
+            task.put("credentialId", String.valueOf(credential.getId()));
+            task.put("strategyName", strategy == null ? null : strategy.getStrategyName());
+            task.put("strategyInstanceId", String.valueOf(strategyInstanceId));
+            task.put("positionCycleKey", positionCycleKey);
+            task.put("eventKey", eventKey);
+            task.put("symbol", symbol);
+            task.put("direction", direction);
+            task.put("requestedQuantity", requestedQuantity == null ? null : requestedQuantity.toPlainString());
+            task.put("entryPrice", entryPrice.toPlainString());
+            task.put("orderIds", orderIds.stream().map(String::valueOf).toList());
+            task.put("quoteAsset", quoteAsset);
+            task.put("maximumReturnRate", maximumReturnRate == null ? null : maximumReturnRate.toPlainString());
+            task.put("openTime", openTime == null ? null : openTime.toString());
+            task.put("triggerReturnRate", triggerReturnRate == null ? null : triggerReturnRate.toPlainString());
+            task.put("closeType", closeType);
+            task.put("reason", reason);
+            QuantNotification pending = new QuantNotification();
+            pending.setCredentialId(credential.getId());
+            pending.setChannel("FACT_PENDING");
+            pending.setEventKey(eventKey);
+            pending.setRecipient(taskKey);
+            pending.setSubject("逻辑平仓成交事实待核验");
+            pending.setContent(QuantJsonMapper.writeMap(task));
+            pending.setStatus("PENDING");
+            pending.setRetryCount(0);
+            pending.setNextRetryAt(LocalDateTime.now().plusSeconds(30));
+            pending.setCreatedAt(LocalDateTime.now());
+            return notificationMapper.insert(pending) == 1 ? pending : null;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId()).eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey).last("LIMIT 1"));
+        } catch (RuntimeException ex) {
+            log.error("多保护子订单逻辑平仓待核验任务持久化失败 credentialId={} taskKey={}", credential.getId(), taskKey, ex);
+            return null;
+        }
+    }
+
+    private boolean tryNotifyCloseByProtectionOrders(QuantStrategy strategy, QuantCredential credential, String symbol,
+            String direction, BigDecimal requestedQuantity, BigDecimal entryPrice, List<Long> orderIds, String quoteAsset,
+            BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate, String closeType, String reason,
+            String eventKey) {
+        if (credential == null || orderIds == null || orderIds.isEmpty() || entryPrice == null || entryPrice.signum() <= 0
+            || requestedQuantity == null || requestedQuantity.signum() <= 0) return false;
+        ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(
+            credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+        Instant to = Instant.now().plusSeconds(1);
+        Instant from = to.minus(Duration.ofDays(6));
+        BigDecimal filledQuantity = BigDecimal.ZERO;
+        BigDecimal quoteAmount = BigDecimal.ZERO;
+        BigDecimal realizedPnl = BigDecimal.ZERO;
+        Instant closeTime = null;
+        java.util.Map<String, BigDecimal> commissions = new java.util.TreeMap<>();
+        boolean commissionComplete = true;
+        for (Long orderId : orderIds) {
+            ExchangeGateway.OrderSnapshot order = gateway.queryOrder(exchangeCredential, symbol, orderId, null);
+            if (order == null || !orderId.equals(order.orderId()) || !symbol.equalsIgnoreCase(order.symbol())
+                || !java.util.Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(
+                    order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))
+                || order.executedQuantity() == null || order.executedQuantity().signum() <= 0) return false;
+            List<ExchangeGateway.TradeSnapshot> fills = gateway.queryTradesByOrder(
+                exchangeCredential, symbol, orderId, new ExchangeGateway.TimeRange(from, to), 1000L);
+            if (fills == null || fills.isEmpty() || fills.size() >= 1000) return false;
+            BigDecimal orderFilled = BigDecimal.ZERO;
+            for (ExchangeGateway.TradeSnapshot fill : fills) {
+                if (fill == null || !symbol.equalsIgnoreCase(fill.symbol()) || !orderId.equals(fill.orderId())
+                    || fill.quantity() == null || fill.quantity().signum() <= 0 || fill.price() == null || fill.price().signum() <= 0
+                    || fill.realizedPnl() == null || fill.time() == null) return false;
+                orderFilled = orderFilled.add(fill.quantity());
+                filledQuantity = filledQuantity.add(fill.quantity());
+                quoteAmount = quoteAmount.add(fill.quantity().multiply(fill.price()));
+                realizedPnl = realizedPnl.add(fill.realizedPnl());
+                closeTime = closeTime == null || fill.time().isAfter(closeTime) ? fill.time() : closeTime;
+                if (fill.commission() == null || fill.commissionAsset() == null || fill.commissionAsset().isBlank()) {
+                    commissionComplete = false;
+                } else {
+                    commissions.merge(fill.commissionAsset(), fill.commission(), BigDecimal::add);
+                }
+            }
+            if (order.executedQuantity().compareTo(orderFilled) != 0) return false;
+        }
+        if (filledQuantity.signum() <= 0 || filledQuantity.compareTo(requestedQuantity) > 0) return false;
+        BigDecimal averageClosePrice = quoteAmount.divide(filledQuantity, 18, RoundingMode.HALF_UP);
+        String feeText = !commissionComplete || commissions.isEmpty() ? "N/A（成交手续费字段不完整）" :
+            commissions.entrySet().stream().map(entry -> fee4(entry.getValue()) + " " + entry.getKey())
+                .collect(java.util.stream.Collectors.joining(", "));
+        String asset = safe(quoteAsset);
+        String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
+        String content = "【量化平仓通知】\n"
+            + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n"
+            + "账户: " + safe(credential.getAccountName()) + "\n"
+            + "交易对: " + symbol + "\n"
+            + "方向: " + cnDirection(direction) + "\n"
+            + "平仓类型: " + safe(closeType) + "\n"
+            + "触发条件: " + safe(reason) + "\n"
+            + "平仓订单: " + orderIds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + "\n"
+            + "平仓数量: " + plain(filledQuantity) + "\n"
+            + "开仓价格: " + plain(entryPrice) + "\n"
+            + "开仓时间: " + tradeTime(openTime) + "\n"
+            + "实际平仓均价: " + plain(averageClosePrice) + "\n"
+            + "平仓时间: " + tradeTime(closeTime) + "\n"
+            + "平仓触发时回报率: " + returnRatePercentage(triggerReturnRate) + "\n"
+            + "最大回报率: " + percentage(maximumReturnRate) + "\n"
+            + "交易所已实现盈亏（未扣手续费）: " + amount2(realizedPnl) + " " + asset + "\n"
+            + "手续费: " + feeText + "\n"
+            + "平仓后账户资金: 待核实\n"
+            + "时间: " + LocalDateTime.now();
+        return send(credential.getId(), subject, content, eventKey);
     }
 
     private Long resolveStrategyCloseOrderId(Long credentialId, Long strategyInstanceId, String positionCycleKey,
@@ -1480,6 +1622,24 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                         } else {
                             retryCloseFactTask(task, "持仓变化通知 Outbox 持久化不完整");
                         }
+                    }
+                } else if ("PROTECTION_ORDERS".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                    List<Long> orderIds = ((List<?>) data.get("orderIds")).stream()
+                        .map(value -> Long.valueOf(String.valueOf(value))).toList();
+                    boolean sent = tryNotifyCloseByProtectionOrders(strategy, credential, String.valueOf(data.get("symbol")),
+                        String.valueOf(data.get("direction")), decimal(data.get("requestedQuantity")),
+                        decimal(data.get("entryPrice")), orderIds, String.valueOf(data.get("quoteAsset")),
+                        decimal(data.get("maximumReturnRate")),
+                        data.get("openTime") == null ? null : Instant.parse(String.valueOf(data.get("openTime"))),
+                        decimal(data.get("triggerReturnRate")), String.valueOf(data.get("closeType")),
+                        String.valueOf(data.get("reason")), data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey")));
+                    if (sent) {
+                        task.setStatus("SENT");
+                        task.setSentAt(LocalDateTime.now());
+                        task.setNextRetryAt(null);
+                        task.setLastError(null);
+                    } else {
+                        retryCloseFactTask(task, "保护子订单成交事实尚未完整确认");
                     }
                 } else if ("SNAPSHOT".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
                     String symbol = String.valueOf(data.get("symbol"));
