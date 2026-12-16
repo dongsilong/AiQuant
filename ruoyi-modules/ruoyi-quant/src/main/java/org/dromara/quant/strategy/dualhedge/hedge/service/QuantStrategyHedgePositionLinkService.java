@@ -3,9 +3,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -48,10 +47,9 @@ public class QuantStrategyHedgePositionLinkService {
     private final QuantOrderMapper orderMapper;
     private final QuantPositionMapper positionMapper;
     private final QuantSymbolMapper symbolMapper;
-    private final QuantCredentialMapper credentialMapper;
 
     @Transactional(rollbackFor = Exception.class)
-    public ConfirmedOpenExecution attachConfirmedPosition(Long roundId, String legKey, Integer expectedVersion) {
+    public ConfirmedOpenPosition attachConfirmedPosition(Long roundId, String legKey, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null
             || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向策略持仓关联缺少轮次、版本或有效持仓腿");
@@ -204,21 +202,18 @@ public class QuantStrategyHedgePositionLinkService {
         return confirmedOpenExecution(round, legKey, idempotencyKey, order, position);
     }
 
-    private ConfirmedOpenExecution confirmedOpenExecution(QuantStrategyHedgeRound round, String legKey,
+    private ConfirmedOpenPosition confirmedOpenExecution(QuantStrategyHedgeRound round, String legKey,
                                                             String idempotencyKey, QuantOrder order,
                                                             QuantPosition position) {
-        QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
-        if (credential == null || credential.getRunMode() == null || credential.getRunMode().isBlank()
-            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
+        if (order.getClientOrderId() == null || order.getClientOrderId().isBlank()
             || order.getStatus() == null || order.getStatus().isBlank()) {
-            throw new PositionLinkConflictException(round.getId(), legKey, "已确认开仓事实缺少凭证运行模式或终态订单身份");
+            throw new PositionLinkConflictException(round.getId(), legKey, "已确认开仓事实缺少终态订单身份");
         }
-        String runMode = credential.getRunMode().toUpperCase(Locale.ROOT);
         ConfirmedOpenExecution.Source source = "FILLED".equalsIgnoreCase(order.getStatus())
             ? ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
             : ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER;
-        return new ConfirmedOpenExecution(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
-            position.getId(), idempotencyKey, round.getSymbol(), legKey, runMode,
+        return new ConfirmedOpenPosition(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+            position.getId(), idempotencyKey, round.getSymbol(), legKey,
             order.getExecutedQuantity(), order.getAveragePrice(), position.getQuantity(), position.getEntryPrice(),
             Instant.now(), order.getExchangeOrderId(), order.getClientOrderId(), source);
     }
