@@ -53,12 +53,16 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var round = new QuantStrategyHedgeRound();
         round.setCredentialId(3L);
         round.setStrategyId(2L);
+        round.setInstanceId(30L);
         round.setSymbol("BTCUSDT");
         var state = new QuantStrategyPositionState();
+        state.setPositionId(101L);
+        state.setPositionCycleKey("cycle-a");
         state.setEntryPrice(new BigDecimal("100"));
         state.setMaximumReturnRate(new BigDecimal("0.12"));
         state.setOpenedAt(LocalDateTime.of(2026, 12, 1, 10, 0));
         var execution = new QuantExecutionRecord();
+        execution.setExchangeOrderId(500L);
         execution.setTargetQuantity(new BigDecimal("7"));
         var symbol = new QuantSymbol();
         symbol.setQuoteAsset("USDT");
