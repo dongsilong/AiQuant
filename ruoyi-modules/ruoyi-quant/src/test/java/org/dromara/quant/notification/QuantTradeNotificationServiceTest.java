@@ -385,6 +385,50 @@ class QuantTradeNotificationServiceTest {
         assertNotNull(updated.getValue().getNextRetryAt());
     }
     @Test
+    void deferredCloseNotificationPersistsBeforeAfterCommitDispatch() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-deferred-close-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var executor = mock(TaskExecutor.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, executor);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("TESTNET");
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(88L);
+            return 1;
+        });
+
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.notifyCloseByOrderDeferred(null, 10L, "BTCUSDT", "LONG", BigDecimal.ONE,
+                BigDecimal.TEN, 99L, "USDT", null, Instant.parse("2026-12-16T00:00:00Z"),
+                null, "STOP", "test close", "dual-close-99");
+
+            verify(mapper).insert(argThat(row -> "FACT_PENDING".equals(row.getChannel())
+                && "dual-close-99".equals(row.getEventKey())));
+            verifyNoInteractions(gateway, executor);
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+
+            verify(executor).execute(any(Runnable.class));
+            verifyNoInteractions(gateway);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
     void closeNotificationUsesConfirmedExchangeFillsAndPersistsPostCloseAccountSnapshot() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-fill-test"), QuantNotification.class);
