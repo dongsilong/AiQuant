@@ -53,6 +53,12 @@ public interface StrategyTradeNotificationCapability {
                             BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
                             String closeType, String reason, String eventKey);
 
+    /** 先持久化待核验任务，事务提交后异步核验成交，不能阻塞持仓结算事务。 */
+    void notifyCloseByOrderDeferred(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                    BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
+                                    BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                                    String closeType, String reason, String eventKey);
+
     void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
                           BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
                           String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
