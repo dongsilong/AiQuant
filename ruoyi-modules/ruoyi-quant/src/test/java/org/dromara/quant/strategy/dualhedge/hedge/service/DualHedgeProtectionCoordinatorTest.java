@@ -320,6 +320,26 @@ class DualHedgeProtectionCoordinatorTest {
         verify(stateService).updateProtectionRecoveryState(22L, true, false);
     }
 
+
+    @Test
+    void recoveryNotifiesWhenPositionFactsCannotBeResolvedButRoundIdentityIsKnown() {
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(
+                1L, "LONG", 3L, 11L, "BTCUSDT", "position state identity conflict"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "not open"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(tradeNotifications).notifyProtectionFailure(
+            3L, 11L, 1L, "LONG", "BTCUSDT",
+            "双向策略保护持仓身份校验失败: roundId=1, legKey=LONG, reason=position state identity conflict");
+        verifyNoMoreInteractions(tradeNotifications);
+    }
+
     private RuntimeCredentialSnapshot credential(String runMode) {
         return new RuntimeCredentialSnapshot(3L, runMode, "0", 1L);
     }
