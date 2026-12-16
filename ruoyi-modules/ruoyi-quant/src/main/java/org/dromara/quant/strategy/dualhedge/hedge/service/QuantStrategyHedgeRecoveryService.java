@@ -110,15 +110,15 @@ public class QuantStrategyHedgeRecoveryService {
         if (execution == null) {
             return;
         }
-        QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
-        QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
-        if (strategy == null || credential == null || round.getLeverage() == null || round.getLeverage() <= 0
-            || round.getMarginRatio() == null || round.getMarginRatio().signum() <= 0) {
-            log.error("双向策略开仓已确认，但通知上下文不完整，等待后续恢复 roundId={} legKey={} positionId={}",
-                round.getId(), legKey, execution.positionId());
-            return;
-        }
         try {
+            QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
+            QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
+            if (strategy == null || credential == null || round.getLeverage() == null || round.getLeverage() <= 0
+                || round.getMarginRatio() == null || round.getMarginRatio().signum() <= 0) {
+                log.error("双向策略开仓已确认，但通知上下文不完整 roundId={} legKey={} positionId={}",
+                    round.getId(), legKey, execution.positionId());
+                return;
+            }
             notificationService.notifyOpen(execution, strategy, credential.getId(), round.getLeverage(),
                 round.getMarginRatio(), "双向策略15m斜率信号开仓");
         } catch (RuntimeException ex) {
