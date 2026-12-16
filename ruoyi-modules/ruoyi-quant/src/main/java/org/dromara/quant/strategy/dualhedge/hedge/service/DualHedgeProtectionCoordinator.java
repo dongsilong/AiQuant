@@ -59,6 +59,10 @@ public class DualHedgeProtectionCoordinator {
             boolean confirmed = ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
                 && protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
             positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
+            if (!confirmed && ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
+                tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
+                    roundId, legKey, position.getSymbol(), "交易所未确认该持仓腿的硬止损保护单");
+            }
             return confirmed;
         } catch (RuntimeException ex) {
             if (facts != null) {
@@ -129,6 +133,8 @@ public class DualHedgeProtectionCoordinator {
         try {
             shortFacts = positionResolver.requireProtectionPosition(roundId, "SHORT");
         } catch (RuntimeException ex) {
+            tradeNotifications.notifyProtectionFailure(longPosition.getCredentialId(), longPosition.getId(),
+                roundId, "SHORT", longPosition.getSymbol(), "SHORT 腿持仓无法解析: " + ex.getMessage());
             positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
             throw ex;
         }
