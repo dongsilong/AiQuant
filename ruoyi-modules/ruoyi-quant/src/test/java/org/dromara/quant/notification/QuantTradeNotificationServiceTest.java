@@ -1046,7 +1046,7 @@ class QuantTradeNotificationServiceTest {
         assertTrue(system.getFirst().getContent().contains("平仓数量: 1"));
         assertTrue(system.getFirst().getContent().contains("实际平仓均价: 101"));
         assertTrue(system.getFirst().getContent().contains("交易所已实现盈亏（未扣手续费）: 2.00 USDT"));
-        assertEquals(1, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
+        assertEquals(1L, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
     }
 
     @Test
