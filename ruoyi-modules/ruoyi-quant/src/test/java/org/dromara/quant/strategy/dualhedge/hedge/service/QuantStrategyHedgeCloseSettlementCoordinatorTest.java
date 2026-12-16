@@ -1,6 +1,11 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -9,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -20,8 +26,12 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
     private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
     private final DualHedgePositionStateService hedgePositions = mock(DualHedgePositionStateService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+    private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
+    private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
+    private final StrategyTradeNotificationCapability notificationService = mock(StrategyTradeNotificationCapability.class);
     private final QuantStrategyHedgeCloseSettlementCoordinator coordinator =
-        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds);
+        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, hedgePositions, rounds,
+            strategyMapper, symbolMapper, notificationService);
 
     @Test
     void partialCloseReturnsLegToOpenAndUsesVerifiedCloseIdentity() {
@@ -35,7 +45,36 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         order.verify(hedgePositions).settleConfirmedHedgeLegClose(
             30L, "LONG", 101L, "cycle-a", "close-key", "client-close", new BigDecimal("3"), "CLOSE", new BigDecimal("7"));
         order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
-        order.verifyNoMoreInteractions();
+    }
+
+    @Test
+    void confirmedCloseEnqueuesOneLogicalCloseNotification() {
+        var facts = facts("LONG", new BigDecimal("3"));
+        var round = new QuantStrategyHedgeRound();
+        round.setCredentialId(3L);
+        round.setStrategyId(2L);
+        round.setSymbol("BTCUSDT");
+        var state = new QuantStrategyPositionState();
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setMaximumReturnRate(new BigDecimal("0.12"));
+        state.setOpenedAt(LocalDateTime.of(2026, 12, 1, 10, 0));
+        var execution = new QuantExecutionRecord();
+        execution.setTargetQuantity(new BigDecimal("7"));
+        var symbol = new QuantSymbol();
+        symbol.setQuoteAsset("USDT");
+        when(verifier.verify(7L, "LONG")).thenReturn(facts);
+        when(rounds.findById(7L)).thenReturn(round);
+        when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+        when(strategyMapper.selectById(2L)).thenReturn(new QuantStrategy());
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
+
+        coordinator.settle(7L, "LONG");
+
+        verify(notificationService).notifyCloseByOrder(any(QuantStrategy.class), eq(3L), eq("BTCUSDT"),
+            eq("LONG"), eq(new BigDecimal("7")), eq(new BigDecimal("100")), eq(500L), eq("USDT"),
+            eq(new BigDecimal("0.12")), any(), isNull(), eq("CLOSE"), eq("双向策略平仓"),
+            eq("DUAL_HEDGE_CLOSE:close-key"));
     }
 
     @Test
