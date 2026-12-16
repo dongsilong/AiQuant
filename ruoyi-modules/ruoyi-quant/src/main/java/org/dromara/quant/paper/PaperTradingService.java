@@ -210,11 +210,20 @@ public class PaperTradingService {
             position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
             positionMapper.insert(position);
         }
+        LocalDateTime settledAt = LocalDateTime.now(ZoneOffset.UTC);
+        record.setPositionId(position.getId());
+        record.setPaperOpenQuantity(quantity);
+        record.setPaperOpenPrice(entryPrice);
+        record.setPaperOpenDirection(direction);
+        record.setPaperOpenLeverage(Math.max(1, leverage));
+        record.setPaperOpenTime(settledAt);
         record.setPaperSettled(true);
         record.setExecutionStatus("CONFIRMED");
         record.setExchangeOrderStatus("FILLED");
-        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        executionRecordMapper.updateById(record);
+        record.setUpdatedAt(settledAt);
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 开仓事实持久化失败");
+        }
         return position;
     }
 
