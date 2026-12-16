@@ -1,6 +1,7 @@
 package org.dromara.quant.notification.spi;
 
 import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.ConfirmedTradeFill;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
@@ -23,6 +24,9 @@ public interface StrategyTradeNotificationCapability {
     void notifyProtectionFailure(Long credentialId, Long positionId, Long roundId, String legKey, String symbol, String reason);
 
     void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
+                    int leverage, BigDecimal openRatio, String reason);
+
+    void notifyOpen(ConfirmedOpenPosition execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
 
     /** 成交明细仅用于账务与决策日志，不按成交逐笔发送交易通知。 */
