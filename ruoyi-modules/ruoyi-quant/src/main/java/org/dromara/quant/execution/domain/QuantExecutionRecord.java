@@ -102,8 +102,18 @@ public class QuantExecutionRecord {
      * PAPER 执行是否已完成成交结算或失败退款。
      */
     private Boolean paperSettled;
+    /** PAPER 开仓实际成交数量。 */
+    private java.math.BigDecimal paperOpenQuantity;
+    /** PAPER 开仓实际成交价格。 */
+    private java.math.BigDecimal paperOpenPrice;
+    /** PAPER 开仓持仓方向。 */
+    private String paperOpenDirection;
+    /** PAPER 开仓实际杠杆。 */
+    private Integer paperOpenLeverage;
+    /** PAPER 开仓结算时间（UTC）。 */
+    private LocalDateTime paperOpenTime;
     /**
-     * PAPER 平仓实际结算数量；开仓和历史未记录事实的执行为空。
+     * PAPER 平仓实际结算数量；历史未记录事实的执行为空。
      */
     private java.math.BigDecimal paperClosedQuantity;
     /**
