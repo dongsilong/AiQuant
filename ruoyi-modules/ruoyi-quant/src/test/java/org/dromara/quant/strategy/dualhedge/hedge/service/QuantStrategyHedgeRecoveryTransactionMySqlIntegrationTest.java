@@ -14,9 +14,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -241,15 +238,14 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "fill_role", "OPEN",
             "position_cycle_key", "cycle-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
-        var credentialMapper = mock(QuantCredentialMapper.class);
         positionLink = new QuantStrategyHedgePositionLinkService(
             roundMapper, positionStateService, hedgePositionStateService, allocationMapper, orderMapper,
-            positionMapper, symbolMapper, credentialMapper);
+            positionMapper, symbolMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
             roundMapper, executionLink, roundService, positionLink, mock(QuantStrategyMapper.class),
-            credentialMapper, mock(StrategyTradeNotificationCapability.class)));
+            mock(StrategyTradeNotificationCapability.class)));
     }
 
     @AfterEach
@@ -632,11 +628,6 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
         var realHedgePositionStateService = new DualHedgePositionStateService(realPositionStateService,
             sessionTemplate.getMapper(QuantStrategyHedgePositionStateMapper.class));
-        var credentialMapper = mock(QuantCredentialMapper.class);
-        var credential = new QuantCredential();
-        credential.setId(CREDENTIAL_ID);
-        credential.setRunMode("TESTNET");
-        when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
         var realPositionLink = new QuantStrategyHedgePositionLinkService(
             roundMapper, realPositionStateService, realHedgePositionStateService,
             allocationMapper, orderMapper, positionMapper, symbolMapper, credentialMapper);
