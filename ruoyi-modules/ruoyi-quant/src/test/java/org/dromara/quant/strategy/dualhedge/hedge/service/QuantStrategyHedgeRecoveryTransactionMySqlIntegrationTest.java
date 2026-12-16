@@ -14,6 +14,8 @@ import org.springframework.core.io.ClassPathResource;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -630,9 +632,14 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
         var realHedgePositionStateService = new DualHedgePositionStateService(realPositionStateService,
             sessionTemplate.getMapper(QuantStrategyHedgePositionStateMapper.class));
+        var credentialMapper = mock(QuantCredentialMapper.class);
+        var credential = new QuantCredential();
+        credential.setId(CREDENTIAL_ID);
+        credential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
         var realPositionLink = new QuantStrategyHedgePositionLinkService(
             roundMapper, realPositionStateService, realHedgePositionStateService,
-            allocationMapper, orderMapper, positionMapper, symbolMapper);
+            allocationMapper, orderMapper, positionMapper, symbolMapper, credentialMapper);
         var proxyFactory = new ProxyFactory(realPositionLink);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
