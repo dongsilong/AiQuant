@@ -745,6 +745,15 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         String feeText = !commissionComplete || commissions.isEmpty() ? "N/A（成交手续费字段不完整）" :
             commissions.entrySet().stream().map(entry -> fee4(entry.getValue()) + " " + entry.getKey())
                 .collect(java.util.stream.Collectors.joining(", "));
+        if (withinCloseSnapshotWindow(closeTime)) {
+            Long snapshotOrderId = orderIds.getLast();
+            QuantNotification snapshotTask = enqueuePendingCloseSnapshot(credential.getId(), symbol, snapshotOrderId,
+                null, closeTime, null, null, null, null);
+            if (snapshotTask != null && captureCloseEquitySnapshot(credential.getId(), exchangeCredential,
+                symbol, snapshotOrderId, null, closeTime, null, null, null, null)) {
+                markCloseFactSent(snapshotTask);
+            }
+        }
         String asset = safe(quoteAsset);
         String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
         String content = "【量化平仓通知】\n"
