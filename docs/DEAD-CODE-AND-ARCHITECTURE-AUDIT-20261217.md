@@ -525,3 +525,83 @@
 - 已读取上述服务、对应测试及相关 Controller 源码；确认的入口关系来自实际注解和调用实现，不依赖 GitHub 代码搜索。
 - 未扫描整个仓库所有调度器、事件监听器、外部运维脚本或 UI 仓库，不能据此声称整个恢复域已完成全量可达性扫描。
 - 本轮没有修改业务代码或 SQL，没有运行测试、编译或执行数据库操作。
+
+
+## 18. 恢复域职责重叠复核：普通策略、双向策略与人工平仓（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，读取时 HEAD 为 `8ba054678d916cbddf1a650d436b8f35508f60fb`。本节针对第 17 节后的 B 类候选，重点判断恢复服务是否重复实现同一状态迁移，或是否已被公共 Runtime 恢复机制完整取代。
+
+### 18.1 已关闭持仓周期保护单清理：普通策略与双向策略不是同一恢复边界
+
+读取文件：
+- `runtime/StrategyClosedProtectionCleanupRecoveryService.java`
+- `strategy/dualhedge/hedge/service/HedgeProtectionCleanupRecoveryService.java`
+- `runtime/StrategyRuntimeScheduler.java`
+- `strategy/StrategyRuntimeExtensionCoordinator.java`
+- `strategy/dualhedge/DualHedgeStrategyRuntimePlugin.java`
+- `runtime/StrategyRuntimeService.java`
+
+调用链确认：
+1. 公共 `StrategyRuntimeScheduler.recoverClosedProtectionCleanup()` 定时调用 `StrategyRuntimeExtensionCoordinator.recoverClosedProtectionCleanup()`；协调器将任务委托给每个 `StrategyRuntimeExtension`，并隔离单个扩展失败。
+2. `DualHedgeStrategyRuntimePlugin.recoverClosedProtectionCleanup()` 明确调用 `HedgeProtectionCleanupRecoveryService.recoverPending()`，双向策略有自己的单腿清理恢复实现。
+3. 普通 `StrategyClosedProtectionCleanupRecoveryService` 按 instance 读取关闭状态，排除运行中实例，要求状态仍是 CLOSED、数量为零、没有 pending action、存在保护恢复标记，并要求策略实例 STOPPED；非 PAPER 还需确认交易所该 symbol 的持仓快照完整且为空，再取消对应 position/cycle 的保护单，复核状态未变化后才清除恢复标记。
+4. 双向 `HedgeProtectionCleanupRecoveryService` 分别扫描 LONG、SHORT；要求策略 pluginCode 为 `dual_hedge_slope`，按腿确认交易所该方向已空仓，取消对应 position/cycle 保护单，并额外确认该 position side 不再有活动保护单，最后以同一关闭周期状态 CAS 清除标记。
+5. 两者虽然都调用公共 `StrategyProtectionCapability.cancelActiveProtectionOrders`，但其空仓证明粒度不同：普通策略按 symbol 的完整空仓快照处理；双向策略只允许清理已确认关闭的单腿，不能要求另一条仍开放的腿也为空。
+
+**判断：** 两个服务共享保护单取消能力，但恢复对象、策略范围、空仓证明粒度及调度接入方式不同。尤其双向策略的另一腿可能仍有持仓和保护单，不能将其清理逻辑替换成普通策略的 symbol 全空仓流程。两者不是可直接合并的重复状态机，均保留。
+
+### 18.2 人工平仓预留恢复：Pub/Sub 通知与数据库补偿扫描承担不同可靠性职责
+
+读取文件：
+- `runtime/StrategyManualCloseReservationRecoveryService.java`
+- `runtime/StrategyRuntimeService.java`
+- `strategy/dualhedge/hedge/service/DualHedgeRuntimeRecoveryCoordinator.java`
+
+调用链确认：
+1. 公共 Runtime 在 `@PostConstruct` 启动 `StrategyManualCloseReservationRecoveryService.start(...)`，订阅 Redisson Topic `quant:strategy-manual-close-reserved`，同时启动固定延迟补偿扫描。
+2. `StrategyRuntimeService.publishManualCloseReservation()` 使用 `@TransactionalEventListener(phase = AFTER_COMMIT)`，只在预留事务提交后广播，并在当前节点尝试消费。
+3. Pub/Sub 消费按 executionRecordId 读取记录，再调用 dispatcher；定时补偿扫描按当前节点 active instance IDs 查询数据库中预留的人工平仓记录，重新派发。
+4. 双向策略的 `DualHedgeRuntimeRecoveryCoordinator.reconcileManagedPositions()` 另有双向轮次的 close reservation consumer，随后逐轮恢复成交事实、结算 CLOSING 腿并核验两腿保护。
+
+**判断：** 公共预留服务处理通用 Runtime 人工平仓事件的跨节点通知与数据库补偿；双向策略消费者处理其轮次/腿身份约束。Pub/Sub 是低延迟通知，数据库扫描是通知丢失后的补偿，不是两个可互删的重复入口。双向轮次消费者也不能仅凭名字相似而由通用 dispatcher 替代。保留。
+
+### 18.3 双向策略恢复协调器：消费公共执行账本事实，不重复执行交易所恢复
+
+读取文件：
+- `strategy/dualhedge/hedge/service/DualHedgeRuntimeRecoveryCoordinator.java`
+- `strategy/dualhedge/hedge/service/QuantStrategyHedgeRecoveryService.java`
+- `strategy/dualhedge/hedge/service/QuantStrategyHedgeExecutionLinkService.java`
+- `strategy/dualhedge/DualHedgeStrategyRuntimePlugin.java`
+
+源码确认：
+1. `DualHedgeRuntimeRecoveryCoordinator.recoverBeforeAdmission()` 在策略 Runtime 准入前读取未完成轮次；只接受公共执行账本中状态为 RECOVERED、具有交易所订单 ID 且订单状态终结（FILLED/CANCELED/EXPIRED）的开仓事实。
+2. `QuantStrategyHedgeRecoveryService.recoverConfirmedOpenLeg()` 在事务内锁定轮次、关联公共执行记录、校验订单身份及腿状态，再绑定真实持仓身份；它不发送交易请求。
+3. `QuantStrategyHedgeExecutionLinkService` 将轮次的 credential、strategy、instance、symbol、idempotencyKey、clientOrderId 与公共执行账本记录逐项匹配后，才关联交易所订单 ID。
+4. `recoverBeforeAdmission()` 之后还核验已有硬止损、处理精确 FAILED 且未发送的 OPEN_PENDING，再重新读取准入事实；`reconcileManagedPositions()` 则持续管理已确认持仓腿、消费平仓预留、结算关闭事实及核验两腿硬止损。
+5. 公共 `ExecutionRecoveryService` 负责查询交易所并恢复执行记录；双向协调器消费已确认的公共执行事实并推进策略自己的轮次/腿状态。职责分层不同。
+
+**判断：** 双向恢复协调器不是公共执行恢复服务的副本，而是策略侧的事实关联和业务状态恢复层。将它删除或把轮次状态迁移逻辑塞进公共执行服务，会重新造成策略业务规则侵入公共层。保留。
+
+### 18.4 其他恢复辅助类型：不属于独立调度入口
+
+- `StrategyPendingExecutionProofEvaluator` 是 package-private 纯计算器，只根据传入的交易所订单、成交、持仓快照计算待执行 CLOSE 是否有“未成交”证明；不读取外部数据、不修改 Runtime 状态。它是证明规则辅助类型，不是可被 Scheduler 取代的恢复服务。
+- `StrategyPositionStateRecoveryService` 是 Spring Service，根据已核验的账户持仓事实创建策略持仓状态，并主动设置 other recovery / unsafe 标记，要求后续恢复核验；它不负责执行恢复或解除门禁。该职责与成交回放、订单恢复和保护清理均不等价。
+- `StrategyRuntimeService` 内仍有大量运行期恢复和保护清理逻辑，同时存在独立的关闭周期保护恢复服务；本轮只证明上述入口之间的职责差异，尚未逐方法完成所有状态迁移的等价性审计，不能据此宣称 Runtime 内部不存在重复代码。
+
+### 18.5 本轮结论与证据边界
+
+| 候选 | 生产接入/职责 | 处置 |
+|---|---|---|
+| `StrategyClosedProtectionCleanupRecoveryService` | 普通策略关闭周期保护清理，由公共调度委托扩展 | 保留 |
+| `HedgeProtectionCleanupRecoveryService` | 双向策略 LONG/SHORT 单腿保护清理，由插件接入 | 保留 |
+| `StrategyManualCloseReservationRecoveryService` | AFTER_COMMIT + Redisson Pub/Sub + DB 补偿扫描 | 保留 |
+| `DualHedgeRuntimeRecoveryCoordinator` | 双向轮次/腿状态恢复，消费公共执行恢复事实 | 保留 |
+| `QuantStrategyHedgeRecoveryService` / `QuantStrategyHedgeExecutionLinkService` | 双向腿与公共执行账本的事务关联 | 保留 |
+| `StrategyPendingExecutionProofEvaluator` | 纯计算的 CLOSE 未执行证明 | 保留 |
+| `StrategyPositionStateRecoveryService` | 已核验账户持仓到策略状态的恢复标记初始化 | 保留 |
+
+- 本轮读取目标分支对应生产源码及明确调用链；没有将 GitHub 默认分支代码搜索的空结果当作零引用证明。
+- 未完成全仓 Java/XML/配置/反射/前端调用扫描；没有证明任何候选全仓零引用。
+- 未发现可以安全删除或合并的恢复服务；本轮没有修改业务代码。
+- 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI；静态源码判断不代表运行验收通过。
+- 下一步建议转向 B 类剩余恢复候选：核对公共执行取消恢复、交易账本恢复、成交/收入严格采集与游标租约之间是否存在重复查询或状态推进；特别区分“采集事实”“恢复订单状态”“投影账本”三个阶段，避免误合并。
