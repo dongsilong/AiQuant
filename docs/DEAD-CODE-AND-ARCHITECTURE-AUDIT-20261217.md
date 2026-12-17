@@ -871,3 +871,52 @@
 - 未运行 Maven 编译、单元测试、集成测试或 CI。
 
 **结论：** 两者均进入“待全仓引用扫描确认”的高疑似候选清单，不进入可直接删除清单。下一步应继续审计其他 B 类候选，并在具备完整仓库检索能力后集中完成符号引用扫描，再决定是否清理。
+
+
+### 22. AccountPositionCycleFill 与新交易周期投影模型的职责/映射复核
+
+本轮继续核查 `AccountPositionCycleFill`，重点区分“字段相似”与“同一数据模型可替换”。
+
+读取：
+- `account/domain/vo/AccountPositionCycleFill.java`
+- `account/domain/vo/TradeCycleSourceFill.java`
+- `account/domain/vo/TradeCycleFillRecord.java`
+- `account/TradeCycleAssembler.java`
+- `account/mapper/TradeCycleMapper.java`
+- `resources/mapper/quant/TradeCycleMapper.xml`
+- `TradeCycleMapperSqlContractTest.java`
+- `TradeCycleAssemblerTest.java`
+
+**22.1 当前模型链路**
+
+1. `TradeCycleMapper.selectSourceFillsPage` 的返回类型为 `List<TradeCycleSourceFill>`。
+2. `TradeCycleMapper.xml` 对应查询的 resultType 明确为 `org.dromara.quant.account.domain.vo.TradeCycleSourceFill`，SQL 从 `quant_trade` 读取成交事实，并关联订单、策略订单意图、预派发意图、执行记录及成交 Journal，补充开平仓角色、持仓周期 key、冲突状态和策略实例归属。
+3. `TradeCycleProjectionService` 将来源页交给 `TradeCycleAssembler`，后者生成 `TradeCycleRecord` 与 `TradeCycleFillRecord`，写入活动 generation 的周期投影。
+4. `TradeCycleAssemblerTest` 使用 `TradeCycleSourceFill` 验证组装；`TradeCycleMapperSqlContractTest` 是 SQL 合同测试文件。本轮读取的两个测试中均没有 `AccountPositionCycleFill` 符号。
+5. `TradeCycleFillRecord` 是投影后的周期分配记录，与来源 DTO 不同，也不承担账户成交后余额快照的读取职责。
+
+**22.2 AccountPositionCycleFill 的字段与风险**
+
+`AccountPositionCycleFill` 自身包含成交身份、账户/交易对、方向、数量、价格、手续费、已实现盈亏，以及杠杆、价格 tick size、成交后钱包余额和观测时间等快照字段。
+
+这些字段与 `TradeCycleSourceFill` 有部分重叠，但并不等价：
+- 新来源模型额外表达 exchangePositionSide、fillRole、positionCycleKey、reduceOnly、closePosition、订单累计成交量、sourceConflict、strategyInstanceId 等周期重建所需事实。
+- 旧模型包含 leverageSnapshot、priceTickSizeSnapshot、postFillWalletBalance、postFillBalanceAt；这些字段未出现在当前 `TradeCycleSourceFill` 中。
+- 因此不能仅因两个类型都含成交字段，就将其中一个替换为另一个；若快照字段仍有外部消费者，删除旧模型可能造成信息能力丢失。
+
+**22.3 当前映射证据**
+
+1. 当前周期 Mapper XML 的来源查询 resultType 指向 `TradeCycleSourceFill`，未映射为 `AccountPositionCycleFill`。
+2. `TradeCycleMapper` 接口也未声明 `AccountPositionCycleFill` 参数或返回值。
+3. 本轮读取的周期组装测试使用 `TradeCycleSourceFill`，没有使用 `AccountPositionCycleFill`。
+4. 本轮没有完成 334 个量化生产 Java 文件、全部 Mapper XML、其他模块、反射/序列化及外部 API 的全符号扫描，因此不能宣称 `AccountPositionCycleFill` 全仓零引用。
+
+**判断：** `AccountPositionCycleFill` 与现行周期投影链路没有直接 Mapper/XML 映射关系，属于高疑似遗留 DTO；但其独有的成交后账户余额、杠杆和价格精度快照字段意味着不能按字段重叠直接删除，也不能将其快照能力误认为已由新周期投影覆盖。
+
+**处置：** 保留类型，不修改生产代码。下一步应专门追踪 `postFillWalletBalance`、`postFillBalanceAt`、`leverageSnapshot`、`priceTickSizeSnapshot` 的写入/读取链路，以及 DTO 的完整 Java/XML/JSON/反射引用；若字段确实无消费者，再将 DTO 与其历史快照能力作为一个整体评估退役，不能只删类而遗留无主字段。
+
+**22.4 验收边界**
+- 已确认现行周期投影使用 `TradeCycleSourceFill` → `TradeCycleAssembler` → `TradeCycleFillRecord` 的类型链路。
+- 已确认当前 `TradeCycleMapper.xml` 不映射 `AccountPositionCycleFill`。
+- 未完成全仓引用扫描；未删除代码；未修改 SQL/数据库。
+- 未运行编译、测试或 CI。
