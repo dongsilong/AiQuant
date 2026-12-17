@@ -374,6 +374,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         executionService.requireCurrentPreparationForRuntime(credential.credentialId(), handle.symbol, prepared);
 
         dispatchPendingOpenRounds(handle, prepared);
+        processLatestEvaluatedSnapshot(handle, prepared);
         return true;
     }
 
@@ -397,44 +398,72 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     }
 
     private void onEvaluatedSnapshot(RuntimeHandle handle, DualHedgeSignalSession.EvaluatedSnapshot evaluated) {
-        if (!handle.allowNewEntries || !handle.marketHealthy || !handle.context.canOpenEntries()
-            || evaluated == null || evaluated.evaluation() == null || !evaluated.evaluation().entryApproved()) {
-            return;
-        }
-        Instant klineOpenTime = evaluated.snapshot().klineOpenTime();
-        if (klineOpenTime == null) {
+        if (evaluated == null || evaluated.snapshot() == null) {
             return;
         }
         synchronized (handle) {
-            if (handle.lastProcessedKline != null && !klineOpenTime.isAfter(handle.lastProcessedKline)) {
+            if (!handle.allowNewEntries || !handle.marketHealthy || !handle.context.canOpenEntries()) {
+                handle.latestEvaluatedSnapshot = null;
                 return;
             }
-            QuantStrategyHedgeRound round;
-            RuntimeTradingPreparationSnapshot prepared;
-            try {
-                handle.context.requireCurrentEntryLease();
-                prepared = executionService.requireReadyForRuntime(
-                    handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
-                executionService.requireCurrentPreparationForRuntime(handle.instance.getCredentialId(), handle.symbol, prepared);
-                long computeEpoch = handle.context.requireCurrentComputeEpoch();
-                round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
-                    prepared, evaluated, computeEpoch, handle.params);
-                handle.lastProcessedKline = klineOpenTime;
-                log.info("******  双向策略实时开仓 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
-                    handle.instance.getId(), evaluated.snapshot().symbol(), evaluated.evaluation().currentPrice(),
-                    evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
-            } catch (RuntimeException ex) {
-                log.warn("******* 双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
-                    handle.instance.getId(), evaluated.snapshot().symbol(), klineOpenTime, ex);
+            DualHedgeSignalSession.EvaluatedSnapshot latest = handle.latestEvaluatedSnapshot;
+            if (latest != null && latest.snapshot() != null
+                && latest.snapshot().markEventTime() != null && evaluated.snapshot().markEventTime() != null
+                && evaluated.snapshot().markEventTime().isBefore(latest.snapshot().markEventTime())) {
                 return;
             }
-            try {
-                openReservationConsumer.consume(round.getId(), handle.context,
-                    handle.credentialRuntimeVersion, prepared);
-            } catch (RuntimeException ex) {
-                log.warn("双向策略实时信号轮次已保存，OPEN RESERVED消费待Runtime周期重试 instanceId={} roundId={}",
-                    handle.instance.getId(), round.getId(), ex);
-            }
+            // 只保留最新一份计算结果；准备未就绪时不丢信号，也不缓存旧的开仓决定。
+            handle.latestEvaluatedSnapshot = evaluated;
+            processLatestEvaluatedSnapshot(handle, null);
+        }
+    }
+
+    private void processLatestEvaluatedSnapshot(RuntimeHandle handle, RuntimeTradingPreparationSnapshot prepared) {
+        DualHedgeSignalSession.EvaluatedSnapshot evaluated = handle.latestEvaluatedSnapshot;
+        if (!handle.allowNewEntries || !handle.marketHealthy || !handle.context.canOpenEntries()
+            || evaluated == null || evaluated.evaluation() == null || !evaluated.evaluation().entryApproved()) {
+            handle.latestEvaluatedSnapshot = null;
+            return;
+        }
+        var snapshot = evaluated.snapshot();
+        Instant klineOpenTime = snapshot.klineOpenTime();
+        if (klineOpenTime == null || snapshot.markReceivedAt() == null
+            || snapshot.markReceivedAt().isBefore(Instant.now().minusSeconds(5))) {
+            handle.latestEvaluatedSnapshot = null;
+            return;
+        }
+        if (handle.lastProcessedKline != null && !klineOpenTime.isAfter(handle.lastProcessedKline)) {
+            handle.latestEvaluatedSnapshot = null;
+            return;
+        }
+
+        QuantStrategyHedgeRound round;
+        RuntimeTradingPreparationSnapshot currentPreparation;
+        try {
+            handle.context.requireCurrentEntryLease();
+            currentPreparation = prepared == null
+                ? executionService.requireReadyForRuntime(handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode)
+                : prepared;
+            executionService.requireCurrentPreparationForRuntime(handle.instance.getCredentialId(), handle.symbol, currentPreparation);
+            long computeEpoch = handle.context.requireCurrentComputeEpoch();
+            round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                currentPreparation, evaluated, computeEpoch, handle.params);
+            handle.lastProcessedKline = klineOpenTime;
+            handle.latestEvaluatedSnapshot = null;
+            log.info("******  双向策略实时开仓 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
+                handle.instance.getId(), snapshot.symbol(), evaluated.evaluation().currentPrice(),
+                evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
+        } catch (RuntimeException ex) {
+            log.warn("******* 双向策略实时信号暂未创建开仓轮次，保留最新有效快照等待交易准备恢复 instanceId={} symbol={} klineOpenTime={}",
+                handle.instance.getId(), snapshot.symbol(), klineOpenTime, ex);
+            return;
+        }
+        try {
+            openReservationConsumer.consume(round.getId(), handle.context,
+                handle.credentialRuntimeVersion, currentPreparation);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略实时信号轮次已保存，OPEN RESERVED消费待Runtime周期重试 instanceId={} roundId={}",
+                handle.instance.getId(), round.getId(), ex);
         }
     }
 
@@ -617,6 +646,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile String marginMode;
         private volatile Long credentialRuntimeVersion;
         private volatile Instant lastProcessedKline;
+        private volatile DualHedgeSignalSession.EvaluatedSnapshot latestEvaluatedSnapshot;
         private volatile boolean allowNewEntries;
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
