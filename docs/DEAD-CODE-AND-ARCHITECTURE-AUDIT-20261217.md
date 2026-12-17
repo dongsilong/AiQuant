@@ -692,3 +692,89 @@
 - 未发现可安全删除或合并的实现；本轮没有修改业务代码。
 - 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
 - 下一步可继续核查财务事件、成交、订单与交易周期投影的重复持久化/归属逻辑，重点检查 `TradeCycleProjectionService`、`StrategyFillJournalService`、`QuantFinancialEventMapper` 的写入边界，避免把原始事实账本、策略归属账本和 UI 交易周期投影误合并。
+
+
+## 20. 成交事实、策略归属账本、财务事件与交易周期投影边界复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，本轮读取时 HEAD 为 `9f7d90c3eeb57155769759381b0624a3c6b5c5d2`。本节重点检查 `TradeCycleProjectionService`、`StrategyFillJournalService`、`QuantFinancialEventMapper` 及其 Mapper XML，判断字段重叠是否构成重复事实源。
+
+### 20.1 `quant_trade`：完整成交主账本
+
+读取文件：
+- `account/domain/QuantTrade.java`
+- `account/mapper/QuantTradeMapper.java`
+- `reconcile/TradingReconciliationService.java`
+
+源码确认：
+1. `QuantTrade` 对应 `quant_trade`，以账户、交易对和交易所成交 ID 识别成交，保存完整成交的订单 ID、买卖方向、持仓方向、数量、价格、手续费、手续费资产、已实现盈亏和成交时间。
+2. `TradingReconciliationService` 从严格成交采集结果创建该实体；完整成交事实先经字段校验，再插入主账本。LIVE 下会先由 `StrategyFillJournalService` 保存/核对原始观察事实，随后才写主成交账本；TESTNET 对完整成交仅尝试补充已有 Journal，不会无条件为每笔完整成交创建 Journal。
+3. `quant_trade` 还承载策略 ID/实例 ID 的可空归属字段。归属缺失可由后续精确订单意图分配补齐，但已有冲突归属不会被覆盖。
+
+**判断：** `quant_trade` 是完整成交的主查询账本和交易周期投影的基础事实源，不能由策略分配表或交易周期投影替代。
+
+### 20.2 `quant_strategy_fill_journal` 与策略分配账本：字段重叠，但处理语义不同
+
+读取文件：
+- `execution/StrategyFillJournalService.java`
+- `execution/StrategyFillJournalRecord.java`
+- `execution/StrategyFillAllocationService.java`
+- `execution/mapper/StrategyFillJournalMapper.java`
+- `mapper/quant/StrategyFillJournalMapper.xml`
+
+源码确认：
+1. Journal 以 credential + symbol + exchangeTradeId 保存首次观察到的交易所成交事实及归属处理状态（CAPTURED、WAITING_ORDER、PENDING_FACTS、ATTRIBUTED、CONFLICT）；首次事实不被后续冲突观察覆盖，缺失字段只能通过带冲突条件的更新补齐。
+2. LIVE 可以在本地完整成交记录形成前先捕获原始成交；订单或必要事实未到齐时保留待归属记录，后续只通过精确订单身份重试。Journal 的 unresolved 计数也参与 LIVE 对账降级门禁。
+3. `StrategyFillAllocationService` 将完整成交绑定到精确策略订单意图、策略实例、LONG/SHORT、OPEN/CLOSE 和 position cycle key；已存在分配必须逐字段一致，否则抛出冲突，不覆盖旧归属。它记录不可变的策略分配事实，而非单纯的“是否处理过”状态。
+4. `StrategyFillJournalService.attribute()` 协调 Journal、策略分配和 `quant_trade` 的策略归属回填；精确身份及事务边界保证三者一致。Journal 还保留无法安全进入主成交/分配账本的原始观察与冲突证据。
+
+**判断：** Journal 与策略分配表均包含部分成交字段，`quant_trade` 也保存完整成交字段，但三者分别承担原始观察/隔离状态、不可变策略周期分配、完整成交主账本。它们不是可直接合并的重复表。删除 Journal 会失去 LIVE 早期捕获和未归属/冲突门禁；删除策略分配会失去严格的逐成交策略周期归属；删除 `quant_trade` 则破坏账户级成交主账本。均保留。
+
+### 20.3 `TradeCycleProjectionService`：从主成交事实构建可重建读模型
+
+读取文件：
+- `execution/TradeCycleProjectionService.java`
+- `account/mapper/TradeCycleMapper.java`
+- `mapper/quant/TradeCycleMapper.xml`
+- `account/TradeCycleAssembler.java`
+- `account/controller/TradeCycleController.java`
+- `account/service/TradeCycleQueryService.java)
+
+调用与数据流确认：
+1. `TradeCycleProjectionService` 由 `TradingReconciliationService` 在成交/订单事实提交后标记账户-symbol scope dirty，并在适当路径同步执行 `projectNow()`；调度器负责失败重试。LIVE Journal 重试若改变投影事实，也会在同一事务内标记 dirty。
+2. `TradeCycleMapper.selectSourceFillsPage` 以 `quant_trade` 为主表分页读取完整成交，左连接 `quant_order`、策略订单意图、预派发意图、执行记录及 Journal，补齐持仓方向、开平仓角色、周期 key、手续费/盈亏和来源冲突证据。
+3. `TradeCycleAssembler` 将源成交组装成交易周期及周期成交明细；结果写入带 projection generation 的 `quant_trade_cycle` 和 `quant_trade_cycle_fill`。scope 通过 dirty/projected version、build token 和 lease fencing 控制 staging 代构建，只有完整代成功后才切换 active generation；旧代由独立清理任务分批回收。
+4. `TradeCycleController` 只提供受权限保护的只读分页 API；`TradeCycleQueryService` 只查询当前 active generation，并返回不完整/推断计数。没有证据表明交易周期投影反向成为成交事实写入源。
+
+**判断：** `quant_trade_cycle` / `quant_trade_cycle_fill` 是 UI 交易历史的物化读模型，具备独立的查询形态、重建代际、完整性状态及切换机制。它们重复保存部分成交数值是为周期聚合与分页读取服务，不构成重复事实源。保留。
+
+### 20.4 `quant_financial_event`：独立的交易所收入/资金流水
+
+读取文件：
+- `finance/domain/QuantFinancialEvent.java`
+- `finance/mapper/QuantFinancialEventMapper.java`
+- `mapper/quant/QuantFinancialEventMapper.xml`
+- `reconcile/TradingReconciliationService.java`
+
+源码确认：
+1. `QuantFinancialEvent` 保存 Binance income 事件，包括资金费、手续费、已实现盈亏、返佣和划转等；以 event identity key 按交易所财务流水身份幂等写入，并保存交易所明确提供的 exchangeTradeId。
+2. `TradingReconciliationService.syncFinancialEvents()` 从严格收入采集器写入财务事件；若存在精确匹配的 `quant_trade`，可补充策略归属。Mapper XML 中的 `backfillStrategyAttributionFromExactTrades` 仅按 credential + symbol + exchangeTradeId 精确补齐空归属，不覆盖已有非空归属冲突。
+3. 财务事件有独立的完整性采集和提交游标；冲突时不推进收入游标。该 Mapper 的自定义 XML 方法不是死代码，且接口继承的 BaseMapperPlus 仍提供实体通用持久化能力。
+
+**判断：** 财务事件与成交事实的手续费/已实现盈亏字段存在经济含义上的重叠，但数据来源、事件身份和用途不同：成交接口描述逐笔成交及其成交级费用/盈亏，income 接口描述交易所收入流水（还包括资金费、返佣、划转等）。两者不应合并删除。下游财务汇总若同时跨表累加 COMMISSION/REALIZED_PNL 与成交表相同口径字段，必须按明确的权威来源去重，避免双重计入；本轮没有审查所有财务报表/前端汇总公式，不能断言不存在此类展示层重复计算。
+
+### 20.5 本轮结论与证据边界
+
+| 组件/表 | 事实职责 | 处置 |
+|---|---|---|
+| `quant_trade` | 完整成交主账本 | 保留 |
+| `quant_strategy_fill_journal` | LIVE 原始成交捕获、归属重试与冲突隔离 | 保留 |
+| 策略成交分配账本 | 不可变的策略实例/持仓周期逐笔分配 | 保留 |
+| `quant_trade_cycle` / `quant_trade_cycle_fill` | 可重建的交易周期 UI 物化读模型 | 保留 |
+| `quant_financial_event` | 独立 Binance 收入/财务事件账本 | 保留 |
+| `QuantFinancialEventMapper.backfillStrategyAttributionFromExactTrades` | 精确成交身份下的空归属补齐 | 保留 |
+
+- 已读取目标分支对应生产源码、关键 Mapper 接口/XML，并沿 `TradingReconciliationService` → Journal/成交/收入写入 → 周期投影 → 只读查询路径核对职责。
+- 未完成所有财务报表、前端组件、导出任务和外部消费者的跨表聚合扫描；手续费/已实现盈亏是否在某个具体页面重复累计仍需专项核查。
+- 本轮未发现可安全删除或合并的生产实现；没有修改业务代码或 SQL。
+- 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
+- 下一步建议专项检查财务事件与成交账本的查询/汇总消费者，确认同一 COMMISSION、REALIZED_PNL 是否被跨表重复计入；随后再转入其余 B 类候选和 C 类重复治理。
