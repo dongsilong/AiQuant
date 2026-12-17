@@ -1277,3 +1277,35 @@ updateStrategyMetadata 的 SQL 对四个字段采用无条件赋值，而不是 
 - 已静态读取目标分支 `TradeDecisionLogRepository.java` 的批次处理、主记录写入、成交迁移和聚合实现，以及 `TradeDecisionLogMapper.xml` 对应 SQL。
 - 对应 HEAD 的 PR 工作流 `Strategy Isolation Validation` 查询时仍为 `in_progress`；Push 事件查询未返回记录。
 - 未运行 Maven、JUnit/H2 测试；本节没有代码变更，不构成运行时验收。
+
+
+**第32节：执行账本 RESERVED 命令生命周期重复逻辑复核**
+
+本节检查 `ExecutionRecordService` 中双向 OPEN 预留与策略人工 CLOSE 预留的创建、领取、升级、失败终止流程，并对照 `QuantExecutionRecordMapper.java`、`QuantExecutionRecordMapper.xml` 及 `StrategyManualCloseReservationService`。
+
+**32.1 表面重复**
+
+- `tryCreateReservedOpen` 与 `tryCreateReservedHedgeClose` 都创建 `QuantExecutionRecord` 并置为 `RESERVED`。
+- `claimReservedOpen` / `promoteReservedOpen` / `failReservedOpen` 与人工 CLOSE 对应方法均包含记录身份校验、claim token、claimUntil、CAS UPDATE 和实体内存状态同步。
+- 两组方法的控制流程高度相似，但不是相同业务操作的两份实现。
+
+**32.2 不能合并的业务契约**
+
+1. OPEN 预留绑定双向轮次，由双腿共同事务创建；不绑定单腿 positionId/positionCycleKey。人工 CLOSE 必须绑定精确 positionId 和 positionCycleKey，且创建时还要验证请求人、策略持仓状态和可平数量。
+2. Mapper XML 的 OPEN CAS 条件校验 `operation_type='OPEN'`、目标数量、订单身份，并额外约束 `exchange_order_id IS NULL` 与 `exchange_order_status` 为空；人工 CLOSE 条件校验 `operation_type='CLOSE'`、positionId、positionCycleKey 和目标数量，条件并不完全相同。
+3. 领取语义不同：OPEN 仅允许无领取者或领取租约过期后接管；人工 CLOSE 还允许同一 claim token 重入。不能将两者合并成一套宽松条件。
+4. 人工 CLOSE 的预留还要与策略持仓状态的 `reserveManualClose` CAS 同事务完成，并发布 AFTER_COMMIT/事件驱动消费链；OPEN 由双腿轮次流程负责共同预留。两者失败回滚与后续消费边界不同。
+5. 人工 CLOSE 的创建服务 `StrategyManualCloseReservationService` 还负责幂等请求一致性、请求人身份、持仓周期和状态校验；`ExecutionRecordService.tryCreateReservedHedgeClose` 是双向策略腿执行账本接口，不能用前者替代。
+
+**32.3 处置结论**
+
+- 不抽取统一 RESERVED 生命周期模板，不合并 Mapper SQL，也不将两种预留改为通用 operation 参数。
+- 这些重复代码处于交易副作用前的安全门禁，抽象会把不同的身份字段、领取规则和 CAS 条件隐藏在可选参数/分支中，降低审计可读性并增加误放行风险。
+- 保留当前显式 OPEN/CLOSE 方法及各自 XML SQL。
+- 未发现可安全删除的重复业务逻辑；本节不修改生产代码、Mapper、XML 或测试。
+
+**验证边界：**
+
+- 已静态核对目标分支 `ExecutionRecordService.java`、`StrategyManualCloseReservationService.java`、`QuantExecutionRecordMapper.java` 与 XML 中六条领取/升级/失败 CAS SQL。
+- 上一轮决策日志主记录查询修复对应 Push CI 仍为 `in_progress`；本轮没有业务代码变更，不产生新的构建验收证据。
+- 未运行 Maven/JUnit；本节为源码与 SQL 条件审计，不代表运行时验收。
