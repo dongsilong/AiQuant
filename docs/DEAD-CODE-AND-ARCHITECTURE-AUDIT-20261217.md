@@ -820,3 +820,54 @@
 - 这不是对全系统财务报表的绝对证明：未扫描外部报表、导出任务、BI/SQL脚本、其他服务或动态消费者。后续若增加财务汇总，应明确同一经济事件的权威来源，不能简单把成交级 commission/realizedPnl 与 income 类型 COMMISSION/REALIZED_PNL 跨表相加。
 
 **处置：** 不删除 `QuantFinancialEvent`、`QuantFinancialEventMapper` 或 `QuantFinancialEventVo`；不改业务代码。前两者承担仍在运行的财务事实采集/补归属，VO 暂无显式消费者但受通用 Mapper 类型绑定影响，需在完整泛型/反射调用扫描后再决定是否清理。当前未发现可安全合并的财务读写实现。
+
+
+### 21. TradeHistoryFill 与 QuantAccountSnapshotVo 的引用/映射专项复核
+
+本轮基于目标分支 `refactor/strategy-isolation-kline-20261205`，核查两个候选类型的定义、直接 Mapper 关系、XML 映射以及账户查询入口。
+
+**21.1 TradeHistoryFill**
+
+读取：
+- `account/domain/vo/TradeHistoryFill.java`
+- `account/mapper/TradeHistoryMapper.java`
+- `resources/mapper/quant/TradeHistoryMapper.xml`
+
+源码事实：
+1. `TradeHistoryFill` 继承 `QuantTrade`，附加 reduceOnly、operationType、positionCycleKey、leverageSnapshot、priceTickSizeSnapshot、postFillWalletBalance、postFillBalanceAt 等字段。
+2. `TradeHistoryMapper` 导入了 `TradeHistoryFill`，但接口的两个方法分别返回 `List<Long>` 与 `List<String>`，没有方法以该类型作为返回值或参数。
+3. 对应 XML 仅有 `selectHistoricalSymbolsByCredential`（resultType 为 String）和 `selectOrderIdsMissingOrderFacts`（resultType 为 Long），没有 resultType/resultMap 指向 `TradeHistoryFill`。
+4. 当前已读取的 `TradingReconciliationService` 历史恢复查询路径使用 Mapper 返回的交易对和订单 ID，不需要构造该 DTO。
+
+**判断：** Mapper 中的 import 是目前可见的唯一关联，但并不构成运行时使用。该 DTO 是高疑似孤立类型；不过本轮没有完成 334 个量化生产 Java 文件及全仓 XML、反射、序列化、外部调用的完整符号扫描，不能将“当前已检查路径未使用”扩大为“全仓零引用”。
+
+**处置：** 暂不删除 DTO，也不顺手删除 Mapper 中的 import；待完整符号扫描确认后再做最小清理。
+
+**21.2 QuantAccountSnapshotVo**
+
+读取：
+- `account/domain/vo/QuantAccountSnapshotVo.java`
+- `account/domain/QuantAccountSnapshot.java`
+- `account/mapper/QuantAccountSnapshotMapper.java`
+- `account/controller/QuantAccountQueryController.java`
+- 公共 `MapstructUtils` 实现
+
+源码事实：
+1. `QuantAccountSnapshotVo` 标注 `@AutoMapper(target = QuantAccountSnapshot.class)`，具备 MapStruct Plus 生成实体/VO 转换映射的声明。
+2. `QuantAccountSnapshotMapper` 继承 `BaseMapperPlus<QuantAccountSnapshot, QuantAccountSnapshot>`，泛型第二参数是实体本身，并未绑定 `QuantAccountSnapshotVo`。
+3. 已检查的账户查询 Controller 直接使用 `QuantAccountSnapshot` 实体进行查询及日基线读取，没有使用该 VO。
+4. 公共 `MapstructUtils.convert(source, desc)` 是运行时通用转换入口；仅凭 VO 上存在 `@AutoMapper`，不能推断它必然有业务消费者。反过来，未在已检查 Controller 中发现调用也不能证明其他模块没有通过通用转换器使用该类型。
+5. 本轮没有取得全仓 `MapstructUtils.convert`、`Converter.convert`、生成映射类、反射类型注册和 API 返回模型的完整调用清单。
+
+**判断：** `QuantAccountSnapshotVo` 没有被当前账户 Mapper 泛型或已检查 Controller 使用，是高疑似未使用 VO；但 `@AutoMapper` 声明使生成映射路径成为必须排除的检查项，当前证据不足以安全删除。
+
+**处置：** 保留 VO 和注解，不修改账户查询或 Mapper 泛型。后续需完成所有 `MapstructUtils.convert` / `Converter.convert` 目标类型及生成映射注册检查。
+
+**21.3 本轮范围与验收边界**
+- 已核对上述两个类型定义、直接 Mapper、对应 XML、账户 Controller 的已检查调用路径及通用转换器实现。
+- GitHub 目标分支递归树显示量化模块有 334 个生产 Java 文件；本轮没有逐个读取并扫描全部文件，也没有完成全仓 XML、测试、反射、序列化、外部系统消费者扫描。
+- GitHub Code Search 对这两个符号返回 0 条且标记 `incomplete_results=true`，因此不能把该结果作为零引用证据。
+- 未删除任何类型或业务代码；未修改 SQL、数据库结构或 API。
+- 未运行 Maven 编译、单元测试、集成测试或 CI。
+
+**结论：** 两者均进入“待全仓引用扫描确认”的高疑似候选清单，不进入可直接删除清单。下一步应继续审计其他 B 类候选，并在具备完整仓库检索能力后集中完成符号引用扫描，再决定是否清理。
