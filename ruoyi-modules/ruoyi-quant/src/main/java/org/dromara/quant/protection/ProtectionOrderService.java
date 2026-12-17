@@ -2732,7 +2732,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
             .eq(QuantProtectionOrder::getStrategyId, strategyId)
             .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
-        return count != null && count > 0;
+        return count != null && count > 0
+            || mapper.countUnattributedLegacyOrdersForStrategy(strategyId, ACTIVE_STATUSES) > 0;
     }
 
     /**
