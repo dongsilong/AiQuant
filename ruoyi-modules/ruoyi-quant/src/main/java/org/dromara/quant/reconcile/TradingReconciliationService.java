@@ -1668,11 +1668,9 @@ public class TradingReconciliationService {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
                 if ("ATTRIBUTED".equals(status)) {
                     strategyAttributionConfirmed = true;
+                    // attribute() has already CAS-persisted ownership with the allocation and journal.
+                    // Refresh only this in-memory entity for downstream lifecycle callbacks; do not issue a second UPDATE.
                     if (mergeStrategyAttribution(entity, sourceOrder)) {
-                        if (tradeMapper.updateById(entity) != 1) {
-                            throw new IllegalStateException("策略成交归属已确认，但主成交账本归属写入失败：credentialId="
-                                + credential.getId() + ", symbol=" + s.symbol() + ", exchangeTradeId=" + s.tradeId());
-                        }
                         projectionDirty = true;
                     }
                 } else if ("CONFLICT".equals(status)) {
