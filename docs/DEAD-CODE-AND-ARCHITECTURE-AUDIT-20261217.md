@@ -1146,3 +1146,29 @@
 - 静态审查覆盖指定分支的相关服务、Mapper XML、生命周期测试及对账调用路径；不等于所有模块/外部系统的全仓零引用证明。
 
 **验收状态：** 已完成源码级调用链和事务边界审查；未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
+
+
+**第28节：交易决策日志成交聚合重复执行复核与收敛**
+
+**28.1 问题定位**
+
+检查 `TradeDecisionLogRepository.writeFill`、`migrateOrderFacts`、`aggregateFills` 及 Mapper XML：
+
+- `writeFill` 先持久化以 credential/symbol/tradeId 为身份的 FILL 明细，再写入/更新执行主行。
+- 随后调用 `migrateOrderFacts`。当事件具有 `idempotencyKey` 和 `orderId`，且旧订单展示键与执行键不相同时，该方法会迁移旧订单成交关联、删除旧展示行，并在末尾执行 `aggregateFills`。
+- 原 `writeFill` 在 `migrateOrderFacts` 返回后又无条件执行一次 `aggregateFills`。因此具有执行身份且发生订单键迁移的每笔成交，会在同一写入批次重复执行 `selectFillTotals` / 必要时 `selectFillRows`，并重复执行 `updateAggregatedFill`。
+- 当事件缺少执行幂等键/订单ID，或源键与目标键相同时，`migrateOrderFacts` 提前返回，不执行聚合；此时 `writeFill` 原有的聚合调用仍不可缺少。
+
+**28.2 最小修复**
+
+将 `migrateOrderFacts` 改为返回 boolean：完成订单事实迁移并执行聚合时返回 true；因缺少迁移身份或源/目标键相同而提前返回时返回 false。调用方 `writeFill` 仅在返回 false 时自行执行聚合。普通 ORDER/EXECUTION 写入路径仍调用该方法，忽略返回值，原有迁移及聚合行为不变。
+
+新增 `fillWithExecutionIdentityAggregatesOnlyAfterOrderFactsAreMigrated` 单元测试，构造存在本地执行身份的成交，验证 `selectFillTotals` 与 `updateAggregatedFill` 各执行一次。已有无执行身份测试继续覆盖提前返回后的聚合兜底；已有 REST/私有流重复成交、早到成交后归属迁移等集成式 H2 测试继续覆盖成交幂等和迁移语义。
+
+**28.3 变更范围与验证**
+
+- 修改 `TradeDecisionLogRepository.java`：只收敛成交聚合重复调用，不改变成交明细唯一身份、执行主行状态、订单事实迁移顺序、聚合算法或 SQL。
+- 修改 `TradeDecisionRepositoryTest.java`：新增一次聚合调用断言。
+- 未修改 Mapper XML、数据库结构、交易策略规则或交易执行状态机。
+- 已通过 GitHub Contents API 回读确认代码和测试修改均在目标分支。
+- 未运行 Maven 编译、JUnit、H2 集成测试或 CI；当前属于源码修复，运行时验收待执行。
