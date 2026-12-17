@@ -51,7 +51,7 @@ class StrategyOpenNotificationRecoveryServiceTest {
         String snapshot = QuantJsonMapper.writeMap(StrategyOpenNotification.toSnapshotMap(
             List.of(notification("OPEN:1", 1L), notification("OPEN:2", 2L))));
         state.setOpenNotificationSnapshot(snapshot);
-        when(stateService.findPendingOpenNotifications()).thenReturn(List.of(state));
+        when(stateService.findPendingOpenNotificationsAfter(null)).thenReturn(List.of(state));
         when(notificationService.enqueueOpen(any())).thenReturn(true, false);
         var recovery = new StrategyOpenNotificationRecoveryService(stateService, notificationService);
 
