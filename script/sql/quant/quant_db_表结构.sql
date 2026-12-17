@@ -326,6 +326,41 @@ CREATE TABLE `quant_notification`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '量化通知记录表' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
+-- Table structure for quant_notification_event
+-- ----------------------------
+CREATE TABLE `quant_notification_event` (
+  `id` bigint NOT NULL COMMENT '主键ID',
+  `credential_id` bigint NOT NULL COMMENT '量化凭证ID',
+  `event_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '逻辑交易通知事件幂等键',
+  `event_type` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'OPEN/CLOSE',
+  `event_source` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'PAPER_SETTLEMENT/EXCHANGE_ORDER/PROTECTION_ORDERS/POSITION_RECONCILIATION',
+  `strategy_id` bigint NULL DEFAULT NULL COMMENT '来源策略ID',
+  `strategy_instance_id` bigint NULL DEFAULT NULL COMMENT '来源策略实例ID',
+  `position_id` bigint NULL DEFAULT NULL COMMENT '本地持仓ID',
+  `position_cycle_key` varchar(36) NULL DEFAULT NULL COMMENT '持仓周期键',
+  `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
+  `direction` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'LONG/SHORT',
+  `run_mode` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'PAPER/TESTNET/LIVE',
+  `subject` varchar(200) NOT NULL COMMENT '通知主题快照',
+  `content` text NOT NULL COMMENT '通知正文快照',
+  `system_recipients` json NOT NULL COMMENT '事件发生时站内消息接收用户ID快照',
+  `email_recipients` json NOT NULL COMMENT '事件发生时邮件收件人快照',
+  `event_payload` json NOT NULL COMMENT '已确认交易事实快照及成交订单集合',
+  `status` varchar(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'PENDING/PROCESSING/OUTBOXED/RETRY',
+  `retry_count` int NOT NULL DEFAULT 0 COMMENT '事件转Outbox重试次数',
+  `next_retry_at` datetime NULL DEFAULT NULL COMMENT '下次恢复时间',
+  `owner_token` varchar(128) NULL DEFAULT NULL COMMENT '恢复任务持有者',
+  `lease_until` datetime NULL DEFAULT NULL COMMENT '恢复任务租约截止时间',
+  `last_error` varchar(2000) NULL DEFAULT NULL COMMENT '最近一次恢复错误',
+  `created_at` datetime NOT NULL COMMENT '事件事实创建时间',
+  `updated_at` datetime NOT NULL COMMENT '事件事实更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_quant_notification_event_fact`(`credential_id` ASC, `event_key` ASC) USING BTREE,
+  INDEX `idx_quant_notification_event_retry`(`status` ASC, `next_retry_at` ASC, `lease_until` ASC) USING BTREE,
+  INDEX `idx_quant_notification_event_position`(`credential_id` ASC, `position_id` ASC, `created_at` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '已确认交易通知事件事实及收件人快照' ROW_FORMAT = DYNAMIC;
+
+-- ----------------------------
 -- Table structure for quant_open_capacity
 -- ----------------------------
 DROP TABLE IF EXISTS `quant_open_capacity`;
