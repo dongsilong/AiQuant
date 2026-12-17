@@ -1646,13 +1646,17 @@ class QuantTradeNotificationServiceTest {
         Object result = send.invoke(service, 10L, "量化开仓通知 - BTCUSDT 做多", "已确认成交", "open-event-1");
 
         assertEquals(true, result);
-        var snapshot = ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
-        verify(eventRecorder).record(snapshot.capture());
-        assertEquals("OPEN", snapshot.getValue().eventType());
-        assertEquals("EXCHANGE_ORDER", snapshot.getValue().eventSource());
-        assertEquals("BTCUSDT", snapshot.getValue().symbol());
-        assertEquals("LONG", snapshot.getValue().direction());
-        assertEquals("TESTNET", snapshot.getValue().runMode());
+        assertEquals(true, send.invoke(service, 10L, "量化平仓通知 - BTCUSDT 做多",
+            "平仓订单: 123, 456", "close-event-1"));
+        var snapshots = ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
+        verify(eventRecorder, times(2)).record(snapshots.capture());
+        assertEquals("OPEN", snapshots.getAllValues().get(0).eventType());
+        assertEquals("EXCHANGE_ORDER", snapshots.getAllValues().get(0).eventSource());
+        assertEquals("BTCUSDT", snapshots.getAllValues().get(0).symbol());
+        assertEquals("LONG", snapshots.getAllValues().get(0).direction());
+        assertEquals("TESTNET", snapshots.getAllValues().get(0).runMode());
+        assertEquals("CLOSE", snapshots.getAllValues().get(1).eventType());
+        assertEquals("PROTECTION_ORDERS", snapshots.getAllValues().get(1).eventSource());
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
 }
