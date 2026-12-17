@@ -360,3 +360,62 @@
 - GitHub 代码搜索未返回可用结果，且搜索覆盖默认分支而非指定目标分支；本轮没有声称完成目标分支全仓引用扫描。
 - 本轮没有修改业务代码、没有删除候选、没有运行测试或编译。
 - 对两项候选的结论是“安全语义尚无等价替代证据”，不是“已证明生产路径正在调用”。在全量引用扫描完成前，保持代码原状。
+
+
+
+## 15. B 类候选：成交回放与持仓审核执行链路复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，本轮读取时 HEAD 为 `7a039e219ebd1d113ced666b670988397961c113`。本节只记录静态源码证据，不执行交易操作或改变审核流程。
+
+### 15.1 `StrategyFillReplayService`：显式成交回放能力，不等同于自动轮询器
+
+已读取：
+- `StrategyFillReplayService.java`
+- `StrategyFillReplayServiceTest.java`
+- `StrategyPositionProjectionService`（此前已读取）
+- 当前分支 Git tree 中该服务及测试的路径信息
+
+源码确认：
+1. 类注册为 Spring `@Service`，对外提供显式 `replay(credentialId, symbol, exchangeFills, completeHistoryVerified)` 方法；类注释明确说明交易所查询发生在上游，它不是自动常驻 Binance poller。
+2. 回放入口要求调用方声明完整成交历史已验证，限制单批最多 1000 条，并校验成交 ID、订单 ID、交易对、方向、数量、价格、手续费、手续费资产和成交时间等边界字段。
+3. 每笔成交必须通过 `StrategyPositionProjectionMapper.verifiedIntent` 找到不可歧义的策略意图，并再次校验本地订单的 credential、symbol、exchange order、client order、strategy、instance、position side、exchange side 及 OPEN/CLOSE reduceOnly 关系。
+4. 整个批次先完成来源预检，再开始投影；任一成交无法归属时返回隔离结果，不投影此前已验证成交，避免部分批次先行落账。
+5. 投影阶段的数据库/不变量异常会向上抛出，不伪装成归属隔离；注释明确允许幂等重试此前已投影的部分进度。
+6. 对应测试覆盖不完整历史、非法字段、重复 trade ID、缺少来源、后续成交来源无效时阻止前序投影、Hedge position side 不匹配、投影中断和幂等重试等安全条件。
+
+**引用与可达性结论：** 本轮 GitHub 代码搜索对目标分支未提供可用的全量命中；当前可见 Git tree 只能证明类和测试存在，不能证明生产调用为零。没有发现可确认的 Controller、Scheduler 或自动轮询入口调用该服务，但这不是全仓零引用证明。它是 Spring Bean 且承载严格成交归属/回放语义，不应仅因“没有自动轮询”删除。
+
+**判断：** 保留。后续应在可运行工作区完成全量 Java/XML/配置/反射调用扫描，并确认运维恢复流程是否通过内部调用、作业或外部工具使用它。即使生产暂未接线，也应先由业务负责人决定是否保留为受控恢复能力；不能把删除它当作普通死代码清理。
+
+### 15.2 `StrategyPositionReviewExecutionService`：审核执行服务存在，但当前 Controller 未暴露执行入口
+
+已读取：
+- `StrategyPositionReviewExecutionService.java`
+- `StrategyPositionReviewService.java`
+- `StrategyPositionReviewController.java`
+- `StrategyPositionReviewMapper.java`
+- `StrategyPositionReviewMapper.xml`
+- `StrategyPositionReviewExecutionServiceTest.java`
+- `V20261206_05__strategy_position_review_cases.sql`
+- `V20261206_07__strategy_position_review_execution.sql`
+
+源码确认：
+1. `StrategyPositionReviewController` 只注入 `StrategyPositionReviewService`，对外提供 request、approve、reject、findCase 和 audit 路由；当前 Controller 没有注入或调用 `StrategyPositionReviewExecutionService`，也没有执行路由。
+2. `StrategyPositionReviewExecutionService` 本身注册为 Spring `@Service`，`execute(...)` 仅允许 `STRATEGY_FILL` 类型；先领取审核执行租约，再检查凭证、订单归属、完整交易所订单成交历史、工单指定成交唯一性、成交方向/数量、Journal 归属和 CLOSE allocation 精确匹配，最后通过审核服务完成执行状态。
+3. 执行失败会在仍持有租约时记录失败；执行成功的 Mapper SQL 还会独立检查持仓快照未变化、恢复门禁仍处于预期状态、Journal 已 ATTRIBUTED、allocation 与原始成交字段完全一致且 CLOSE 数量未超过审核快照。
+4. SQL 迁移 `V20261206_07` 为审核工单增加执行 claim token/期限、执行人/时间、结果 hash 和错误信息，并扩展状态机为 EXECUTING / EXECUTION_FAILED / EXECUTED；注释明确“执行状态不意味着恢复门禁已解除”。
+5. 测试覆盖外部调整不能进入成交执行、凭证无效时不得查询交易所、完整成交事实与 CLOSE allocation 匹配后完成、重复成交拒绝、最终 CAS 失败后的重试，以及成交数量超过审核持仓快照时拒绝完成。
+
+**判断：** 这不是可以直接删除的普通死代码。当前暴露的审核 API 能创建、批准/拒绝和查询工单，但执行服务没有通过该 Controller 暴露，也未在已读取文件中发现其他明确调用方。因此更准确的分类是“已实现但当前入口未接通/可达性待证”，同时也是一个潜在的持仓恢复工作流缺口。
+
+不得为消除“未使用 Bean”而擅自将它接入 Controller：该操作会启用真实交易所成交查询、写入成交 Journal/Allocation 并改变审核工单状态，涉及凭证权限、双人分离、接口权限、证据摘要来源、审计与运维流程等关键业务决策。也不得删除服务及迁移字段，因为这会留下已批准工单无法执行、状态机/SQL 与代码职责不一致的问题。
+
+**建议处置：** 保留现有实现，标记为“审核执行链路待接线/待全量调用扫描”。后续如需启用，应先明确专用执行权限和双人审批约束，再设计受控执行入口及端到端测试；在此之前不做自动接线、不开放普通审批接口直接触发执行。
+
+### 15.3 本轮证据边界
+
+- 已定点读取以上生产类、Mapper 接口/XML、测试和两份迁移 SQL。
+- GitHub 代码搜索结果为不完整空结果，不能作为目标分支全量零引用证明；未完成全部 Java/XML/前端/外部调用的静态扫描。
+- 本轮没有修改业务代码、没有删除 Bean、没有增加 Controller 路由或执行接口。
+- 未运行 Maven 编译、单元测试或 MySQL 集成测试；当前执行环境没有 AiQuant 工作区与 Maven，且 Java 版本低于项目目标版本。
+- 当前 B 类结论：`StrategyFillReplayService` 保留；`StrategyPositionReviewExecutionService` 保留并标记为潜在未接线工作流，不作为删除候选。下一步应审计同一恢复域的调用入口和状态机/前端权限映射，继续区分“无调用”与“业务能力尚未接通”。
