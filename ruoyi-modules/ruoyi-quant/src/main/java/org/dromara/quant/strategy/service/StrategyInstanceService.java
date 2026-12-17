@@ -10,6 +10,7 @@ import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.runtime.StrategyRuntimeService;
 import org.dromara.common.core.exception.ServiceException;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -129,6 +130,25 @@ public class StrategyInstanceService {
             if (instanceMapper.updateById(instance) != 1) {
                 throw new org.dromara.common.core.exception.ServiceException("启动策略实例失败");
             }
+        }
+    }
+
+    /**
+     * 删除策略前先独立提交所有实例的停止状态，确保其他节点立即拒绝新开仓。
+     * 即使后续因持仓或恢复事实拒绝删除，实例也必须保持 STOPPED。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void stopForDeletion(Long strategyId) {
+        List<QuantStrategyInstance> instances = instanceMapper.selectList(
+            new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
+        for (QuantStrategyInstance instance : instances) {
+            if (!"STOPPED".equals(instance.getStatus())) {
+                instance.setStatus("STOPPED");
+                if (instanceMapper.updateById(instance) != 1) {
+                    throw new ServiceException("删除策略前停止实例失败");
+                }
+            }
+            afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
         }
     }
 
