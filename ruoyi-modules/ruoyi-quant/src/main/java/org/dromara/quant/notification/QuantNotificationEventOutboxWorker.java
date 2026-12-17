@@ -33,8 +33,9 @@ public class QuantNotificationEventOutboxWorker {
                 continue;
             }
             String ownerToken = UUID.randomUUID().toString();
-            LocalDateTime leaseUntil = now.plusMinutes(2);
-            if (eventMapper.claim(event.getId(), ownerToken, leaseUntil, now) != 1) {
+            LocalDateTime claimedAt = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime leaseUntil = claimedAt.plusMinutes(2);
+            if (eventMapper.claim(event.getId(), ownerToken, leaseUntil, claimedAt) != 1) {
                 continue;
             }
             try {
@@ -49,8 +50,9 @@ public class QuantNotificationEventOutboxWorker {
                 if (message.length() > 2000) {
                     message = message.substring(0, 2000);
                 }
+                LocalDateTime failedAt = LocalDateTime.now(ZoneOffset.UTC);
                 int updated = eventMapper.markRetry(event.getId(), ownerToken, retryCount,
-                    now.plusSeconds(delaySeconds), message, LocalDateTime.now(ZoneOffset.UTC));
+                    failedAt.plusSeconds(delaySeconds), message, failedAt);
                 if (updated == 0) {
                     log.warn("交易通知事件转换失败，但当前 worker 已失去租约 eventId={}", event.getId(), ex);
                 } else {
