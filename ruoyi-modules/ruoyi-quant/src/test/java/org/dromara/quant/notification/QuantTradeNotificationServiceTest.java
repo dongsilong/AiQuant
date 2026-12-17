@@ -223,6 +223,76 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void pendingOpenNotificationAcceptsTerminalPartialExchangeFill() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-open-terminal-partial-fill-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var jdbc = mock(QuantTradeNotificationQueryMapper.class);
+        var messageService = mock(MessageService.class);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("test@example.invalid");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            messageService, jdbc, gateway, mock(TaskExecutor.class));
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test-account");
+        credential.setApiKey("test-key");
+        credential.setSecretKey("test-secret");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+
+        Instant firstFill = Instant.parse("2026-11-10T02:00:00Z");
+        Instant secondFill = Instant.parse("2026-11-10T02:00:03Z");
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(102L), isNull())).thenReturn(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 102L, "client-open", "BUY", "MARKET", "CANCELED",
+                BigDecimal.valueOf(2), BigDecimal.ONE, BigDecimal.valueOf(99), secondFill, BigDecimal.valueOf(100)));
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(102L), any(), eq(1000L))).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 102L, "BUY", BigDecimal.ONE, BigDecimal.valueOf(99),
+                BigDecimal.ZERO, BigDecimal.ZERO, firstFill, "USDT", "LONG")));
+        var task = new QuantNotification();
+        task.setId(47L);
+        task.setCreatedAt(java.time.LocalDateTime.now());
+        task.setChannel("FACT_PENDING");
+        task.setRecipient("OPEN:102");
+        task.setStatus("PENDING");
+        task.setRetryCount(0);
+        task.setNextRetryAt(java.time.LocalDateTime.now());
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.of(
+            "taskType", "OPEN", "credentialId", "10", "symbol", "BTCUSDT", "direction", "LONG",
+            "orderId", "102", "quantity", "1", "price", "99", "leverage", "5", "openRatio", "0.1",
+            "reason", "test open")));
+        when(mapper.selectList(any())).thenReturn(List.of(task));
+        when(mapper.claim(eq(47L), any(), any())).thenReturn(1);
+        when(mapper.updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any())).thenReturn(1);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(48L);
+            return 1;
+        });
+        when(mapper.claim(eq(48L), any(), any())).thenReturn(1);
+        when(jdbc.selectCredentialOwnerId(any())).thenReturn(7L);
+        when(jdbc.selectActiveAdminUserIds()).thenReturn(List.of(9L));
+
+        service.retryPendingCloseFacts();
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, atLeastOnce()).insert(rows.capture());
+        var systemNotices = rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).toList();
+        var emailNotices = rows.getAllValues().stream().filter(row -> "EMAIL".equals(row.getChannel())).toList();
+        assertEquals(1, systemNotices.size());
+        assertEquals(1, emailNotices.size());
+        assertEquals(systemNotices.getFirst().getEventKey(), emailNotices.getFirst().getEventKey());
+        assertTrue(systemNotices.getFirst().getContent().contains("开仓时间: 2026-11-10 10:00:00"));
+        verify(mapper).updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any());
+        verify(jdbc).clearNotificationLastError(47L);
+    }
+
+    @Test
     void pendingOpenFactRemainsRetryableWhenNotificationOutboxPersistenceFails() throws Exception {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-open-outbox-failure-test"), QuantNotification.class);
