@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class RestRequestScheduler {
     private static final Logger log = LoggerFactory.getLogger(RestRequestScheduler.class);
-    private static final double TOKEN_CAPACITY = 40D;
+    private static final double TOKEN_CAPACITY = 80D;
     private static final long RESERVATION_WAIT_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
     private static final long AGING_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(2L);
     private final ArrayDeque<Ticket>[][] queues;
@@ -280,6 +280,6 @@ final class RestRequestScheduler {
         }
     }
 
-    /** 单一全局令牌桶按每秒20个IP权重单位补充、最多积累40个单位。 */
+    /** 单一全局令牌桶按每秒20个IP权重单位补充、最多积累80个单位；容量用于吸收短时突发，不代表提高持续请求速率。 */
     enum Kind {TRADE, PROTECTION_VERIFY, POSITION_VERIFY, ACCOUNT, BACKGROUND}
 }
