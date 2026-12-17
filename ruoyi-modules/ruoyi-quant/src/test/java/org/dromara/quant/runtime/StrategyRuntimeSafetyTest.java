@@ -3055,7 +3055,7 @@ class StrategyRuntimeSafetyTest {
             when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT"))).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrdersForSymbol(3L, "BTCUSDT", true)).thenReturn(true);
 
-            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.service, "cancelStaleProtection", f.runtime));
+            assertTrue((boolean) ReflectionTestUtils.invokeMethod(ReflectionTestUtils.getField(f.service, "protectionCleanupService"), "cancelStaleProtection", f.runtime));
             verify(f.protection).cancelActiveProtectionOrdersForSymbol(3L, "BTCUSDT", true);
             assertFalse(state.getRecoveryRequired());
             assertFalse(state.getUnsafeRecovery());
@@ -3081,7 +3081,7 @@ class StrategyRuntimeSafetyTest {
             when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT")))
                 .thenThrow(new IllegalStateException("REST unavailable"));
 
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "cancelStaleProtection", f.runtime));
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(ReflectionTestUtils.getField(f.service, "protectionCleanupService"), "cancelStaleProtection", f.runtime));
             verify(f.protection, never()).cancelActiveProtectionOrdersForSymbol(any(), anyString(), anyBoolean());
             assertEquals("EXIT_PENDING", state.getStatus());
             assertEquals("CLOSE", state.getPendingAction());
@@ -4744,6 +4744,11 @@ class StrategyRuntimeSafetyTest {
             (org.dromara.quant.paper.PaperTradingService) ReflectionTestUtils.getField(service, "paperTradingService"),
             (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService"),
             (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService")));
+        ReflectionTestUtils.setField(service, "protectionCleanupService", new StrategyRuntimeProtectionCleanupService(
+            gateway,
+            (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
+            (StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
+            (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(service, "instanceMapper")));
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
         var instance = new QuantStrategyInstance();
