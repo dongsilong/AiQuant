@@ -951,3 +951,50 @@
 **当前判断：** `QuantAccountSnapshotVo` 是高疑似未使用 DTO，但尚不能认定死代码。注解处理器确实启用，映射声明会影响编译生成；在确认没有任何转换调用、API输出、反射注册和外部消费者前，不删除该 VO，也不移除 `@AutoMapper`。账户快照实体、Mapper 和 Controller 当前有明确生产用途，应保留。
 
 **下一步证据要求：** 在可运行 Java 25/Maven 的仓库工作区执行编译，检查生成的 MapStruct Plus 实现与 Converter 注册；同时对全仓 `MapstructUtils.convert` 调用及目标类型进行静态扫描。当前远程 GitHub 读取环境无法提供生成目录，也不能运行该构建，因此本节结论保持“待全量确认”。
+
+
+### 24. QuantFinancialEventVo 与 BaseMapperPlus 运行时泛型映射复核
+
+本轮继续复核第20节保留的 `QuantFinancialEventVo`，重点检查它是否只是声明了泛型但没有实际框架能力，以及财务事件同步链路是否消费该 VO。
+
+**读取范围：**
+- `finance/domain/vo/QuantFinancialEventVo.java`
+- `finance/domain/QuantFinancialEvent.java`
+- `finance/mapper/QuantFinancialEventMapper.java`
+- `resources/mapper/quant/QuantFinancialEventMapper.xml`
+- 公共 `BaseMapperPlus.java`
+- `StrictBinanceIncomeCollector.java`
+- `TradingReconciliationService.java`（重点检查财务事件写入/补归属路径）
+- `QuantFinancialEventMapperSqlContractTest.java`
+- `StrictBinanceIncomeCollectorTest.java`
+
+**24.1 Mapper 泛型不是无效声明**
+
+1. `QuantFinancialEventMapper` 继承 `BaseMapperPlus<QuantFinancialEvent, QuantFinancialEventVo>`，第二泛型明确绑定该 VO。
+2. `BaseMapperPlus.currentVoClass()` 通过 `GenericTypeUtils.resolveTypeArguments` 解析 Mapper 的实体/VO 泛型，并使用 `ClassValue` 缓存；这不是只供 IDE 使用的静态类型标注。
+3. `BaseMapperPlus` 提供 `selectVoById`、`selectVoByIds`、`selectVoByMap`、`selectVoOne`、`selectVoList`、`selectVoPage` 等默认方法。未显式传入目标类型的重载会调用 `currentVoClass()`，再通过 `MapstructUtils.convert` 转换实体为 VO。
+4. 因此，`QuantFinancialEventVo` 已经是财务事件 Mapper 的运行时泛型映射目标。此前“没有专门 Controller/QueryService”只能说明尚未发现显式业务查询入口，不能把它等同于 VO 与 Mapper 完全无关。
+
+**24.2 当前可见的财务事件生产链路**
+
+1. `StrictBinanceIncomeCollector` 负责取得完整、有限区间的 Binance income history；分页饱和时递归拆分，达到毫秒精度仍饱和则拒绝确认完整性；按 incomeType 与交易所流水身份去重，处理 tranId=0 的稳定事实指纹。
+2. `TradingReconciliationService` 将采集到的 income facts 写入 `QuantFinancialEvent`，按幂等身份查找/插入或校验已有事实；若存在精确 tradeId 关联，则补充策略归属。已知财务事实冲突会阻止游标前进；兼容旧时区数据的修复仅在其他不可变字段一致时执行。
+3. `FinancialEventSyncCursorService` 对完整收入历史水位执行单调推进，先尝试 CAS 更新，再处理并发首次插入；不能证明水位推进时抛出异常。
+4. `QuantFinancialEventMapper.xml` 的自定义 SQL 只定义精确成交身份匹配下的策略归属补齐；SQL 合同测试验证 credential、symbol、exchangeTradeId 三重身份和不覆盖已有非空归属。
+5. `StrictBinanceIncomeCollectorTest` 覆盖分页饱和拆分、同 tranId 不同 incomeType、毫秒级仍饱和、缺失/越界时间、零 tranId 指纹去重、可选 tradeId 保留、冲突 tradeId 和负 tranId 等场景。这里只读取了测试源码，没有执行测试。
+
+**24.3 VO 消费者证据与边界**
+
+- 已证明：VO 是 Mapper 的真实泛型参数，且框架默认查询转换方法会在调用时动态解析并使用它；不能把它归类为“没有任何运行时关联的孤立 DTO”。
+- 尚未证明：生产代码是否实际调用了该 Mapper 的任一 `selectVo*` 方法。当前读取的财务事件同步路径主要通过实体执行 `insert`、`updateById` 等写操作；没有发现该路径调用 VO 查询方法。
+- 当前目录树中没有发现专用财务事件 Controller，但这不能排除其他模块、内部服务、动态 Mapper 调用或外部 API 消费。
+- 未完成全仓 Mapper 调用点、所有模块 `selectVo*` 调用、序列化/反射和外部消费者扫描；GitHub Code Search 的不完整结果不能作为零引用证明。
+
+**判断与处置：**
+
+`QuantFinancialEventVo` 不是可直接删除的死 DTO：它被明确绑定为 `BaseMapperPlus` 的运行时 VO 类型，并具备完整的通用实体转 VO 查询能力。现阶段尚未找到生产调用者，但“框架能力已绑定”与“业务调用者存在”是两个不同命题。保留 VO、`@AutoMapper` 和 Mapper 泛型，不改财务事件写入/同步链路；后续只有在全仓确认没有任何 `selectVo*` 使用、API 输出或外部消费者后，才评估是否将 Mapper 泛型改为实体或删除 VO。
+
+**验收边界：**
+- 已核实 Mapper 泛型解析与通用 VO 查询转换实现。
+- 已核实财务事件事实采集、持久化、精确成交归属补齐及水位推进的关键职责。
+- 未执行 Maven 编译、单元测试、集成测试或 CI；未修改业务代码、SQL 或数据库。
