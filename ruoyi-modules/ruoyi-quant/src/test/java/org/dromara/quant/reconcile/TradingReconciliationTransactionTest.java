@@ -1410,7 +1410,7 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
-    void liveMainTradeBackfillsStrategyAttributionOnlyAfterAllocationIsConfirmed() {
+    void liveMainTradeRefreshesInMemoryAttributionAfterJournalConfirmsAtomicBackfill() {
         var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 804L, 805L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
         var sourceOrder = new org.dromara.quant.order.domain.QuantOrder();
@@ -1440,7 +1440,9 @@ class TradingReconciliationTransactionTest {
         verify(trades).insert(inserted.capture());
         assertEquals(30L, inserted.getValue().getStrategyId());
         assertEquals(40L, inserted.getValue().getStrategyInstanceId());
-        verify(trades).updateById(inserted.getValue());
+        assertEquals(30L, inserted.getValue().getStrategyId());
+        assertEquals(40L, inserted.getValue().getStrategyInstanceId());
+        verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
     @Test
