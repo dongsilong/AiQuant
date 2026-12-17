@@ -7,7 +7,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.notification.domain.QuantNotification;
 import org.dromara.quant.notification.domain.QuantNotificationEvent;
-import org.dromara.quant.notification.domain.QuantNotificationEvent;
 import org.dromara.quant.notification.mapper.QuantNotificationEventMapper;
 import org.dromara.quant.notification.mapper.QuantNotificationMapper;
 import org.springframework.dao.DuplicateKeyException;
