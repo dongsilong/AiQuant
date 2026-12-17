@@ -583,6 +583,53 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void nextFreshTradeReevaluatesEntryAfterBalanceSnapshotRecovers() throws Exception {
+        Fixture f = fixture();
+        try {
+            var credential = (QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential");
+            credential.setRunMode("LIVE");
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("CLOSED");
+            state.setPositionQty(BigDecimal.ZERO);
+            var strategy = (QuantStrategy) ReflectionTestUtils.getField(f.runtime, "strategy");
+            strategy.setDefaultOpenRatio(new BigDecimal("0.1"));
+            Object market = ReflectionTestUtils.getField(f.runtime, "market");
+            Instant open = Instant.now().minusSeconds(5);
+            ReflectionTestUtils.setField(market, "currentKline", new ExchangeGateway.Kline(open, open.plusSeconds(60), new BigDecimal("100"), new BigDecimal("103"),
+                new BigDecimal("99"), new BigDecimal("101"), BigDecimal.ONE, false));
+            ReflectionTestUtils.setField(market, "previousKlineOpen", new BigDecimal("100"));
+            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
+            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(
+                Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")),
+                Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")));
+            var balance = (org.dromara.quant.market.AccountBalanceCache) ReflectionTestUtils.getField(f.service, "balanceCache");
+            var snapshot = new org.dromara.quant.market.AccountBalanceSnapshot(3L, new BigDecimal("100"),
+                new BigDecimal("100"), Set.of(), System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+            when(balance.requireSnapshot(3L)).thenThrow(
+                new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额未就绪")).thenReturn(snapshot);
+            var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
+            when(capacity.availableBalance(3L, snapshot)).thenReturn(BigDecimal.ZERO);
+
+            Instant firstAt = Instant.now();
+            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+                new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, firstAt));
+            Instant secondAt = Instant.now();
+            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+                new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("103"), null, secondAt));
+
+            verify(f.plugin, times(2)).evaluateEntry(any(), anyMap());
+            verify(balance, times(2)).requireSnapshot(3L);
+            verify(capacity).availableBalance(3L, snapshot);
+            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void oneMinuteMaFeedMaintainsIndependentClosedCandlesAndRequiresReadyFreshStream() throws Exception {
         Fixture f = fixture();
         try {
