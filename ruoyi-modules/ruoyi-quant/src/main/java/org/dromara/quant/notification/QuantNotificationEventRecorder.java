@@ -21,7 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * 在交易事实事务内记录通知内容和事件发生时的收件人快照。
+ * 持久化已确认交易的通知内容和事件发生时的收件人快照。
  */
 @RequiredArgsConstructor
 @Service
@@ -70,14 +70,14 @@ public class QuantNotificationEventRecorder {
 
         try {
             if (eventMapper.insert(event) != 1) {
-                throw new IllegalStateException("PAPER 交易通知事件事实写入失败");
+                throw new IllegalStateException("交易通知事件事实写入失败");
             }
         } catch (DuplicateKeyException duplicate) {
             QuantNotificationEvent duplicateEvent = find(snapshot);
             try {
                 verifySameFacts(duplicateEvent, snapshot);
             } catch (IllegalStateException conflict) {
-                throw new IllegalStateException("PAPER 交易通知事件幂等键对应不同事实: " + snapshot.eventKey(), duplicate);
+                throw new IllegalStateException("交易通知事件幂等键对应不同事实: " + snapshot.eventKey(), duplicate);
             }
         }
     }
