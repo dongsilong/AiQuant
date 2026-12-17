@@ -575,6 +575,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     }
                 }
             }
+            if (openCommand != null && strategyInstanceId != null) {
+                // 所有运行模式共用新开仓状态栅栏；STOPPED 仍保留平仓、保护单和恢复能力。
+                runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
+            }
             if ("PAPER".equalsIgnoreCase(runMode)) {
                 if (reservedRecord != null) {
                     promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
