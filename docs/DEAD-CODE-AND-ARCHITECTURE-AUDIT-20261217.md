@@ -294,3 +294,69 @@
 - 尝试批量读取 quant 模块全部 Mapper XML 时触发工具调用额度限制，故没有声称完成全部 XML 扫描。
 - 未修改业务代码，未删除候选；未执行 Maven 编译或测试（当前执行容器无 AiQuant 工作区和 Maven，Java 版本也低于项目目标版本）。
 - 当前建议优先级：先在可运行工作区完成 `AccountPositionCycleFill` / `QuantAccountSnapshotVo` 全量引用扫描，再处理 `IndicatorCalculator`。三者在证据齐备前均保持原样。
+
+
+## 14. A 类候选：平仓事实与持仓对账门禁替代性复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，本轮开始时 HEAD 为 `f670f9250d72189e457bd2e8486ed74c8b6a3645`。
+
+### 14.1 `ConfirmedCloseExecution`：尚未发现等价的完整平仓事实对象
+
+已读取该 record 及其测试，并对照当前 execution 包中的：
+- `ConfirmedTradeFill`
+- `ConfirmedOpenExecution`
+- `StrategyPositionAccounting`
+- `TradeExecutionApplicationService`
+- `StrategyTradeFillLifecycleService`
+- `StrategyPositionProjectionService`
+
+`ConfirmedCloseExecution` 构造器承载的约束包括：
+1. credential / position 标识有效，策略 ID 与实例 ID 必须同时存在或同时为空；
+2. 幂等键、symbol、LONG/SHORT 方向、PAPER/TESTNET/LIVE 模式有效；
+3. 请求数量、已关闭数量、剩余数量及开仓均价有效，已关闭数量不得超过请求数量；
+4. 成交价格、订单累计成交数量为正数或为空；
+5. PAPER_SETTLEMENT 必须是 PAPER，提供结算价格与 realized PnL，且不携带交易所订单字段；
+6. EXCHANGE_ORDER_FILL 必须是非 PAPER，带有效交易所订单 ID，订单累计成交量必须等于确认关闭量；
+7. EXTERNAL_POSITION_SNAPSHOT 仅适用于非 PAPER，且不得携带订单成交量、成交价格或 realized PnL，避免用持仓数量变化伪造交易事实。
+
+当前 execution 包存在的近似对象并不等价：
+- `ConfirmedTradeFill` 表示经过验证的策略成交通知事实，要求 strategy identity / order / trade / fill role 等字段，不表达完整平仓请求量、剩余量或 PAPER/外部快照三类来源的互斥约束。
+- `StrategyPositionAccounting.Fill` 是策略持仓投影的单笔成交输入，包含 OPEN/CLOSE 角色、价格、数量、手续费和交易所 realized PnL；不承载手动平仓身份、幂等请求量及外部快照事实。
+- `TradeExecutionApplicationService` 直接完成 PAPER 结算或发起交易所平仓，并调用通知/记录逻辑；本轮未发现其将结果统一封装为上述三来源的平仓事实对象。
+- `StrategyPositionProjectionService` 仅投影经过订单归属验证的交易所成交，不是平仓确认事实的通用替代品。
+
+对应 `ConfirmedCloseExecutionTest` 覆盖三种来源的合法事实，以及数量不匹配、来源/模式不匹配、外部快照伪造价格/PnL 等非法输入。
+
+**判断：** 当前没有证据证明这些不变量已由其他生产类型完整承接。该 record 可能是无生产调用的孤立安全契约，也可能是尚未接入的设计残留；两者都不能直接推出“安全删除”。建议暂时保留，后续需由业务负责人决定：保留作为未来平仓事实边界，还是将其校验语义迁移到真正的公共平仓确认入口后再删除。不得在迁移前丢失来源隔离和幂等事实约束。
+
+### 14.2 `StrategyPositionReconciliation`：替代实现未满足全部 fail-closed 条件
+
+已对照：
+- `StrategyPositionReconciliation.requireMatching()`
+- `StrategyPositionReconciliationTest`
+- `TradingReconciliationService` 当前源码
+- `StrategyPositionProjectionService`
+
+原门禁要求以下条件同时成立：
+1. exchange 与 allocated 两侧数量快照均存在；
+2. `completeFillHistory` 为 true；
+3. `noUnattributedManualFills` 为 true；
+4. `sameSnapshotWatermark` 为 true；
+5. LONG 数量分别相等，SHORT 数量分别相等。
+
+当前替代链路的差异：
+- `TradingReconciliationService.reconcileCredential()` 在 LIVE 模式会读取 `fillJournal.countUnresolved(credentialId)`，未归属成交数量大于零时将对账标记为 DEGRADED；这覆盖了部分“未归属成交”风险信号，但不是原门禁中“无未归属手工成交”的同一强类型证明。
+- 该服务会处理成交历史窗口、游标和 backlog，并将历史不完整等情况标记为降级；但本轮未发现一个在自动覆盖策略持仓归属前强制要求 `completeFillHistory` 的等价布尔证明。
+- 本轮未发现同一快照水位（`sameSnapshotWatermark`）的原子证明，也未发现把交易所 LONG/SHORT 数量与策略分配 LONG/SHORT 数量分别比较并在不匹配时统一 fail-closed 的调用。
+- `StrategyPositionProjectionService` 的类注释明确说明它是 opt-in strict projection，调用方必须证明成交 OPEN/CLOSE 角色，且“没有启用自动对账接线”；遇到缺口或乱序事实需要显式对账。它不是账户级完整性门禁的替代实现。
+
+对应测试验证：数量相等只有在三项独立证明全部为 true 时才通过；任一证明缺失或 LONG/SHORT 任一方向数量不等均抛出异常。
+
+**判断：** `TradingReconciliationService` 不能据现有证据认定为完整替代。直接删除 `StrategyPositionReconciliation` 会失去可独立测试的 fail-closed 契约。暂时保留；后续若要移除，必须先在真实的自动持仓归属/覆盖入口接入等价门禁，并增加调用层测试证明不完整历史、未归属手工成交、快照水位不一致及双向数量不匹配均拒绝继续。
+
+### 14.3 本轮证据边界
+
+- 已读取目标分支上述生产类型和对应单元测试，并读取 `TradingReconciliationService` 全文。
+- GitHub 代码搜索未返回可用结果，且搜索覆盖默认分支而非指定目标分支；本轮没有声称完成目标分支全仓引用扫描。
+- 本轮没有修改业务代码、没有删除候选、没有运行测试或编译。
+- 对两项候选的结论是“安全语义尚无等价替代证据”，不是“已证明生产路径正在调用”。在全量引用扫描完成前，保持代码原状。
