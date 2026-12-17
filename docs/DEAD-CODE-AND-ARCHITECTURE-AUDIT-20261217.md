@@ -152,3 +152,61 @@
 - 只有安全门禁通过才删除策略定义。
 
 本次审计当前基线更新为 `76d620d36cf423ebba0796d02e2234a82325d1f3`。本轮没有删除代码，也没有声称完成全仓引用扫描。
+
+
+## 11. A 类候选继续核查（2026-12-17）
+
+### 11.1 最新删除流程回归测试
+
+目标分支在本轮审查时的 HEAD 为 `1502f0c92f276166b6cbf371ff1d21ff63081e13`。其前序提交 `fbba89f8230136d34cff7a21a5e5cd7907cf3c77` 修改了 `QuantStrategyServiceDeleteTest`：
+
+- 未决持仓事实存在时，验证调用顺序为 `stopForDeletion` → `assertNoOpenPositionFacts`；
+- 验证不会执行策略定义删除；
+- 策略整体仍为 RUNNING 时，验证不会提前停止实例。
+
+这使“删除被拒绝时实例仍先停止”的行为有了服务层调用顺序测试。该测试源码已审查，但本轮未运行测试。
+
+### 11.2 三组 A 类候选的进一步语义检查
+
+**`QuantCredentialUser` / `QuantCredentialUserMapper`**
+- 实体通过 `@TableName("quant_credential_user")` 显式绑定表名。
+- Mapper 继承 `BaseMapper<QuantCredentialUser>`，本身没有自定义 SQL。
+- “数据库不存在该表”仍依赖原报告未附带时间和环境信息的数据库快照；不能将其作为当前所有环境均不存在该表的证明。
+- GitHub 代码搜索接口本轮未返回这些标识符的引用结果，且该搜索针对仓库默认分支，不能据此证明目标分支全量零引用。
+- 结论：孤立候选，暂不删除。
+
+**`AccountPositionCycleFill`**
+- 是成交周期投影 DTO，包含交易所成交 ID、订单 ID、方向、数量、价格、手续费、已实现盈亏，以及成交后余额和杠杆/价格精度快照字段。
+- 当前已读取的类型本身没有业务逻辑；但尚未完成 Java/XML 全量引用、反射映射和查询投影检查。
+- 结论：零引用未证实，暂不删除。
+
+**`QuantAccountSnapshotVo`**
+- 除普通 VO 字段外，带有 `@AutoMapper(target = QuantAccountSnapshot.class)`。
+- 这意味着它可能参与 MapStruct/自动映射代码生成；即使没有普通构造器调用，也不能仅凭文本引用少就判断无用。
+- 需要进一步核查生成映射、VO 转换入口、Controller 返回结构及自动映射扫描机制。
+- 结论：不能作为普通死 DTO 直接删除。
+
+**`IndicatorCalculator`**
+- 当前实现提供静态 ATR 计算，输入为交易所 K 线，使用 Wilder 风格递推平均。
+- 尚未获得目标分支完整生产源码引用扫描结果；仅有旧审计的“主源码零引用、测试引用”陈述，缺少可复核命令和输出。
+- 结论：保留候选，等待完整引用扫描；不能把“本轮 GitHub 搜索无结果”视为零引用证明。
+
+### 11.3 `StrategyPositionReconciliation` 替代职责核查
+
+已读取当前目标分支 `TradingReconciliationService` 全部 2171 行。其职责是交易所事实与本地账本的最终一致性、持仓/订单/成交/财务事件同步及快照刷新。该服务源码未出现 `StrategyPositionReconciliation` 的关键完整性门禁参数或调用：
+
+- `completeFillHistory`
+- `noUnattributedManualFills`
+- `sameSnapshotWatermark`
+- `requireMatching`
+
+因此目前不能认定 `TradingReconciliationService` 完整替代了 `StrategyPositionReconciliation.requireMatching()`。后者显式拒绝成交历史不完整、存在未归属手工成交、快照水位不一致或 LONG/SHORT 数量不匹配的情况。除非能在其他调用链找到逐项等价门禁，否则删除会丢失可审计的 fail-closed 契约。
+
+### 11.4 本轮工具与证据边界
+
+- 当前分支 Git tree 可递归读取，确认 quant 模块 main/test/resources 文件规模分别为 331、249、36（Java/XML/YAML/Properties 统计口径）。
+- GitHub 代码搜索未返回候选符号命中；该搜索不是目标分支全量搜索，不能作为零引用证明。
+- 尝试批量抓取全部主源码 blob 时触发本轮工具调用上限，未取得完整扫描结果。
+- 本轮未改业务代码，未运行编译或测试，也未删除任何候选。
+
+**阶段结论：** A 类候选仍处于“语义审查/待全量引用证明”，不具备安全删除条件。下一步必须取得目标分支完整可搜索源码快照或可运行工作区，完成 Java/XML/资源文件引用扫描，并对自动映射与运行时反射入口单独核查。
