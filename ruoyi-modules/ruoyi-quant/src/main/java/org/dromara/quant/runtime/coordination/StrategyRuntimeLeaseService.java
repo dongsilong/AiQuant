@@ -185,7 +185,6 @@ public class StrategyRuntimeLeaseService {
     public record LeaseSnapshot(long epoch, long validUntilNanos) {
     }
 
-    /** 最终交易边界只检查 TRADE 租约。 */
     /** 新开仓专用状态栅栏；不用于平仓、保护单或恢复路径。 */
     public void requireEntryEnabled(Long instanceId, Long strategyId, Long credentialId) {
         Long running = instanceId == null || strategyId == null || credentialId == null
