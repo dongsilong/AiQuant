@@ -76,7 +76,13 @@ class StrategyOpenNotificationRecoveryServiceTest {
         when(notificationService.enqueueOpen(any())).thenAnswer(invocation -> attempts.incrementAndGet() == 51);
         when(stateService.clearOpenNotificationSnapshot(eq(laterState), any())).thenReturn(true);
 
-        new StrategyOpenNotificationRecoveryService(stateService, notificationService).recoverPendingOpenNotifications();
+        var recovery = new StrategyOpenNotificationRecoveryService(stateService, notificationService);
+        recovery.recoverPendingOpenNotifications();
+
+        verify(notificationService, times(50)).enqueueOpen(any());
+        verify(stateService, never()).clearOpenNotificationSnapshot(any(), any());
+
+        recovery.recoverPendingOpenNotifications();
 
         verify(notificationService, times(51)).enqueueOpen(any());
         verify(stateService).clearOpenNotificationSnapshot(eq(laterState), any());
