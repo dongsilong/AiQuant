@@ -1244,3 +1244,36 @@ updateStrategyMetadata 的 SQL 对四个字段采用无条件赋值，而不是 
 - 已通过 GitHub Contents API 回读生产代码和测试修改，核对事件键相同/变化两种分支及迁移内部查询仍被保留。
 - 已提交 Push CI，当前查询时状态为 in_progress；本节归档时尚无最终 CI 结论。
 - 本轮没有本地 Java 25/Maven 工作区，未执行 Maven、JUnit 或 H2 测试；新增测试源码断言尚未实际运行。
+
+
+**第31节：决策日志批次内主记录查询与成交聚合查询复核**
+
+**31.1 批次内主记录读取不能简单缓存**
+
+复核 `TradeDecisionLogRepository.writeBatch`、`enrich`、`write`、`writeFill`、`migrateOrderFacts` 和 `TradeDecisionLogMapper.xml`：
+
+- `writeBatch` 对每个事件按顺序执行 enrich 和持久化；同一批次可能包含同一订单的 ORDER、FILL 或重复事实事件。
+- `enrich` 的起始查询用于读取输入事件键对应的旧主记录；若 FILL/ORDER 解析后的最终事件键变化，会再按最终键查询。事件键变化时这两次查询目标不同，不能合并。
+- 对最终键相同的情况，第30节已复用起始查询结果，避免同一事件在 enrich 与 write 之间重复读取。
+- 不能把最终主记录行跨事件直接放入批次缓存：前一事件可能已经更新状态、成交数量、价格、原因或策略元数据；后续事件必须依据前一事件提交到当前事务的最新状态，执行终态保护与成交数量单调性判断。若缓存不随写入正确更新，会让晚到事件使用过期状态并可能覆盖成交事实。
+- `migrateOrderFacts` 内部针对目标键的二次 `write` 发生在第一次写入之后，必须读取第一次写入后的最新主记录；旧订单展示键的查询又是不同身份键，均保留。
+
+**31.2 成交聚合查询是有条件的回退链**
+
+- `selectFillTotals` 通过 SQL 聚合成交明细数量、成交额和最后成交时间，是正常快速路径。
+- 当聚合结果为空值、数量无效或金额无效时，`selectFillRows` 逐行读取已持久化成交明细并重算，是数据异常/聚合结果不可用时的恢复路径。两者不是每次都重复执行。
+- `selectOrderStatus` 仅在事件没有携带订单终态时读取本地订单状态，避免把单笔成交误判为整笔订单已 FILLED；有终态时不执行该查询。
+- `updateAggregatedFill` 的 WHERE 条件限制只在当前主记录未记录成交时间、数量为空或现有数量不大于本次聚合数量时更新；状态 CASE 保护已确认终态。不能为了减少查询而跳过上述来源完整性和状态保护。
+
+**31.3 处置结论**
+
+- 本轮未发现可在不改变事件顺序、状态保护或恢复语义的前提下安全删除的批次内主记录查询。
+- 不增加跨事件主记录缓存；当前每个事件读取其处理时点的最新主记录是必要行为。
+- 保留 `selectFillTotals` → 必要时 `selectFillRows` 的回退关系，以及缺少订单终态时的 `selectOrderStatus` 查询。
+- 不修改业务代码、Mapper、XML、SQL 或测试；本节仅归档查询职责与不可合并边界。
+
+**验证边界：**
+
+- 已静态读取目标分支 `TradeDecisionLogRepository.java` 的批次处理、主记录写入、成交迁移和聚合实现，以及 `TradeDecisionLogMapper.xml` 对应 SQL。
+- 对应 HEAD 的 PR 工作流 `Strategy Isolation Validation` 查询时仍为 `in_progress`；Push 事件查询未返回记录。
+- 未运行 Maven、JUnit/H2 测试；本节没有代码变更，不构成运行时验收。
