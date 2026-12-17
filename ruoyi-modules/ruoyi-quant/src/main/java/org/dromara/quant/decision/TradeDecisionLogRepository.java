@@ -392,14 +392,14 @@ public class TradeDecisionLogRepository {
             olderFill ? null : timestamp(e.tradeTime()), e.direction(), e.margin(), timestamp(e.eventTime()), key(e.eventKey()));
     }
 
-    private void migrateOrderFacts(DecisionLogEvent e) {
+    private boolean migrateOrderFacts(DecisionLogEvent e) {
         if (e.idempotencyKey() == null || e.orderId() == null) {
-            return;
+            return false;
         }
         String source = key("O:" + e.credentialId() + ":" + e.symbol() + ":" + e.orderId());
         String target = key(e.eventKey());
         if (source.equals(target)) {
-            return;
+            return false;
         }
         var sources = mapper.selectByEventKey(source);
         if (!sources.isEmpty()) {
@@ -413,6 +413,7 @@ public class TradeDecisionLogRepository {
         // Only remove the old display row after its facts have been transferred.
         mapper.deleteSourceOrder(source);
         aggregateFills(e);
+        return true;
     }
 
     private void writeFill(DecisionLogEvent e) {
@@ -428,8 +429,9 @@ public class TradeDecisionLogRepository {
         boolean cumulative = e.cumulativeQuantity() != null && e.cumulativeQuantity().signum() > 0 && e.averagePrice() != null && e.averagePrice().signum() > 0;
         write(e.toBuilder().recordType("EXECUTION").tradeTime(cumulative ? e.tradeTime() : null).quantity(cumulative ? e.cumulativeQuantity() : null).price(cumulative ?
             e.averagePrice() : null).status(cumulative ? Objects.toString(e.orderStatus(), "PARTIALLY_FILLED") : "ACCEPTED").build());
-        migrateOrderFacts(e);
-        aggregateFills(e);
+        if (!migrateOrderFacts(e)) {
+            aggregateFills(e);
+        }
     }
 
     private void aggregateFills(DecisionLogEvent e) {
