@@ -120,3 +120,35 @@
 本轮已核对当前 HEAD、Git tree 文件计数、候选类源码和相关测试源码。GitHub 代码搜索接口未返回可用的仓库命中结果，因此本轮没有将不完整的搜索冒充为全仓引用证明，也没有执行任何删除。需要在可运行仓库工作区使用 ripgrep/IDE 索引完成剩余全量 Java/XML/配置/资源引用扫描后，才能对 #1/#3/#5 作最终删除判定。
 
 本轮未修改业务代码；仅更新本审计文档。
+
+
+## 10. 最新分支变更跟踪（2026-12-17）
+
+本轮开始时发现目标分支已前进到：
+
+- HEAD：`76d620d36cf423ebba0796d02e2234a82325d1f3`
+- 提交：`删除策略前独立提交实例停止状态`
+- 变更文件：`StrategyInstanceService.java`
+
+### 与本次审计相关的检查
+
+新增 `stopForDeletion(strategyId)`，采用 `Propagation.REQUIRES_NEW` 独立提交实例 STOPPED 状态，并在提交后调用 `runtimeService.invalidateInstance(instanceId)`。当前 `QuantStrategyService.delete()` 已按以下顺序调用：
+
+1. 检查策略定义存在、访问权限和策略整体状态；
+2. `instanceService.stopForDeletion(id)`；
+3. `instanceService.assertNoOpenPositionFacts(...)`；
+4. 删除策略定义。
+
+该顺序与“删除策略前先停止实例；即使后续因持仓/恢复事实拒绝删除，实例仍保持 STOPPED”的安全目标一致。停止方法位于独立 Spring Service Bean，跨 Bean 调用可经过事务代理；其 REQUIRES_NEW 语义不会随外层删除事务回滚。
+
+本轮只做代码只读审查，没有修改该业务实现。尚未执行编译、测试或并发验证，因此不将其标记为验收通过。
+
+### 对死代码清理的影响
+
+此变更说明当前分支仍在演进策略实例生命周期与删除安全流程。后续清理 #4 `StrategyPositionReconciliation` 或相关恢复/持仓门禁时，必须保留以下先后关系及失败语义：
+- 删除前停止实例并独立提交；
+- 使运行时缓存/实例失效；
+- 检查未平仓持仓、未决执行与扩展恢复事实；
+- 只有安全门禁通过才删除策略定义。
+
+本次审计当前基线更新为 `76d620d36cf423ebba0796d02e2234a82325d1f3`。本轮没有删除代码，也没有声称完成全仓引用扫描。
