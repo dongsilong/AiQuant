@@ -317,6 +317,7 @@ class UnifiedTradeExecutionServiceTest {
     private static org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService validLease() {
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(lease.requireCurrentEpoch(anyLong(), anyLong(), anyString(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(1L);
+        when(lease.countRunningInstance(anyLong(), anyLong(), anyLong())).thenReturn(1L);
         return lease;
     }
 
