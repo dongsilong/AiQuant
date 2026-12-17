@@ -1042,3 +1042,50 @@
 - 已核实手动历史同步与周期对账中的生产调用位置，以及后续主账本/归属处理边界。
 - 已核实回放服务与主对账写入不是同一职责；未证明回放服务存在生产调用者。
 - 未执行 Maven 编译、单元测试、集成测试或 CI；未修改业务代码、SQL 或数据库。
+
+
+### 26. LIVE 成交主账本、原始成交日志与策略分配账本职责复核
+
+本节核查 `TradingReconciliationService.syncTrades`、`StrategyFillJournalService` 与 `StrategyFillAllocationService` 是否重复实现成交落账/策略归属，以及三者的事务一致性。
+
+**26.1 三种账本的事实粒度不同**
+
+1. `quant_trade`（`QuantTrade`）是账户级成交主账本。由 `TradingReconciliationService.syncTrades` 按 credential + symbol + exchangeTradeId 幂等写入，保存可用的交易所成交数值事实；同时保留可确认的 strategyId / strategyInstanceId 便于主账本查询和投影。
+2. `quant_strategy_fill_journal`（`StrategyFillJournalRecord`）是 LIVE 原始成交观察与归属处理日志。它允许 commission、realizedPnl、commissionAsset 等事实暂缺，先保存首次观察值；只补齐原来为空的字段，不覆盖已知值；同一成交身份出现已知字段冲突时保留首次事实并转为 CONFLICT。其状态还区分 CAPTURED、WAITING_ORDER、PENDING_FACTS、ATTRIBUTED、CONFLICT，并提供 unresolved 查询和批量重试。
+3. `quant_strategy_fill_allocation` 是策略级不可变分配事实。它不仅记录策略/实例，还记录精确订单、positionSide、fillRole、positionCycleKey、数量、价格、手续费资产、已实现盈亏和成交时间。重复分配只有在所有关键字段一致时才幂等通过；不同策略、订单、数量、价格、费用或持仓周期均拒绝覆盖。
+
+因此，三个表中重复出现 tradeId、symbol、quantity、price 等字段是跨账本完整性核验所需的冗余，而不是同一职责重复实现。主账本保存账户成交，Journal 保存首次观察及归属处理状态，Allocation 保存经过精确策略意图证明的不可变分配。
+
+**26.2 LIVE 与 TESTNET 的写入路径**
+
+- 不完整成交事实：`syncTrades` 将其送入 `fillJournal.attribute` 保存或补齐 Journal；不写入数值型 `quant_trade`，也不写 Allocation。缺失费用或盈亏不会被伪装成零。
+- 完整 TESTNET 成交：通过 `attributeIfPresent` 只检查是否已有早期 Journal 记录；从未观察过的完整成交不会额外创建 Journal 行。完整成交写入 `quant_trade`，策略归属按已确认订单信息合并。
+- 完整 LIVE 成交：先执行 Journal capture-only，确保原始事实已记录且无冲突；再写入/核验 `quant_trade`；只有在本地成交身份与精确策略订单匹配后，才调用 Journal 的归属流程并写入 Allocation。没有明确策略订单归属的成交仍保留在账户成交主账本，但不制造策略份额。
+- 周期对账在 LIVE 路径中调用 `retryPendingWithChanges`，只对已保存的待归属成交重试；重试成功或投影源字段变化时，将对应 symbol 标脏。对账降级判断还统计 unresolved Journal 数量。
+
+**26.3 原子性、不可变性与冲突隔离**
+
+1. `StrategyFillJournalService.attribute` 使用事务，先 capture 原始成交，再验证主账本事实和已有策略归属；随后调用 `StrategyFillAllocationService.allocate`，成功后通过带空值条件的 CAS 将 strategyId / strategyInstanceId 补入 `quant_trade`，最后将 Journal 状态置为 ATTRIBUTED。
+2. Allocation 服务锁定精确本地订单（`FOR UPDATE`），核验 credential、symbol、exchangeOrderId、clientOrderId、策略实例以及不可变订单意图；要求明确 LONG/SHORT、OPEN/CLOSE、positionCycleKey 和手续费资产。Allocation 通过唯一成交身份防止重复插入；并发重复插入时进行 locking/current read，只有获胜记录全部字段一致才接受。
+3. Journal XML 的 `enrichMissingFacts` 仅在现有字段为空且所有已知字段仍匹配时补值；`updateStatus` 不允许普通重试把 ATTRIBUTED 降级，也不允许从 CONFLICT 自动恢复。冲突状态可以显式覆盖其他状态，以便跨账本不一致被隔离。
+4. Allocation 成功、主账本归属 CAS 回填和 Journal ATTRIBUTED 状态处于同一事务边界。MySQL 集成测试 `StrategyFillJournalTransactionMySqlIntegrationTest` 覆盖主账本归属 CAS 失败时 Allocation 与 Journal 状态回滚，以及 CAS 成功时三者共同提交；还覆盖账本审计发现缺失分配/跨账本不一致的场景。该集成测试受 `QUANT_MYSQL_URL` 环境变量控制，本轮只审查源码，未实际运行。
+5. Allocation Mapper 的 `auditAccountFillLedger` 分别统计 Allocation 缺少主账本、Allocation 与主账本不匹配、LIVE 主账本缺少 Allocation、Journal 已归属但 Allocation 缺失、未归属 Journal 却已有 Allocation、Journal 与主账本事实不匹配、未决记录缺失关键事实及主账本策略身份不完整等情况。它是跨账本完整性审计，不是重复落账服务。
+
+**26.4 发现的一处可收敛重复写入**
+
+在 `TradingReconciliationService.syncTrades` 的 LIVE 成功归属分支中，`fillJournal.attribute(s, sourceOrder, credentialId)` 返回 ATTRIBUTED 前，`StrategyFillJournalService.attribute` 已在同一事务内通过 CAS 将主账本 `quant_trade` 的 strategyId / strategyInstanceId 写入数据库。随后 `syncTrades` 仍对先前读取的内存 `entity` 调用 `mergeStrategyAttribution(entity, sourceOrder)`，并在返回 changed 时再次 `tradeMapper.updateById(entity)`。这构成同一成功归属路径上的重复主账本 UPDATE，而不是重复 Allocation 插入。
+
+该重复 UPDATE 当前没有证据表明会造成错误结果；事务内两次写入目标值相同，且 Allocation 唯一键和 CAS 仍提供主要安全约束。但第二次写入并不承担独立业务职责，且使用的是归属 CAS 之前读取的实体对象。建议后续在单独的小改动中删除这段二次归属合并/更新，保留 `strategyAttributionConfirmed = true` 与 `projectionDirty = true`，并增加针对 `syncTrades` LIVE 归属路径的验证，确认 Journal/Allocation/主账本三者仍原子提交。**本轮只记录该收敛点，不修改交易核心代码。**
+
+**判断与处置：**
+
+- 保留 `quant_trade`、`StrategyFillJournalService`、`StrategyFillAllocationService` 及两套 Mapper/XML；不合并、不删除。它们保存的事实粒度和失败语义不同。
+- 保留不完整成交先入 Journal、完整 LIVE 成交先核验原始事实再进行精确策略归属的顺序。
+- 将 `syncTrades` 成功归属分支中的第二次主账本归属 UPDATE 记录为一个可独立处理的最小冗余点；不在本次静态审计提交中改交易代码。
+- 当前已检查目标分支目录树中对应 Java、Mapper、XML、服务测试及 MySQL 集成测试；没有完成所有外部调用者/跨模块全仓扫描，因此不将本节表述为全仓零引用证明。
+
+**验收边界：**
+
+- 已静态核实三种账本的职责粒度、LIVE/TESTNET 分流、唯一身份、冲突处理和主要事务边界。
+- 已审查 Journal/Allocation 的 Mapper XML、服务单元测试及 MySQL 集成测试源码。
+- 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI；未修改业务代码、SQL 或数据库。
