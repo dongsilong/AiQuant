@@ -3525,11 +3525,11 @@ class StrategyRuntimeSafetyTest {
         var samePriceStep = new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("0.16537"), "step state must be " +
             "confirmed", 1);
 
-        var filtered = StrategyRuntimeService.deduplicateExchangeProtectionSignals(List.of(duplicateLocalStop, duplicateSymbolStop, samePriceStep, uniqueTakeProfit), position,
+        var filtered = StrategyRuntimeProtectionCalculations.deduplicateExchangeProtectionSignals(List.of(duplicateLocalStop, duplicateSymbolStop, samePriceStep, uniqueTakeProfit), position,
             BigDecimal.ONE, new BigDecimal("0.05"), rule, 1);
 
         assertEquals(List.of("STEP_TP", "FIRST_TP"), filtered.stream().map(ProtectionSignal::type).toList());
-        var withoutConfirmedHardStop = StrategyRuntimeService.deduplicateExchangeProtectionSignals(List.of(duplicateLocalStop, duplicateSymbolStop, samePriceStep,
+        var withoutConfirmedHardStop = StrategyRuntimeProtectionCalculations.deduplicateExchangeProtectionSignals(List.of(duplicateLocalStop, duplicateSymbolStop, samePriceStep,
             uniqueTakeProfit), position, BigDecimal.ONE, null, rule, 1);
         assertEquals(List.of("LOCAL_STOP", "STEP_TP", "FIRST_TP"), withoutConfirmedHardStop.stream().map(ProtectionSignal::type).toList());
     }
