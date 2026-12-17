@@ -49,7 +49,7 @@ class QuantStrategyServiceDeleteTest {
     private QuantStrategyService service;
 
     @Test
-    void deletionRejectsStrategyWithUnresolvedPositionFactsBeforeStoppingOrDeleting() {
+    void deletionRejectsStrategyWithUnresolvedPositionFactsAfterPersistentlyStoppingInstances() {
         QuantStrategy strategy = new QuantStrategy();
         strategy.setId(10L);
         strategy.setStatus("0");
@@ -65,8 +65,9 @@ class QuantStrategyServiceDeleteTest {
             assertThrows(ServiceException.class, () -> service.delete(List.of(10L)));
         }
 
-        verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
-        verify(instanceService, never()).stop(any());
+        org.mockito.InOrder order = inOrder(instanceService);
+        order.verify(instanceService).stopForDeletion(10L);
+        order.verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
         verify(mapper, never()).deleteByIds(any());
     }
 
@@ -86,8 +87,10 @@ class QuantStrategyServiceDeleteTest {
             assertTrue(service.delete(List.of(10L)));
         }
 
-        verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
-        verify(instanceService).stop(10L);
+        org.mockito.InOrder order = inOrder(instanceService);
+        order.verify(instanceService).stopForDeletion(10L);
+        order.verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
+        verify(instanceService, never()).stop(10L);
         verify(mapper).deleteByIds(List.of(10L));
     }
 
@@ -105,6 +108,7 @@ class QuantStrategyServiceDeleteTest {
             assertThrows(ServiceException.class, () -> service.delete(List.of(10L)));
         }
 
+        verify(instanceService, never()).stopForDeletion(any());
         verify(instanceService, never()).assertNoOpenPositionFacts(any(), any());
         verify(instanceService, never()).stop(any());
         verify(mapper, never()).deleteByIds(any());
