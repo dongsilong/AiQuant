@@ -3,6 +3,9 @@ package org.dromara.quant.paper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.notification.PaperTradeNotificationContext;
+import org.dromara.quant.notification.PaperTradeNotificationSnapshot;
+import org.dromara.quant.notification.QuantNotificationEventRecorder;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.paper.domain.QuantPaperAccount;
@@ -99,6 +102,7 @@ class PaperTradingServiceTest {
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
         var atomic = mock(PaperAtomicMapper.class);
+        var recorder = mock(QuantNotificationEventRecorder.class);
         var account = new QuantPaperAccount();
         account.setId(92L);
         account.setCredentialId(10L);
@@ -115,6 +119,7 @@ class PaperTradingServiceTest {
         var record = new QuantExecutionRecord();
         record.setOperationType("CLOSE");
         record.setExecutionStatus("CONFIRMED");
+        record.setCredentialId(10L);
         record.setPositionId(55L);
         record.setTargetQuantity(BigDecimal.ONE);
         record.setPaperSettled(false);
@@ -129,10 +134,11 @@ class PaperTradingServiceTest {
         when(atomic.settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO)).thenReturn(1);
         when(positions.updateById(position)).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, recorder);
 
-        var first = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("110"));
-        var replay = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("120"));
+        var context = new PaperTradeNotificationContext(20L, 30L, "cycle-55", "BTCUSDT", "LONG", "PAPER");
+        var first = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("110"), context);
+        var replay = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("120"), context);
 
         assertEquals(0, first.closedQuantity().compareTo(BigDecimal.ONE));
         assertEquals(0, replay.closedQuantity().compareTo(BigDecimal.ONE));
@@ -142,6 +148,10 @@ class PaperTradingServiceTest {
         verify(atomic, times(1)).settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO);
         verify(positions, times(1)).updateById(position);
         verify(executions, times(1)).updateById(record);
+        var event = org.mockito.ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
+        verify(recorder, times(2)).record(event.capture());
+        assertEquals("CLOSE", event.getAllValues().getFirst().eventType());
+        assertEquals("PAPER:CLOSE:CLOSE:55", event.getAllValues().getFirst().eventKey());
     }
 
     @Test
@@ -176,7 +186,9 @@ class PaperTradingServiceTest {
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
         var atomic = mock(PaperAtomicMapper.class);
+        var recorder = mock(QuantNotificationEventRecorder.class);
         var record = new QuantExecutionRecord();
+        record.setCredentialId(10L);
         record.setOperationType("OPEN");
         record.setExecutionStatus("CONFIRMED");
         record.setPaperSettled(false);
@@ -196,13 +208,14 @@ class PaperTradingServiceTest {
             return 1;
         });
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, recorder);
 
+        var context = new PaperTradeNotificationContext(20L, 30L, "cycle-77", "BTCUSDT", "LONG", "PAPER");
         var first = service.recordOpenFill(10L, "OPEN:77", "BTCUSDT", "LONG",
-            new BigDecimal("0.25"), new BigDecimal("90000"), 5);
+            new BigDecimal("0.25"), new BigDecimal("90000"), 5, context);
         var settledAt = record.getPaperOpenTime();
         var replay = service.recordOpenFill(10L, "OPEN:77", "BTCUSDT", "LONG",
-            new BigDecimal("0.50"), new BigDecimal("91000"), 10);
+            new BigDecimal("0.50"), new BigDecimal("91000"), 10, context);
 
         assertEquals(77L, first.getId());
         assertEquals(77L, replay.getId());
@@ -215,6 +228,10 @@ class PaperTradingServiceTest {
         assertEquals(77L, record.getPositionId());
         verify(positions, times(1)).insert(any(org.dromara.quant.position.domain.QuantPosition.class));
         verify(executions, times(1)).updateById(record);
+        var event = org.mockito.ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
+        verify(recorder, times(2)).record(event.capture());
+        assertEquals("OPEN", event.getAllValues().getFirst().eventType());
+        assertEquals("PAPER:OPEN:OPEN:77", event.getAllValues().getFirst().eventKey());
     }
 
     @Test

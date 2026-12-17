@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,7 +43,7 @@ public class QuantNotificationEventRecorder {
 
         List<Long> systemRecipients = systemRecipients(snapshot.credentialId());
         List<String> emailRecipients = emailRecipients(snapshot.credentialId());
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         QuantNotificationEvent event = new QuantNotificationEvent();
         event.setCredentialId(snapshot.credentialId());
@@ -90,9 +91,6 @@ public class QuantNotificationEventRecorder {
         List<Long> admins = queryMapper.selectActiveAdminUserIds();
         if (admins != null) {
             recipients.addAll(admins);
-        }
-        if (recipients.isEmpty()) {
-            throw new IllegalStateException("量化交易通知事件没有可用的站内消息接收人");
         }
         return List.copyOf(recipients);
     }
