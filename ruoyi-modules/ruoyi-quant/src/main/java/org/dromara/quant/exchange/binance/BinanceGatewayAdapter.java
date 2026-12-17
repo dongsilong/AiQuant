@@ -56,6 +56,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     private static final int ALGO_HISTORY_PAGE_SIZE = 1000;
     private static final int ALGO_HISTORY_MAX_QUERIES = 4096;
     private static final int MAX_NETWORK_RETRIES = 3;
+    private static final int MIN_VALID_SYMBOL_LEVERAGE = 1;
+    private static final int MAX_VALID_SYMBOL_LEVERAGE = 125;
     private static final long NETWORK_RETRY_BASE_DELAY_MILLIS = 500L;
     private static final long NETWORK_RETRY_JITTER_MILLIS = 250L;
     /**
@@ -407,9 +409,11 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             } catch (NumberFormatException ex) {
                 throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 返回的杠杆值无效");
             }
-            if (leverage < 1 || leverage > 125) {
+            if (leverage < MIN_VALID_SYMBOL_LEVERAGE || leverage > MAX_VALID_SYMBOL_LEVERAGE) {
                 throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
-                    "Binance 返回的杠杆值超出有效范围: symbol=" + expectedSymbol + ", leverage=" + leverage);
+                    "Binance 返回的杠杆值超出有效范围: symbol=" + expectedSymbol
+                        + ", validLeverageRange=[" + MIN_VALID_SYMBOL_LEVERAGE + "," + MAX_VALID_SYMBOL_LEVERAGE + "]"
+                        + ", currentLeverage=" + leverage);
             }
             if (actualMode != null && (!actualMode.equals(mode) || actualLeverage != leverage)) {
                 throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
