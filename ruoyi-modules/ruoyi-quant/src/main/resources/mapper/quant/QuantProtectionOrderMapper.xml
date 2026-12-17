@@ -84,4 +84,27 @@ WHERE p.strategy_instance_id IS NULL
         AND s.position_cycle_key=p.position_cycle_key
         AND s.direction=p.position_side
   )]]></select>
+    <select id="countUnattributedLegacyOrdersForStrategy" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+FROM quant_protection_order p
+WHERE p.strategy_id IS NULL
+  AND p.status IN
+]]>
+        <foreach collection="statuses" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        <![CDATA[
+  AND p.credential_id IN (
+      SELECT credential_id
+      FROM quant_strategy_account
+      WHERE strategy_id=#{strategyId}
+  )
+  AND (
+      p.strategy_instance_id IS NULL
+      OR NOT EXISTS (
+          SELECT 1
+          FROM quant_strategy_instance owner
+          WHERE owner.id=p.strategy_instance_id
+            AND owner.strategy_id <> #{strategyId}
+      )
+  )]]></select>
 </mapper>
