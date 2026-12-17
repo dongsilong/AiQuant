@@ -248,6 +248,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             roundMapper, executionLink, roundService, positionLink, mock(QuantStrategyMapper.class),
             mock(StrategyTradeNotificationCapability.class)));
     }
+
     @AfterEach
     void tearDown() {
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
@@ -496,7 +497,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "exchange_order_id", SHORT_ORDER_ID,
             "strategy_id", STRATEGY_ID,
             "strategy_instance_id", INSTANCE_ID,
-            "position_side", "SHORT",            "fill_role", "OPEN",
+            "position_side", "SHORT",
+            "fill_role", "OPEN",
             "position_cycle_key", "cycle-short-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
 
