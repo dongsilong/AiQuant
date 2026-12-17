@@ -247,3 +247,50 @@
 再次检查当前执行容器：没有 AiQuant 仓库工作区，也没有可用 Maven；仅发现无关工具目录中的 Git 仓库。容器 Java 为 21，而项目目标此前记录为 Java 25。故当前环境不适合编译或运行该项目测试。
 
 本轮完成的是基于 GitHub 文件内容的定点语义审查，不是全量源码扫描；没有修改业务代码、没有删除候选、没有执行构建或测试。
+
+
+## 13. A 类候选：成交周期投影与指标/账户快照 DTO 复核（2026-12-17）
+
+### 13.1 `AccountPositionCycleFill`：发现新投影链路使用不同 DTO
+
+本轮读取了：
+- `AccountPositionCycleFill.java`
+- `TradeCycleMapper.java` 与 `TradeCycleMapper.xml`
+- `TradeCycleProjectionService.java`
+- `TradeCycleAssembler.java`
+- `TradeCycleSourceFill.java`
+- `TradeCycleFillRecord.java`
+- `TradeHistoryFill.java` 与 `TradeHistoryMapper.java` / `TradeHistoryMapper.xml`
+
+观察结果：
+1. 当前持久化交易周期投影的主链路是 `TradeCycleProjectionService` → `TradeCycleMapper.selectSourceFillsPage` → `TradeCycleSourceFill` → `TradeCycleAssembler`，XML 对应查询的 `resultType` 是 `TradeCycleSourceFill`，不是 `AccountPositionCycleFill`。
+2. `AccountPositionCycleFill` 包含成交事实、手续费、成交后钱包余额、杠杆和价格精度快照字段；`TradeHistoryFill` 也包含其中多个成交后快照字段，但当前读取到的 `TradeHistoryMapper` 接口/XML 并没有将查询结果映射为 `TradeHistoryFill`。
+3. 因此，不能把 `AccountPositionCycleFill` 简单说成已被 `TradeCycleSourceFill` 完整替代：两者字段职责并不完全一致，且目前只确认交易周期投影主链路没有使用前者。
+
+**判断：** `AccountPositionCycleFill` 是较强的孤立候选，但尚未完成全量 Java/XML/注解映射引用扫描。尤其需要确认是否存在其他 Mapper XML 的 `resultType` / `resultMap`、构造器反射或测试夹具引用。暂不删除。
+
+### 13.2 `IndicatorCalculator`：实现仅覆盖 ATR，生产零引用尚未证明
+
+- 当前类只提供静态 `atr(List<ExchangeGateway.Kline>, int)`，没有 Spring Bean 或注册行为。
+- 已读取的 `IndicatorCalculatorTest` 只验证 ATR 返回正数。
+- 当前目标分支 Git tree 中同时存在实现类和测试类；本轮 GitHub 代码搜索未提供目标分支全量引用结果（其搜索能力面向默认分支），不能将搜索无结果作为生产零引用证据。
+- 本轮没有找到任何可确认的生产调用链，但也没有取得全量生产源码的可复现检索输出。
+
+**判断：** 暂列“低耦合、可能未使用”，不删除。需要在完整工作区执行精确符号搜索（包括静态导入、方法引用、反射字符串）并确认没有外部模块 API 依赖。
+
+### 13.3 `QuantAccountSnapshotVo`：当前账户查询主路径直接使用实体
+
+本轮读取了 `QuantAccountSnapshotVo`、`QuantAccountSnapshot`、`QuantAccountSnapshotMapper`、`QuantAccountQueryController` 和 `MapstructUtils`：
+- Controller 查询历史账户权益基线时直接使用 `QuantAccountSnapshot` 实体与 `QuantAccountSnapshotMapper`，没有使用 `QuantAccountSnapshotVo`。
+- Controller 当前账户接口返回 `ExchangeGateway.AccountSnapshot`，也不是该 VO。
+- `QuantAccountSnapshotVo` 仍声明 `@AutoMapper(target = QuantAccountSnapshot.class)`；`MapstructUtils` 通过 MapStruct Plus `Converter` 提供通用运行时转换能力。
+- 当前没有证据证明这个 VO 被实际转换调用，也没有证据证明注解本身会在无调用时造成运行时依赖或必须保留。
+
+**判断：** 当前已知账户查询主路径不依赖该 VO，但自动映射调用入口仍未全仓排除。它比上一轮更接近清理候选，仍不能仅凭单个 Controller 无引用删除；需完成所有 `MapstructUtils.convert` 目标类型、`Converter.convert`、API 模型和生成代码的全量检索。
+
+### 13.4 本轮执行边界
+
+- 本轮检查基于目标分支文件定点读取；没有获得完整 Java/XML 源码快照，GitHub 搜索接口也不能证明目标分支零引用。
+- 尝试批量读取 quant 模块全部 Mapper XML 时触发工具调用额度限制，故没有声称完成全部 XML 扫描。
+- 未修改业务代码，未删除候选；未执行 Maven 编译或测试（当前执行容器无 AiQuant 工作区和 Maven，Java 版本也低于项目目标版本）。
+- 当前建议优先级：先在可运行工作区完成 `AccountPositionCycleFill` / `QuantAccountSnapshotVo` 全量引用扫描，再处理 `IndicatorCalculator`。三者在证据齐备前均保持原样。
