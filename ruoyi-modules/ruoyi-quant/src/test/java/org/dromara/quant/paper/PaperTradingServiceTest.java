@@ -54,7 +54,7 @@ class PaperTradingServiceTest {
         when(atomic.lockAccount(10L)).thenReturn(account);
         when(atomic.refundMargin(90L, new BigDecimal("25"))).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         assertTrue(service.refundFailedOpenMargin(10L, "OPEN:10", new BigDecimal("25")));
         assertFalse(service.refundFailedOpenMargin(10L, "OPEN:10", new BigDecimal("25")));
@@ -83,7 +83,7 @@ class PaperTradingServiceTest {
         when(atomic.lockAccount(10L)).thenReturn(account);
         when(atomic.refundMargin(91L, new BigDecimal("15"))).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         assertTrue(service.failPendingOpen(10L, "OPEN:12", new BigDecimal("15"), "pending timeout"));
 
@@ -129,7 +129,7 @@ class PaperTradingServiceTest {
         when(atomic.settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO)).thenReturn(1);
         when(positions.updateById(position)).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         var first = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("110"));
         var replay = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("120"));
@@ -160,7 +160,7 @@ class PaperTradingServiceTest {
         record.setPaperSettled(false);
         when(atomic.lockExecution(10L, "CLOSE:56")).thenReturn(106L);
         when(executions.selectById(106L)).thenReturn(record);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         assertThrows(IllegalStateException.class, () -> service.settlePaperExecution(
             10L, "CLOSE:56", 99L, BigDecimal.ONE, new BigDecimal("110")));
@@ -196,7 +196,7 @@ class PaperTradingServiceTest {
             return 1;
         });
         when(executions.updateById(record)).thenReturn(1);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         var first = service.recordOpenFill(10L, "OPEN:77", "BTCUSDT", "LONG",
             new BigDecimal("0.25"), new BigDecimal("90000"), 5);
@@ -229,7 +229,7 @@ class PaperTradingServiceTest {
         record.setPaperSettled(false);
         when(atomic.lockExecution(10L, "OPEN:11")).thenReturn(101L);
         when(executions.selectById(101L)).thenReturn(record);
-        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic, mock(org.dromara.quant.notification.QuantNotificationEventRecorder.class));
 
         assertThrows(IllegalStateException.class, () -> service.recordOpenFill(
             10L, "OPEN:11", "BTCUSDT", "LONG", new BigDecimal("0.01"), new BigDecimal("90000"), 5));

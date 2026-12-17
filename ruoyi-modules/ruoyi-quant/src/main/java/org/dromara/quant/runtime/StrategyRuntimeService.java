@@ -26,6 +26,7 @@ import org.dromara.quant.market.UserDataStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.notification.PaperTradeNotificationContext;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -2115,7 +2116,9 @@ public class StrategyRuntimeService {
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 BigDecimal closePrice = paperClosePrice;
                 PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
-                    runtime.credential.getId(), record.getIdempotencyKey(), record.getPositionId(), record.getTargetQuantity(), closePrice);
+                    runtime.credential.getId(), record.getIdempotencyKey(), record.getPositionId(), record.getTargetQuantity(), closePrice,
+                    new PaperTradeNotificationContext(record.getStrategyId(), record.getStrategyInstanceId(), record.getPositionCycleKey(),
+                        runtime.symbol.getSymbol(), direction, runtime.credential.getRunMode()));
                 runtime.position = settlement.position();
                 BigDecimal profitRate = leveragedReturnRate(runtime, direction, settlement.fillPrice(), entryPrice);
                 completeConfirmedClose(runtime, runtime.latestDecisionMarketEvent == null
@@ -3118,7 +3121,8 @@ public class StrategyRuntimeService {
             instanceMapper.updateById(runtime.instance);
             if (paper) {
                 runtime.position = paperTradingService.recordOpenFill(runtime.credential.getId(), idempotencyKey, runtime.symbol.getSymbol(), direction, quantity,
-                 context.currentPrice(), leverage);
+                 context.currentPrice(), leverage, new PaperTradeNotificationContext(runtime.strategy.getId(), runtime.instance.getId(),
+                     runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, runtime.credential.getRunMode()));
                 recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
                  true);
             } else {
@@ -3784,7 +3788,9 @@ protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.d
             runtime.state = state;
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), idempotencyKey,
-                 runtime.position.getId(), quantity, context.currentPrice());
+                 runtime.position.getId(), quantity, context.currentPrice(), new PaperTradeNotificationContext(runtime.strategy.getId(),
+                    runtime.instance.getId(), runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction,
+                    runtime.credential.getRunMode()));
                 recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FILLED", "EXECUTION_RESULT", exit.reason(), executionResult, true);
                 runtime.position = settlement.position();
                 BigDecimal settledClosePrice = settlement.fillPrice();
@@ -5594,7 +5600,9 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 if (position == null) {
                     position = paperTradingService.recordOpenFill(runtime.credential.getId(), key, runtime.symbol.getSymbol(),
                         runtime.state.getDirection(), runtime.state.getPositionQty(), runtime.state.getEntryPrice(),
-                        runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage());
+                        runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
+                        new PaperTradeNotificationContext(runtime.strategy.getId(), runtime.instance.getId(),
+                            runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), runtime.state.getDirection(), runtime.credential.getRunMode()));
                 }
                 if (position == null) {
                     updateOtherRecoveryState(runtime.state, true, true);
@@ -5654,7 +5662,9 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 return true;
             }
             PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), key,
-                runtime.position.getId(), closeQty.min(runtime.position.getQuantity()), price);
+                runtime.position.getId(), closeQty.min(runtime.position.getQuantity()), price, new PaperTradeNotificationContext(
+                    runtime.strategy.getId(), runtime.instance.getId(), runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(),
+                    runtime.state.getDirection(), runtime.credential.getRunMode()));
             runtime.position = settlement.position();
             BigDecimal closePrice = settlement.fillPrice();
             BigDecimal entryPrice = runtime.state.getEntryPrice();
