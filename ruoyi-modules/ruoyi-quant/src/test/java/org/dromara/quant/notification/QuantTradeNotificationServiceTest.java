@@ -251,7 +251,7 @@ class QuantTradeNotificationServiceTest {
         Instant secondFill = Instant.parse("2026-11-10T02:00:03Z");
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(102L), isNull())).thenReturn(
             new ExchangeGateway.OrderSnapshot("BTCUSDT", 102L, "client-open", "BUY", "MARKET", "CANCELED",
-                BigDecimal.valueOf(2), BigDecimal.ONE, BigDecimal.valueOf(99), secondFill, BigDecimal.valueOf(100)));
+                BigDecimal.valueOf(99), BigDecimal.valueOf(2), BigDecimal.ONE, secondFill, BigDecimal.valueOf(100)));
         when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(102L), any(), eq(1000L))).thenReturn(List.of(
             new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 102L, "BUY", BigDecimal.ONE, BigDecimal.valueOf(99),
                 BigDecimal.ZERO, BigDecimal.ZERO, firstFill, "USDT", "LONG")));
