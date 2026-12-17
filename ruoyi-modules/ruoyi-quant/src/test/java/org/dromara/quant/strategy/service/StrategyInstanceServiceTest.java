@@ -43,7 +43,9 @@ class StrategyInstanceServiceTest {
 
         assertThrows(ServiceException.class, () -> service.assertNoOpenPositionFacts(20L, "kline_slope_rate"));
 
-        verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate", 20L);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(runtimeService);
+        order.verify(runtimeService).invalidateInstance(10L);
+        order.verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate", 20L);
     }
 
     @Test
