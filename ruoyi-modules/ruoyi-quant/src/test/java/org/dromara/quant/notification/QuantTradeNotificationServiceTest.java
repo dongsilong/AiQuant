@@ -1590,4 +1590,33 @@ class QuantTradeNotificationServiceTest {
         verify(mapper).insert(any(QuantNotification.class));
     }
 
+
+    @Test
+    void systemOutboxWithSnapshottedUserIdDoesNotResolveCurrentCredentialRecipients() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-recipient-snapshot-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var messageService = mock(MessageService.class);
+        var queryMapper = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            messageService, queryMapper, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var notification = new QuantNotification();
+        notification.setId(42L);
+        notification.setCredentialId(9L);
+        notification.setChannel("SYSTEM");
+        notification.setRecipient("101");
+        notification.setSubject("开仓通知");
+        notification.setContent("已确认开仓");
+        notification.setStatus("PENDING");
+        when(mapper.selectById(42L)).thenReturn(notification);
+        when(mapper.claim(eq(42L), anyString(), any())).thenReturn(1);
+        when(mapper.updateById(any(QuantNotification.class))).thenReturn(1);
+
+        service.retry(42L);
+
+        verify(messageService).publishMessage(eq(List.of(101L)), any());
+        verify(queryMapper, never()).selectCredentialOwnerId(anyLong());
+        verify(queryMapper, never()).selectActiveAdminUserIds();
+    }
 }
