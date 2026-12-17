@@ -796,3 +796,27 @@
 4. 在本轮读取的后端 quant 模块文件树中未发现专门的财务事件 Controller/QueryService；`QuantFinancialEventVo` 存在，但当前已确认的显式写入/补归属路径位于 `TradingReconciliationService`。这只是当前模块路径和已读取调用链的观察，不等于证明其他模块、通用 Mapper 调用、前端或外部消费者均不存在。
 
 **补充判断：** 原始成交分页与交易周期分页应继续并存；`TradeHistoryMapper` 的历史恢复查询不是可由交易周期投影替代的旧查询。财务事件的实际读侧仍是待补证项，不能仅凭未发现专用 Controller 就删除 VO、Mapper 或财务事件表。
+
+
+### 20.7 财务事件读侧与跨表重复累计专项检查
+
+本轮同步检查前端仓库 `dongsilong/AiQuant-ui` 的同名目标分支 `refactor/strategy-isolation-kline-20261205`，以及后端财务 Mapper/VO。
+
+**前端实际查询路径：**
+1. `src/api/quant/trade-history.ts` 只请求 `GET /quant/trade-history/page`，类型 `TradeHistoryRecord` 中的 `commission`、`realizedPnl` 来自交易周期投影字段。
+2. `src/views/quant/trade-history/index.vue` 展示周期级手续费和盈亏，并明确手续费按资产分别汇总，不跨资产相加；该页面没有请求 `quant_financial_event`。
+3. `src/views/quant/trades/index.vue` 通过 `listAccessibleTrades` 展示逐笔成交的 `commission` 和 `realizedPnl`，数据对应 `quant_trade`；没有与财务事件表做客户端合并。
+4. `src/views/quant/account/index.vue` 中成交明细列的手续费/已实现盈亏同样是成交查询数据；账户未实现盈亏来自账户/持仓快照，不是财务事件汇总。
+5. 当前目标分支的前端量化 API/页面文件树中没有独立财务事件 API 或财务流水页面文件。该结论限于此仓库目标分支已检索到的量化页面和 API 路径，不能排除未来动态路由、外部系统或其他仓库消费者。
+
+**后端读取边界：**
+1. `QuantFinancialEventMapper` 仅显式声明 `backfillStrategyAttributionFromExactTrades`；XML 仅定义该 UPDATE，按 credential + symbol + exchangeTradeId 精确补齐空策略归属，不覆盖已知归属。
+2. `QuantFinancialEventVo` 通过 `BaseMapperPlus<QuantFinancialEvent, QuantFinancialEventVo>` 声明为通用 VO 类型，但本轮未找到专门的财务事件 Controller/QueryService 或前端 API 调用。通用 Mapper 继承能力本身不足以证明 VO 有业务消费者，也不足以证明可以安全删除。
+3. `quant_financial_event` 当前已确认的生产用途是收入事实持久化、幂等身份维护、收入同步游标完整性和精确成交归属补齐；没有证据显示它被用于当前交易历史页面的金额累计。
+
+**重复累计判断：**
+- 当前两个可见历史页面分别读取 `quant_trade` 或 `quant_trade_cycle`，而周期投影的来源是 `quant_trade`；没有发现页面同时读取 `quant_financial_event` 再叠加相同的 COMMISSION/REALIZED_PNL。
+- 因此，在已检查的后端 API 和前端量化页面范围内，未发现成交级手续费/已实现盈亏与财务事件重复计入同一页面总额的证据。
+- 这不是对全系统财务报表的绝对证明：未扫描外部报表、导出任务、BI/SQL脚本、其他服务或动态消费者。后续若增加财务汇总，应明确同一经济事件的权威来源，不能简单把成交级 commission/realizedPnl 与 income 类型 COMMISSION/REALIZED_PNL 跨表相加。
+
+**处置：** 不删除 `QuantFinancialEvent`、`QuantFinancialEventMapper` 或 `QuantFinancialEventVo`；不改业务代码。前两者承担仍在运行的财务事实采集/补归属，VO 暂无显式消费者但受通用 Mapper 类型绑定影响，需在完整泛型/反射调用扫描后再决定是否清理。当前未发现可安全合并的财务读写实现。
