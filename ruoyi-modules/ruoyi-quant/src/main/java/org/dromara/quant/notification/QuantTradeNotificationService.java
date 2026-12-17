@@ -1957,7 +1957,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
 
     private boolean send(Long credentialId, String subject, String content, String eventKey) {
         if (eventKey != null && !eventKey.isBlank()
-            && (subject != null && (subject.startsWith("量化开仓通知 - ") || subject.startsWith("量化平仓通知 - ")))) {
+            && (subject != null && (subject.startsWith("量化开仓通知 - ") || subject.startsWith("量化平仓通知 - ")))
+            && notificationEventRecorder != null) {
             return recordConfirmedTradeEvent(credentialId, subject, content, eventKey);
         }
         boolean persisted = true;
@@ -2055,9 +2056,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             : content != null && content.matches("(?s).*平仓订单: [^\\n,]+, [^\\n]+.*")
                 ? "PROTECTION_ORDERS" : "EXCHANGE_ORDER";
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("subject", subject);
-        payload.put("content", content);
-        payload.put("confirmedAt", LocalDateTime.now(ZoneOffset.UTC).toString());
+        payload.put("symbol", symbol);
+        payload.put("direction", direction);
         try {
             notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
                 credentialId, eventKey, open ? "OPEN" : "CLOSE", eventSource,
