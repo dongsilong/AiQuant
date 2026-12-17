@@ -470,3 +470,58 @@
 - 未取得前端仓库权限菜单/页面调用的完整扫描，也未取得目标分支所有 Java 调用点的全量检索结果；不能声称全仓零调用。
 - 本轮没有修改业务代码或权限 SQL，仅追加审计报告。
 - 未运行测试、编译或数据库迁移；源码测试存在不代表本轮测试通过。
+
+
+## 17. 恢复域自动任务与 TESTNET 人工恢复链路复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`。本节继续检查第 16 节所涉恢复域中容易被误判为“没有外部入口”的服务。
+
+### 17.1 `ExecutionRecoveryService`：由 Spring 定时任务驱动，不是未接线 Bean
+
+已读取：
+- `ExecutionRecoveryService.java`
+- `ExecutionRecoveryServiceTest.java`
+- `StrategyOrderCrashRecoveryService.java`
+
+确认：
+1. `ExecutionRecoveryService` 注册为 Spring `@Component`，`recover()` 有 `@Scheduled(fixedDelayString = "#{@quantProperties.runtime.recoverySeconds * 1000}", initialDelay = 20000)`，属于运行时自动恢复入口。
+2. `recover()` 会检索待恢复执行记录并按状态/恢复时间分批处理；测试验证查询有 LIMIT 100，且旧的 unresolved execution 不会仅因创建时间过久而过期。
+3. 测试覆盖 PAPER CLOSE 恢复租约、交易所订单精确查询、部分成交继续保持 UNKNOWN、历史订单/成交查询证明、订单不存在证明、关闭订单持仓腿数量核验，以及禁止在恢复过程中重新发起 `placeOrder`。
+4. `StrategyOrderCrashRecoveryService.restore(record, exact)` 由 `ExecutionRecoveryService.syncExchangeWithProvenance(...)` 调用；测试也验证恢复路径调用 `crashRecovery.restore`，随后通知 dispatcher 完成恢复登记。
+
+**判断：** `ExecutionRecoveryService` 与 `StrategyOrderCrashRecoveryService` 均是明确生产恢复链路，不是死代码。不能因为没有 Controller 调用而删除；前者由 Scheduler 触发，后者由自动恢复服务调用。
+
+### 17.2 `TestnetOpenNotExecutedRecoveryService`：由受权限保护的人工恢复 API 调用
+
+已读取：
+- `TestnetOpenNotExecutedRecoveryService.java`
+- `TestnetOpenNotExecutedRecoveryServiceTest.java`
+- `LiveManualRecoveryController.java`
+- `LiveRecoveryCaseService.java`
+
+确认：
+1. `LiveManualRecoveryController` 注入该服务，并通过独立 `/execute-testnet-open-not-executed` 路由及 `quant:dispatch:recovery:execute` 权限调用它。
+2. 服务只接受 TESTNET 凭证、OPEN/UNKNOWN 且没有交易所订单 ID 的执行记录；申请人、审批人和执行人必须互不相同。
+3. 服务检查本地订单不存在、72 小时历史窗口、派发 guard/ticket 与历史模式一致、预派发意图与实例持仓状态一致。
+4. 交易所侧必须同时核验精确订单、活动订单、完整历史订单、成交历史和当前空仓；查询异常、结果不完整或发现目标订单均拒绝继续。
+5. 最终在事务中通过 CAS 将执行记录标记为已验证未执行、关闭 OPEN_PENDING 状态、完成工单、按票据存在情况处理派发锁、释放开仓容量并追加审计；任一 CAS/审计失败均回滚。
+6. 测试覆盖成功释放、订单存在/历史不完整/持仓不为空时拒绝，以及不允许提前释放 dispatch 或容量等路径。
+
+**判断：** 该服务有明确 Controller 入口、独立权限和大量安全测试，属于在用的受控恢复能力，不能删除。
+
+### 17.3 本轮结论
+
+本轮检查的恢复域组件分类如下：
+
+| 组件 | 生产接入方式 | 结论 |
+|---|---|---|
+| `ExecutionRecoveryService` | Spring `@Scheduled` | 在用，保留 |
+| `StrategyOrderCrashRecoveryService` | 被 `ExecutionRecoveryService` 调用 | 在用，保留 |
+| `TestnetOpenNotExecutedRecoveryService` | 人工恢复 Controller + execute 权限 | 在用，保留 |
+| `StrategyPositionReviewExecutionService` | 有执行服务和状态机，但没有 Controller 执行路由/执行权限 | 未对外授权，保留待业务决策 |
+
+### 17.4 证据边界
+
+- 已读取上述服务、对应测试及相关 Controller 源码；确认的入口关系来自实际注解和调用实现，不依赖 GitHub 代码搜索。
+- 未扫描整个仓库所有调度器、事件监听器、外部运维脚本或 UI 仓库，不能据此声称整个恢复域已完成全量可达性扫描。
+- 本轮没有修改业务代码或 SQL，没有运行测试、编译或执行数据库操作。
