@@ -5796,6 +5796,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     private void notifyOpenSafely(ConfirmedOpenExecution execution, ActiveRuntime runtime, int leverage,
                                   BigDecimal openRatio, String reason) {
+        if (execution.source() == ConfirmedOpenExecution.Source.PAPER_SETTLEMENT) {
+            return;
+        }
         try {
             notificationService.notifyOpen(execution, runtime.strategy, runtime.credential.getId(), leverage, openRatio, reason);
         } catch (RuntimeException ex) {
