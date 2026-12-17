@@ -998,3 +998,47 @@
 - 已核实 Mapper 泛型解析与通用 VO 查询转换实现。
 - 已核实财务事件事实采集、持久化、精确成交归属补齐及水位推进的关键职责。
 - 未执行 Maven 编译、单元测试、集成测试或 CI；未修改业务代码、SQL 或数据库。
+
+
+### 25. StrictBinanceTradeCollector 与成交完整性证明链路复核
+
+本节核查账户级/逐订单成交收集是否重复，及其与成交原始事实、策略归属和持仓投影职责的边界。
+
+**25.1 生产调用与调度入口**
+
+1. `StrictBinanceTradeCollector` 由 `TradingReconciliationService` 构造注入；本轮目录树与目标文件检索中，未发现其他生产类直接注入该 Collector。
+2. 手动历史同步先采集历史订单，按订单生命周期估算逐单查询成本，再与账户级时间窗口查询成本比较，选择 `collectByOrders` 或 `collect`。两者是同一手动同步流程的查询策略分支，不是两套并行落账服务。
+3. 周期对账的 `syncHistoricalSymbolFacts` 按 credential + symbol 获取历史采集租约，读取成交游标，限制单轮成交回补窗口；在完整收集后同步订单/成交事实，再推进对应游标。超出 Binance 保留期、查询延期或收集失败时不应将缺失历史当作完整结果推进。
+4. `TradingReconciliationService.syncTrades` 承担主成交账本写入：以 credential/symbol/exchangeTradeId 定位成交；校验不可变成交事实；LIVE 先写入/核验原始成交日志，再按精确订单来源归属；冲突隔离；成功归属后触发成交生命周期与周期投影标脏。该职责不属于 Collector。
+
+**25.2 两种查询策略的差异**
+
+- `collect(credential, symbol, from, to)`：按最多 6 天时间片调用账户级成交查询；单页达到 1000 条则递归二分时间范围；达到毫秒精度仍饱和、响应为空/不可用、超过 10,000 次查询或成交身份冲突时失败；按 tradeId 去重并按成交时间排序。它适合账户级时间区间回补，但自身不按订单累计成交量逐单核对。
+- `collectByOrders(...)`：对输入订单校验 symbol/orderId/累计成交量，跳过明确无成交订单；按订单生命周期裁剪查询范围，再通过 `ExchangeHistoryCollector.collect` 分段查询订单成交；校验每笔成交的 tradeId、orderId、symbol、时间和正成交量；跨订单查询按 tradeId 去重并拒绝冲突；当订单创建/更新时间均完整落在请求区间时，额外要求收集成交量等于订单累计成交量。
+- 逐订单模式的数量核对是账户级时间查询没有实现的额外校验；账户级查询则避免逐订单大量请求。手动同步按估算请求量择优使用，属于互补策略，不应合并成一个丢失各自约束的简单查询方法。
+- 两个模式均拒绝静默接受达到分页上限但无法继续拆分的结果。逐订单模式还受全局查询预算限制；底层 `ExchangeHistoryCollector` 对每次区间收集有独立分页/拆分预算及请求延期短重试。
+
+**25.3 与回放、账本及归属的职责边界**
+
+1. `StrictBinanceTradeCollector` 只收集并验证交易所查询结果的范围/分页/订单关联完整性，不负责认定策略归属，也不直接写账本。
+2. `TradingReconciliationService.syncTrades` 负责订单来源匹配、`quant_trade` 主账本持久化、LIVE 原始成交日志与策略归属协调，以及成交生命周期回调。
+3. `StrategyFillReplayService` 是显式、有限批次的策略持仓投影回放边界：要求调用方提供 `completeHistoryVerified`，先对整批成交完成订单来源预检，再逐笔调用 `StrategyPositionProjectionService`。本轮未在上述对账服务中发现其调用；它不能替代 Collector，也不能替代 `syncTrades` 的主账本写入。
+4. `ConfirmedTradeFill` 是已核验策略成交的通知事件值对象，构造器校验身份、方向、角色、数量和价格；它不是交易所历史采集器或账本实体。
+5. 目前没有证据表明这些类实现了重复的同一职责；删除其中任一组件都会丢失独立边界。
+
+**25.4 保留的待确认边界**
+
+- `collectByOrders` 仅在订单 createTime 与 updateTime 均存在且完整落在请求区间时比较全生命周期累计成交量；订单时间缺失或请求区间只覆盖订单生命周期一部分时，不进行全生命周期数量比较。这避免把区间截断误判为缺失成交，但也意味着调用方不能把该数量核对误解为所有订单都已完成全生命周期核验。
+- `collect` 的分页完整性证明基于交易所时间区间查询结果未饱和；它没有额外逐订单成交量核对。手动同步的账户级查询分支因此依赖完整区间查询与订单历史的共同边界，不能宣称具备逐单数量核验。
+- `StrategyFillReplayService` 的 `completeHistoryVerified` 是调用方传入的布尔前置条件，不是 Collector 返回的不可伪造证明对象；其调用者必须承担证明来源责任。当前未发现它与主对账流程接线，不能假设主对账自动执行该回放。
+- 未做完整外部调用方/跨模块扫描，以上“未发现其他生产调用”仅限本轮可见目标分支目录树及读取文件。
+
+**判断与处置：**
+
+`StrictBinanceTradeCollector` 是实际注入 `TradingReconciliationService` 的生产组件，账户级和逐订单两种模式职责互补。保留 Collector、`ExchangeHistoryCollector`、`TradingReconciliationService.syncTrades` 和 `StrategyFillReplayService`；不合并、不删除、不调整同步策略。本轮未发现足以证明重复实现或可安全清理的代码。
+
+**验收边界：**
+- 已静态核实 Collector 的两种查询策略、查询预算、分页饱和处理和逐单成交量校验。
+- 已核实手动历史同步与周期对账中的生产调用位置，以及后续主账本/归属处理边界。
+- 已核实回放服务与主对账写入不是同一职责；未证明回放服务存在生产调用者。
+- 未执行 Maven 编译、单元测试、集成测试或 CI；未修改业务代码、SQL 或数据库。
