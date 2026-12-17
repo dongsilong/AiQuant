@@ -45,6 +45,23 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void rejectsSymbolConfigurationLeverageOutsideRangeWithDiagnosticValues() {
+        for (long invalidLeverage : List.of(0L, 126L)) {
+            var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
+                .symbol("RIVERUSDT")
+                .marginType("ISOLATED")
+                .leverage(invalidLeverage);
+
+            var failure = assertThrows(org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException.class,
+                () -> BinanceGatewayAdapter.parseSymbolTradingSettings("RIVERUSDT", List.of(row)));
+
+            assertTrue(failure.getMessage().contains("symbol=RIVERUSDT"));
+            assertTrue(failure.getMessage().contains("validLeverageRange=[1,125]"));
+            assertTrue(failure.getMessage().contains("currentLeverage=" + invalidLeverage));
+        }
+    }
+
+    @Test
     void rejectsConflictingSymbolConfigurationRowsWithDiagnosticValues() {
         var first = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
             .symbol("ERAUSDT")
