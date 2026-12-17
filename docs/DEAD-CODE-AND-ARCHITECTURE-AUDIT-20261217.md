@@ -419,3 +419,54 @@
 - 本轮没有修改业务代码、没有删除 Bean、没有增加 Controller 路由或执行接口。
 - 未运行 Maven 编译、单元测试或 MySQL 集成测试；当前执行环境没有 AiQuant 工作区与 Maven，且 Java 版本低于项目目标版本。
 - 当前 B 类结论：`StrategyFillReplayService` 保留；`StrategyPositionReviewExecutionService` 保留并标记为潜在未接线工作流，不作为删除候选。下一步应审计同一恢复域的调用入口和状态机/前端权限映射，继续区分“无调用”与“业务能力尚未接通”。
+
+
+## 16. 持仓审核执行入口与权限边界复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，本轮基线 HEAD 为 `7579ea69a6682e35b7411a2c4bafdb6c9c786379`。
+
+### 16.1 对照 LIVE 人工恢复 API：执行路由是独立授权动作
+
+本轮对照读取：
+- `LiveManualRecoveryController.java`
+- `LiveManualRecoveryExecutionService.java`
+- `LiveRecoveryCaseService.java`
+- `StrategyPositionReviewController.java`
+- `StrategyPositionReviewExecutionService.java`
+- `StrategyPositionReviewService.java`
+- `V20261206_06__strategy_position_review_permissions.sql`
+- `StrategyPositionReviewExecutionServiceTest.java`
+- `StrategyPositionReviewServiceTest.java`
+- `StrategyPositionReviewMySqlIntegrationTest.java`
+
+发现：
+1. LIVE 人工恢复 Controller 注入 `LiveRecoveryCaseService` 与 `LiveManualRecoveryExecutionService`，将 `/request`、`/approve`、`/reject`、`/execute` 分成不同路由，并分别校验 `quant:dispatch:recovery:request`、`quant:dispatch:recovery:approve`、`quant:dispatch:recovery:execute` 权限；actor 从 `StpUtil` 获取，不接受请求体伪造操作者。
+2. LIVE 恢复执行服务会重新核验申请人、审核人、执行人三方分离、LIVE 凭证、精确 Binance 订单事实和本地执行记录，之后才在事务中完成恢复标记、CAS 释放 dispatch guard 并写审计事件。
+3. 持仓审核 Controller 只注入 `StrategyPositionReviewService`，只开放 `/request`、`/approve`、`/reject`、详情和审计路由，没有执行路由，也没有注入 `StrategyPositionReviewExecutionService`。
+4. 持仓审核权限迁移只创建 `quant:position:review:request`、`quant:position:review:approve`、`quant:position:review:audit` 三个 function 权限；没有定义 `quant:position:review:execute`。迁移注释还明确普通角色不会被授予这些功能权限。
+5. `StrategyPositionReviewService` 的 `claimExecution`、`completeExecution`、`failExecution` 与对应 Mapper SQL 为执行状态机提供租约、CAS、审计及失败重试；目前已读取的生产代码中，它们由 `StrategyPositionReviewExecutionService` 调用，而不是由 Controller 直接调用。
+6. 执行服务测试覆盖外部调整类型拒绝执行、凭证/订单验证失败记录失败状态、完整交易所成交历史与 allocation 完全匹配后完成、重复成交拒绝、完成 CAS 失败后使用新租约重试。MySQL 集成测试覆盖 claim/lease、过期 token、完成状态与审计原子性及多个 CAS 失败条件。
+
+### 16.2 结论修正与风险分类
+
+第 15 节“当前入口未接通”的判断得到更强证据。更准确的表述是：
+
+- 执行服务及持久化状态机已实现，并有单元测试与 MySQL 集成测试源码；
+- 对外 Controller 和权限迁移没有开放执行动作；
+- 当前没有证据证明有其他生产入口调用该执行服务；
+- 审批权限与执行权限刻意分离，不能把审批通过解释为执行授权。
+
+因此，这不是普通的死代码清理问题，而是**已实现但未对外授权的受控执行能力**。没有执行权限不代表应该删除；也不能推断用户已批准启用。擅自增加路由/权限会改变持仓成交归属和账本状态，属于需要明确业务授权的高风险变更。
+
+**处置：**
+- 保留 `StrategyPositionReviewExecutionService`、状态机 Mapper SQL 和迁移字段。
+- 不新增 Controller 路由，不创建 `quant:position:review:execute` 权限，不自动授予任何角色。
+- 若未来决定启用，需先单独确定执行人是否必须与申请人和审核人三方互斥、哪些管理员角色可获得执行权限、如何绑定执行证据摘要、是否需要前端人工确认与审计查询；再实施专用 API 和端到端测试。
+- 若业务决定永久不启用，才进入删除服务、执行状态字段、SQL 与相关测试的整体退役设计；不能只删除 Java Bean。
+
+### 16.3 验证边界
+
+- 已读取 Controller、服务、权限迁移 SQL、执行单元测试及 MySQL 集成测试源码。
+- 未取得前端仓库权限菜单/页面调用的完整扫描，也未取得目标分支所有 Java 调用点的全量检索结果；不能声称全仓零调用。
+- 本轮没有修改业务代码或权限 SQL，仅追加审计报告。
+- 未运行测试、编译或数据库迁移；源码测试存在不代表本轮测试通过。
