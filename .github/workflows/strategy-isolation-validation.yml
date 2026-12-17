@@ -1963,7 +1963,7 @@ jobs:
           set -x &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           grep -q 'name="deletionRejectsRunningStrategyBeforeCheckingOrReleasingItsInstances"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
-          grep -q 'name="deletionRejectsStrategyWithUnresolvedPositionFactsBeforeStoppingOrDeleting"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
+          grep -q 'name="deletionRejectsStrategyWithUnresolvedPositionFactsAfterPersistentlyStoppingInstances"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           grep -q 'name="deletionStopsInstancesAndRemovesStrategyAfterPositionFactsAreResolved"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
