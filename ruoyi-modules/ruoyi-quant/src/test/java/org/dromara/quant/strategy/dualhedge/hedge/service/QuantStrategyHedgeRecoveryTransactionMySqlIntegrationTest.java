@@ -748,3 +748,17 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
+        proxyFactory.addAdvice(new TransactionInterceptor(
+            transactionManager, new AnnotationTransactionAttributeSource()));
+        return (QuantStrategyHedgeRecoveryService) proxyFactory.getProxy();
+    }
+
+    private void assertRoundState(Long orderId, String legStatus, Long positionId, int version) {
+        var row = jdbc.queryForMap("SELECT long_order_id, long_leg_status, long_position_id, version "
+            + "FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
+        assertEquals(orderId, row.get("long_order_id"));
+        assertEquals(legStatus, row.get("long_leg_status"));
+        assertEquals(positionId, row.get("long_position_id"));
+        assertEquals(version, ((Number) row.get("version")).intValue());
+    }
+}
