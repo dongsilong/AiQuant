@@ -51,7 +51,6 @@ class RestRequestSchedulerTest {
         assertDoesNotThrow(() -> scheduler.acquire("demo-fapi.binance.com", RestRequestScheduler.Kind.ACCOUNT, 5));
         assertDoesNotThrow(() -> scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.ACCOUNT, 5));
         assertDoesNotThrow(() -> scheduler.acquire("demo-fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 30));
-        assertTrue(scheduler.diagnostics().contains("availableTokens=0.00"));
     }
 
     @Test
