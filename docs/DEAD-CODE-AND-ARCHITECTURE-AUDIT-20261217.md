@@ -66,3 +66,21 @@
 - 本次归档：只新增本审计记录，不执行任何业务代码删除。
 
 注意：归档时目标分支已有 2026-12-17 的后续提交，包括 PAPER 交易通知事件事实记录服务等变更。因此原报告关于 PAPER 链路的结论必须在当前 HEAD 重新核查，不能直接作为删除依据。
+
+
+## 8. 当前分支首轮复核补充（归档提交后）
+
+复核基线：归档提交 `1fde1b5a7e2120406f5c87941ce6a61746cd36f8`。已通过该提交对应 Git tree 确认下列源文件和测试文件路径，并抽查文件内容。
+
+### 已发现的原报告遗漏
+
+- `ConfirmedCloseExecution` 有 `ConfirmedCloseExecutionTest`，覆盖 PAPER_SETTLEMENT、EXCHANGE_ORDER_FILL、EXTERNAL_POSITION_SNAPSHOT 及非法事实组合。生产源码零引用不等于其不承载重要事实模型；删除前必须确认是否已有等价的平仓事实类型和校验。
+- `StrategyPositionReconciliation` 有 `@Tag("dev")` 测试，验证成交历史完整性、无未归属手工成交、同一快照水位及 LONG/SHORT 数量一致性。该类是 fail-closed 安全门禁语义；即使最终由 `TradingReconciliationService` 替代，也必须先证明这些约束在替代实现中仍被执行并有测试覆盖。
+- `RestRequestSchedulerTest` 不仅调用单参数 `acquire(Kind)`，也调用双参数 `acquire(Kind,int)`，并在多处覆盖这些入口。因此原报告“所有调用方只使用三参数版”的表述不适用于全仓（至少测试源码有调用）。若生产源码确实不使用，可以考虑删除兼容重载，但必须同步调整或保留等价测试，不能将测试引用漏算。
+- `StrategyRuntimeExtensionCoordinator` 的 Deprecated 四参数入口方法体直接抛出异常；当前抽查到的测试主要使用其他参数数量的有效入口，尚未发现测试依赖该 Deprecated 方法。仍需全仓精确搜索方法签名，避免仅按方法名搜索造成重载误判。
+
+### 当前处置状态
+
+- 上述项目尚未删除。
+- 已确认 A 类不能统一标记为“零风险直接删除”。
+- 下一步必须完成当前分支的生产源码、测试、XML Mapper、配置、反射/SPI 全量引用核查，并核对替代实现；完成前不提交删除变更。
