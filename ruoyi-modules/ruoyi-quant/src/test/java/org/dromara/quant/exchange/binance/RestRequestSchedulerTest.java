@@ -35,11 +35,23 @@ class RestRequestSchedulerTest {
     }
 
     @Test
-    void rejectsRequestWeightOutsideTheSupportedBurstCapacity() {
+    void acceptsObservedBurstAndRejectsRequestsAboveTheBurstCapacity() {
         var scheduler = new RestRequestScheduler(1);
 
         assertThrows(IllegalArgumentException.class,
-            () -> scheduler.acquire(RestRequestScheduler.Kind.BACKGROUND, 41));
+            () -> scheduler.acquire(RestRequestScheduler.Kind.BACKGROUND, 81));
+    }
+
+
+    @Test
+    void admitsObservedAccountProtectionAndIncomeBurstWithinTheConfiguredCapacity() {
+        var scheduler = new RestRequestScheduler(50);
+
+        assertDoesNotThrow(() -> scheduler.acquire("demo-fapi.binance.com", RestRequestScheduler.Kind.PROTECTION_VERIFY, 40));
+        assertDoesNotThrow(() -> scheduler.acquire("demo-fapi.binance.com", RestRequestScheduler.Kind.ACCOUNT, 5));
+        assertDoesNotThrow(() -> scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.ACCOUNT, 5));
+        assertDoesNotThrow(() -> scheduler.acquire("demo-fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 30));
+        assertTrue(scheduler.diagnostics().contains("availableTokens=0.00"));
     }
 
     @Test
@@ -245,7 +257,7 @@ class RestRequestSchedulerTest {
 
         String diagnostics = scheduler.diagnostics();
 
-        assertTrue(diagnostics.contains("availableTokens=40.00"));
+        assertTrue(diagnostics.contains("availableTokens=80.00"));
         assertTrue(diagnostics.contains("ACCOUNT_LIVE=0(oldestWaitMs=0)"));
         assertTrue(diagnostics.contains("BACKGROUND_TESTNET=0(oldestWaitMs=0)"));
     }
