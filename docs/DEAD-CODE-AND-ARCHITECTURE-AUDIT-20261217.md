@@ -1,0 +1,68 @@
+# 死代码与架构冗余静态审计记录（2026-12-17）
+
+> 状态：审计发现归档（未执行删除、未修改业务代码）。
+>
+> 重要限制：原始扫描报告未记录扫描时的 Git HEAD、完整文件路径清单、逐项命令输出及数据库快照时间。因此本文件归档的是审计结论与待复核项，不将其冒充为可在当前 HEAD 上直接执行的删除清单。
+
+## 1. 扫描范围与方法（原报告声明）
+
+- 326 个 Java 文件全量交叉引用。
+- XML Mapper 引用核查。
+- 全仓库检索。
+- DB 表/数据佐证。
+- 配置核对。
+- 只读静态引用分析；原报告声明未修改代码。
+
+判定边界：单模块零 Java 引用不等于死代码。Spring 组件扫描、HTTP 路由、定时任务、条件装配组件、Mapper XML、反射和 SPI 均可能构成有效入口。
+
+## 2. A 类：候选确认死代码（7 项，删除前仍需当前 HEAD 复核）
+
+1. `credential/domain/QuantCredentialUser` 与 `credential/mapper/QuantCredentialUserMapper`：原报告称两者仅互相引用，数据库不存在 `quant_credential_user` 表。
+2. `execution/ConfirmedCloseExecution`：原报告称 Java 与 XML 零引用。
+3. `account/domain/vo/AccountPositionCycleFill`、`QuantAccountSnapshotVo`：原报告称零引用。
+4. `execution/StrategyPositionReconciliation`：原报告称零引用，职责由 `TradingReconciliationService` 承担。
+5. `runtime/IndicatorCalculator`：原报告称生产源码零引用，仅测试引用。
+6. `RestRequestScheduler.acquire(Kind)`、`acquire(Kind,int)`：原报告称调用方仅使用三参数版本。
+7. `StrategyRuntimeExtensionCoordinator.ensureRuntime(4参)`：原报告称 Deprecated、无调用方且方法体抛异常。
+
+删除门槛：补齐完整路径；当前分支 Java/XML/配置/反射/SPI/测试/资源文件检索；确认无外部兼容契约；逐项删除并验证编译及相关测试。
+
+## 3. B 类：生产不可达或未接线候选（4 项）
+
+8. `execution/StrategyFillReplayService`：原报告称 `replay()` 无生产调用方，仅测试调用。需确认是否为运维恢复入口。
+9. `execution/StrategyPositionReviewExecutionService`：原报告称 Controller 注入的是 `StrategyPositionReviewService`，执行服务未接线。优先判断是否应补齐审查执行流程，不得直接删除。
+10. `strategy/realtimekline/RealtimeKlineMomentumStrategy`：原报告称 DB 中无对应 plugin_code 实例。需检查策略注册、管理端创建入口、配置及插件预置能力。
+11. PAPER 模拟盘链路：原报告称相关配置关闭、`quant_paper_account` 无数据，部分代码为迁移兼容保留。不能仅凭当前关闭或零行数据判定废弃；须核查产品决策、历史数据兼容、枚举/状态转换、恢复与通知链路。
+
+## 4. C 类：架构重复与资源竞争审计项（3 项，不属于直接删除清单）
+
+12. DualHedge 与公共 Runtime 生命周期职责可能重叠。目标边界应为：策略保留自身信号、决策、参数与专属状态机；公共层统一执行下单、成交关联、保护单执行、通知、日志及通用恢复机制。不得将双腿状态机和策略决策抽入公共层，也不得让策略复制公共交易执行能力。原报告中“缺通知、缺止盈、缺阶梯、TESTNET 轮次卡死”属于待独立验证的缺陷，不能直接归因于重复 Runtime。
+13. `QuantTradeNotificationService` 方法重载膨胀：原报告称 26 个 public notify 方法、其中 notifyClose 系 19 个。收敛前必须保持通知业务语义：一次开仓仅一次系统通知和邮件；一次平仓（可包含多次成交）仅一次系统通知和邮件。
+14. 持仓刷新/心跳/事件/缓存审计/恢复循环并存。须按调用接口、交易对、刷新范围、调度频率及 REST 权重核算实际重复请求；不得仅凭任务数量合并不同职责。
+
+## 5. D 类：仓库卫生与 DB 一致性
+
+- `graphify-out/`：原报告称 758 个文件未被 `.gitignore` 覆盖；需确认是否为受版本控制文件及工具工作流产物后再处理。
+- `llms-full.txt`、`A股横盘放量筛选结果.csv`、`行情获取失败股票.csv`：原报告认为与量化系统无关，删除前检查用途与跟踪状态。
+- `ruoyi-admin/src/test` 下 6 个 `BinanceXxxCheckMain` 调试类：检查是否为未提交文件及是否仍用于诊断。
+- DB 缺少 `quant_strategy_fill_event`：原报告认为前端 `ladderMaximumReturnRate` 数据源可能落空。该项是数据链路/Schema 一致性问题，不是直接删除代码的理由。优先追踪现有表写入与查询，遵循复用现有表的原则。
+
+## 6. 后续处理顺序
+
+1. 在当前目标分支记录准确 HEAD，并重跑 A 类逐项引用核查；满足门槛后再删除。
+2. 对 B 类逐项作“删除 / 保留兼容 / 补齐接线”的产品与技术判定。
+3. 对 C 类绘制职责矩阵和调用链，先消除重复执行能力，再考虑接口收敛和调度合并。
+4. 对 D 类逐项确认用途；数据库问题单独追踪。
+5. 每个变更批次执行编译、相关测试、架构检查；未执行的检查不得标记为通过。
+
+## 7. 版本与证据完整性
+
+- 归档日期：2026-12-17。
+- 目标分支：`refactor/strategy-isolation-kline-20261205`。
+- 归档时可见分支 HEAD：`f530b705c5b826138ddc03dfd3ee7f8987b7c360`。
+- 原始静态扫描的准确 HEAD：未提供，待补。
+- 原始 DB 快照时间及环境：未提供，待补。
+- 原始逐项文件路径、检索命令和输出：未提供，待补。
+- 本次归档：只新增本审计记录，不执行任何业务代码删除。
+
+注意：归档时目标分支已有 2026-12-17 的后续提交，包括 PAPER 交易通知事件事实记录服务等变更。因此原报告关于 PAPER 链路的结论必须在当前 HEAD 重新核查，不能直接作为删除依据。
