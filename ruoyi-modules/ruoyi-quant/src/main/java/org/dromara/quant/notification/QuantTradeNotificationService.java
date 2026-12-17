@@ -2030,6 +2030,22 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
      * 2. 系统管理员（兜底）
      * 保证交易账户所有者无论如何都能收到。
      */
+    private static Long parseSystemRecipient(String recipient) {
+        if (recipient == null || recipient.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(recipient);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private void publishSystemMessageToUser(Long userId, String subject, String content) {
+        messageService.publishMessage(List.of(userId), PushPayloadDTO.of(PushTypeEnum.MESSAGE,
+            PushSourceEnum.WORKFLOW, subject + "\n" + content, null, "/quant/terminal/index"));
+    }
+
     private void publishSystemMessage(Long credentialId, String subject, String content) {
         java.util.LinkedHashSet<Long> recipients = new java.util.LinkedHashSet<>();
         if (credentialId != null) {
@@ -2178,7 +2194,12 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     private void deliver(QuantNotification notification) {
         try {
             if ("SYSTEM".equalsIgnoreCase(notification.getChannel())) {
-                publishSystemMessage(notification.getCredentialId(), notification.getSubject(), notification.getContent());
+                Long userId = parseSystemRecipient(notification.getRecipient());
+                if (userId == null) {
+                    publishSystemMessage(notification.getCredentialId(), notification.getSubject(), notification.getContent());
+                } else {
+                    publishSystemMessageToUser(userId, notification.getSubject(), notification.getContent());
+                }
             } else {
                 MailBuilder.of().to(notification.getRecipient()).subject(notification.getSubject()).text(notification.getContent()).send();
             }
