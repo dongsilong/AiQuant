@@ -187,12 +187,21 @@ public class StrategyPositionStateService {
                 .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
     }
 
-    /** Find bounded pending open-notification facts for restart recovery. */
+    /** Find one bounded page of pending open-notification facts for restart recovery. */
     public java.util.List<QuantStrategyPositionState> findPendingOpenNotifications() {
-        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+        return findPendingOpenNotificationsAfter(null);
+    }
+
+    /** Keyset pagination prevents permanently failing early rows from starving later notification facts. */
+    public java.util.List<QuantStrategyPositionState> findPendingOpenNotificationsAfter(Long afterId) {
+        LambdaQueryWrapper<QuantStrategyPositionState> query = new LambdaQueryWrapper<QuantStrategyPositionState>()
             .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
-            .isNotNull(QuantStrategyPositionState::getOpenNotificationSnapshot)
-            .orderByAsc(QuantStrategyPositionState::getUpdatedAt)
+            .isNotNull(QuantStrategyPositionState::getOpenNotificationSnapshot);
+        if (afterId != null) {
+            query.gt(QuantStrategyPositionState::getId, afterId);
+        }
+        return mapper.selectList(query
+            .orderByAsc(QuantStrategyPositionState::getId)
             .last("LIMIT 50"));
     }
 
