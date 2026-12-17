@@ -117,7 +117,7 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
-    void signalTelemetryStartsBeforeTradingPreparationAndSurvivesPreparationBlock() {
+    void latestApprovedSignalIsReevaluatedAfterBalancePreparationRecovers() {
         StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
         StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
         QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
@@ -133,6 +133,8 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
         StrategyRuntimeLeaseService.ComputeLease computeLease =
             mock(StrategyRuntimeLeaseService.ComputeLease.class);
+        QuantStrategyHedgeRound round = mock(QuantStrategyHedgeRound.class);
+        when(round.getId()).thenReturn(88L);
 
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
         when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
@@ -161,8 +163,20 @@ class DualHedgeStrategyRuntimePluginTest {
         when(symbol.getStatus()).thenReturn("0");
         when(symbol.getExchangeStatus()).thenReturn("TRADING");
         when(symbolMapper.selectById(44L)).thenReturn(symbol);
+
+        var rule = new org.dromara.quant.exchange.ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ONE,
+            java.math.BigDecimal.TEN, java.math.BigDecimal.TEN, java.math.BigDecimal.ONE, "TRADING");
+        var prepared = new org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot(
+            new org.dromara.quant.exchange.ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
         when(executionService.requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED"))
-            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"));
+            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"))
+            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"))
+            .thenReturn(prepared);
+        when(roundService.findUnfinishedByInstance(11L)).thenReturn(java.util.List.of());
+        when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+            .thenReturn(round);
 
         DualHedgePositionMonitorSession positionMonitorSession =
             new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
@@ -172,18 +186,33 @@ class DualHedgeStrategyRuntimePluginTest {
             roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
 
-        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
-            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+        var admission = new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true);
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
 
-        org.mockito.InOrder order = org.mockito.Mockito.inOrder(signalSession, executionService);
-        order.verify(signalSession).start(org.mockito.ArgumentMatchers.eq(plugin),
-            org.mockito.ArgumentMatchers.eq(context), org.mockito.ArgumentMatchers.eq(22L),
-            org.mockito.ArgumentMatchers.eq("TESTNET"), org.mockito.ArgumentMatchers.eq("BTCUSDT"),
-            org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.any(),
-            org.mockito.ArgumentMatchers.any());
-        order.verify(executionService).prepareOpenForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
-        verify(executionService).requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
-        verify(signalSession, org.mockito.Mockito.never()).stop(context);
+        var evaluatedAt = java.time.Instant.now();
+        var klineOpenTime = evaluatedAt.minusSeconds(60);
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT", "15m", klineOpenTime,
+            new java.math.BigDecimal("100"), new java.math.BigDecimal("101"),
+            evaluatedAt, evaluatedAt, false, false);
+        var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(klineOpenTime,
+            new java.math.BigDecimal("101"), new java.math.BigDecimal("100"),
+            new java.math.BigDecimal("1"), new java.math.BigDecimal("45"),
+            new java.math.BigDecimal("45"), true);
+        var evaluated = new DualHedgeSignalSession.EvaluatedSnapshot(snapshot, evaluation);
+        var callback = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        var health = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        verify(signalSession).start(eq(plugin), eq(context), eq(22L), eq("TESTNET"), eq("BTCUSDT"),
+            any(), callback.capture(), health.capture());
+        ((java.util.function.Consumer<Boolean>) health.getValue()).accept(true);
+        ((java.util.function.Consumer<DualHedgeSignalSession.EvaluatedSnapshot>) callback.getValue()).accept(evaluated);
+
+        verify(entryRoundFactory, org.mockito.Mockito.never()).create(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.anyLong(), any());
+
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
+        verify(entryRoundFactory).create(any(), any(), any(), eq(prepared), eq(evaluated),
+            org.mockito.ArgumentMatchers.eq(7L), any());
+        verify(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
 
         context.close();
     }
