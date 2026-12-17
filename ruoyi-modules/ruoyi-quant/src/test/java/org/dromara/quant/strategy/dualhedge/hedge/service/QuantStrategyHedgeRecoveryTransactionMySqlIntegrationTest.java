@@ -248,7 +248,6 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             roundMapper, executionLink, roundService, positionLink, mock(QuantStrategyMapper.class),
             mock(StrategyTradeNotificationCapability.class)));
     }
-
     @AfterEach
     void tearDown() {
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
@@ -487,7 +486,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         when(orderMapper.selectOne(any())).thenAnswer(invocation -> {
             var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) invocation.getArgument(0);
             return wrapper.getParamNameValuePairs().values().stream()
-                .anyMatch(value -> Long.toString(SHORT_ORDER_ID).equals(String.valueOf(value)))
+                .anyMatch(value -> "SHORT".equals(String.valueOf(value)))
                 ? shortOrder : order;
         });
 
@@ -497,8 +496,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "exchange_order_id", SHORT_ORDER_ID,
             "strategy_id", STRATEGY_ID,
             "strategy_instance_id", INSTANCE_ID,
-            "position_side", "SHORT",
-            "fill_role", "OPEN",
+            "position_side", "SHORT",            "fill_role", "OPEN",
             "position_cycle_key", "cycle-short-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
 
@@ -748,17 +746,3 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
-        proxyFactory.addAdvice(new TransactionInterceptor(
-            transactionManager, new AnnotationTransactionAttributeSource()));
-        return (QuantStrategyHedgeRecoveryService) proxyFactory.getProxy();
-    }
-
-    private void assertRoundState(Long orderId, String legStatus, Long positionId, int version) {
-        var row = jdbc.queryForMap("SELECT long_order_id, long_leg_status, long_position_id, version "
-            + "FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
-        assertEquals(orderId, row.get("long_order_id"));
-        assertEquals(legStatus, row.get("long_leg_status"));
-        assertEquals(positionId, row.get("long_position_id"));
-        assertEquals(version, ((Number) row.get("version")).intValue());
-    }
-}
