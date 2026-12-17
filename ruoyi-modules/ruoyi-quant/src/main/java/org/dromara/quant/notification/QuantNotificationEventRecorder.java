@@ -15,11 +15,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 在交易事实事务内记录通知内容和事件发生时的收件人快照。
@@ -36,6 +34,12 @@ public class QuantNotificationEventRecorder {
 
     @Transactional
     public void record(PaperTradeNotificationSnapshot snapshot) {
+        QuantNotificationEvent existing = find(snapshot);
+        if (existing != null) {
+            verifySameFacts(existing, snapshot);
+            return;
+        }
+
         List<Long> systemRecipients = systemRecipients(snapshot.credentialId());
         List<String> emailRecipients = emailRecipients(snapshot.credentialId());
         LocalDateTime now = LocalDateTime.now();
@@ -68,10 +72,10 @@ public class QuantNotificationEventRecorder {
                 throw new IllegalStateException("PAPER 交易通知事件事实写入失败");
             }
         } catch (DuplicateKeyException duplicate) {
-            QuantNotificationEvent existing = eventMapper.selectOne(new LambdaQueryWrapper<QuantNotificationEvent>()
-                .eq(QuantNotificationEvent::getCredentialId, snapshot.credentialId())
-                .eq(QuantNotificationEvent::getEventKey, snapshot.eventKey()));
-            if (!sameFacts(existing, event)) {
+            QuantNotificationEvent duplicateEvent = find(snapshot);
+            try {
+                verifySameFacts(duplicateEvent, snapshot);
+            } catch (IllegalStateException conflict) {
                 throw new IllegalStateException("PAPER 交易通知事件幂等键对应不同事实: " + snapshot.eventKey(), duplicate);
             }
         }
@@ -115,21 +119,34 @@ public class QuantNotificationEventRecorder {
         }
     }
 
-    private boolean sameFacts(QuantNotificationEvent left, QuantNotificationEvent right) {
-        return left != null
-            && java.util.Objects.equals(left.getEventType(), right.getEventType())
-            && java.util.Objects.equals(left.getEventSource(), right.getEventSource())
-            && java.util.Objects.equals(left.getStrategyId(), right.getStrategyId())
-            && java.util.Objects.equals(left.getStrategyInstanceId(), right.getStrategyInstanceId())
-            && java.util.Objects.equals(left.getPositionId(), right.getPositionId())
-            && java.util.Objects.equals(left.getPositionCycleKey(), right.getPositionCycleKey())
-            && java.util.Objects.equals(left.getSymbol(), right.getSymbol())
-            && java.util.Objects.equals(left.getDirection(), right.getDirection())
-            && java.util.Objects.equals(left.getRunMode(), right.getRunMode())
-            && java.util.Objects.equals(left.getSubject(), right.getSubject())
-            && java.util.Objects.equals(left.getContent(), right.getContent())
-            && java.util.Objects.equals(left.getSystemRecipients(), right.getSystemRecipients())
-            && java.util.Objects.equals(left.getEmailRecipients(), right.getEmailRecipients())
-            && java.util.Objects.equals(left.getEventPayload(), right.getEventPayload());
+    private QuantNotificationEvent find(PaperTradeNotificationSnapshot snapshot) {
+        return eventMapper.selectOne(new LambdaQueryWrapper<QuantNotificationEvent>()
+            .eq(QuantNotificationEvent::getCredentialId, snapshot.credentialId())
+            .eq(QuantNotificationEvent::getEventKey, snapshot.eventKey()));
+    }
+
+    private void verifySameFacts(QuantNotificationEvent existing, PaperTradeNotificationSnapshot snapshot) {
+        boolean same = existing != null
+            && java.util.Objects.equals(existing.getEventType(), snapshot.eventType())
+            && java.util.Objects.equals(existing.getEventSource(), snapshot.eventSource())
+            && java.util.Objects.equals(existing.getStrategyId(), snapshot.strategyId())
+            && java.util.Objects.equals(existing.getStrategyInstanceId(), snapshot.strategyInstanceId())
+            && java.util.Objects.equals(existing.getPositionId(), snapshot.positionId())
+            && java.util.Objects.equals(existing.getPositionCycleKey(), snapshot.positionCycleKey())
+            && java.util.Objects.equals(existing.getSymbol(), snapshot.symbol())
+            && java.util.Objects.equals(existing.getDirection(), snapshot.direction())
+            && java.util.Objects.equals(existing.getRunMode(), snapshot.runMode())
+            && java.util.Objects.equals(existing.getSubject(), snapshot.subject())
+            && java.util.Objects.equals(existing.getContent(), snapshot.content());
+        if (same) {
+            try {
+                same = JSON.readTree(existing.getEventPayload()).equals(JSON.valueToTree(snapshot.eventPayload()));
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("量化交易通知事件事实比较失败", ex);
+            }
+        }
+        if (!same) {
+            throw new IllegalStateException("PAPER 交易通知事件幂等键对应不同交易事实: " + snapshot.eventKey());
+        }
     }
 }
