@@ -117,13 +117,13 @@ class ProtectionOrderServiceTest {
     void unresolvedUnattributedProtectionOrdersAreFoundByStrategyAccountWhenInstancesAreMissing() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnattributedLegacyOrdersForStrategy(20L,
-            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED")))
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED", "MISSING")))
             .thenReturn(1L);
 
         assertTrue(service.hasUnresolvedOrdersForStrategy(20L));
 
         verify(mapper).countUnattributedLegacyOrdersForStrategy(20L,
-            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED"));
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED", "MISSING"));
     }
 
     @Test
@@ -151,7 +151,7 @@ class ProtectionOrderServiceTest {
     void unresolvedLegacyProtectionOrdersAreAttributedByExactPositionCycle() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnresolvedLegacyOrdersForInstances(java.util.Set.of(10L),
-            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED")))
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED", "MISSING")))
             .thenReturn(1L);
 
         assertTrue(service.hasUnresolvedOrdersForInstances(java.util.Set.of(10L)));
