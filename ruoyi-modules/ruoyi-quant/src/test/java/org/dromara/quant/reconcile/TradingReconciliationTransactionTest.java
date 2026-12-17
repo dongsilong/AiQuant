@@ -1423,12 +1423,6 @@ class TradingReconciliationTransactionTest {
         when(orders.selectOne(any())).thenReturn(sourceOrder);
         when(trades.selectOne(any())).thenReturn(null);
         when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
-        when(trades.updateById(any(org.dromara.quant.account.domain.QuantTrade.class))).thenAnswer(invocation -> {
-            var updated = invocation.getArgument(0, org.dromara.quant.account.domain.QuantTrade.class);
-            assertEquals(30L, updated.getStrategyId());
-            assertEquals(40L, updated.getStrategyInstanceId());
-            return 1;
-        });
         when(fillJournal.attribute(fill, null, 1L)).thenReturn("WAITING_ORDER");
         when(fillJournal.attribute(fill, sourceOrder, 1L)).thenReturn("ATTRIBUTED");
 
@@ -1438,8 +1432,6 @@ class TradingReconciliationTransactionTest {
         assertEquals(1, accepted);
         var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.account.domain.QuantTrade.class);
         verify(trades).insert(inserted.capture());
-        assertEquals(30L, inserted.getValue().getStrategyId());
-        assertEquals(40L, inserted.getValue().getStrategyInstanceId());
         assertEquals(30L, inserted.getValue().getStrategyId());
         assertEquals(40L, inserted.getValue().getStrategyInstanceId());
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
