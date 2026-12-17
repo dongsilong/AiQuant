@@ -185,14 +185,15 @@ public class TradeDecisionLogRepository {
             if (event == null) {
                 continue;
             }
-            event = enrich(event, lookupCache);
+            EnrichedDecisionLog enriched = enrich(event, lookupCache);
+            event = enriched.event();
             if ("ORDER".equals(event.recordType()) && event.cumulativeQuantity() != null && event.cumulativeQuantity().signum() > 0 && event.averagePrice() != null && event.averagePrice().signum() > 0) {
                 event = event.toBuilder().quantity(event.cumulativeQuantity()).price(event.averagePrice()).tradeTime(event.eventTime()).status(event.orderStatus()).build();
             }
             if ("FILL".equals(event.recordType())) {
-                writeFill(event);
+                writeFill(event, enriched.existingRows());
             } else {
-                write(event);
+                write(event, enriched.existingRows());
                 migrateOrderFacts(event);
             }
         }
@@ -231,7 +232,10 @@ public class TradeDecisionLogRepository {
         }
     }
 
-    private DecisionLogEvent enrich(DecisionLogEvent e, Map<List<Object>, List<Map<String, Object>>> lookupCache) {
+    private record EnrichedDecisionLog(DecisionLogEvent event, List<Map<String, Object>> existingRows) {
+    }
+
+    private EnrichedDecisionLog enrich(DecisionLogEvent e, Map<List<Object>, List<Map<String, Object>>> lookupCache) {
         var builder = e.toBuilder();
         List<Map<String, Object>> previous = e.eventKey() == null ? List.of() : mapper.selectByEventKey(key(e.eventKey()));
         String account = e.accountName();
@@ -262,6 +266,7 @@ public class TradeDecisionLogRepository {
         String reason = e.reason();
         String reasonCode = e.reasonCode();
         String eventKey = e.eventKey();
+        List<Map<String, Object>> existingRows = previous;
         if ("FILL".equals(e.recordType()) || "ORDER".equals(e.recordType())) {
             var records = cached(lookupCache, Arrays.asList("EXECUTION", e.credentialId(), e.symbol(), e.orderId(), e.clientOrderId()),
                 () -> mapper.selectExecutionRecord(e.credentialId(), e.symbol(), e.orderId(), e.clientOrderId()));
@@ -300,7 +305,10 @@ public class TradeDecisionLogRepository {
                 }
                 eventKey = "O:" + e.credentialId() + ":" + e.symbol() + ":" + e.orderId();
             }
-            var existing = mapper.selectByEventKey(key(eventKey));
+            String resolvedEventKey = key(eventKey);
+            List<Map<String, Object>> existing = e.eventKey() != null && key(e.eventKey()).equals(resolvedEventKey)
+                ? previous : mapper.selectByEventKey(resolvedEventKey);
+            existingRows = existing;
             if (!existing.isEmpty()) {
                 var row = existing.getFirst();
                 account = text(row, "account_name");
@@ -347,7 +355,8 @@ public class TradeDecisionLogRepository {
                 strategy = executionKey != null ? "手动操作" : "外部交易／策略未确认";
             }
         }
-        return builder.accountName(account).runMode(mode).strategyId(strategyId).strategyInstanceId(instanceId).strategyName(strategy).operation(operation).direction(direction).idempotencyKey(executionKey).eventKey(eventKey).reason(reason).reasonCode(reasonCode).eventTime(e.eventTime() == null ? Instant.now() : e.eventTime()).build();
+        DecisionLogEvent enriched = builder.accountName(account).runMode(mode).strategyId(strategyId).strategyInstanceId(instanceId).strategyName(strategy).operation(operation).direction(direction).idempotencyKey(executionKey).eventKey(eventKey).reason(reason).reasonCode(reasonCode).eventTime(e.eventTime() == null ? Instant.now() : e.eventTime()).build();
+        return new EnrichedDecisionLog(enriched, existingRows);
     }
 
     private List<Map<String, Object>> cached(Map<List<Object>, List<Map<String, Object>>> cache, List<Object> cacheKey,
@@ -356,9 +365,12 @@ public class TradeDecisionLogRepository {
     }
 
     private void write(DecisionLogEvent e) {
+        write(e, mapper.selectByEventKey(key(e.eventKey())));
+    }
+
+    private void write(DecisionLogEvent e, List<Map<String, Object>> rows) {
         Map<String, Object> values = parameters(e);
         // Duplicate handling uses the existing row so late acknowledgements cannot erase fills.
-        var rows = mapper.selectByEventKey(key(e.eventKey()));
         if (rows.isEmpty()) {
             mapper.insertLog(values);
             return;
@@ -416,7 +428,7 @@ public class TradeDecisionLogRepository {
         return true;
     }
 
-    private void writeFill(DecisionLogEvent e) {
+    private void writeFill(DecisionLogEvent e, List<Map<String, Object>> existingRows) {
         if (e.tradeId() == null || e.quantity() == null || e.quantity().signum() <= 0 || e.price() == null || e.price().signum() <= 0) {
             return;
         }
@@ -428,7 +440,7 @@ public class TradeDecisionLogRepository {
         // 创建/补充执行主行，成交明细仅供聚合，不在列表中重复显示。
         boolean cumulative = e.cumulativeQuantity() != null && e.cumulativeQuantity().signum() > 0 && e.averagePrice() != null && e.averagePrice().signum() > 0;
         write(e.toBuilder().recordType("EXECUTION").tradeTime(cumulative ? e.tradeTime() : null).quantity(cumulative ? e.cumulativeQuantity() : null).price(cumulative ?
-            e.averagePrice() : null).status(cumulative ? Objects.toString(e.orderStatus(), "PARTIALLY_FILLED") : "ACCEPTED").build());
+            e.averagePrice() : null).status(cumulative ? Objects.toString(e.orderStatus(), "PARTIALLY_FILLED") : "ACCEPTED").build(), existingRows);
         if (!migrateOrderFacts(e)) {
             aggregateFills(e);
         }
