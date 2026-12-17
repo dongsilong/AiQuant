@@ -326,6 +326,34 @@ class TradeDecisionRepositoryTest {
     }
 
     @Test
+    void fillWithExecutionIdentityAggregatesOnlyAfterOrderFactsAreMigrated() {
+        TradeDecisionLogMapper mapper = org.mockito.Mockito.mock(TradeDecisionLogMapper.class);
+        org.mockito.Mockito.when(mapper.selectByEventKey(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of());
+        org.mockito.Mockito.when(mapper.selectCredentialInfo(1L)).thenReturn(List.of());
+        org.mockito.Mockito.when(mapper.selectExecutionRecord(1L, "BTCUSDT", 99L, null)).thenReturn(List.of(
+            java.util.Map.of("strategy_id", 2L, "strategy_instance_id", 3L, "operation_type", "OPEN", "idempotency_key", "open-1")));
+        org.mockito.Mockito.when(mapper.selectFillTotals(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(
+            java.util.Map.of("qty", BigDecimal.ONE, "amount", BigDecimal.TEN, "last_fill", java.sql.Timestamp.from(Instant.now()))));
+
+        var repository = new TradeDecisionLogRepository(mapper);
+        var fill = DecisionLogEvent.builder().recordType("FILL").credentialId(1L).symbol("BTCUSDT").orderId(99L)
+            .tradeId(14L).direction("BUY").quantity(BigDecimal.ONE).price(BigDecimal.TEN)
+            .orderStatus("PARTIALLY_FILLED").eventTime(Instant.now()).tradeTime(Instant.now()).build();
+
+        repository.writeBatch(List.of(fill));
+
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).selectFillTotals(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).updateAggregatedFill(
+            org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
+            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.eq(BigDecimal.ONE));
+    }
+
+    @Test
     void nullAggregateRowFallsBackToFillRowsAndNullOrderStatusRowsAreIgnored() {
         TradeDecisionLogMapper mapper = org.mockito.Mockito.mock(TradeDecisionLogMapper.class);
         org.mockito.Mockito.when(mapper.selectByEventKey(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of());
