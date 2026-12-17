@@ -936,3 +936,18 @@
 **更新后的判断：** 四个快照字段并非废弃数据能力，它们仍由 `quant_order` 实体、订单账本合并逻辑和成交后余额核实流程承载。现有证据表明 `AccountPositionCycleFill` 只是把这些订单快照字段复制到一个旧 DTO 的形态；当前交易周期投影没有使用该 DTO，也没有承接这些字段。不能据此删除 `QuantOrder` 中的快照字段或其写入链路。DTO 本身仍为高疑似孤立，但需以完整全仓引用扫描确认后才能删除。
 
 **证据限制：** GitHub Code Search 对这些符号的查询均返回 `incomplete_results=true`，不能作为零引用证明。本轮逐项读取了核心生产写入链路和 Mapper XML，但没有逐个扫描全部 334 个量化生产 Java 文件、全部其他模块、测试、动态反射或外部消费者。
+
+
+**23. QuantAccountSnapshotVo 与 MapStruct Plus 转换路径复核**
+
+本轮检查 `QuantAccountSnapshotVo`、`QuantAccountSnapshot`、`QuantAccountSnapshotMapper`、`QuantAccountQueryController`、通用 `MapstructUtils` 以及根 POM 的注解处理器配置：
+
+1. `QuantAccountSnapshotVo` 通过 `@AutoMapper(target = QuantAccountSnapshot.class)` 声明从 VO 到实体的映射关系；根 POM 明确配置 `mapstruct-plus-processor` 和 `lombok-mapstruct-binding` 注解处理器。因此该注解不是普通注释，编译期间会参与映射代码生成，不能仅凭没有 Mapper 接口引用就判定它无效。
+2. `QuantAccountSnapshotMapper` 的泛型是 `BaseMapperPlus<QuantAccountSnapshot, QuantAccountSnapshot>`，持久化入口使用实体，不直接绑定 VO。
+3. 已读取的 `QuantAccountQueryController` 账户快照查询路径直接使用 `QuantAccountSnapshot` 实体；当日基线查询也直接投影实体字段，没有使用 `QuantAccountSnapshotVo`。
+4. `MapstructUtils` 持有 Spring 注入的 MapStruct Plus `Converter`，提供按源对象和目标 Class、目标实例、集合以及 Map 转换的通用入口。它使得转换调用可能不显式出现 VO 类名（例如目标类型通过泛型或运行时 Class 传入），因此简单文本引用扫描不足以排除动态转换路径。
+5. 当前没有拿到可验证的完整生成源码（例如 `target/generated-sources/annotations`）或编译期映射注册清单；也没有完成所有模块中 `MapstructUtils.convert` 的调用点及反射/序列化/API消费者全量扫描。GitHub Code Search 对指定符号的结果不完整，不能作为零引用证据。
+
+**当前判断：** `QuantAccountSnapshotVo` 是高疑似未使用 DTO，但尚不能认定死代码。注解处理器确实启用，映射声明会影响编译生成；在确认没有任何转换调用、API输出、反射注册和外部消费者前，不删除该 VO，也不移除 `@AutoMapper`。账户快照实体、Mapper 和 Controller 当前有明确生产用途，应保留。
+
+**下一步证据要求：** 在可运行 Java 25/Maven 的仓库工作区执行编译，检查生成的 MapStruct Plus 实现与 Converter 注册；同时对全仓 `MapstructUtils.convert` 调用及目标类型进行静态扫描。当前远程 GitHub 读取环境无法提供生成目录，也不能运行该构建，因此本节结论保持“待全量确认”。
