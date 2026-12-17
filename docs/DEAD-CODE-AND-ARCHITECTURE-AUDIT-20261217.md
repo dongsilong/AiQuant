@@ -1209,3 +1209,38 @@ updateStrategyMetadata 的 SQL 对四个字段采用无条件赋值，而不是 
 - 已读取目标分支 TradeDecisionLogRepository.java、TradeDecisionLogMapper.java、TradeDecisionLogMapper.xml 和 TradeDecisionRepositoryTest.java 的相关实现。
 - 已静态核对写入顺序、迁移分支、SQL 字段集合及现有外部成交归属补齐测试。
 - 未运行 Maven、JUnit/H2 测试或 CI；本节是源码级审查结论，不代表运行时验收。
+
+**第30节：决策日志主记录重复 SELECT 的收敛**
+
+**30.1 重复查询定位**
+
+检查 TradeDecisionLogRepository.enrich、write、writeFill 与 TradeDecisionLogMapper.xml：
+
+- 对 FILL/ORDER 事件，enrich 在解析出最终事件键后调用 selectByEventKey，读取主记录以保留账户、策略、方向和原因快照。
+- 随后 write 再以同一个最终事件键调用 selectByEventKey，读取同一行以保护终态、成交数量、实际价格和原因字段，避免晚到 ACK 覆盖已确认成交。
+- 两次查询的字段用途不同，但 SQL 都是 SELECT *，且都按同一唯一 event_key 查询；两处读取的是同一主记录。write 并不需要重新查询才能完成更新判定，enrich 已取得的完整行可直接复用。
+- 普通 PROTECTION/EXECUTION 等事件也存在相同模式：enrich 起始阶段按事件键读取旧行，write 再查询一次。
+- FILL 的订单事实迁移可能另外按旧展示键读取来源行。这次查询键与目标执行事件键不同，承担迁移来源判断，不能与目标主记录读取合并。
+
+**30.2 最小收敛**
+
+- enrich 现在返回 EnrichedDecisionLog，包含完成补齐的 DecisionLogEvent 和最终目标事件键对应的 existingRows。
+- 当 FILL/ORDER 的原始事件键与解析后的目标事件键相同，复用起始阶段已读取的行；事件键变化时，仍按解析后的目标键查询一次。
+- writeBatch 将该行集合传给 write；write 不再重复查询目标主记录。writeFill 也将目标主记录查询结果传给其创建/更新执行主行的 write 调用。
+- 订单事实迁移内部针对目标行的再次 write 保留独立查询：该调用发生在前一次 write 之后，必须读取前一次写入后的数据库状态；旧展示行来源查询也保留，因为其身份键不同。
+- 没有改变状态优先级、成交保护、元数据补齐、订单事实迁移、聚合算法、事务边界或 SQL。
+
+**30.3 回归验证**
+
+在 fillWithExecutionIdentityAggregatesOnlyAfterOrderFactsAreMigrated 中增加精确查询次数断言：目标执行事件键 X:1:open-1 只查询一次；旧订单展示键 O:1:BTCUSDT:99 仍查询一次；成交聚合仍只执行一次。该测试同时保留原有聚合次数断言。
+
+**变更文件：**
+
+- ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/decision/TradeDecisionLogRepository.java
+- ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/decision/TradeDecisionRepositoryTest.java
+
+**验证边界：**
+
+- 已通过 GitHub Contents API 回读生产代码和测试修改，核对事件键相同/变化两种分支及迁移内部查询仍被保留。
+- 已提交 Push CI，当前查询时状态为 in_progress；本节归档时尚无最终 CI 结论。
+- 本轮没有本地 Java 25/Maven 工作区，未执行 Maven、JUnit 或 H2 测试；新增测试源码断言尚未实际运行。
