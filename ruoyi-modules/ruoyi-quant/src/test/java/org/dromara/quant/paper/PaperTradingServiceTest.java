@@ -190,7 +190,7 @@ class PaperTradingServiceTest {
         when(atomic.lockExecution(10L, "OPEN:77")).thenReturn(107L);
         when(executions.selectById(107L)).thenReturn(record);
         when(positions.selectOne(any())).thenReturn(null, position);
-        when(positions.insert(any())).thenAnswer(invocation -> {
+        when(positions.insert(any(org.dromara.quant.position.domain.QuantPosition.class))).thenAnswer(invocation -> {
             var inserted = (org.dromara.quant.position.domain.QuantPosition) invocation.getArgument(0);
             inserted.setId(77L);
             return 1;
@@ -213,7 +213,7 @@ class PaperTradingServiceTest {
         assertTrue(record.getPaperOpenTime() != null);
         assertEquals(settledAt, record.getPaperOpenTime());
         assertEquals(77L, record.getPositionId());
-        verify(positions, times(1)).insert(any());
+        verify(positions, times(1)).insert(any(org.dromara.quant.position.domain.QuantPosition.class));
         verify(executions, times(1)).updateById(record);
     }
 
