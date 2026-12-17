@@ -1109,3 +1109,40 @@
 - 未修改 SQL、Mapper XML、表结构或其他交易执行逻辑。
 
 **验证状态：** 已通过 GitHub Contents API 回读代码与测试文件并检查修改片段；未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。因此这属于源码级修复，尚未达到运行时验收。
+
+
+**第27节：成交生命周期回调与交易周期投影标脏复核**
+
+**27.1 成交生命周期回调不是投影标脏职责**
+
+检查了 `TradingReconciliationService.syncTrades`、`StrategyTradeFillLifecycleService`、`TradeCycleProjectionService` 及其调用路径。
+
+- `syncTrades` 仅在成交策略归属已确认后调用 `tradeFillLifecycle.onReconciledFill`。TESTNET 要求本地成交实体上的 strategyId / strategyInstanceId 与来源订单一致；LIVE 要求 `fillJournal.attribute` 返回 ATTRIBUTED，并先将已确认归属刷新到内存实体。
+- `StrategyTradeFillLifecycleService.onReconciledFill` 将 REST 成交转换为统一的 `OrderFill`，再经过 `publish` 校验订单身份、策略实例、不可变订单意图、LONG/SHORT、OPEN/CLOSE 与交易方向，最终写入策略 FILL 决策日志。该服务没有依赖或调用 `TradeCycleProjectionService`，不负责标脏。
+- 私有流 `onPrivateFill` 与 REST 对账 `onReconciledFill` 共用同一发布/校验路径。二者都可能观察到同一交易所成交，这是双数据源补偿而不是同一入口重复执行。
+- `ConfirmedTradeFill.eventKey` 使用 credential、symbol、orderId、tradeId 形成稳定身份；日志仓储将成交明细转换为以 credential、symbol、tradeId 标识的 FILL 行，Mapper 的 `insertFill` 使用重复键更新父记录关联，之后重算成交明细聚合。因此私有流和 REST 重放可能重复触发日志处理，但其目标是同一成交身份的幂等补齐/聚合，不应通过跳过 REST 回放来消除。现有生命周期测试也明确验证私有流与 REST 回放得到相同 eventKey。
+- 不能将生命周期回调移入“仅首次插入成交”分支：如果私有流事件丢失、异步日志队列写入失败，后续 REST 对账仍是补齐日志事实的路径。
+
+**27.2 投影标脏有多处来源，但属于不同事实变更入口**
+
+- `syncOrders` 对本轮成功持久化且源字段确实变化的订单，按 symbol 收集后标脏；它覆盖订单事实变化。
+- `syncTrades` 在新成交插入，或已存在成交的策略归属、手续费资产、positionSide 补齐后标脏；它覆盖成交事实变化。
+- LIVE 的 `retryPendingWithChanges` 返回待归属成交发生变化的 dirtySymbols，并在同一事务中标脏；这是 Journal 重试导致的成交归属/投影源变化。
+- 手动历史同步在订单/成交事务中还会对当前 symbol 显式标脏，并在事务提交后执行 `projectNow`；随后 LIVE Journal 重试若再次改变同一 symbol，会再次标脏并再次投影。后一次投影发生在前一次投影之后，不能合并掉，否则会遗漏后续提交的归属事实。
+- 周期对账中历史订单、活动订单、成交事实和 Journal 重试分别处于明确的事务/阶段边界；Journal 重试的投影在其事务提交后触发。周期投影调度器还负责失败重试。
+
+**27.3 同一事务内多次 markDirty 的判断**
+
+`TradeCycleMapper.xml` 的 `markDirty` 通过 `ON DUPLICATE KEY UPDATE dirty_version=dirty_version+1` 单调增加版本，并清除当前构建租约字段。手动同步和周期对账的单个 symbol 事务中，`syncOrders` 与 `syncTrades` 可能都标脏同一 symbol；手动同步还会执行一次显式标脏。这会产生多次 dirty_version 增量，但这些调用发生在同一事务内，事务提交前调度器看不到中间状态；提交后投影按最终 dirty_version 构建一次，并通过 dirty-version/token fencing 防止旧构建覆盖新事实。因此它是可观察到的 SQL/版本计数冗余，不是重复生成多份投影，也不是重复生命周期事件。
+
+当前不做跨方法收敛：若把 `syncOrders` / `syncTrades` 的标脏责任移至调用者，需要改动返回契约或增加跨层变更收集状态，并覆盖单独的订单补录事务（`backfillMissingOrderFacts`）等调用路径。相对于少量同事务版本递增，这会扩大改动面并增加漏标脏风险，收益不足。
+
+**27.4 保留结论与边界**
+
+- 保留 `onPrivateFill` 与 `onReconciledFill` 两个数据源入口，以及共同的意图验证/日志幂等处理。
+- 保留 `syncOrders` 与 `syncTrades` 各自标脏：它们负责不同源事实，且存在独立事务调用路径。
+- 保留 Journal 重试后的独立标脏与投影；它可能在主同步投影之后提交新的归属事实。
+- 本轮未修改业务代码、SQL、Mapper 或测试。没有发现值得承担更大改动面的安全收敛点。
+- 静态审查覆盖指定分支的相关服务、Mapper XML、生命周期测试及对账调用路径；不等于所有模块/外部系统的全仓零引用证明。
+
+**验收状态：** 已完成源码级调用链和事务边界审查；未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
