@@ -656,6 +656,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     }
                     openCapacityService.requireLivePositionGeneration(credentialId, livePositionGeneration);
                 }
+                if (openCommand != null && strategyInstanceId != null) {
+                    runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
+                }
                 if (preparationEpoch != null
                     && runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()) {
                     throw new IllegalStateException("策略运行租约代次在最终派发前变化，拒绝旧节点下单");
@@ -678,6 +681,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         && runtimeLease.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId, symbol, credentialRuntimeVersion)
                             != computePreparationEpoch.longValue()) {
                         throw new IllegalStateException("策略 COMPUTE 租约代次在最终网络请求前变化，拒绝旧节点下单");
+                    }
+                    if (openCommand != null && strategyInstanceId != null) {
+                        runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
                     }
                 }
                 if (reservedRecord != null) {
