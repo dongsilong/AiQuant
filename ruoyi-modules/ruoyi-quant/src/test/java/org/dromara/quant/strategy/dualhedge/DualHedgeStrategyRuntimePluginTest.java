@@ -133,7 +133,7 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
         StrategyRuntimeLeaseService.ComputeLease computeLease =
             mock(StrategyRuntimeLeaseService.ComputeLease.class);
-        QuantStrategyHedgeRound round = mock(QuantStrategyHedgeRound.class);
+        var round = mock(org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound.class);
         when(round.getId()).thenReturn(88L);
 
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
