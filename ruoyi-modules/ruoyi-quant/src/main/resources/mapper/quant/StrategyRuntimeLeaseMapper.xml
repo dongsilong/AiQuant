@@ -17,13 +17,15 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND EXISTS (
       SELECT 1 FROM quant_strategy_instance i
       WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
-        AND (#{leaseType}<>'COMPUTE' OR i.strategy_id=#{scopeStrategyId})
+        AND (#{leaseType}<>'COMPUTE' OR (i.strategy_id=#{scopeStrategyId} AND i.status='RUNNING'))
   )
   AND EXISTS (
       SELECT 1 FROM quant_credential c
       WHERE c.id=#{credentialId} AND c.del_flag=0
         AND c.credential_runtime_version=#{credentialRuntimeVersion}
   )]]></update>
+    <select id="countRunningInstance" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_instance
+WHERE id=#{instanceId} AND strategy_id=#{strategyId} AND credential_id=#{credentialId} AND status='RUNNING']]></select>
     <select id="countActiveInstance" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_runtime_lease
 WHERE instance_id=#{instanceId} AND lease_until>DATE_ADD(NOW(), INTERVAL 2 SECOND)]]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
@@ -45,7 +47,7 @@ WHERE instance_id=#{instanceId} AND credential_id=#{credentialId}
   AND EXISTS (
       SELECT 1 FROM quant_strategy_instance i
       WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
-        AND (#{leaseType}<>'COMPUTE' OR i.strategy_id=#{scopeStrategyId})
+        AND (#{leaseType}<>'COMPUTE' OR (i.strategy_id=#{scopeStrategyId} AND i.status='RUNNING'))
   )
   AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.del_flag=0
       AND c.credential_runtime_version=#{credentialRuntimeVersion})]]></select>
