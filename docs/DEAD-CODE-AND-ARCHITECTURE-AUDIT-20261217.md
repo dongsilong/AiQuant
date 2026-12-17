@@ -1172,3 +1172,40 @@
 - 未修改 Mapper XML、数据库结构、交易策略规则或交易执行状态机。
 - 已通过 GitHub Contents API 回读确认代码和测试修改均在目标分支。
 - 未运行 Maven 编译、JUnit、H2 集成测试或 CI；当前属于源码修复，运行时验收待执行。
+
+**第29节：决策日志策略元数据补齐与主记录更新顺序复核**
+
+**29.1 更新字段没有相互覆盖**
+
+复核 TradeDecisionLogRepository.enrich、write、migrateOrderFacts、TradeDecisionLogMapper.xml 及 TradeDecisionRepositoryTest：
+
+- write 对已存在主记录的更新顺序是：先按旧记录 reason_code=EXTERNAL_UNKNOWN 且新事件原因已确认的条件调用 updateStrategyMetadata，再调用 updateDecisionLog。
+- updateStrategyMetadata 只更新 strategy_id、strategy_instance_id、strategy_name、operation。
+- updateDecisionLog 更新状态、原因、订单 ID、客户订单 ID、成交数量/价格/时间、方向、保证金和 last_time，不更新上述四个策略元数据字段。因此不存在“主记录 UPDATE 紧接着把策略元数据覆盖回旧值”的字段重叠。
+- 两条 SQL 在 writeBatch 的 REQUIRES_NEW 事务内执行，策略元数据更新不会在主记录更新提交后形成独立的中间状态。
+
+**29.2 订单事实迁移中的二次 write 不会重复补齐元数据**
+
+- writeBatch 对非 FILL 事件先执行 write(event)，再执行 migrateOrderFacts(event)。
+- 迁移发现旧订单展示行存在成交事实时，会再次 write 到目标执行事件键，然后迁移 FILL 父键、删除旧展示行并聚合。
+- 若第一次 write 更新了既有目标行的策略元数据，它随后也通过 updateDecisionLog 将已确认的 reason_code 写入主记录；迁移中的第二次 write 再读取该目标行时，EXTERNAL_UNKNOWN 条件已不成立，不会重复调用 updateStrategyMetadata。
+- 若第一次 write 是 INSERT，则它直接返回；迁移中的第二次 write 才可能更新目标行。此时 INSERT 已写入本次事件携带的元数据，不存在前一次元数据补齐被第二次主记录更新覆盖的情况。
+- 若迁移事件没有旧成交事实，则不会触发迁移内部的第二次 write。
+
+**29.3 一个独立的待确认边界**
+
+updateStrategyMetadata 的 SQL 对四个字段采用无条件赋值，而不是 COALESCE。因此，如果某条 EXTERNAL_UNKNOWN 旧记录已经包含部分策略元数据，而后续事件虽然能确认原因类型，却只解析出部分策略身份，理论上可能将旧的非空字段更新为 null。本轮读取的现有测试验证了外部成交在精确保护单关联出现后补齐策略名称、实例和操作类型，但没有覆盖“旧记录部分元数据非空、后续确认事件元数据不完整”的组合。
+
+该边界不同于主记录 UPDATE 覆盖策略元数据；当前也没有证据证明生产链路会生成该输入组合。为避免在缺少业务语义证据时改变“补齐”与“清空”契约，本轮不修改 SQL。后续若确认元数据只能补齐、不得清空，应单独增加回归测试并将赋值改为保留旧非空值。
+
+**判断与处置：**
+
+- 本轮未发现 updateDecisionLog 覆盖策略元数据，也未发现订单事实迁移中的二次 write 导致重复补齐或顺序回退。
+- 不合并 updateStrategyMetadata 与 updateDecisionLog：字段职责不同，合并反而扩大 SQL 和状态保护逻辑的耦合。
+- 不修改业务代码、Mapper XML 或测试；记录上述部分元数据可能被 null 覆盖的待确认边界，后续以真实数据契约决定是否收敛。
+
+**验证边界：**
+
+- 已读取目标分支 TradeDecisionLogRepository.java、TradeDecisionLogMapper.java、TradeDecisionLogMapper.xml 和 TradeDecisionRepositoryTest.java 的相关实现。
+- 已静态核对写入顺序、迁移分支、SQL 字段集合及现有外部成交归属补齐测试。
+- 未运行 Maven、JUnit/H2 测试或 CI；本节是源码级审查结论，不代表运行时验收。
