@@ -784,13 +784,15 @@ public class StrategyRuntimeService {
             return;
         }
         boolean retainForRecovery;
-        synchronized (runtime) {
-            runtime.runtimeEnabled = false;
-            runtime.protectionOnly = true;
-            retainForRecovery = runtime.position != null || runtime.hasPendingAction()
-                || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
-                    || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
-                    || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()));
+        synchronized (runtime.entryDispatchLock) {
+            synchronized (runtime) {
+                runtime.runtimeEnabled = false;
+                runtime.protectionOnly = true;
+                retainForRecovery = runtime.position != null || runtime.hasPendingAction()
+                    || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
+                        || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
+                        || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()));
+            }
         }
         if (!retainForRecovery && activeRuntimes.remove(instanceId, runtime)) {
             runtimeShutdownService.closeRuntime(runtime);
