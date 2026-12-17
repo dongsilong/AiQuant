@@ -920,3 +920,19 @@
 - 已确认当前 `TradeCycleMapper.xml` 不映射 `AccountPositionCycleFill`。
 - 未完成全仓引用扫描；未删除代码；未修改 SQL/数据库。
 - 未运行编译、测试或 CI。
+
+
+**22.5 独有快照字段的实际持久化链路补查**
+
+进一步检查 `QuantOrder`、`QuantOrderMapper`、`QuantOrderMapper.xml`、`OrderLedgerService` 与 `TradingReconciliationService`，并对照基准结构文件 `script/sql/quant/quant_db_表结构.sql`：
+
+1. `leverageSnapshot`、`priceTickSizeSnapshot`、`postFillWalletBalance`、`postFillBalanceAt` 四个字段均在 `QuantOrder` 实体中有正式属性；基准表结构将其持久化在 `quant_order`，并非 `quant_trade`。
+2. `OrderLedgerService.upsert(..., leverageSnapshot, priceTickSizeSnapshot)` 在开仓订单首次写入时冻结杠杆与价格 tick size；已有快照非空时不覆盖。
+3. `QuantOrderMapper.mergeExchangeFactIfMonotonic` 的 XML 使用 `COALESCE(leverage_snapshot, #{fact.leverageSnapshot})` 和 `COALESCE(price_tick_size_snapshot, #{fact.priceTickSizeSnapshot})`，用于在单调合并交易所订单事实时补齐空快照，不覆盖已冻结值。
+4. `TradingReconciliationService` 在成交后尝试核实钱包余额：先调用 `claimPostFillBalanceSnapshot` 进行限频/时间门禁，再读取账户快照，最后调用 `savePostFillBalanceSnapshot` 更新 `quant_order.post_fill_wallet_balance` 和 `post_fill_balance_at`。该余额是成交后账户钱包余额观测，不代表该笔交易单独造成的余额变化；失败不会影响订单或持仓处理。
+5. `AccountPositionCycleFill` 包含上述四个字段，但当前 `TradeCycleSourceFill`、`TradeCycleFillRecord`、`TradeCycleRecord` 和周期投影 SQL 不包含这些快照字段。当前投影的来源查询虽连接 `quant_order`，但没有将上述四列映射到来源 DTO。
+6. `quant_trade_close_equity` 另存平仓订单完成后的账户权益、钱包余额和未实现盈亏；这与订单级成交后钱包余额快照不是同一粒度，不能互相替代。
+
+**更新后的判断：** 四个快照字段并非废弃数据能力，它们仍由 `quant_order` 实体、订单账本合并逻辑和成交后余额核实流程承载。现有证据表明 `AccountPositionCycleFill` 只是把这些订单快照字段复制到一个旧 DTO 的形态；当前交易周期投影没有使用该 DTO，也没有承接这些字段。不能据此删除 `QuantOrder` 中的快照字段或其写入链路。DTO 本身仍为高疑似孤立，但需以完整全仓引用扫描确认后才能删除。
+
+**证据限制：** GitHub Code Search 对这些符号的查询均返回 `incomplete_results=true`，不能作为零引用证明。本轮逐项读取了核心生产写入链路和 Mapper XML，但没有逐个扫描全部 334 个量化生产 Java 文件、全部其他模块、测试、动态反射或外部消费者。
