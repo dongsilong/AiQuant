@@ -778,3 +778,21 @@
 - 本轮未发现可安全删除或合并的生产实现；没有修改业务代码或 SQL。
 - 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
 - 下一步建议专项检查财务事件与成交账本的查询/汇总消费者，确认同一 COMMISSION、REALIZED_PNL 是否被跨表重复计入；随后再转入其余 B 类候选和 C 类重复治理。
+
+
+### 20.6 交易查询 API 与财务事件读侧的补充检查
+
+继续读取：
+- `account/controller/QuantAccountQueryController.java`
+- `account/mapper/TradeHistoryMapper.java`
+- `mapper/quant/TradeHistoryMapper.xml`
+- `account/domain/vo/TradeHistoryFill.java`
+- `finance/domain/vo/QuantFinancialEventVo.java`
+
+补充确认：
+1. `QuantAccountQueryController` 的 `/quant/trade/{credentialId}/page` 和 `/quant/trade/page` 直接分页查询 `quant_trade`，提供原始逐笔成交明细；`TradeCycleController` 的 `/quant/trade-history/page` 则查询活动 generation 的聚合交易周期。两者分别服务逐笔明细和持仓周期历史，不是相同粒度的重复 API。
+2. `TradeHistoryMapper` 当前定义的两个查询分别用于发现账户历史交易对、定位成交存在但本地订单事实缺失/不完整的订单 ID；在 `TradingReconciliationService` 中用于历史恢复，不是旧版交易历史页面查询。
+3. `TradeHistoryFill` 继承 `QuantTrade` 并增加订单来源、周期 key、杠杆/精度/成交后余额快照字段；本轮没有取得足够的完整生产引用证据来判断该 DTO 是否仍被使用，因此不将其列为可删除项。
+4. 在本轮读取的后端 quant 模块文件树中未发现专门的财务事件 Controller/QueryService；`QuantFinancialEventVo` 存在，但当前已确认的显式写入/补归属路径位于 `TradingReconciliationService`。这只是当前模块路径和已读取调用链的观察，不等于证明其他模块、通用 Mapper 调用、前端或外部消费者均不存在。
+
+**补充判断：** 原始成交分页与交易周期分页应继续并存；`TradeHistoryMapper` 的历史恢复查询不是可由交易周期投影替代的旧查询。财务事件的实际读侧仍是待补证项，不能仅凭未发现专用 Controller 就删除 VO、Mapper 或财务事件表。
