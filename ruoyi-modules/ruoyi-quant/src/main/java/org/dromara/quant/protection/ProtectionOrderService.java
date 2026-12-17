@@ -44,6 +44,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      * 由策略插件动态维护的保护单类型集合。
      */
     private static final List<String> ACTIVE_STATUSES = List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED");
+    private static final List<String> UNRESOLVED_STATUSES = java.util.stream.Stream.concat(ACTIVE_STATUSES.stream(), java.util.stream.Stream.of("MISSING")).toList();
     private static final Set<String> STRATEGY_PROTECTION_TYPES = Set.of("LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP");
     private static final List<String> STOP_PROTECTION_TYPES = List.of("SYMBOL_STOP", "LOCAL_STOP", "HARD_STOP", "STEP_TP");
     private static final Set<String> TERMINAL_EXCHANGE_ORDER_STATUSES = Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED");
@@ -2718,10 +2719,10 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
             .in(QuantProtectionOrder::getStrategyInstanceId, instanceIds)
-            .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
+            .in(QuantProtectionOrder::getStatus, UNRESOLVED_STATUSES));
         return count != null && count > 0
-            || mapper.countUnresolvedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0
-            || mapper.countUnattributedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0;
+            || mapper.countUnresolvedLegacyOrdersForInstances(instanceIds, UNRESOLVED_STATUSES) > 0
+            || mapper.countUnattributedLegacyOrdersForInstances(instanceIds, UNRESOLVED_STATUSES) > 0;
     }
 
     /** 按策略定义身份检查未终结保护单，覆盖历史保护单缺少实例 ID 的情况。 */
@@ -2731,9 +2732,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
             .eq(QuantProtectionOrder::getStrategyId, strategyId)
-            .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
+            .in(QuantProtectionOrder::getStatus, UNRESOLVED_STATUSES));
         return count != null && count > 0
-            || mapper.countUnattributedLegacyOrdersForStrategy(strategyId, ACTIVE_STATUSES) > 0;
+            || mapper.countUnattributedLegacyOrdersForStrategy(strategyId, UNRESOLVED_STATUSES) > 0;
     }
 
     /**
