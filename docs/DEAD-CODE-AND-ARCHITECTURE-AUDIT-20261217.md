@@ -210,3 +210,40 @@
 - 本轮未改业务代码，未运行编译或测试，也未删除任何候选。
 
 **阶段结论：** A 类候选仍处于“语义审查/待全量引用证明”，不具备安全删除条件。下一步必须取得目标分支完整可搜索源码快照或可运行工作区，完成 Java/XML/资源文件引用扫描，并对自动映射与运行时反射入口单独核查。
+
+
+## 12. A 类凭证授权关系与自动映射链路补充（2026-12-17）
+
+### 12.1 `QuantCredentialUser` / `QuantCredentialUserMapper`：发现单用户归属已替代旧授权表模型
+
+本轮读取了当前分支以下文件：
+
+- `QuantCredentialServiceImpl.java`
+- `QuantCredentialSingleUserTest.java`
+- `QuantCredentialUser.java`
+- `QuantCredentialUserMapper.java`
+- `script/sql/quant/quant_db_表结构.sql`
+
+得到更强的替代证据：
+
+1. `QuantCredentialServiceImpl` 直接以 `QuantCredential.userId` 实现凭证单用户归属和权限隔离；创建时写入当前用户，更新时强制保留数据库中的 owner，普通用户不能通过请求转移 owner。
+2. 同目录测试 `QuantCredentialSingleUserTest` 的 `credentialServiceMustNotQueryDeletedGrantsTable` 明确验证 Service 不注入 `QuantCredentialUserMapper`，且 BO/VO 不再有 `userIds` 字段。
+3. 当前仓库基准 SQL 定义 `quant_credential` 的 `user_id` 单用户归属及唯一索引；文件中未定义 `quant_credential_user` 表。
+4. `QuantCredentialUserMapper` 仅继承 `BaseMapper<QuantCredentialUser>`，未发现自定义 SQL（仅已读取 Mapper 接口）。
+
+**判断更新：** 旧多用户授权关系模型已被当前单用户 owner 模型取代，`QuantCredentialUser` 与 Mapper 是 A 类中证据最强的清理候选，置信度提升为“高度疑似废弃”。但本轮仍未获得目标分支所有 Java/XML/配置文件对两个类型的全量引用结果，也未检查外部模块/反射注册。因此暂不执行删除。删除前最后一道条件是可复现的目标分支全仓符号引用扫描，并确认没有外部模块依赖。
+
+### 12.2 `QuantAccountSnapshotVo`：确认不能按普通未引用 DTO 处理
+
+- 当前 `QuantAccountSnapshot` 实体映射到 `quant_account_snapshot`，该表在基准 SQL 中真实存在。
+- `QuantAccountSnapshotVo` 声明 `@AutoMapper(target = QuantAccountSnapshot.class)`。
+- 项目 `MapstructUtils` 通过 MapStruct Plus 的 `Converter` 执行运行时类型转换，因此 AutoMapper 注解是映射注册/生成链路的一部分，不应只按普通 Java 构造引用判断。
+- 本轮尚未证明该 VO 是否进入实际转换调用路径，也未确认映射生成器是否仅在存在调用时才生成转换器。
+
+**判断：** 继续列为待验证项；删除前需扫描所有 `MapstructUtils.convert(..., QuantAccountSnapshotVo.class)`、`Converter.convert` 目标类型引用及 Controller/API 返回模型。
+
+### 12.3 当前执行环境与验证边界
+
+再次检查当前执行容器：没有 AiQuant 仓库工作区，也没有可用 Maven；仅发现无关工具目录中的 Git 仓库。容器 Java 为 21，而项目目标此前记录为 Java 25。故当前环境不适合编译或运行该项目测试。
+
+本轮完成的是基于 GitHub 文件内容的定点语义审查，不是全量源码扫描；没有修改业务代码、没有删除候选、没有执行构建或测试。
