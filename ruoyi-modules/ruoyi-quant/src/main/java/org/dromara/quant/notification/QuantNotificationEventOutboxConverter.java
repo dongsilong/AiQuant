@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.notification.domain.QuantNotification;
 import org.dromara.quant.notification.domain.QuantNotificationEvent;
+import org.dromara.quant.notification.domain.QuantNotificationEvent;
 import org.dromara.quant.notification.mapper.QuantNotificationEventMapper;
 import org.dromara.quant.notification.mapper.QuantNotificationMapper;
 import org.springframework.dao.DuplicateKeyException;
@@ -99,7 +100,7 @@ public class QuantNotificationEventOutboxConverter {
         }
     }
 
-    private void verifySameNotification(QuantNotification existing, QuantNotification event) {
+    private void verifySameNotification(QuantNotification existing, QuantNotificationEvent event) {
         if (existing == null || !Objects.equals(existing.getSubject(), event.getSubject())
             || !Objects.equals(existing.getContent(), event.getContent())) {
             throw new IllegalStateException("通知 Outbox 幂等键对应不同通知内容 eventKey=" + event.getEventKey());
