@@ -360,9 +360,9 @@ public class PaperTradingService {
         String leverage = String.valueOf(record.getPaperOpenLeverage());
         String settledAt = record.getPaperOpenTime().toInstant(ZoneOffset.UTC).toString();
         String subject = "量化开仓通知 - " + context.symbol() + " " + context.direction();
-        String content = "【PAPER 开仓通知】\\n交易对: " + context.symbol() + "\\n方向: " + context.direction()
-            + "\\n开仓数量: " + quantity + "\\n开仓价格: " + price + "\\n杠杆倍数: " + leverage
-            + "\\n开仓时间: " + settledAt + "\\n持仓 ID: " + record.getPositionId();
+        String content = "【PAPER 开仓通知】\n交易对: " + context.symbol() + "\n方向: " + context.direction()
+            + "\n开仓数量: " + quantity + "\n开仓价格: " + price + "\n杠杆倍数: " + leverage
+            + "\n开仓时间: " + settledAt + "\n持仓 ID: " + record.getPositionId();
         notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
             record.getCredentialId(), "PAPER:OPEN:" + idempotencyKey, "OPEN", "PAPER_SETTLEMENT",
             context.strategyId(), context.strategyInstanceId(), record.getPositionId(), context.positionCycleKey(),
@@ -384,9 +384,9 @@ public class PaperTradingService {
         String realizedPnl = record.getPaperRealizedPnl().toPlainString();
         String settledAt = record.getPaperCloseTime() == null ? "" : record.getPaperCloseTime().toInstant(ZoneOffset.UTC).toString();
         String subject = "量化平仓通知 - " + context.symbol() + " " + context.direction();
-        String content = "【PAPER 平仓通知】\\n交易对: " + context.symbol() + "\\n方向: " + context.direction()
-            + "\\n平仓数量: " + quantity + "\\n平仓价格: " + price + "\\n已实现盈亏: " + realizedPnl
-            + "\\n平仓时间: " + (settledAt.isEmpty() ? "待核实" : settledAt) + "\\n持仓 ID: " + record.getPositionId();
+        String content = "【PAPER 平仓通知】\n交易对: " + context.symbol() + "\n方向: " + context.direction()
+            + "\n平仓数量: " + quantity + "\n平仓价格: " + price + "\n已实现盈亏: " + realizedPnl
+            + "\n平仓时间: " + (settledAt.isEmpty() ? "待核实" : settledAt) + "\n持仓 ID: " + record.getPositionId();
         notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
             record.getCredentialId(), "PAPER:CLOSE:" + idempotencyKey, "CLOSE", "PAPER_SETTLEMENT",
             context.strategyId(), context.strategyInstanceId(), record.getPositionId(), context.positionCycleKey(),
