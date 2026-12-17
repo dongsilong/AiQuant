@@ -45,7 +45,8 @@ class StrategyRuntimeLeaseMySqlIntegrationTest {
             CREATE TABLE IF NOT EXISTS quant_strategy_instance (
               id BIGINT NOT NULL PRIMARY KEY,
               strategy_id BIGINT NOT NULL,
-              credential_id BIGINT NOT NULL
+              credential_id BIGINT NOT NULL,
+              status VARCHAR(16) NOT NULL DEFAULT 'RUNNING'
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
