@@ -25,7 +25,7 @@ class StrategyRuntimeProtectionCleanupService {
     private final StrategyPositionStateService stateService;
     private final QuantStrategyInstanceMapper instanceMapper;
 
-public boolean cancelStaleProtection(ActiveRuntime runtime) {
+    public boolean cancelStaleProtection(ActiveRuntime runtime) {
         if (runtime == null) {
             return false;
         }
@@ -105,7 +105,7 @@ public boolean cancelStaleProtection(ActiveRuntime runtime) {
         return true;
     }
 
-private void markProtectionCleanupUnresolved(ActiveRuntime runtime, QuantStrategyPositionState state, String reason) {
+    private void markProtectionCleanupUnresolved(ActiveRuntime runtime, QuantStrategyPositionState state, String reason) {
         runtime.protectionCleanupPending = true;
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
