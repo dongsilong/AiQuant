@@ -9,6 +9,7 @@ import org.dromara.quant.paper.mapper.PaperAtomicMapper;
 import org.dromara.quant.paper.mapper.QuantPaperAccountMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.notification.QuantNotificationEventRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -130,7 +131,8 @@ class PaperCloseSettlementTransactionTest {
 
         var properties = new QuantProperties();
         properties.getPaper().setEnabled(true);
-        service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+        service = new PaperTradingService(properties, accounts, positions, executions, atomic,
+            mock(QuantNotificationEventRecorder.class));
     }
 
     @Test
