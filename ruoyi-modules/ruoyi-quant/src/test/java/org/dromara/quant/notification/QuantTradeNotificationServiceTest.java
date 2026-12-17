@@ -1619,4 +1619,40 @@ class QuantTradeNotificationServiceTest {
         verify(queryMapper, never()).selectCredentialOwnerId(anyLong());
         verify(queryMapper, never()).selectActiveAdminUserIds();
     }
+
+    @Test
+    void confirmedExchangeOpenNotificationIsPersistedAsEventFactBeforeOutbox() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-exchange-event-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var eventRecorder = mock(QuantNotificationEventRecorder.class);
+        var recorderField = QuantTradeNotificationService.class.getDeclaredField("notificationEventRecorder");
+        recorderField.setAccessible(true);
+        recorderField.set(service, eventRecorder);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+
+        var send = QuantTradeNotificationService.class.getDeclaredMethod("send", Long.class, String.class, String.class, String.class);
+        send.setAccessible(true);
+        Object result = send.invoke(service, 10L, "量化开仓通知 - BTCUSDT 做多", "已确认成交", "open-event-1");
+
+        assertEquals(true, result);
+        var snapshot = ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
+        verify(eventRecorder).record(snapshot.capture());
+        assertEquals("OPEN", snapshot.getValue().eventType());
+        assertEquals("EXCHANGE_ORDER", snapshot.getValue().eventSource());
+        assertEquals("BTCUSDT", snapshot.getValue().symbol());
+        assertEquals("LONG", snapshot.getValue().direction());
+        assertEquals("TESTNET", snapshot.getValue().runMode());
+        verify(mapper, never()).insert(any(QuantNotification.class));
+    }
 }
