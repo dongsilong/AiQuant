@@ -60,6 +60,9 @@ public class StrategyRuntimeNotificationService {
     public void notifyClose(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice,
                             BigDecimal closePrice, BigDecimal profitAmount, BigDecimal profitRate,
                             String closeType, String reason, List<Long> confirmedProtectionOrderIds) {
+        if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+            return;
+        }
         try {
             BigDecimal maximumReturnRate = runtime.state == null ? null : runtime.state.getMaximumReturnRate();
             String eventKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
