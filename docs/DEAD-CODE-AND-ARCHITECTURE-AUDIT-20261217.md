@@ -605,3 +605,90 @@
 - 未发现可以安全删除或合并的恢复服务；本轮没有修改业务代码。
 - 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI；静态源码判断不代表运行验收通过。
 - 下一步建议转向 B 类剩余恢复候选：核对公共执行取消恢复、交易账本恢复、成交/收入严格采集与游标租约之间是否存在重复查询或状态推进；特别区分“采集事实”“恢复订单状态”“投影账本”三个阶段，避免误合并。
+
+
+## 19. 交易取消、历史账本恢复、成交采集与财务事件游标职责复核（2026-12-17）
+
+复核基线：目标分支 `refactor/strategy-isolation-kline-20261205`，读取时 HEAD 为 `a8e56a7acffb08da462fc3bedd0d376b31819ed0`。本节区分交易取消确认、空账本重建、周期成交补采、收入流水采集及其租约/游标，避免按“恢复/同步”命名误判重复实现。
+
+### 19.1 LIVE 撤单确认没有独立的 UnifiedCancelRecovery 生产服务
+
+读取文件：
+- `execution/UnifiedTradeExecutionService.java`（`cancel()`）
+- `execution/OrderLedgerService.java`
+- `test/execution/UnifiedCancelRecoveryTest.java`
+
+源码确认：
+1. 本轮 tree 中没有名为 `UnifiedCancelRecovery` 的生产 Java 类；`UnifiedCancelRecoveryTest` 实际测试 `UnifiedTradeExecutionService.cancel()`，并非某个独立恢复服务。
+2. LIVE 撤单若缺少 clientOrderId，先按精确 symbol + exchangeOrderId 查询交易所，验证返回订单身份后再创建 CANCEL 执行记录和 dispatch ticket。
+3. 交易所接受撤单请求不构成撤单终态证明；服务随后精确查询订单，只有订单身份匹配且状态/成交量满足 `verifiedTerminalCancel`，才同步订单账本、确认执行记录并释放 dispatch ticket。
+4. 超时、部分成交、身份不匹配等情况将执行记录标记 UNKNOWN，并保持 dispatch guard 未确认；不会仅凭 cancel API ACK 释放调度占用。
+5. `OrderLedgerService.syncSnapshot()` 负责订单事实的幂等、单调持久化；它不负责重新查询或决定撤单是否已终结。
+
+**判断：** 撤单终态核验属于统一交易执行流程，不存在可独立删除的 `UnifiedCancelRecovery` 生产实现。测试类名称容易被误读，但不构成死代码证据。保留现有实现，不拆分、不删除。
+
+### 19.2 空交易账本一次性恢复与周期成交采集不是重复流程
+
+读取文件：
+- `reconcile/TradingReconciliationService.java`（`recoverMissingTradeLedger`、`syncTradingData`、`syncHistoricalSymbolFacts`）
+- `reconcile/mapper/TradeLedgerRecoveryMapper.java`
+- `mapper/quant/TradeLedgerRecoveryMapper.xml`
+
+源码确认：
+1. `recoverMissingTradeLedger()` 是账户级一次性重建入口：仅当本地成交账本为空、存在历史订单 symbol 且恢复状态未 COMPLETED 时 claim 六小时恢复租约；随后使用 90 天范围调用历史订单/成交同步，成功才标记 COMPLETED，异常释放为 READY 以便重试。
+2. `syncTradingData()` 是显式历史同步入口，可按用户指定范围或默认 90 天拉取历史订单；按 symbol 采集订单和成交事实，持有账户-symbol 历史采集租约，在同一事务中验证租约后写订单、成交和连续完整区间游标，随后重建交易周期投影。
+3. `syncHistoricalSymbolFacts()` 是周期对账入口的一部分：按持仓、历史订单、活动订单、已登记游标和本地历史订单发现 symbol；每个 symbol 单独取得采集租约，按游标补采有限时间窗口，写入订单/成交后推进连续游标；超过交易所保留期或仍有积压时将本轮标记降级。
+4. 一次性恢复状态表只避免每个调度周期都对空账本重复扫描 90 天；周期采集则持续维护增量历史完整性。手动同步既是用户触发路径，也复用同一个 symbol lease 和 fill cursor。
+
+**判断：** `TradeLedgerRecoveryMapper` 的账户级完成标记与 `StrategyFillSyncCursorService` 的账户-symbol 连续区间水位语义不同。前者不能替代游标，后者也不能证明空账本已经完成一次性重建。两条入口共享订单/成交同步实现和 symbol lease，属于不同触发/恢复目标，保留。
+
+### 19.3 严格收入采集器与财务事件游标：采集完整性和提交水位分层
+
+读取文件：
+- `execution/StrictBinanceIncomeCollector.java`
+- `reconcile/FinancialEventSyncCursorService.java`
+- `reconcile/mapper/FinancialEventSyncCursorMapper.xml`
+- `reconcile/TradingReconciliationService.java`（收入采集与 `syncFinancialEvents`）
+
+源码确认：
+1. `StrictBinanceIncomeCollector.collect()` 负责读取有限时间区间内的 Binance income facts；按最多六天窗口查询，单页达到 1000 条则递归二分，毫秒精度仍饱和时失败关闭；拒绝缺少金额/资产/时间/类型或超出查询区间的事件，并按 incomeType + transactionId（零 ID 使用不可变事实指纹）去重。
+2. 采集器不写数据库、不维护游标，也不决定何时认为账本已完成。
+3. `TradingReconciliationService.reconcileCredential()` 读取收入游标，处理 Binance 最近三个月保留期和六天单轮积压窗口；采集后在数据库事务中写财务事件、补充精确成交归属，再调用 `FinancialEventSyncCursorService.advance()` 推进水位。财务账本冲突时保留原游标，不将冲突批次标记为完整。
+4. `syncFinancialEvents()` 使用采集器的同一 canonical identity，按账户和事件身份幂等写入；只有 Binance 明确提供的 tradeId 才用于成交归属。已存在财务事实若发生金额、资产、事件类型、时间、交易对或直接成交身份冲突，则阻止游标推进。
+
+**判断：** Collector 是交易所读取和完整性验证；`syncFinancialEvents` 是财务账本写入及归属；cursor 是已提交完整水位。三者是流水线不同阶段，不是重复采集实现。保留。
+
+### 19.4 成交游标与采集租约：一个记录完整区间，一个防止并发写入
+
+读取文件：
+- `reconcile/StrategyFillSyncCursorService.java`
+- `reconcile/TradeHistoryCollectionLeaseService.java`
+- `mapper/quant/StrategyFillSyncCursorMapper.xml`
+- `mapper/quant/TradeHistoryCollectionLeaseMapper.xml`
+
+源码确认：
+1. Fill cursor 按 credential + symbol 保存连续完整的 `last_complete_from/to`；只允许重叠或首尾连续区间推进，未来游标修复使用 expected watermark CAS，防止覆盖并发推进。
+2. Collection lease 同样按 credential + symbol，但保存 owner token、递增 epoch 和过期时间；通过数据库时间续约，提交事实的事务内 `assertOwnedForCommit()` 对租约行加锁并验证 owner/epoch，避免租约过期后旧节点提交陈旧采集结果。
+3. 手动历史同步和周期采集均使用该租约；cursor 推进与订单/成交写入处于同一事务，确保事实提交失败时水位不前移。
+4. 租约只解决跨节点互斥与 fencing，不证明历史完整；游标只证明连续采集区间，不提供并发所有权。
+
+**判断：** 两者维度相同但语义正交，不能合并成单一“采集状态”。保留。
+
+### 19.5 本轮结论与证据边界
+
+| 候选 | 真实职责 | 处置 |
+|---|---|---|
+| `UnifiedTradeExecutionService.cancel()` | LIVE 撤单终态确认及 dispatch guard 释放 | 保留 |
+| `UnifiedCancelRecoveryTest` | 对统一撤单流程的测试，非独立生产服务 | 保留测试；不据名称清理 |
+| `TradeLedgerRecoveryMapper` | 空账本账户级一次性重建 claim/completion | 保留 |
+| `StrictBinanceIncomeCollector` | 完整收入历史采集、分页拆分与事实去重 | 保留 |
+| `FinancialEventSyncCursorService` | 财务事件完整提交水位 | 保留 |
+| `StrategyFillSyncCursorService` | 交易对成交历史连续区间水位 | 保留 |
+| `TradeHistoryCollectionLeaseService` | 历史成交采集跨节点互斥与 fencing | 保留 |
+| `OrderLedgerService` | 订单事实单调持久化 | 保留 |
+
+- 已读取目标分支生产源码、Mapper XML 和关键测试；通过 `TradingReconciliationService` 的明确调用链确认上述关系。
+- 本轮未完成全部 controller、前端、配置、反射注册和所有测试引用扫描；没有对任何类型作全仓零引用声明。
+- 未发现可安全删除或合并的实现；本轮没有修改业务代码。
+- 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。
+- 下一步可继续核查财务事件、成交、订单与交易周期投影的重复持久化/归属逻辑，重点检查 `TradeCycleProjectionService`、`StrategyFillJournalService`、`QuantFinancialEventMapper` 的写入边界，避免把原始事实账本、策略归属账本和 UI 交易周期投影误合并。
