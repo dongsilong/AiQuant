@@ -2,6 +2,7 @@ package org.dromara.quant.runtime;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
+import org.dromara.quant.runtime.service.StrategyOpenNotificationRecoveryService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component;
 public class StrategyRuntimeScheduler {
     private final StrategyRuntimeService runtime;
     private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
+    private final StrategyOpenNotificationRecoveryService openNotificationRecoveryService;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
@@ -46,6 +48,12 @@ public class StrategyRuntimeScheduler {
     @Scheduled(fixedDelayString = "#{@quantProperties.reconcile.intervalSeconds * 1000}", initialDelay = 15000)
     public void reconcilePositions() {
         runtime.reconcileRunningPositions();
+    }
+
+    /** Recover confirmed open-notification facts not yet persisted to the notification outbox. */
+    @Scheduled(fixedDelay = 5000, initialDelay = 20000)
+    public void recoverPendingOpenNotifications() {
+        openNotificationRecoveryService.recoverPendingOpenNotifications();
     }
 
     /**

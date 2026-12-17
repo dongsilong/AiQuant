@@ -118,8 +118,8 @@ class StrategyPluginRegistryTest {
             }
 
             @Override
-            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
-                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+            public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance,
+                                         org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                          Map<String, Object> params) {
                 return true;
             }
@@ -169,15 +169,15 @@ class StrategyPluginRegistryTest {
             }
 
             @Override
-            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
-                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+            public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance,
+                                         org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                          Map<String, Object> params) {
                 return params.containsKey("enabled");
             }
 
             @Override
-            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
-                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+            public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance,
+                                         org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                          Map<String, Object> params,
                                          RuntimeAdmission admission) {
                 assertTrue(!admission.allowNewEntries());
@@ -212,8 +212,8 @@ class StrategyPluginRegistryTest {
         org.dromara.quant.strategy.domain.QuantStrategyInstance instance =
             new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(1L);
-        assertTrue(coordinator.ensureRuntime(extension, instance,
-            new org.dromara.quant.strategy.domain.QuantStrategy(), Map.of("enabled", true),
+        assertTrue(coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance),
+            StrategyRuntimeTestSnapshots.definition(new org.dromara.quant.strategy.domain.QuantStrategy()), Map.of("enabled", true),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
         assertTrue(coordinator.stopInstance(1L));
         coordinator.renewActiveRuntimeLeases();
@@ -249,8 +249,8 @@ class StrategyPluginRegistryTest {
             }
 
             @Override
-            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
-                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+            public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance,
+                                         org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                          Map<String, Object> params) {
                 return true;
             }

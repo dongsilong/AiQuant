@@ -93,6 +93,25 @@ public class StrategyPositionStateService {
         return mapper.updateMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey), positionId, cycleKey, rate);
     }
 
+    public int updateHedgeLadderState(QuantStrategyPositionState state, BigDecimal markPrice,
+                                      BigDecimal maximumReturnRate, int highestStep) {
+        if (state == null || state.getId() == null || state.getPositionId() == null
+            || state.getPositionCycleKey() == null || markPrice == null || maximumReturnRate == null) {
+            return 0;
+        }
+        return mapper.updateHedgeLadderState(state.getId(), state.getPositionId(), state.getPositionCycleKey(),
+            markPrice, maximumReturnRate, highestStep);
+    }
+
+    public int confirmHedgeProtectionStep(QuantStrategyPositionState state, int step, BigDecimal triggerPrice) {
+        if (state == null || state.getId() == null || state.getPositionId() == null
+            || state.getPositionCycleKey() == null || step < 0 || triggerPrice == null) {
+            return 0;
+        }
+        return mapper.confirmHedgeProtectionStep(state.getId(), state.getPositionId(), state.getPositionCycleKey(),
+            step, triggerPrice);
+    }
+
     /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
     @Transactional(rollbackFor = Exception.class)
     public void updateOtherRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
@@ -166,6 +185,24 @@ public class StrategyPositionStateService {
             .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
                 .or().isNotNull(QuantStrategyPositionState::getPendingAction)
                 .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+    }
+
+    /** Find bounded pending open-notification facts for restart recovery. */
+    public java.util.List<QuantStrategyPositionState> findPendingOpenNotifications() {
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .isNotNull(QuantStrategyPositionState::getOpenNotificationSnapshot)
+            .orderByAsc(QuantStrategyPositionState::getUpdatedAt)
+            .last("LIMIT 50"));
+    }
+
+    /** Clear only the snapshot that was successfully converted to a durable notification fact. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean clearOpenNotificationSnapshot(QuantStrategyPositionState state, String snapshot) {
+        return state != null && state.getId() != null && state.getPositionId() != null
+            && state.getPositionCycleKey() != null && snapshot != null
+            && mapper.clearOpenNotificationSnapshot(state.getId(), state.getPositionId(),
+                state.getPositionCycleKey(), snapshot) == 1;
     }
 
     /**

@@ -84,4 +84,19 @@ class DualHedgeExitEvaluatorTest {
         assertThrows(IllegalArgumentException.class, () -> evaluator.evaluate(new BigDecimal("5"),
             BigDecimal.ONE, false, QTY, new BigDecimal("3")));
     }
+
+    @Test
+    void calculatesDualHedgeLadderAndContractTriggerWithoutKlineRules() {
+        assertEquals(0, evaluator.highestStep(new BigDecimal("4.99")));
+        assertEquals(1, evaluator.highestStep(new BigDecimal("9.99")));
+        assertEquals(2, evaluator.highestStep(new BigDecimal("19.99")));
+        assertEquals(3, evaluator.highestStep(new BigDecimal("20")));
+        assertEquals(new BigDecimal("10"), evaluator.protectionRoi(new BigDecimal("19.99"), true));
+        assertEquals(new BigDecimal("5"), evaluator.protectionRoi(new BigDecimal("9.99"), true));
+        assertNull(evaluator.protectionRoi(new BigDecimal("9.99"), false));
+        assertEquals(new BigDecimal("102.040816326531"), evaluator.protectionPrice(
+            "LONG", new BigDecimal("100"), 5, new BigDecimal("10")));
+        assertEquals(new BigDecimal("98.039215686275"), evaluator.protectionPrice(
+            "SHORT", new BigDecimal("100"), 5, new BigDecimal("10")));
+    }
 }

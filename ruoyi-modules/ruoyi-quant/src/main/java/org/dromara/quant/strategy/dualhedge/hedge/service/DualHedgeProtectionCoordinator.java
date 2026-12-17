@@ -8,11 +8,15 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.ProtectionSignal;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.util.List;
+
 /**
- * 双向轮次两条持仓腿的硬止损协调入口。
- * 每条腿仍由公共 ProtectionOrderService 独立创建、恢复和核实。
+ * 双向轮次两条持仓腿的硬止损及双向阶梯保护协调入口。
+ * 保护单创建、恢复和核实仍由公共 ProtectionOrderService 负责。
  */
 @Slf4j
 @Service
@@ -103,6 +107,7 @@ public class DualHedgeProtectionCoordinator {
             if (!protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
                 throw new IllegalStateException("双向策略 " + legKey + " 腿硬止损尚未确认，持仓保持保护阻断");
             }
+            ensureStepProtection(position.getCredentialId(), position, facts.state());
             positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
             return true;
         } catch (RuntimeException ex) {
@@ -112,6 +117,29 @@ public class DualHedgeProtectionCoordinator {
             }
             positionStateService.updateProtectionRecoveryState(facts.stateId(), true, false);
             throw ex;
+        }
+    }
+
+    private void ensureStepProtection(Long credentialId, QuantPosition position,
+                                      org.dromara.quant.runtime.domain.QuantStrategyPositionState state) {
+        if (state == null || !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+            || state.getMaximumReturnRate() == null) {
+            return;
+        }
+        DualHedgeExitEvaluator evaluator = new DualHedgeExitEvaluator();
+        BigDecimal triggerRoi = evaluator.protectionRoi(state.getMaximumReturnRate(), true);
+        if (triggerRoi == null) {
+            return;
+        }
+        int step = evaluator.highestStep(state.getMaximumReturnRate());
+        BigDecimal triggerPrice = evaluator.protectionPrice(state.getDirection(), state.getEntryPrice(),
+            state.getFrozenLeverage(), triggerRoi);
+        protectionOrderService.syncStrategyProtections(credentialId, position, state.getInitialPositionQty(),
+            List.of(new ProtectionSignal("DUAL_HEDGE_STEP_SL", "STOP_MARKET", BigDecimal.ONE,
+                ProtectionSignal.QuantityBase.CURRENT, triggerPrice, "双向策略阶梯回撤保护", step)), true);
+        int confirmedStep = protectionOrderService.confirmedProtectionStep(credentialId, position, "DUAL_HEDGE_STEP_SL");
+        if (confirmedStep < step || positionStateService.confirmHedgeProtectionStep(state, step, triggerPrice) != 1) {
+            throw new IllegalStateException("双向策略阶梯止损尚未得到持久化确认");
         }
     }
 

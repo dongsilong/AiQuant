@@ -31,6 +31,7 @@ class RecoverySourceSchemaContractTest {
         assertTrue(table.contains("`other_unsafe_recovery` char(1)"));
         assertTrue(table.contains("`protection_recovery_required` char(1)"));
         assertTrue(table.contains("`protection_unsafe_recovery` char(1)"));
+        assertTrue(table.contains("`open_notification_snapshot` json"));
     }
 
     @Test

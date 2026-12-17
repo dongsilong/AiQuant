@@ -86,6 +86,15 @@ public class DualHedgePositionExitMonitor {
             maximum = state.getMaximumReturnRate();
         }
         boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered());
+        int highestStep = exitEvaluator.highestStep(maximum);
+        if (positionStateService.updateHedgeLadderState(state, markPrice, maximum, highestStep) != 1) {
+            return;
+        }
+        state = positionStateService.findByInstance(instanceId, legKey);
+        if (!isOpen(state) || !positionId.equals(state.getPositionId())
+            || !positionCycleKey.equals(state.getPositionCycleKey())) {
+            return;
+        }
         BigDecimal remainingFirstTakeProfitQty = state.getFirstTakeProfitTargetQty();
         if (!firstTakeProfitTriggered && remainingFirstTakeProfitQty != null) {
             BigDecimal executed = state.getFirstTakeProfitExecutedQty() == null
@@ -95,6 +104,14 @@ public class DualHedgePositionExitMonitor {
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
             roi, maximum, firstTakeProfitTriggered, state.getPositionQty(), remainingFirstTakeProfitQty);
         if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
+            return;
+        }
+        BigDecimal trailingProtectionRoi = exitEvaluator.protectionRoi(maximum, firstTakeProfitTriggered);
+        if (decision.action() == DualHedgeExitEvaluator.Action.CLOSE_ALL
+            && trailingProtectionRoi != null && roi.compareTo(trailingProtectionRoi) <= 0
+            && state.getConfirmedProtectionStep() != null
+            && state.getConfirmedProtectionStep() >= highestStep) {
+            // 已确认的交易所阶梯止损负责触发该回撤退出，避免再派发一笔重复市价平仓。
             return;
         }
         DualHedgeSlopeSignalEvaluator.DisplayEvaluation slope = DualHedgeSlopeSignalEvaluator.evaluateDisplay(

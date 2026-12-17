@@ -137,6 +137,39 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void zeroExchangeLeverageIsSetToStrategyTargetAndVerifiedWhenNoPositionExists() throws Exception {
+        ready();
+        when(gateway.querySymbolTradingSettings(testnet, "BTCUSDT")).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 0),
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway).setLeverage(testnet, "BTCUSDT", 10);
+        verify(gateway, times(2)).querySymbolTradingSettings(testnet, "BTCUSDT");
+        verify(gateway, never()).setMarginType(any(), any(), any());
+    }
+
+    @Test
+    void zeroExchangeLeverageIsSetToStrategyTargetUnderLiveConfigurationDispatch() throws Exception {
+        ready();
+        var dispatcher = liveDispatcher();
+        service.setLiveOrderDispatcher(dispatcher);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 0),
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+
+        service.request(1L, liveCredential(), "BTCUSDT", 10, "ISOLATED", approvedLive()).get(2, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway).setLeverage(any(), eq("BTCUSDT"), eq(10));
+        verify(gateway, times(2)).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        verify(dispatcher).configurationApplied(any(LiveOrderDispatcher.Ticket.class));
+        verify(gateway, never()).setMarginType(any(), any(), any());
+    }
+
+    @Test
     void stalePreparedTokenIsRejectedAfterAccountPreparationInvalidation() throws Exception {
         ready();
         service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
@@ -289,14 +322,62 @@ class TradingPreparationServiceTest {
     }
 
     @Test
-    void existingPositionNeverHasMarginOrLeverageChangedByWarmup() throws Exception {
+    void existingPositionWithMatchingExchangeSettingsCanPrepareWithoutChangingSettings() throws Exception {
         ready();
         when(positions.requirePositions(1L)).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
             BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
         service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
-        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway).querySymbolTradingSettings(testnet, "BTCUSDT");
         verify(gateway, never()).setMarginType(any(), any(), any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
+    }
+
+    @Test
+    void liveExistingPositionWithMatchingSettingsCanPrepareWithoutConfigurationDispatch() throws Exception {
+        ready();
+        when(positions.requirePositions(1L)).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        service.request(1L, liveCredential(), "BTCUSDT", 10, "ISOLATED", approvedLive()).get(2, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+    }
+
+    @Test
+    void existingPositionWithMismatchedExchangeSettingsRemainsBlockedWithoutChangingSettings() throws Exception {
+        ready();
+        when(positions.requirePositions(1L)).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(gateway.querySymbolTradingSettings(testnet, "BTCUSDT"))
+            .thenReturn(new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 10));
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(blocked.getMessage().contains("已有持仓，交易所当前设置与策略目标不一致"));
+        assertTrue(blocked.getMessage().contains("currentMarginMode=CROSSED"));
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+    }
+
+    @Test
+    void existingPositionWithZeroExchangeLeverageRemainsBlockedWithoutChangingSettings() throws Exception {
+        ready();
+        when(positions.requirePositions(1L)).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(gateway.querySymbolTradingSettings(testnet, "BTCUSDT"))
+            .thenReturn(new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 0));
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(gateway, never()).setMarginType(any(), any(), any());
     }
 
     @Test

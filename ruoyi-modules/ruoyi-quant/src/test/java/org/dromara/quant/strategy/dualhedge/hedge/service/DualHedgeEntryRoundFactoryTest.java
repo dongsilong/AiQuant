@@ -7,9 +7,9 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.strategy.domain.QuantStrategy;
-import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSignalSession;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -214,21 +214,12 @@ class DualHedgeEntryRoundFactoryTest {
         return new AccountBalanceCache.SnapshotView(snapshot, revision, 0L, System.nanoTime());
     }
 
-    private QuantStrategy strategy() {
-        var strategy = new QuantStrategy();
-        strategy.setId(1L);
-        strategy.setPluginCode(DualHedgeSlopeSignalEvaluator.CODE);
-        strategy.setDefaultLeverage(10);
-        return strategy;
+    private StrategyRuntimeDefinitionSnapshot strategy() {
+        return new StrategyRuntimeDefinitionSnapshot(1L, DualHedgeSlopeSignalEvaluator.CODE, 10, "ISOLATED");
     }
 
-    private QuantStrategyInstance instance() {
-        var instance = new QuantStrategyInstance();
-        instance.setId(2L);
-        instance.setStrategyId(1L);
-        instance.setStrategySymbolId(4L);
-        instance.setCredentialId(3L);
-        return instance;
+    private StrategyRuntimeInstanceSnapshot instance() {
+        return new StrategyRuntimeInstanceSnapshot(2L, 1L, 4L, 3L);
     }
 
     private QuantStrategySymbol strategySymbol() {

@@ -3,6 +3,7 @@ package org.dromara.quant.notification.spi;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.ConfirmedTradeFill;
+import org.dromara.quant.notification.StrategyOpenNotification;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
 import java.math.BigDecimal;
@@ -25,6 +26,9 @@ public interface StrategyTradeNotificationCapability {
 
     void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);
+
+    /** Persist a recoverable confirmed open-notification fact; false means the caller must retain its snapshot. */
+    boolean enqueueOpen(StrategyOpenNotification notification);
 
     void notifyOpen(ConfirmedOpenPosition execution, QuantStrategy strategy, Long credentialId,
                     int leverage, BigDecimal openRatio, String reason);

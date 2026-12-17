@@ -75,6 +75,21 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void preapprovedHedgeLegConsumesExactPairSlotsWithoutReadingBalanceSnapshot() {
+        Fixture f = fixture(2, 2);
+        var longLeg = longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET");
+        var shortLeg = shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET");
+        f.first.reserveBoth(longLeg, new BigDecimal("10"), shortLeg, new BigDecimal("10"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'dual-long','RESERVED',NULL)");
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'dual-short','RESERVED',NULL)");
+
+        assertDoesNotThrow(() -> f.first.requireReservedHedgePairLeg(shortLeg, "dual-long"));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> f.first.requireReservedHedgePairLeg(shortLeg, "wrong-sibling"));
+    }
+
+    @Test
     void dualHedgeReservationJoinsCallingTransactionAndRollsBackWithIt() {
         Fixture f = fixture(2, 2);
         var outer = new org.springframework.transaction.support.TransactionTemplate(

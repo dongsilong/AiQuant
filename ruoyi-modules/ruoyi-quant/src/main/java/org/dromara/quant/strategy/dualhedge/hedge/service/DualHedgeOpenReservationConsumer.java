@@ -223,8 +223,10 @@ public class DualHedgeOpenReservationConsumer {
             }
             Instant eventTime = round.getSignalEventTime() == null
                 ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC);
-            ExecutionResult result = executionService.openReservedByRuntime(
-                reservation, positionSide, claimed.claimToken(), round.getReferencePrice(),
+            String siblingIdempotencyKey = "LONG".equals(positionSide)
+                ? round.getShortIdempotencyKey() : round.getLongIdempotencyKey();
+            ExecutionResult result = executionService.openPreapprovedHedgeLegByRuntime(
+                reservation, positionSide, claimed.claimToken(), siblingIdempotencyKey, round.getReferencePrice(),
                 round.getLeverage(), frozen.marginMode(), expectedCredentialRuntimeVersion,
                 computeEpoch, eventTime, frozen.rule());
             if (result == null || !result.accepted()) {

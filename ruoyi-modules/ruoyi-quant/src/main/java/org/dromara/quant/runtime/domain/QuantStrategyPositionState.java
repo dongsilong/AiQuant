@@ -92,6 +92,9 @@ public class QuantStrategyPositionState {
      * 开仓时冻结的策略参数 JSON。
      */
     private String strategyParamsSnapshot;
+    /** 待入队开仓通知的原始事实快照；在通知事实可靠持久化前不得清除。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String openNotificationSnapshot;
     /**
      * 开仓后的最高实时价。
      */

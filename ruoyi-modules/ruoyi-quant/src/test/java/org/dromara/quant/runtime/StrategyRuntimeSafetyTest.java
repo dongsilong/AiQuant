@@ -4714,6 +4714,15 @@ class StrategyRuntimeSafetyTest {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
         var service = (StrategyRuntimeService) constructor.newInstance(args);
+        ReflectionTestUtils.setField(service, "strategySymbolRuntimeToggleService", new StrategySymbolRuntimeToggleService(
+            (org.redisson.api.RedissonClient) ReflectionTestUtils.getField(service, "redissonClient"),
+            (org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper) ReflectionTestUtils.getField(service, "strategySymbolMapper"),
+            (org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator) ReflectionTestUtils.getField(service, "runtimeExtensionCoordinator")));
+        ReflectionTestUtils.setField(service, "runtimeDeletionGuardService", new StrategyRuntimeDeletionGuardService(
+            (org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator) ReflectionTestUtils.getField(service, "runtimeExtensionCoordinator"),
+            (org.dromara.quant.protection.spi.StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
+            (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
+            (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(service, "executionRecordService")));
         var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
         var properties = (QuantProperties) ReflectionTestUtils.getField(service, "properties");
         var readinessService = new StrategyMarketDataReadinessService(properties, gateway);
@@ -4733,7 +4742,8 @@ class StrategyRuntimeSafetyTest {
             (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), lease));
         ReflectionTestUtils.setField(service, "runtimeNotificationService", new StrategyRuntimeNotificationService(
             (org.dromara.quant.paper.PaperTradingService) ReflectionTestUtils.getField(service, "paperTradingService"),
-            (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService")));
+            (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService"),
+            (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService")));
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
         var instance = new QuantStrategyInstance();

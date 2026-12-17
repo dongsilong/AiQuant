@@ -45,8 +45,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      */
     private static final List<String> ACTIVE_STATUSES = List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED");
     private static final List<String> UNRESOLVED_STATUSES = java.util.stream.Stream.concat(ACTIVE_STATUSES.stream(), java.util.stream.Stream.of("MISSING")).toList();
-    private static final Set<String> STRATEGY_PROTECTION_TYPES = Set.of("LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP");
-    private static final List<String> STOP_PROTECTION_TYPES = List.of("SYMBOL_STOP", "LOCAL_STOP", "HARD_STOP", "STEP_TP");
+    private static final Set<String> STRATEGY_PROTECTION_TYPES = Set.of("LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL");
+    private static final List<String> STOP_PROTECTION_TYPES = List.of("SYMBOL_STOP", "LOCAL_STOP", "HARD_STOP", "STEP_TP", "DUAL_HEDGE_STEP_SL");
     private static final Set<String> TERMINAL_EXCHANGE_ORDER_STATUSES = Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED");
     private static final Set<String> LEGACY_PROTECTION_ORDER_TYPES = Set.of("STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "TRAILING_STOP_MARKET");
     private final ExchangeGateway gateway;
@@ -642,6 +642,11 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return targets == null ? 0 : targets.confirmedStep(credentialId, position);
     }
 
+    @Override
+    public int confirmedProtectionStep(Long credentialId, QuantPosition position, String protectionType) {
+        return targets == null ? 0 : targets.confirmedStep(credentialId, position, protectionType);
+    }
+
     /**
      * 固定硬止损。marginLossRatio 为保证金回报率亏损比例，例如 0.10 表示 -10% ROI。
      */
@@ -757,7 +762,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     }
 
     /**
-     * 同步策略保护单：STEP_TP 由已达到的最高阶梯独立驱动，不依赖首次止盈成交状态。
+     * 同步策略保护单：各策略阶梯止损由自身已达到的最高阶梯独立驱动。
      * 只有目标发生变化才撤旧挂新，高频实时价不会持续打 REST。
      */
     @Override
@@ -781,7 +786,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         List<ProtectionSignal> desired = desiredSignals == null ? List.of() : desiredSignals;
         if (targets != null && confirmedStep(credentialId, position) > 0
-            && desired.stream().noneMatch(signal -> signal != null && "STEP_TP".equals(signal.type()))) {
+            && desired.stream().noneMatch(signal -> signal != null
+                && Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type()))) {
             throw new IllegalStateException("已确认阶梯保护不能被移除，先核实阶梯状态事实");
         }
         Set<String> desiredTypes = new HashSet<>();
@@ -816,7 +822,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             }
         }
         if (syncFailure != null) {
-            // 每个目标独立尝试，避免 LOCAL_STOP/首止盈故障跳过 STEP_TP；任何目标未确认时保留所有旧保护。
+            // 每个目标独立尝试；任何目标未确认时保留所有旧保护。
             throw syncFailure;
         }
         List<QuantProtectionOrder> stale =
@@ -885,7 +891,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     private void pruneCoveredStops(Long credentialId, QuantPosition position) {
         BigDecimal quantity = normalizeQuantity(credentialId, position.getSymbol(), position.getQuantity(), true);
         for (var old : scopedStops(credentialId, position)) {
-            if ("STEP_TP".equals(old.getProtectionType()) || isUnifiedProtection(position) && "HARD_STOP".equals(old.getProtectionType()) || !"STOP_MARKET".equalsIgnoreCase(old.getOrderType()) || old.getStopPrice() == null) {
+            if (Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(old.getProtectionType())
+                || isUnifiedProtection(position) && "HARD_STOP".equals(old.getProtectionType())
+                || !"STOP_MARKET".equalsIgnoreCase(old.getOrderType()) || old.getStopPrice() == null) {
                 continue;
             }
             var covering = confirmedCover(credentialId, position, old.getProtectionType(), quantity, old.getStopPrice());
@@ -948,7 +956,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             ? confirmOnExchange(credentialId, existing, true, position.getQuantity())
             : confirmVerifiedActiveProtection(credentialId, existing, verifiedFirstProfit)));
         if (working && existing.getStopPrice() != null && (signal.orderType() == null || signal.orderType().equalsIgnoreCase(existing.getOrderType()))) {
-            if (!"STEP_TP".equals(signal.type())) {
+            if (!Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type())) {
                 triggerPrice = existing.getStopPrice();
             } else {
                 // 阶梯只能收紧，数量调整也必须保留已经锁定的更优价格。
@@ -2345,7 +2353,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         List<QuantProtectionOrder> orders =
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 position.getId()).eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey()).in(QuantProtectionOrder::getProtectionType, "HARD_STOP",
-                "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP").in(QuantProtectionOrder::getStatus, statuses));
+                "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").in(QuantProtectionOrder::getStatus, statuses));
         for (QuantProtectionOrder order : orders) {
             if (!cancelOne(credentialId, order, true)) {
                 return false;
@@ -2443,7 +2451,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         List<QuantProtectionOrder> orders =
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 positionId).eq(cycleKey != null, QuantProtectionOrder::getPositionCycleKey, cycleKey).in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP",
-                "SYMBOL_STOP", "FIRST_TP", "STEP_TP").and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
+                "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
         for (QuantProtectionOrder order : orders) {
             if (!cancelOne(credentialId, order, live)) {
                 return false;
@@ -2464,7 +2472,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             new LambdaQueryWrapper<QuantProtectionOrder>()
                 .eq(QuantProtectionOrder::getCredentialId, credentialId)
                 .eq(QuantProtectionOrder::getSymbol, symbol)
-                .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP")
+                .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL")
                 .and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
         for (QuantProtectionOrder order : orders) {
             if (!cancelOne(credentialId, order, live)) {

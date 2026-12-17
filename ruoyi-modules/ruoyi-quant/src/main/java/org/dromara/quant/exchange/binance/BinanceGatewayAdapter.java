@@ -365,16 +365,16 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     /**
      * Package-private for SDK DTO/hedge-row contract tests.
      */
-    static org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings parseSymbolTradingSettings(String expectedSymbol, java.util.List<?> rows) {
+    static SymbolTradingSettings parseSymbolTradingSettings(String expectedSymbol, java.util.List<?> rows) {
         if (rows == null || rows.isEmpty()) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 未返回有效交易对配置");
+            throw new SymbolTradingSettingsException("Binance 未返回有效交易对配置");
         }
         String actualMode = null;
         Integer actualLeverage = null;
         for (var row : rows) {
             String actualSymbol = string(row, "getSymbol");
             if (!expectedSymbol.equalsIgnoreCase(actualSymbol)) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 配置回查返回了不匹配的交易对");
+                throw new SymbolTradingSettingsException("Binance 配置回查返回了不匹配的交易对");
             }
             // /fapi/v1/symbolConfig 的正式字段是 marginType。优先读取该字段，
             // 仅在旧版/兼容 DTO 未暴露该字段时才回退到 isolated。
@@ -386,7 +386,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 } else if ("CROSS".equalsIgnoreCase(rawMarginType) || "CROSSED".equalsIgnoreCase(rawMarginType)) {
                     mode = "CROSSED";
                 } else {
-                    throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+                    throw new SymbolTradingSettingsException(
                         "Binance 返回了不支持的保证金模式: symbol=" + expectedSymbol + ", marginType=" + rawMarginType);
                 }
             } else {
@@ -401,22 +401,23 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             }
             String rawLeverage = string(row, "getLeverage");
             if (mode == null || rawLeverage == null) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 配置回查缺少保证金模式或杠杆");
+                throw new SymbolTradingSettingsException("Binance 配置回查缺少保证金模式或杠杆");
             }
             int leverage;
             try {
                 leverage = Integer.parseInt(rawLeverage);
             } catch (NumberFormatException ex) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 返回的杠杆值无效");
+                throw new SymbolTradingSettingsException("Binance 返回的杠杆值无效");
             }
-            if (leverage < MIN_VALID_SYMBOL_LEVERAGE || leverage > MAX_VALID_SYMBOL_LEVERAGE) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+            // 保留 0 作为未初始化事实；交易准备层只能在无持仓时按策略目标设置并回查。
+            if (leverage != 0 && (leverage < MIN_VALID_SYMBOL_LEVERAGE || leverage > MAX_VALID_SYMBOL_LEVERAGE)) {
+                throw new SymbolTradingSettingsException(
                     "Binance 返回的杠杆值超出有效范围: symbol=" + expectedSymbol
                         + ", validLeverageRange=[" + MIN_VALID_SYMBOL_LEVERAGE + "," + MAX_VALID_SYMBOL_LEVERAGE + "]"
                         + ", currentLeverage=" + leverage);
             }
             if (actualMode != null && (!actualMode.equals(mode) || actualLeverage != leverage)) {
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+                throw new SymbolTradingSettingsException(
                     "Binance 返回的交易对配置行不一致: symbol=" + expectedSymbol
                         + ", firstMarginMode=" + actualMode + ", firstLeverage=" + actualLeverage
                         + ", currentMarginMode=" + mode + ", currentLeverage=" + leverage);
@@ -424,7 +425,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             actualMode = mode;
             actualLeverage = leverage;
         }
-        return new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings(expectedSymbol, actualMode, actualLeverage);
+        return new SymbolTradingSettings(expectedSymbol, actualMode, actualLeverage);
     }
 
     private void requireOrderDeadline(OrderRequest request) {
@@ -1048,7 +1049,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * Missing rows or incomplete margin/leverage facts fail closed.
      */
     @Override
-    public org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings querySymbolTradingSettings(Credential credential, String symbol) {
+    public SymbolTradingSettings querySymbolTradingSettings(Credential credential, String symbol) {
         requireCredential(credential);
         if (!TradingSymbolValidator.isValid(symbol)) {
             throw new IllegalArgumentException("Binance 交易设置回查缺少有效交易对");
@@ -1057,7 +1058,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         var rows = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
             client -> client.symbolConfiguration(expectedSymbol, RECV_WINDOW_MILLIS).getData());
         if (rows == null || rows.isEmpty()) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException(
+            throw new SymbolTradingSettingsException(
                 "Binance 配置回查未返回交易对配置行: symbol=" + expectedSymbol + ", responseRows=0");
         }
         return parseSymbolTradingSettings(expectedSymbol, rows);

@@ -5,9 +5,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.List;
 import java.util.Objects;
@@ -35,6 +37,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final DualHedgeCloseReservationConsumer closeReservationConsumer;
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
+    @Autowired
+    private StrategyRuntimeExecutionCapability executionCapability;
+
+    public void setExecutionCapability(StrategyRuntimeExecutionCapability capability) {
+        this.executionCapability = java.util.Objects.requireNonNull(capability);
+    }
 
     /**
      * 恢复精确确认的开仓腿、核验已有硬止损，最后重新读取准入事实。
@@ -248,6 +256,16 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             || execution.getExchangeOrderId() == null
             || !TERMINAL_ORDER_STATUSES.contains(execution.getExchangeOrderStatus() == null
                 ? "" : execution.getExchangeOrderStatus().toUpperCase(java.util.Locale.ROOT))) {
+            return;
+        }
+        try {
+            int recoveredFills = executionCapability.reconcileOrderFillsForRuntime(
+                round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
+            log.info("双向策略精确成交事实补偿完成 roundId={} legKey={} orderId={} fillCount={}",
+                round.getId(), legKey, execution.getExchangeOrderId(), recoveredFills);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略订单成交事实尚未完整，暂缓持仓关联和保护恢复 roundId={} legKey={} orderId={}",
+                round.getId(), legKey, execution.getExchangeOrderId(), ex);
             return;
         }
         recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);

@@ -69,6 +69,8 @@ public interface StrategyProtectionCapability {
 
     int confirmedStep(Long credentialId, QuantPosition position);
 
+    int confirmedProtectionStep(Long credentialId, QuantPosition position, String protectionType);
+
     /** 查询指定方向是否仍存在活动的交易所保护单或旧版普通条件单；查询不完整时必须抛错。 */
     boolean hasActiveProtectionOrdersForPositionSide(Long credentialId, String symbol, String positionSide);
 

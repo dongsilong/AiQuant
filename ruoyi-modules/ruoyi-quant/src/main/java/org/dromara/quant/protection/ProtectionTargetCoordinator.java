@@ -73,10 +73,14 @@ public class ProtectionTargetCoordinator {
      * 查询当前持仓周期已经落库确认的最高阶梯。
      */
     public int confirmedStep(Long credentialId, QuantPosition position) {
+        return confirmedStep(credentialId, position, "STEP_TP");
+    }
+
+    public int confirmedStep(Long credentialId, QuantPosition position, String type) {
         if (position.getProtectionCycleKey() == null) {
             throw new IllegalStateException("缺少持仓周期");
         }
-        var steps = mapper.confirmedSteps(credentialId, position.getProtectionCycleKey(), position.getPositionSide());
+        var steps = mapper.confirmedSteps(credentialId, position.getProtectionCycleKey(), position.getPositionSide(), type);
         return steps.isEmpty() ? 0 : steps.getFirst();
     }
 

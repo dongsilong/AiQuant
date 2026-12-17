@@ -2,8 +2,8 @@ package org.dromara.quant.strategy;
 
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
-import org.dromara.quant.strategy.domain.QuantStrategy;
-import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
 import org.springframework.stereotype.Component;
 
 import lombok.extern.slf4j.Slf4j;
@@ -45,10 +45,10 @@ public class StrategyRuntimeExtensionCoordinator {
     }
 
     /** 在只读准入检查前委托策略扩展恢复持久化事实；默认扩展实现为空操作。 */
-    public void recoverBeforeAdmission(StrategyPlugin plugin, QuantStrategyInstance instance,
-                                       QuantStrategy strategy, Map<String, Object> params) {
+    public void recoverBeforeAdmission(StrategyPlugin plugin, StrategyRuntimeInstanceSnapshot instance,
+                                       StrategyRuntimeDefinitionSnapshot strategy, Map<String, Object> params) {
         StrategyRuntimeExtension extension = requireExtension(plugin);
-        if (instance == null || instance.getId() == null) {
+        if (instance == null || instance.id() == null) {
             throw new IllegalArgumentException("策略恢复必须提供有效实例 ID");
         }
         extension.recoverBeforeAdmission(instance, strategy, params);
@@ -58,48 +58,48 @@ public class StrategyRuntimeExtensionCoordinator {
      * 独立 Runtime 必须经过显式准入校验；禁止使用不带 RuntimeAdmission 的旧入口。
      */
     @Deprecated
-    public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
-                                 QuantStrategy strategy, Map<String, Object> params) {
+    public boolean ensureRuntime(StrategyPlugin plugin, StrategyRuntimeInstanceSnapshot instance,
+                                 StrategyRuntimeDefinitionSnapshot strategy, Map<String, Object> params) {
         throw new IllegalStateException("独立策略 Runtime 必须通过带 RuntimeAdmission 的入口接管实例");
     }
 
-    public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
-                                 QuantStrategy strategy, Map<String, Object> params,
+    public boolean ensureRuntime(StrategyPlugin plugin, StrategyRuntimeInstanceSnapshot instance,
+                                 StrategyRuntimeDefinitionSnapshot strategy, Map<String, Object> params,
                                  StrategyRuntimeExtension.RuntimeAdmission admission) {
         return ensureRuntime(plugin, instance, strategy, params, admission, null);
     }
 
-    public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
-                                 QuantStrategy strategy, Map<String, Object> params,
+    public boolean ensureRuntime(StrategyPlugin plugin, StrategyRuntimeInstanceSnapshot instance,
+                                 StrategyRuntimeDefinitionSnapshot strategy, Map<String, Object> params,
                                  StrategyRuntimeExtension.RuntimeAdmission admission,
                                  java.util.function.Supplier<? extends AutoCloseable> runtimeResourceFactory) {
         StrategyRuntimeExtension extension = requireExtension(plugin);
         validateRuntimeAdmission(extension, admission);
-        if (instance == null || instance.getId() == null) {
+        if (instance == null || instance.id() == null) {
             throw new IllegalArgumentException("独立策略 Runtime 必须提供有效实例 ID");
         }
-        RuntimeKey key = new RuntimeKey(extension, instance.getId());
+        RuntimeKey key = new RuntimeKey(extension, instance.id());
         StrategyRuntimeInstanceContext existing = instanceContexts.get(key);
         if (existing != null
-            && (!java.util.Objects.equals(existing.credentialId(), instance.getCredentialId())
-                || !java.util.Objects.equals(existing.strategySymbolId(), instance.getStrategySymbolId()))) {
-            extension.stopInstance(instance.getId());
+            && (!java.util.Objects.equals(existing.credentialId(), instance.credentialId())
+                || !java.util.Objects.equals(existing.strategySymbolId(), instance.strategySymbolId()))) {
+            extension.stopInstance(instance.id());
             Set<Long> unresolved;
             try {
                 unresolved = extension.unresolvedInstanceIds();
             } catch (RuntimeException ex) {
                 throw new IllegalStateException("无法确认旧身份是否仍有未完成持仓事实，拒绝替换 Runtime 上下文 instanceId="
-                    + instance.getId() + " pluginCode=" + extension.descriptor().code(), ex);
+                    + instance.id() + " pluginCode=" + extension.descriptor().code(), ex);
             }
-            if (unresolved.contains(instance.getId())) {
+            if (unresolved.contains(instance.id())) {
                 throw new IllegalStateException("独立策略实例身份发生变化，但旧身份仍有未完成持仓事实；拒绝替换 Runtime 上下文 instanceId="
-                    + instance.getId() + " pluginCode=" + extension.descriptor().code());
+                    + instance.id() + " pluginCode=" + extension.descriptor().code());
             }
             closeContext(key, existing);
         }
         boolean existingContext = instanceContexts.containsKey(key);
         StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
-            ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
+            ignored -> new StrategyRuntimeInstanceContext(instance.id(), instance.credentialId(), instance.strategySymbolId()));
         try {
             if (runtimeResourceFactory != null) {
                 context.register(runtimeResourceFactory.get());
@@ -109,24 +109,24 @@ public class StrategyRuntimeExtensionCoordinator {
                 && context.markComputeLeaseLossNotified()) {
                 if (!existingContext) {
                     throw new IllegalStateException("独立策略扩展首次接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
-                        + instance.getId());
+                        + instance.id());
                 }
                 // 已有上下文可能仍持有未平仓腿、保护单或恢复资源；租约失效只关闭开仓能力，不得清理持仓管理资源。
                 try {
-                    extension.onComputeLeaseLost(instance.getId());
+                    extension.onComputeLeaseLost(instance.id());
                 } catch (RuntimeException ex) {
                     log.error("通知独立策略进入禁止新开仓模式失败 instanceId={} pluginCode={}",
-                        instance.getId(), extension.descriptor().code(), ex);
+                        instance.id(), extension.descriptor().code(), ex);
                 }
                 log.warn("独立策略已有Runtime缺少有效COMPUTE租约，保留持仓管理上下文并禁止新开仓 instanceId={} pluginCode={}",
-                    instance.getId(), extension.descriptor().code());
+                    instance.id(), extension.descriptor().code());
             }
             if (!accepted) {
-                cleanupRejectedStart(extension, instance.getId(), key, context, null);
+                cleanupRejectedStart(extension, instance.id(), key, context, null);
             }
             return accepted;
         } catch (RuntimeException ex) {
-            cleanupRejectedStart(extension, instance.getId(), key, context, ex);
+            cleanupRejectedStart(extension, instance.id(), key, context, ex);
             throw ex;
         }
     }

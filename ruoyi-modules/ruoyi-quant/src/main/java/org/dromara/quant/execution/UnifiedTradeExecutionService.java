@@ -21,6 +21,14 @@ import java.util.function.Supplier;
 @Service
 @Slf4j
 public class UnifiedTradeExecutionService implements TradeExecutionPort {
+    private static final class PreapprovedHedgeSnapshotDeferredException
+        extends org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException {
+        private PreapprovedHedgeSnapshotDeferredException(String reason, RuntimeException cause) {
+            super(reason == null || reason.isBlank() ? "双向策略账户持仓快照暂不可用，保留预留等待恢复" : reason, true);
+            initCause(cause);
+        }
+    }
+
     /**
      * 交易所统一网关。
      */
@@ -175,6 +183,23 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     @Override
     public ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
                                         String claimToken) {
+        return openReserved(command, reservation, claimToken, null);
+    }
+
+    @Override
+    public ExecutionResult openPreapprovedHedgeLeg(OpenPositionCommand command,
+                                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
+                                                    String claimToken, String siblingIdempotencyKey) {
+        if (siblingIdempotencyKey == null || siblingIdempotencyKey.isBlank()
+            || reservation == null || siblingIdempotencyKey.equals(reservation.getIdempotencyKey())) {
+            throw new IllegalArgumentException("双向预留开仓缺少有效的另一条腿幂等身份");
+        }
+        return openReserved(command, reservation, claimToken, siblingIdempotencyKey);
+    }
+
+    private ExecutionResult openReserved(OpenPositionCommand command,
+                                         org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
+                                         String claimToken, String siblingIdempotencyKey) {
         if (command == null || reservation == null || reservation.getId() == null
             || !sendsToExchange(command.runMode()) || command.computeEpoch() == null || command.computeEpoch() <= 0 || command.executionRuleSnapshot() == null
             || !java.util.Objects.equals(command.credentialId(), reservation.getCredentialId())
@@ -205,12 +230,18 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             || !"RESERVED".equalsIgnoreCase(persistedReservation.getExecutionStatus())) {
             throw new IllegalArgumentException("数据库中的 OPEN RESERVED 记录已变化，拒绝执行");
         }
-        return open(command, persistedReservation, claimToken);
+        return open(command, persistedReservation, claimToken, siblingIdempotencyKey);
     }
 
     private ExecutionResult open(OpenPositionCommand command,
                                  org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord,
                                  String reservationClaimToken) {
+        return open(command, reservedRecord, reservationClaimToken, null);
+    }
+
+    private ExecutionResult open(OpenPositionCommand command,
+                                 org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord,
+                                 String reservationClaimToken, String siblingIdempotencyKey) {
         if (command.computeEpoch() != null && (command.computeEpoch() <= 0 || command.strategyId() == null
             || command.strategyInstanceId() == null)) {
             throw new IllegalArgumentException("双租约开仓命令缺少有效策略身份或 COMPUTE epoch");
@@ -276,7 +307,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             prepared.set(token);
             return token;
-        }, reservedRecord, reservationClaimToken);
+        }, reservedRecord, reservationClaimToken, siblingIdempotencyKey);
     }
 
     private static void requireFrozenExecutionRules(OpenPositionCommand command, TradingPreparationService.Prepared prepared) {
@@ -447,6 +478,17 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
+                                    String siblingIdempotencyKey) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol,
+            idempotencyKey, runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation,
+            reservedRecord, reservationClaimToken, null, null, null, null, siblingIdempotencyKey, siblingIdempotencyKey != null);
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
+                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
                                     BigDecimal paperClosePrice) {
         return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
             runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken,
@@ -470,6 +512,18 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
                                     BigDecimal paperClosePrice, Long paperPositionId, Long positionId, String positionCycleKey) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol,
+            idempotencyKey, runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation,
+            reservedRecord, reservationClaimToken, paperClosePrice, paperPositionId, positionId, positionCycleKey, null, false);
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
+                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
+                                    BigDecimal paperClosePrice, Long paperPositionId, Long positionId, String positionCycleKey,
+                                    String siblingIdempotencyKey, boolean preapprovedHedgeLeg) {
         if ((positionId == null) != (positionCycleKey == null)
             || positionId != null && (positionId <= 0 || positionCycleKey.isBlank() || positionCycleKey.length() > 36)) {
             throw new IllegalArgumentException("执行命令持仓身份必须同时包含有效持仓ID和周期键");
@@ -527,16 +581,36 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     notional = snapshot == null || snapshot.markPrice() == null ? null : openCommand.quantity().multiply(snapshot.markPrice());
                 }
                 openNotional = notional;
-                var positions = "PAPER".equalsIgnoreCase(runMode) ? null : positionCache.requirePositions(credentialId);
-                requireFresh(openCommand);
-                balance = "PAPER".equalsIgnoreCase(runMode) ? null : balanceCache.requireSnapshot(credentialId);
-                if ("LIVE".equalsIgnoreCase(runMode)) {
-                    livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
-                }
                 TradingPreparationService.Prepared preparedForCapacity = capacityPreparation == null ? null : capacityPreparation.get();
                 boolean hedgeModeConfirmed = "LIVE".equalsIgnoreCase(runMode) && preparedForCapacity != null && preparedForCapacity.positionMode() != null
                     && preparedForCapacity.positionMode().hedgeMode();
-                openCapacityService.reserve(openCommand, notional, positions, balance, hedgeModeConfirmed);
+                if (preapprovedHedgeLeg) {
+                    if (!sendsToExchange(runMode) || reservedRecord == null) {
+                        throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("双腿预留消费缺少可派发的 RESERVED 执行事实");
+                    }
+                    if ("LIVE".equalsIgnoreCase(runMode) && !hedgeModeConfirmed
+                        || preparedForCapacity != null && (preparedForCapacity.positionMode() == null
+                            || !preparedForCapacity.positionMode().hedgeMode())) {
+                        throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("双腿预留消费未确认账户 Hedge Mode");
+                    }
+                    try {
+                        positionCache.requirePositions(credentialId);
+                        if ("LIVE".equalsIgnoreCase(runMode)) {
+                            livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
+                        }
+                    } catch (RuntimeException snapshotUnavailable) {
+                        throw new PreapprovedHedgeSnapshotDeferredException(snapshotUnavailable.getMessage(), snapshotUnavailable);
+                    }
+                    openCapacityService.requireReservedHedgePairLeg(openCommand, siblingIdempotencyKey);
+                } else {
+                    var positions = "PAPER".equalsIgnoreCase(runMode) ? null : positionCache.requirePositions(credentialId);
+                    requireFresh(openCommand);
+                    balance = "PAPER".equalsIgnoreCase(runMode) ? null : balanceCache.requireSnapshot(credentialId);
+                    if ("LIVE".equalsIgnoreCase(runMode)) {
+                        livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
+                    }
+                    openCapacityService.reserve(openCommand, notional, positions, balance, hedgeModeConfirmed);
+                }
             }
             checkLive(operationType, runMode, safety, credential, rule);
             if (sendsToExchange(runMode) && strategyInstanceId != null) {
@@ -569,8 +643,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             if (openCommand != null) {
                 requireFresh(openCommand);
                 if (sendsToExchange(runMode)) {
-                    positionCache.requirePositions(credentialId);
-                    if (balanceCache.requireSnapshot(credentialId) != balance) {
+                    try {
+                        positionCache.requirePositions(credentialId);
+                    } catch (RuntimeException snapshotUnavailable) {
+                        if (preapprovedHedgeLeg) {
+                            throw new PreapprovedHedgeSnapshotDeferredException(snapshotUnavailable.getMessage(), snapshotUnavailable);
+                        }
+                        throw snapshotUnavailable;
+                    }
+                    if (!preapprovedHedgeLeg && balanceCache.requireSnapshot(credentialId) != balance) {
                         throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额在开仓准备期间变化，等待新的行情重新评估");
                     }
                 }
@@ -656,9 +737,19 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额在最终发单检查期间变化，等待新的行情重新评估");
                     }
                     if (livePositionGeneration == null) {
+                        if (preapprovedHedgeLeg) {
+                            throw new PreapprovedHedgeSnapshotDeferredException("LIVE 全账户持仓快照代次暂不可用", null);
+                        }
                         throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("LIVE 全账户持仓快照代次缺失，拒绝发送开仓");
                     }
-                    openCapacityService.requireLivePositionGeneration(credentialId, livePositionGeneration);
+                    try {
+                        openCapacityService.requireLivePositionGeneration(credentialId, livePositionGeneration);
+                    } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException snapshotChanged) {
+                        if (preapprovedHedgeLeg) {
+                            throw new PreapprovedHedgeSnapshotDeferredException(snapshotChanged.getMessage(), snapshotChanged);
+                        }
+                        throw snapshotChanged;
+                    }
                 }
                 if (openCommand != null && strategyInstanceId != null) {
                     runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
@@ -741,11 +832,18 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     ex.addSuppressed(dispatchEx); // Unresolved guard remains blocked until verified recovery.
                 }
             }
+            boolean deferredHedgeSnapshot = preapprovedHedgeLeg && !exchangeAttempted && exchangeResult == null
+                && ex instanceof PreapprovedHedgeSnapshotDeferredException;
             String logStatus = exchangeResult != null ? "ACCEPTED" :
-                exchangeAttempted && !isDefinitelyNotSent(ex) ? "UNKNOWN" : "FAILED";
+                exchangeAttempted && !isDefinitelyNotSent(ex) ? "UNKNOWN" : deferredHedgeSnapshot ? "DEFERRED" : "FAILED";
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, logStatus,
                 org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), logRequest, exchangeResult, ex == null ? null : "EXECUTION_FAILURE", null);
-            if (exchangeResult == null && isDefinitelyNotSent(ex)) {
+            if (deferredHedgeSnapshot && reservedRecord != null && "RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
+                if (!executionRecordService.releaseReservedOpenClaim(reservedRecord, reservationClaimToken)) {
+                    log.error("双向预留腿快照暂不可用且领取令牌无法释放，执行状态仍保留核查 instanceId={} idempotencyKey={}",
+                        strategyInstanceId, idempotencyKey);
+                }
+            } else if (exchangeResult == null && isDefinitelyNotSent(ex)) {
                 if (reservedRecord != null && "OPEN".equalsIgnoreCase(operationType)
                     && "RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
                     executionRecordService.failReservedOpen(reservedRecord, reservationClaimToken, ex.getMessage());

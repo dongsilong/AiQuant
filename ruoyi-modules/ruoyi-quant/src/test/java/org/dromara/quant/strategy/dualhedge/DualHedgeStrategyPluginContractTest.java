@@ -10,6 +10,7 @@ import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.StrategyRuntimeTestSnapshots;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.exchange.ExchangeGateway;
 import java.util.function.Consumer;
@@ -69,12 +70,12 @@ class DualHedgeStrategyPluginContractTest {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
 
         assertThrows(IllegalStateException.class, () -> plugin.ensureRuntime(
-            new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+            StrategyRuntimeTestSnapshots.instance(new QuantStrategyInstance()), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
         assertThrows(IllegalStateException.class, () -> plugin.ensureRuntime(
-            new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+            StrategyRuntimeTestSnapshots.instance(new QuantStrategyInstance()), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, false)));
-        assertTrue(plugin.ensureRuntime(new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+        assertTrue(plugin.ensureRuntime(StrategyRuntimeTestSnapshots.instance(new QuantStrategyInstance()), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
     }
 
@@ -85,7 +86,7 @@ class DualHedgeStrategyPluginContractTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
 
         assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin,
-            new QuantStrategyInstance(), new QuantStrategy(), Map.of()));
+            StrategyRuntimeTestSnapshots.instance(new QuantStrategyInstance()), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of()));
         assertTrue(plugin.contexts.isEmpty());
     }
 
@@ -100,11 +101,11 @@ class DualHedgeStrategyPluginContractTest {
         instance.setCredentialId(200L);
         instance.setStrategySymbolId(300L);
 
-        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
-            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance),
+            StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         plugin.positionManagementSupported = true;
-        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
-            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, false)));
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance),
+            StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, false)));
         assertTrue(plugin.contexts.isEmpty());
         assertEquals(0, plugin.closedResources.get());
     }
@@ -120,7 +121,7 @@ class DualHedgeStrategyPluginContractTest {
         instance.setCredentialId(199L);
         instance.setStrategySymbolId(299L);
 
-        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+        assertTrue(coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
         assertFalse(plugin.contexts.get(instance.getId()).canOpenEntries());
         coordinator.stopAll();
@@ -140,9 +141,9 @@ class DualHedgeStrategyPluginContractTest {
         second.setCredentialId(201L);
         second.setStrategySymbolId(302L);
 
-        assertTrue(coordinator.ensureRuntime(plugin, first, new QuantStrategy(), Map.of(),
+        assertTrue(coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(first), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
-        assertTrue(coordinator.ensureRuntime(plugin, second, new QuantStrategy(), Map.of(),
+        assertTrue(coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(second), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         assertEquals(2, plugin.contexts.size());
 
@@ -168,8 +169,8 @@ class DualHedgeStrategyPluginContractTest {
         instance.setStrategySymbolId(303L);
         plugin.failStart = true;
 
-        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
-            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance),
+            StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         assertEquals(1, plugin.closedResources.get());
         assertTrue(plugin.contexts.isEmpty());
     }
@@ -200,7 +201,7 @@ class DualHedgeStrategyPluginContractTest {
         instance.setId(105L);        instance.setCredentialId(205L);
         instance.setStrategySymbolId(305L);
 
-        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+        assertTrue(coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         StrategyRuntimeInstanceContext context = plugin.contexts.get(instance.getId());
         TestEntryLease lease = new TestEntryLease();
@@ -219,7 +220,7 @@ class DualHedgeStrategyPluginContractTest {
         coordinator.renewActiveRuntimeLeases();
         assertEquals(1, plugin.lostComputeLeaseInstances.size());
 
-        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+        assertTrue(coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         assertFalse(context.isClosed());
         assertEquals(0, plugin.closedResources.get());
@@ -239,8 +240,8 @@ class DualHedgeStrategyPluginContractTest {
         instance.setCredentialId(206L);
         instance.setStrategySymbolId(306L);
 
-        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
-            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, StrategyRuntimeTestSnapshots.instance(instance),
+            StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         assertTrue(plugin.contexts.isEmpty());
         assertEquals(1, plugin.closedResources.get());
     }
@@ -687,16 +688,16 @@ class DualHedgeStrategyPluginContractTest {
         }
 
         @Override
-        public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+        public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance, org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                      Map<String, Object> params) {
             return true;
         }
 
         @Override
-        public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+        public boolean ensureRuntime(org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot instance, org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot strategy,
                                      Map<String, Object> params, RuntimeAdmission admission,
                                      StrategyRuntimeInstanceContext context) {
-            contexts.put(instance.getId(), context);
+            contexts.put(instance.id(), context);
             context.register(closedResources::incrementAndGet);
             if (registerComputeLease && admission.allowNewEntries()) {
                 context.registerEntryLease(new TestEntryLease());

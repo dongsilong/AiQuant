@@ -26,9 +26,9 @@ class StrategyRuntimeExtensionCoordinatorTest {
         QuantStrategy strategy = new QuantStrategy();
         Map<String, Object> params = Map.of("threshold", 45);
 
-        coordinator.recoverBeforeAdmission(extension, instance, strategy, params);
+        coordinator.recoverBeforeAdmission(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(strategy), params);
 
-        verify(extension).recoverBeforeAdmission(instance, strategy, params);
+        verify(extension).recoverBeforeAdmission(StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(strategy), params);
         verifyNoMoreInteractions(extension);
     }
 
@@ -135,10 +135,10 @@ class StrategyRuntimeExtensionCoordinatorTest {
         healthyInstance.setId(20L);
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly));
+            () -> coordinator.ensureRuntime(failing, StrategyRuntimeTestSnapshots.instance(failedInstance), StrategyRuntimeTestSnapshots.definition(strategy), Map.of(), managementOnly));
         org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(failing, 10L));
         org.junit.jupiter.api.Assertions.assertTrue(
-            coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly));
+            coordinator.ensureRuntime(healthy, StrategyRuntimeTestSnapshots.instance(healthyInstance), StrategyRuntimeTestSnapshots.definition(strategy), Map.of(), managementOnly));
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(healthy, 20L));
         verify(failing).stopInstance(10L);
     }
@@ -157,7 +157,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         instance.setId(10L);
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            () -> coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
                 new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
 
         verify(extension).stopInstance(10L);
@@ -178,7 +178,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         instance.setId(10L);
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            () -> coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
                 new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
 
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
@@ -207,9 +207,9 @@ class StrategyRuntimeExtensionCoordinatorTest {
         StrategyRuntimeExtension.RuntimeAdmission managementOnly =
             new StrategyRuntimeExtension.RuntimeAdmission(false, true);
 
-        coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly);
-        coordinator.ensureRuntime(failing, secondFailedExtensionInstance, strategy, Map.of(), managementOnly);
-        coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly);
+        coordinator.ensureRuntime(failing, StrategyRuntimeTestSnapshots.instance(failedInstance), StrategyRuntimeTestSnapshots.definition(strategy), Map.of(), managementOnly);
+        coordinator.ensureRuntime(failing, StrategyRuntimeTestSnapshots.instance(secondFailedExtensionInstance), StrategyRuntimeTestSnapshots.definition(strategy), Map.of(), managementOnly);
+        coordinator.ensureRuntime(healthy, StrategyRuntimeTestSnapshots.instance(healthyInstance), StrategyRuntimeTestSnapshots.definition(strategy), Map.of(), managementOnly);
         coordinator.reconcileManagedPositions();
 
         verify(failing).reconcileManagedPositions(10L);
@@ -229,7 +229,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
 
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
         coordinator.stopInstance(10L);
 
@@ -251,7 +251,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
 
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
         coordinator.stopInstance(10L);
 
@@ -271,7 +271,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.retainOnly(java.util.Set.of());
@@ -291,7 +291,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.retainOnly(java.util.Set.of());
@@ -310,7 +310,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.retainOnly(java.util.Set.of());
@@ -330,7 +330,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
         instance.setCredentialId(100L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.invalidateCredential(100L);
@@ -351,7 +351,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
         instance.setCredentialId(100L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.invalidateCredential(100L);
@@ -374,11 +374,11 @@ class StrategyRuntimeExtensionCoordinatorTest {
         instance.setStrategySymbolId(200L);
         StrategyRuntimeExtension.RuntimeAdmission managementOnly =
             new StrategyRuntimeExtension.RuntimeAdmission(false, true);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly);
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), managementOnly);
         instance.setCredentialId(101L);
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
+            () -> coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), managementOnly));
 
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
         verify(extension).stopInstance(10L);
@@ -400,11 +400,11 @@ class StrategyRuntimeExtensionCoordinatorTest {
         instance.setStrategySymbolId(200L);
         StrategyRuntimeExtension.RuntimeAdmission managementOnly =
             new StrategyRuntimeExtension.RuntimeAdmission(false, true);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly);
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), managementOnly);
         instance.setCredentialId(101L);
 
         org.junit.jupiter.api.Assertions.assertTrue(
-            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
+            coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), managementOnly));
 
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
         verify(extension).stopInstance(10L);
@@ -453,12 +453,12 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtension.RuntimeAdmission(true, true);
 
         org.junit.jupiter.api.Assertions.assertTrue(
-            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), managementOnly));
+            coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), managementOnly));
         org.junit.jupiter.api.Assertions.assertTrue(
-            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), entryEnabled));
+            coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), entryEnabled));
         coordinator.renewActiveRuntimeLeases();
         org.junit.jupiter.api.Assertions.assertTrue(
-            coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(), entryEnabled));
+            coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), entryEnabled));
 
         verify(extension, times(1)).onComputeLeaseLost(10L);
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
@@ -477,7 +477,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.stopAll();
@@ -497,7 +497,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.stopAll();
@@ -517,7 +517,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
-        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true));
 
         coordinator.stopAll();
@@ -540,7 +540,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         var released = new java.util.concurrent.atomic.AtomicBoolean();
         var admission = new StrategyRuntimeExtension.RuntimeAdmission(false, true);
 
-        org.junit.jupiter.api.Assertions.assertTrue(coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance), StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(),
             admission, () -> () -> released.set(true)));
         org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
 
@@ -558,8 +558,8 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-            () -> coordinator.recoverBeforeAdmission(extension, new QuantStrategyInstance(),
-                new QuantStrategy(), Map.of()));
+            () -> coordinator.recoverBeforeAdmission(extension, StrategyRuntimeTestSnapshots.instance(new QuantStrategyInstance()),
+                StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of()));
 
         verify(extension, never()).recoverBeforeAdmission(any(), any(), any());
     }

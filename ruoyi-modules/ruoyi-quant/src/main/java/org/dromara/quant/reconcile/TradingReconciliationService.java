@@ -1153,6 +1153,55 @@ public class TradingReconciliationService {
     }
 
     /**
+     * 对尚未完成策略持仓关联的单笔开仓订单补查精确成交，并复用现有成交账本与归属流水。
+     * 网络查询在数据库事务外执行；只有订单成交数量与交易所成交明细完全相等时才落账。
+     */
+    public int reconcileOrderFills(QuantCredential credential, String symbol, Long exchangeOrderId) {
+        if (credential == null || credential.getId() == null || symbol == null || symbol.isBlank()
+            || exchangeOrderId == null || exchangeOrderId <= 0) {
+            throw new IllegalArgumentException("订单成交补偿缺少账户、交易对或交易所订单身份");
+        }
+        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            .eq(QuantOrder::getCredentialId, credential.getId())
+            .eq(QuantOrder::getSymbol, symbol)
+            .eq(QuantOrder::getExchangeOrderId, exchangeOrderId));
+        LocalDateTime orderCreatedAt = order == null ? null
+            : order.getExchangeCreatedAt() == null ? order.getCreatedAt() : order.getExchangeCreatedAt();
+        if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0
+            || orderCreatedAt == null) {
+            throw new IllegalStateException("本地订单缺少可验证的成交数量或完整生命周期时间");
+        }
+        Instant from = orderCreatedAt.toInstant(ZoneOffset.UTC);
+        Instant to = order.getUpdatedAt() == null
+            ? Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()))
+            : order.getUpdatedAt().toInstant(ZoneOffset.UTC);
+        if (from.isAfter(to) || Duration.between(from, to).compareTo(Duration.ofDays(180)) > 0) {
+            throw new IllegalStateException("开仓订单生命周期超出安全成交补偿查询范围");
+        }
+        ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(),
+            credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+        ExchangeGateway.OrderSnapshot orderFact = new ExchangeGateway.OrderSnapshot(order.getSymbol(),
+            order.getExchangeOrderId(), order.getClientOrderId(), order.getSide(), order.getOrderType(), order.getStatus(),
+            order.getPrice(), order.getOriginalQuantity(), order.getExecutedQuantity(), to, order.getAveragePrice(),
+            order.getPositionSide(), order.getReduceOnly(), from, order.getClosePosition());
+        List<ExchangeGateway.TradeSnapshot> fills = tradeCollector.collectByOrders(exchangeCredential, symbol,
+            List.of(orderFact), from, to);
+        BigDecimal total = BigDecimal.ZERO;
+        for (ExchangeGateway.TradeSnapshot fill : fills) {
+            if (!exchangeOrderId.equals(fill.orderId()) || !symbol.equalsIgnoreCase(fill.symbol())
+                || fill.quantity() == null || fill.quantity().signum() <= 0) {
+                throw new IllegalStateException("交易所返回的订单成交明细身份或数量无效");
+            }
+            total = total.add(fill.quantity());
+        }
+        if (total.compareTo(order.getExecutedQuantity()) != 0) {
+            throw new IllegalStateException("交易所成交明细合计与订单累计成交数量不一致");
+        }
+        transaction.executeWithoutResult(status -> syncTrades(credential, fills));
+        return fills.size();
+    }
+
+    /**
      * Binance documents income history as available for the last three months.
      * A missing cursor bootstraps that retained interval, not an unsupported six-month range.
      */

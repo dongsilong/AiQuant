@@ -129,32 +129,25 @@ public class QuantStrategyHedgeRoundService {
             return round;
         } catch (DuplicateKeyException exception) {
             QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
-            if (existing != null && sameCreationRequest(existing, round)) {
+            if (existing != null && sameCreationIdentity(existing, round)) {
                 return existing;
             }
             throw new RoundCreationConflictException(round.getHedgeRoundKey());
         }
     }
 
-    private boolean sameCreationRequest(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
-        return Objects.equals(existing.getStrategyId(), requested.getStrategyId())
+    private boolean sameCreationIdentity(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
+        return Objects.equals(existing.getHedgeRoundKey(), requested.getHedgeRoundKey())
+            && Objects.equals(existing.getStrategyId(), requested.getStrategyId())
             && Objects.equals(existing.getInstanceId(), requested.getInstanceId())
             && Objects.equals(existing.getCredentialId(), requested.getCredentialId())
-            && Objects.equals(existing.getSymbol(), requested.getSymbol())
+            && existing.getSymbol() != null && requested.getSymbol() != null
+            && existing.getSymbol().trim().equalsIgnoreCase(requested.getSymbol().trim())
             && Objects.equals(existing.getEntryKlineOpenTime(), requested.getEntryKlineOpenTime())
-            && sameDecimal(existing.getEntryEquitySnapshot(), requested.getEntryEquitySnapshot())
-            && sameDecimal(existing.getEntryAngleDegrees(), requested.getEntryAngleDegrees())
-            && sameDecimal(existing.getMarginRatio(), requested.getMarginRatio())
-            && Objects.equals(existing.getLeverage(), requested.getLeverage())
-            && sameDecimal(existing.getTargetMarginPerLeg(), requested.getTargetMarginPerLeg())
-            && sameDecimal(existing.getTargetNotionalPerLeg(), requested.getTargetNotionalPerLeg())
-            && Objects.equals(existing.getStrategyParamsSnapshot(), requested.getStrategyParamsSnapshot())
-            && sameDecimal(existing.getReferencePrice(), requested.getReferencePrice())
-            && Objects.equals(existing.getSignalEventTime(), requested.getSignalEventTime());
-    }
-
-    private boolean sameDecimal(BigDecimal left, BigDecimal right) {
-        return left == null ? right == null : right != null && left.compareTo(right) == 0;
+            && Objects.equals(existing.getLongIdempotencyKey(), requested.getLongIdempotencyKey())
+            && Objects.equals(existing.getShortIdempotencyKey(), requested.getShortIdempotencyKey())
+            && Objects.equals(existing.getLongClientOrderId(), requested.getLongClientOrderId())
+            && Objects.equals(existing.getShortClientOrderId(), requested.getShortClientOrderId());
     }
 
     /**

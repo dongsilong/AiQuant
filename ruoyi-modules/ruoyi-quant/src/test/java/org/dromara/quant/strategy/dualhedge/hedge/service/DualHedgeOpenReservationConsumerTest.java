@@ -58,7 +58,7 @@ class DualHedgeOpenReservationConsumerTest {
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round);
         RuntimeCredentialSnapshot credential = credential();
         when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
-        when(execution.openReservedByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(),
+        when(execution.openPreapprovedHedgeLegByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(), anyString(),
             any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
             any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenAnswer(invocation -> {
@@ -75,13 +75,13 @@ class DualHedgeOpenReservationConsumerTest {
 
         consumer.consume(11L, context(17L), 3L, preparation());
 
-        verify(execution).openReservedByRuntime(argThat(record ->
+        verify(execution).openPreapprovedHedgeLegByRuntime(argThat(record ->
                 "long-open".equals(record.getIdempotencyKey()) && "long-token".equals(record.getClaimToken())),
-            eq("LONG"), eq("long-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+            eq("LONG"), eq("long-token"), eq("short-open"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
             eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
-        verify(execution).openReservedByRuntime(argThat(record ->
+        verify(execution).openPreapprovedHedgeLegByRuntime(argThat(record ->
                 "short-open".equals(record.getIdempotencyKey()) && "short-token".equals(record.getClaimToken())),
-            eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+            eq("SHORT"), eq("short-token"), eq("long-open"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
             eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
         verify(rounds).attachExecutionOrder(11L, "LONG", 991L, "long-open", "long-open");
         verify(rounds).attachExecutionOrder(11L, "SHORT", 992L, "short-open", "short-open");
@@ -99,13 +99,13 @@ class DualHedgeOpenReservationConsumerTest {
             eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
             eq("short-open"), eq("short-open"))).thenReturn(claim("SHORT", "short-open", "short-token"));
-        when(execution.openReservedByRuntime(argThat(record -> record != null && "long-open".equals(record.getIdempotencyKey())),
-            eq("LONG"), eq("long-token"), any(BigDecimal.class), anyInt(), anyString(),
+        when(execution.openPreapprovedHedgeLegByRuntime(argThat(record -> record != null && "long-open".equals(record.getIdempotencyKey())),
+            eq("LONG"), eq("long-token"), eq("short-open"), any(BigDecimal.class), anyInt(), anyString(),
             any(Long.class), any(Long.class), any(java.time.Instant.class),
             any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenThrow(new IllegalStateException("exchange rejected before send"));
-        when(execution.openReservedByRuntime(argThat(record -> record != null && "short-open".equals(record.getIdempotencyKey())),
-            eq("SHORT"), eq("short-token"), any(BigDecimal.class), anyInt(), anyString(),
+        when(execution.openPreapprovedHedgeLegByRuntime(argThat(record -> record != null && "short-open".equals(record.getIdempotencyKey())),
+            eq("SHORT"), eq("short-token"), eq("long-open"), any(BigDecimal.class), anyInt(), anyString(),
             any(Long.class), any(Long.class), any(java.time.Instant.class),
             any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenReturn(new ExecutionResult(true, "ACCEPTED", 992L, "short-open"));
@@ -118,8 +118,8 @@ class DualHedgeOpenReservationConsumerTest {
         verify(opening).clearFailedUnsentOpenPending(eq(7L), eq("LONG"), argThat(record ->
             "FAILED".equals(record.getExecutionStatus()) && "long-open".equals(record.getIdempotencyKey())));
         verify(rounds).updateLegStatus(11L, "LONG", "FAILED", 4);
-        verify(execution).openReservedByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
-            eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+        verify(execution).openPreapprovedHedgeLegByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
+            eq("SHORT"), eq("short-token"), eq("long-open"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
             eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
     }
 

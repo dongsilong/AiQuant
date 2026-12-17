@@ -5,6 +5,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.notification.StrategyOpenNotification;
+import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -19,6 +24,61 @@ import java.util.List;
 public class StrategyRuntimeNotificationService {
     private final PaperTradingService paperTradingService;
     private final StrategyTradeNotificationCapability notificationService;
+    private final StrategyPositionStateService stateService;
+
+    public void appendOpenNotificationSnapshot(QuantStrategyPositionState state, StrategyOpenNotification notification) {
+        try {
+            List<StrategyOpenNotification> notifications = parseOpenNotifications(state.getOpenNotificationSnapshot());
+            boolean exists = notifications.stream().anyMatch(existing -> java.util.Objects.equals(
+                existing.execution().idempotencyKey(), notification.execution().idempotencyKey()));
+            if (!exists) {
+                notifications = new java.util.ArrayList<>(notifications);
+                notifications.add(notification);
+            }
+            state.setOpenNotificationSnapshot(QuantJsonMapper.writeMap(StrategyOpenNotification.toSnapshotMap(notifications)));
+        } catch (Exception ex) {
+            throw new IllegalStateException("开仓通知事实快照追加失败", ex);
+        }
+    }
+
+    public void notifyOpenSafely(StrategyOpenNotification notification, ActiveRuntime runtime) {
+        if (notification != null && notification.execution().source() == ConfirmedOpenExecution.Source.PAPER_SETTLEMENT) {
+            return;
+        }
+        String snapshot = runtime.state.getOpenNotificationSnapshot();
+        try {
+            List<StrategyOpenNotification> notifications = snapshot == null
+                ? notification == null ? List.of() : List.of(notification)
+                : parseOpenNotifications(snapshot);
+            for (StrategyOpenNotification pending : notifications) {
+                if (!notificationService.enqueueOpen(pending)) {
+                    log.error("开仓通知事实未能持久化，保留开仓快照供后台恢复 instanceId={} symbol={} positionId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId());
+                    return;
+                }
+            }
+            if (snapshot != null && !stateService.clearOpenNotificationSnapshot(runtime.state, snapshot)) {
+                log.warn("开仓通知事实已持久化，但清理快照时状态已变化，将由恢复任务再次核验 instanceId={} positionId={}",
+                    runtime.instance.getId(), runtime.state.getPositionId());
+            } else {
+                runtime.state.setOpenNotificationSnapshot(null);
+            }
+        } catch (Exception ex) {
+            log.error("开仓成交已确认，但通知事实未能持久化；继续止盈止损并保留快照 instanceId={} symbol={} positionId={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), ex);
+        }
+    }
+
+    private List<StrategyOpenNotification> parseOpenNotifications(String snapshot) throws Exception {
+        if (snapshot == null || snapshot.isBlank()) {
+            return List.of();
+        }
+        List<StrategyOpenNotification> notifications = StrategyOpenNotification.fromSnapshotMap(QuantJsonMapper.readMap(snapshot));
+        if (notifications.isEmpty()) {
+            throw new IllegalArgumentException("开仓通知事实快照无效");
+        }
+        return notifications;
+    }
 
     public void notifyClose(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice,
                             BigDecimal closePrice, String closeType, String reason) {

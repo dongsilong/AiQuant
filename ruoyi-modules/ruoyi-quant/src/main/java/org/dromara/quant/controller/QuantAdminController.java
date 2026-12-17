@@ -251,6 +251,7 @@ public class QuantAdminController {
             row.put("ladderMaximumReturnRate", ladderMaximumReturnRate);
             row.put("highestStep", item.getHighestStep());
             row.put("confirmedProtectionStep", item.getConfirmedProtectionStep());
+            row.put("stopLossPrice", item.getStopLossPrice());
             row.put("firstTakeProfitTriggered", item.getFirstTakeProfitTriggered());
             row.put("pendingAction", item.getPendingAction());
             row.put("recoveryRequired", item.getRecoveryRequired());

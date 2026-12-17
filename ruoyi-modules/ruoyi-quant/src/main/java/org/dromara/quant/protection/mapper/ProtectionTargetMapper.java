@@ -18,7 +18,8 @@ public interface ProtectionTargetMapper {
 
     int acquireLease(@Param("key") String key, @Param("owner") String owner);
 
-    List<Integer> confirmedSteps(@Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey, @Param("side") String side);
+    List<Integer> confirmedSteps(@Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey,
+                                 @Param("side") String side, @Param("type") String type);
 
     int renewLease(@Param("key") String key, @Param("owner") String owner);
 

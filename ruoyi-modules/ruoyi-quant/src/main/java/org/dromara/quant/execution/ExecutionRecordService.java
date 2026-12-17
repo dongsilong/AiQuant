@@ -212,6 +212,30 @@ public class ExecutionRecordService {
         return true;
     }
 
+    /** 确认尚未进入派发边界的双向 OPEN 预检暂不可用时，释放领取租约并保留 RESERVED 事实供恢复重试。 */
+    public boolean releaseReservedOpenClaim(QuantExecutionRecord record, String claimToken) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getTargetQuantity() == null
+            || record.getTargetQuantity().signum() <= 0 || record.getIdempotencyKey() == null
+            || record.getClientOrderId() == null || !"OPEN".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(record.getClaimToken())
+            || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        if (mapper.releaseReservedOpenClaim(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getTargetQuantity(),
+            record.getIdempotencyKey(), record.getClientOrderId(), claimToken, now) != 1) {
+            return false;
+        }
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
     /** 将已领取的双向 OPEN 预留升级为 PENDING；调用方必须在首次外部派发前执行。 */
     public boolean promoteReservedOpen(QuantExecutionRecord record, String claimToken, LocalDateTime now) {
         if (record == null || record.getId() == null || record.getCredentialId() == null

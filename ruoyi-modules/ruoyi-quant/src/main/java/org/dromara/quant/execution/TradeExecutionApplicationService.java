@@ -73,6 +73,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
      */
     private final PaperTradingService paperTradingService;
     private final TradingPreparationService preparationService;
+    @Autowired(required = false)
+    private org.dromara.quant.reconcile.TradingReconciliationService tradingReconciliation;
     @Autowired
     private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     @Autowired
@@ -283,6 +285,36 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
                                                  BigDecimal price, int leverage, String marginMode,
                                                  Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime,
                                                  OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        return openReservedByRuntime(reservation, positionSide, claimToken, null, price, leverage, marginMode,
+            credentialRuntimeVersion, computeEpoch, eventTime, executionRuleSnapshot);
+    }
+
+    @Override
+    public ExecutionResult openPreapprovedHedgeLegByRuntime(QuantExecutionRecord reservation, String positionSide,
+                                                             String claimToken, String siblingIdempotencyKey,
+                                                             BigDecimal price, int leverage, String marginMode,
+                                                             Long credentialRuntimeVersion, Long computeEpoch,
+                                                             java.time.Instant eventTime,
+                                                             OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        if (siblingIdempotencyKey == null || siblingIdempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("双向开仓缺少另一条腿的幂等身份");
+        }
+        return openReservedByRuntime(reservation, positionSide, claimToken, siblingIdempotencyKey, price, leverage,
+            marginMode, credentialRuntimeVersion, computeEpoch, eventTime, executionRuleSnapshot);
+    }
+
+    @Override
+    public int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId) {
+        if (tradingReconciliation == null) {
+            throw new IllegalStateException("成交事实补偿服务尚未就绪");
+        }
+        return tradingReconciliation.reconcileOrderFills(requireCredential(credentialId), symbol, exchangeOrderId);
+    }
+
+    private ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                  String siblingIdempotencyKey, BigDecimal price, int leverage, String marginMode,
+                                                  Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime,
+                                                  OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
         if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
             || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
             || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
@@ -309,7 +341,9 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             leverage, marginMode, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
             eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())),
             eventTime, credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
-        return executionPort.openReserved(command, reservation, claimToken);
+        return siblingIdempotencyKey == null
+            ? executionPort.openReserved(command, reservation, claimToken)
+            : executionPort.openPreapprovedHedgeLeg(command, reservation, claimToken, siblingIdempotencyKey);
     }
 
     /**

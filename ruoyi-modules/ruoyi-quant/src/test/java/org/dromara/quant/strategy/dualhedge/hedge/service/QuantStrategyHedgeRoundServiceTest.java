@@ -406,10 +406,39 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
-    void duplicateRoundKeyWithDifferentSnapshotFailsClosed() {
+    void duplicateRoundKeyWithChangedSignalSnapshotReturnsStoredRoundWithoutMutation() {
+        var requested = validRound();
+        requested.setEntryEquitySnapshot(new BigDecimal("12000"));
+        requested.setReferencePrice(new BigDecimal("110"));
+        requested.setSignalEventTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 5));
+        requested.setStrategyParamsSnapshot("new-signal-snapshot");
+        var existing = validRound();
+        existing.setId(99L);
+        existing.setStatus("OPENING");
+        existing.setLongLegStatus("DISPATCHING");
+        existing.setVersion(1);
+        existing.setEntryEquitySnapshot(new BigDecimal("9000"));
+        existing.setReferencePrice(new BigDecimal("100"));
+        existing.setSignalEventTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 1));
+        existing.setStrategyParamsSnapshot("stored-signal-snapshot");
+
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+
+        assertSame(existing, service.create(requested));
+        assertEquals("OPENING", existing.getStatus());
+        assertEquals("DISPATCHING", existing.getLongLegStatus());
+        assertEquals(new BigDecimal("9000"), existing.getEntryEquitySnapshot());
+        assertEquals(new BigDecimal("100"), existing.getReferencePrice());
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 9, 8, 1), existing.getSignalEventTime());
+        assertEquals("stored-signal-snapshot", existing.getStrategyParamsSnapshot());
+    }
+
+    @Test
+    void duplicateRoundKeyWithDifferentStableIdentityFailsClosed() {
         var requested = validRound();
         var existing = validRound();
-        existing.setEntryEquitySnapshot(new BigDecimal("9000"));
+        existing.setStrategyId(88L);
 
         doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
         when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
@@ -480,6 +509,10 @@ class QuantStrategyHedgeRoundServiceTest {
         round.setSymbol("BTCUSDT");
         round.setEntryKlineOpenTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
         round.setEntryEquitySnapshot(new BigDecimal("10000"));
+        round.setLongIdempotencyKey("DHL-round-key");
+        round.setShortIdempotencyKey("DHS-round-key");
+        round.setLongClientOrderId("DHL-round-client");
+        round.setShortClientOrderId("DHS-round-client");
         return round;
     }
 }

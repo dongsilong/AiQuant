@@ -429,15 +429,31 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, QuantCredential credential, int leverage,
                            BigDecimal openRatio, String reason) {
         Objects.requireNonNull(execution, "已确认开仓事实不能为空");
-        Long orderId = execution.source() == ConfirmedOpenExecution.Source.PAPER_SETTLEMENT
-            ? null : execution.exchangeOrderId();
-        if (orderId != null) {
-            enqueuePendingOpenFact(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
-                execution.positionAveragePrice(), leverage, openRatio, orderId, reason, execution.idempotencyKey());
-            return;
+        enqueueOpen(new StrategyOpenNotification(execution, strategy == null ? null : strategy.getStrategyName(),
+            leverage, openRatio, reason, null, null, null, null, null, "待交易所确认", null), credential);
+    }
+
+    @Override
+    public boolean enqueueOpen(StrategyOpenNotification notification) {
+        if (notification == null || notification.execution() == null) {
+            return false;
         }
-        sendOpenNotification(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
-            execution.positionAveragePrice(), leverage, openRatio, execution.confirmedAt(), reason, execution.idempotencyKey());
+        ConfirmedOpenExecution execution = notification.execution();
+        QuantCredential credential = notificationCredential(execution.credentialId());
+        return enqueueOpen(notification, credential);
+    }
+
+    private boolean enqueueOpen(StrategyOpenNotification notification, QuantCredential credential) {
+        ConfirmedOpenExecution execution = notification.execution();
+        if (credential == null || !Objects.equals(credential.getRunMode(), execution.runMode())) {
+            log.error("开仓通知事实缺少匹配的运行凭证 credentialId={} eventKey={}",
+                execution.credentialId(), execution.idempotencyKey());
+            return false;
+        }
+        if (execution.exchangeOrderId() != null) {
+            return enqueuePendingOpenFact(notification);
+        }
+        return sendOpenNotification(notification, execution.confirmedAt(), credential);
     }
 
     private boolean sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
@@ -451,6 +467,37 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         String content = "【量化开仓通知】\n" + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n" + "账户: " + safe(credential == null ? null :
             credential.getAccountName()) + "\n" + "交易对: " + symbol + "\n" + "方向: " + cnDirection(direction) + "\n" + "开仓数量: " + plain(quantity) + "\n" + "开仓价格: " + plain(price) + "\n" + "杠杆倍数: " + leverage + "倍\n" + "开仓比例: " + plain(openRatio) + "\n" + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
         return send(credential == null ? null : credential.getId(), subject, content, eventKey);
+    }
+
+    private boolean sendOpenNotification(StrategyOpenNotification notification, Instant openTime) {
+        return sendOpenNotification(notification, openTime, notificationCredential(notification.execution().credentialId()));
+    }
+
+    private boolean sendOpenNotification(StrategyOpenNotification notification, Instant openTime, QuantCredential credential) {
+        ConfirmedOpenExecution execution = notification.execution();
+        String subject = "量化开仓通知 - " + execution.symbol() + " " + cnDirection(execution.direction());
+        String content = "【量化开仓通知】\n"
+            + "策略名称: " + safe(notification.strategyName()) + "\n"
+            + "策略实例: " + execution.strategyInstanceId() + "\n"
+            + "账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n"
+            + "交易对: " + execution.symbol() + "\n"
+            + "方向: " + cnDirection(execution.direction()) + "\n"
+            + "本次开仓订单成交数量: " + plain(execution.orderExecutedQuantity()) + "\n"
+            + "当前持仓数量: " + plain(execution.positionQuantity()) + "\n"
+            + "开仓成交均价: " + plain(execution.positionAveragePrice()) + "\n"
+            + "杠杆倍数: " + notification.leverage() + "倍\n"
+            + "开仓比例: " + plain(notification.openRatio()) + "\n"
+            + "开仓时间: " + tradeTime(openTime) + "\n"
+            + "止损价格: " + plain(notification.stopLossPrice()) + "\n"
+            + "保护状态: " + safe(notification.protectionStatus()) + "\n"
+            + "保护目标: " + safe(notification.protectionTargets()) + "\n"
+            + "当前阶梯: " + safe(notification.highestStep() == null ? null : notification.highestStep().toString()) + "\n"
+            + "已确认保护阶梯: " + safe(notification.confirmedProtectionStep() == null
+                ? null : notification.confirmedProtectionStep().toString()) + "\n"
+            + "首次止盈已完成: " + (Boolean.TRUE.equals(notification.firstTakeProfitTriggered()) ? "是" : "否") + "\n"
+            + "首次止盈目标数量: " + plain(notification.firstTakeProfitTargetQuantity()) + "\n"
+            + "触发原因: " + safe(notification.reason());
+        return send(execution.credentialId(), subject, content, execution.idempotencyKey());
     }
 
     /**
@@ -1675,6 +1722,60 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         }
     }
 
+    private boolean enqueuePendingOpenFact(StrategyOpenNotification notification) {
+        ConfirmedOpenExecution execution = notification.execution();
+        Long orderId = execution.exchangeOrderId();
+        if (orderId == null || execution.orderExecutedQuantity() == null
+            || execution.orderExecutedQuantity().signum() <= 0) {
+            log.error("已确认开仓通知缺少真实订单成交事实 credentialId={} symbol={} orderId={}",
+                execution.credentialId(), execution.symbol(), orderId);
+            return false;
+        }
+        String taskKey = "OPEN:" + orderId;
+        try {
+            long existing = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, execution.credentialId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey));
+            if (existing > 0) {
+                return true;
+            }
+            Map<String, Object> task = new LinkedHashMap<>(notification.toMap());
+            task.put("taskType", "OPEN");
+            task.put("credentialId", String.valueOf(execution.credentialId()));
+            task.put("symbol", execution.symbol());
+            task.put("direction", execution.direction());
+            task.put("orderId", String.valueOf(orderId));
+            task.put("eventKey", execution.idempotencyKey());
+            QuantNotification pending = new QuantNotification();
+            pending.setCredentialId(execution.credentialId());
+            pending.setChannel("FACT_PENDING");
+            pending.setRecipient(taskKey);
+            pending.setEventKey(execution.idempotencyKey());
+            pending.setSubject("开仓成交事实待核验");
+            pending.setContent(QuantJsonMapper.writeMap(task));
+            pending.setStatus("PENDING");
+            pending.setRetryCount(0);
+            pending.setNextRetryAt(LocalDateTime.now());
+            pending.setCreatedAt(LocalDateTime.now());
+            if (notificationMapper.insert(pending) != 1) {
+                return false;
+            }
+            if (pending.getId() != null) {
+                dispatchPendingOpenFact(pending.getId());
+            }
+            log.info("开仓通知事实已进入恢复队列 credentialId={} symbol={} orderId={}",
+                execution.credentialId(), execution.symbol(), orderId);
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return true;
+        } catch (Exception ex) {
+            log.error("开仓通知事实持久化失败 credentialId={} symbol={} orderId={}",
+                execution.credentialId(), execution.symbol(), orderId, ex);
+            return false;
+        }
+    }
+
     @Scheduled(fixedDelay = 30000L, initialDelay = 30000L)
     public void retryPendingCloseFacts() {
         LocalDateTime now = LocalDateTime.now();
@@ -1805,25 +1906,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                         }
                     }
                 } else if ("OPEN".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
-                    Instant openTime = resolveOpenFillTime(credential, String.valueOf(data.get("symbol")),
-                        String.valueOf(data.get("direction")), Long.valueOf(String.valueOf(data.get("orderId"))));
-                    if (openTime == null) {
-                        retryCloseFactTask(task, "开仓订单成交明细尚未完整，无法确认最早成交时间");
+                    if (notifyOpenFromPendingFact(data, credential, task.getEventKey())) {
+                        task.setStatus("SENT");
+                        task.setSentAt(LocalDateTime.now());
+                        task.setNextRetryAt(null);
+                        task.setLastError(null);
                     } else {
-                        String eventKey = data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey"));
-                        if (eventKey == null || eventKey.isBlank()) {
-                            eventKey = "OPEN:ORDER:" + data.get("orderId");
-                        }
-                        if (sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
-                            decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), eventKey)) {
-                            task.setStatus("SENT");
-                            task.setSentAt(LocalDateTime.now());
-                            task.setNextRetryAt(null);
-                            task.setLastError(null);
-                        } else {
-                            retryCloseFactTask(task, "开仓通知 Outbox 持久化不完整");
-                        }
+                        retryCloseFactTask(task, "开仓订单成交明细或通知 Outbox 尚未完整");
                     }
                 } else {
                 String symbol = String.valueOf(data.get("symbol"));
@@ -2141,30 +2230,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                     if (credential == null) {
                         throw new IllegalStateException("开仓通知待核验任务对应的交易凭证不存在");
                     }
-                    Instant openTime = resolveOpenFillTime(credential, String.valueOf(data.get("symbol")),
-                        String.valueOf(data.get("direction")), Long.valueOf(String.valueOf(data.get("orderId"))));
-                    if (openTime == null) {
-                        retryCloseFactTask(task, "开仓订单成交明细尚未完整，无法确认最早成交时间");
+                    if (notifyOpenFromPendingFact(data, credential, task.getEventKey())) {
+                        task.setStatus("SENT");
+                        task.setSentAt(LocalDateTime.now());
+                        task.setNextRetryAt(null);
+                        task.setLastError(null);
                     } else {
-                        QuantStrategy strategy = null;
-                        if (data.get("strategyName") != null) {
-                            strategy = new QuantStrategy();
-                            strategy.setStrategyName(String.valueOf(data.get("strategyName")));
-                        }
-                        String eventKey = data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey"));
-                        if (eventKey == null || eventKey.isBlank()) {
-                            eventKey = "OPEN:ORDER:" + data.get("orderId");
-                        }
-                        if (sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
-                            decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), eventKey)) {
-                            task.setStatus("SENT");
-                            task.setSentAt(LocalDateTime.now());
-                            task.setNextRetryAt(null);
-                            task.setLastError(null);
-                        } else {
-                            retryCloseFactTask(task, "开仓通知 Outbox 持久化不完整");
-                        }
+                        retryCloseFactTask(task, "开仓订单成交明细或通知 Outbox 尚未完整");
                     }
                 } catch (Exception ex) {
                     retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
@@ -2175,6 +2247,46 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         } catch (RuntimeException ex) {
             log.warn("开仓通知即时核验任务提交失败，等待后台补偿 notificationId={}", notificationId, ex);
         }
+    }
+
+    private boolean notifyOpenFromPendingFact(Map<String, Object> data, QuantCredential credential, String fallbackEventKey) {
+        StrategyOpenNotification notification = StrategyOpenNotification.fromMap(data);
+        String symbol;
+        String direction;
+        Long orderId;
+        if (notification != null) {
+            ConfirmedOpenExecution execution = notification.execution();
+            symbol = execution.symbol();
+            direction = execution.direction();
+            orderId = execution.exchangeOrderId();
+        } else {
+            symbol = String.valueOf(data.get("symbol"));
+            direction = String.valueOf(data.get("direction"));
+            orderId = data.get("orderId") == null ? null : Long.valueOf(String.valueOf(data.get("orderId")));
+        }
+        if (orderId == null) {
+            return false;
+        }
+        Instant openTime = resolveOpenFillTime(credential, symbol, direction, orderId);
+        if (openTime == null) {
+            return false;
+        }
+        if (notification != null) {
+            return sendOpenNotification(notification, openTime);
+        }
+        String eventKey = data.get("eventKey") == null ? fallbackEventKey : String.valueOf(data.get("eventKey"));
+        if (eventKey == null || eventKey.isBlank()) {
+            eventKey = "OPEN:ORDER:" + orderId;
+        }
+        QuantStrategy strategy = null;
+        if (data.get("strategyName") != null) {
+            strategy = new QuantStrategy();
+            strategy.setStrategyName(String.valueOf(data.get("strategyName")));
+        }
+        return sendOpenNotification(strategy, credential, symbol, direction,
+            decimal(data.get("quantity")), decimal(data.get("price")),
+            Integer.parseInt(String.valueOf(data.get("leverage"))), decimal(data.get("openRatio")),
+            openTime, String.valueOf(data.get("reason")), eventKey);
     }
 
     /**

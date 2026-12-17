@@ -111,6 +111,62 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void preapprovedHedgeLegConsumesPairReservationWithoutRequiringBalanceCacheAgain() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
+        var positions = mock(org.dromara.quant.market.AccountPositionCache.class);
+        var balances = mock(org.dromara.quant.market.AccountBalanceCache.class);
+        var preparation = mock(TradingPreparationService.class);
+        var lease = validLease();
+        when(lease.requireCurrentComputeEpoch(3L, 2L, 1L, "BTCUSDT", 7L)).thenReturn(5L);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+            new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ZERO,
+            new BigDecimal("100"), new BigDecimal("5"), "TRADING",
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"), new BigDecimal("0.01"));
+        var prepared = new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
+        when(preparation.requireReady(1L, "BTCUSDT", 10, "ISOLATED")).thenReturn(prepared);
+        when(positions.requirePositions(1L)).thenReturn(java.util.List.of());
+        when(records.promoteReservedOpen(any(), eq("short-claim"), any())).thenReturn(true);
+        when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(91L, "short-client", "NEW"));
+
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
+            mock(OrderLedgerService.class), capacity, positions, balances, preparation);
+        service.setRuntimeLease(lease);
+        var frozenRule = new OpenPositionCommand.ExecutionRuleSnapshot(new BigDecimal("0.001"),
+            new BigDecimal("0.01"), new BigDecimal("100"), new BigDecimal("5"));
+        var command = new OpenPositionCommand(1L, 2L, 3L,
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "SHORT", "short-open", "TESTNET",
+            rule, 10, "ISOLATED", null, new BigDecimal("100"), null, java.time.Instant.now(), 7L, 5L, frozenRule);
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(92L);
+        reservation.setCredentialId(1L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(3L);
+        reservation.setOperationType("OPEN");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setTargetQuantity(BigDecimal.ONE);
+        reservation.setIdempotencyKey("short-open");
+        reservation.setClientOrderId("short-client");
+        reservation.setExecutionStatus("RESERVED");
+        reservation.setClaimToken("short-claim");
+        var persisted = new QuantExecutionRecord();
+        org.springframework.beans.BeanUtils.copyProperties(reservation, persisted);
+        when(records.findById(92L)).thenReturn(persisted);
+
+        ExecutionResult result = service.openPreapprovedHedgeLeg(command, reservation, "short-claim", "long-open");
+
+        assertTrue(result.accepted());
+        verify(capacity).requireReservedHedgePairLeg(command, "long-open");
+        verify(capacity, never()).reserve(any(), any(), any(), any(), anyBoolean());
+        verifyNoInteractions(balances);
+        verify(gateway).placeOrder(argThat(request -> "SHORT".equals(request.positionSide())
+            && "SELL".equals(request.side()) && request.quantity().compareTo(BigDecimal.ONE) == 0));
+    }
+
+    @Test
     void requestedDecisionLogUsesTheActualReservedClientOrderId() {
         var service = new UnifiedTradeExecutionService(mock(ExchangeGateway.class), mock(LiveTradingGate.class),
             mock(ExecutionRecordService.class), mock(OrderLedgerService.class),

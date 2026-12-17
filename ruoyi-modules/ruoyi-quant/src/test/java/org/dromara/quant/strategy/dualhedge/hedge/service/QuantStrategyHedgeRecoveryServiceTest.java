@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -165,6 +166,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
+        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
         var actual = coordinator.recoverBeforeAdmission(1L);
 
@@ -194,6 +196,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
+        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
@@ -224,6 +227,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
+        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
@@ -244,6 +248,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
+        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
         assertThrows(IllegalArgumentException.class, () -> coordinator.recoverBeforeAdmission(null));
 

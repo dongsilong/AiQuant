@@ -12,7 +12,7 @@ SET owner_token=#{owner},lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP)
 WHERE target_key=#{key} AND (owner_token IS NULL OR lease_until<CURRENT_TIMESTAMP)]]></update>
     <select id="confirmedSteps" resultType="java.lang.Integer" timeout="3"><![CDATA[SELECT confirmed_step FROM quant_protection_target
 WHERE credential_id=#{credentialId} AND position_cycle_key=#{cycleKey}
-  AND position_side=#{side} AND protection_type='STEP_TP']]></select>
+  AND position_side=#{side} AND protection_type=#{type}]]></select>
     <update id="renewLease" timeout="3"><![CDATA[UPDATE quant_protection_target
 SET lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP)
 WHERE target_key=#{key} AND owner_token=#{owner} AND lease_until>CURRENT_TIMESTAMP]]></update>

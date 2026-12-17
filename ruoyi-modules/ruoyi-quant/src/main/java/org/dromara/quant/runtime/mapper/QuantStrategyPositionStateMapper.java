@@ -17,6 +17,15 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
                                      @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                      @Param("rate") BigDecimal rate);
 
+    int updateHedgeLadderState(@Param("id") Long id, @Param("positionId") Long positionId,
+                               @Param("cycleKey") String cycleKey, @Param("markPrice") BigDecimal markPrice,
+                               @Param("maximumReturnRate") BigDecimal maximumReturnRate,
+                               @Param("highestStep") int highestStep);
+
+    int confirmHedgeProtectionStep(@Param("id") Long id, @Param("positionId") Long positionId,
+                                   @Param("cycleKey") String cycleKey, @Param("step") int step,
+                                   @Param("triggerPrice") BigDecimal triggerPrice);
+
     int resetClosedMaximumReturnRate(@Param("instanceId") Long instanceId);
 
     int resetClosedMaximumReturnRateByLeg(@Param("instanceId") Long instanceId, @Param("legKey") String legKey);
@@ -30,6 +39,9 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
     int clearProtectionRecoveryStateIfUnchanged(@Param("id") Long id, @Param("positionId") Long positionId,
                                                 @Param("cycleKey") String cycleKey,
                                                 @Param("updatedAt") java.time.LocalDateTime updatedAt);
+
+    int clearOpenNotificationSnapshot(@Param("id") Long id, @Param("positionId") Long positionId,
+                                      @Param("cycleKey") String cycleKey, @Param("snapshot") String snapshot);
 
 
     int reserveManualClose(@Param("instanceId") Long instanceId, @Param("positionId") Long positionId,

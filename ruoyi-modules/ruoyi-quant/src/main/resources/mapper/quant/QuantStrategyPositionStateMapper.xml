@@ -5,6 +5,23 @@
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND leg_key = 'SINGLE' AND status <> 'CLOSED']]></update>
     <update id="updateMaximumReturnRateByLeg">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="updateHedgeLadderState" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET highest_price_since_entry=CASE WHEN direction='LONG' THEN GREATEST(COALESCE(highest_price_since_entry, #{markPrice}), #{markPrice}) ELSE highest_price_since_entry END,
+    lowest_price_since_entry=CASE WHEN direction='SHORT' THEN LEAST(COALESCE(lowest_price_since_entry, #{markPrice}), #{markPrice}) ELSE lowest_price_since_entry END,
+    maximum_return_rate=GREATEST(COALESCE(maximum_return_rate, 0), #{maximumReturnRate}),
+    highest_step=GREATEST(COALESCE(highest_step, 0), #{highestStep}),
+    updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey} AND status='OPEN'
+  AND pending_action IS NULL AND direction IN ('LONG','SHORT')
+]]></update>
+    <update id="confirmHedgeProtectionStep" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET confirmed_protection_step=GREATEST(COALESCE(confirmed_protection_step, 0), #{step}),
+    stop_loss_price=#{triggerPrice}, updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND status='OPEN' AND pending_action IS NULL AND direction IN ('LONG','SHORT')
+]]></update>
     <update id="closeUnexecutedOpenPending" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET status='CLOSED', position_qty=0, initial_position_qty=0, pending_action=NULL,
     pending_idempotency_key=NULL, pending_client_order_id=NULL,
@@ -60,6 +77,12 @@ WHERE id=#{id}
     AND position_id=#{positionId}
     AND position_cycle_key=#{cycleKey}
     AND updated_at=#{updatedAt}
+    ]]></update>
+    <update id="clearOpenNotificationSnapshot" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET open_notification_snapshot=NULL, updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND open_notification_snapshot=#{snapshot}
     ]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = 'SINGLE' AND status = 'CLOSED']]></update>

@@ -123,6 +123,17 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
         OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot
     );
 
+    /** 消费双向策略先前共同准入的双腿容量预留，不重复依赖已被首腿成交失效的账户缓存。 */
+    ExecutionResult openPreapprovedHedgeLegByRuntime(
+        QuantExecutionRecord reservation, String positionSide, String claimToken,
+        String siblingIdempotencyKey, BigDecimal price, int leverage, String marginMode,
+        Long credentialRuntimeVersion, Long computeEpoch, Instant eventTime,
+        OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot
+    );
+
+    /** 精确补齐已确认策略订单的交易所成交事实与现有成交归属账本。 */
+    int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId);
+
     /** 消费已经原子领取的 CLOSE RESERVED，不创建第二份执行意图。 */
     ExecutionResult closeReservedByRuntime(
         QuantExecutionRecord reservation, String direction, String claimToken,

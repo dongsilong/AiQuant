@@ -1309,3 +1309,52 @@ updateStrategyMetadata 的 SQL 对四个字段采用无条件赋值，而不是 
 - 已静态核对目标分支 `ExecutionRecordService.java`、`StrategyManualCloseReservationService.java`、`QuantExecutionRecordMapper.java` 与 XML 中六条领取/升级/失败 CAS SQL。
 - 上一轮决策日志主记录查询修复对应 Push CI 仍为 `in_progress`；本轮没有业务代码变更，不产生新的构建验收证据。
 - 未运行 Maven/JUnit；本节为源码与 SQL 条件审计，不代表运行时验收。
+
+
+**第33节：硬止损协调与公共保护执行重复核查**
+
+核对 `DualHedgeProtectionCoordinator`、`DualHedgeProtectionPositionResolver`、`StrategyProtectionCapability` 和 `ProtectionOrderService` 的单腿恢复、单腿保护及双腿保护流程。
+
+**33.1 表面重复与边界**
+
+- `ensureHardStop`、`ensureBothHardStops` 会调用公共 `ensureMarginHardStop`，随后再调用 `isHardStopWorking`；公共保护服务在创建/替换前后也会核验订单。
+- `reconcileExistingHardStop(s)` 只读取并确认已有订单，明确不创建或重发订单；`ensureHardStop` 管理一条已确认持仓腿的阻断标志；`ensureBothHardStops` 按 LONG、SHORT 顺序协调完整轮次。
+- 双腿服务只读取策略腿身份和冻结的保证金止损比例，委托公共保护能力执行订单；未发现策略侧存在第二套交易所创建、撤销或身份核验实现。
+
+**33.2 处置结论**
+
+- 保留 `ensureMarginHardStop` 后的 `isHardStopWorking`。前者返回本地保护记录，后者在协调器释放恢复阻断前重新核实交易所工作状态；两次核对可能增加 REST 查询，但删除后会削弱最终事实门禁，并会改变 UNKNOWN/异常状态下的阻断语义。
+- 不合并单腿恢复、单腿保护与双腿轮次保护入口。它们对状态恢复来源、调用顺序及失败时可继续管理的持仓范围不同。
+- 未发现可安全移除的重复保护单派发链；本节不改变保护单行为。
+
+**验证边界：**静态核对当前 HEAD 的生产实现和 SPI；没有查询交易所，也没有声称 REST 调用次数经运行时采样验证。
+
+
+**第34节：A/B 类死代码与生产可达候选当前源码复核（2026-12-17）**
+
+按候选符号在整个工作树搜索 Java、资源及测试引用，并检查当前基准 SQL。该搜索不能证明不存在反射、外部二进制调用或数据库外部契约，因此只有具备额外负面证据的项目才清理。
+
+**34.1 本轮确认并清理**
+
+- `QuantCredentialUser` 与 `QuantCredentialUserMapper` 在量化生产源码中仅彼此引用；凭证服务测试确认服务未注入该 Mapper，当前基准 Schema 没有 `quant_credential_user` 表。旧数据库导出还留有该表不存在导致凭证新增报错的历史日志，说明该映射没有可工作的持久化契约。
+- 删除上述未接线实体与 Mapper，并将凭证单用户测试改为确认该已删除 Mapper 不再存在。没有数据库变更或业务可用路径被移除。
+
+**34.2 证据不足或承担安全/兼容职责，保留**
+
+- `ConfirmedCloseExecution` 有契约测试，且属于已确认平仓事实类型；即使当前调用点少，也不能仅据此删除。
+- `StrategyPositionReconciliation` 与 `IndicatorCalculator` 当前有专属单元测试。前者名称指向持仓安全事实核对，但当前生产零引用；删除前仍需复核外部兼容契约。后者可能由未来或外部算法调用；本轮不把测试引用少等同于安全删除证明。
+- `AccountPositionCycleFill`、`QuantAccountSnapshotVo` 是公开 VO/DTO。当前生产 Java 引用扫描不足以排除 JSON 序列化、反射映射和前端兼容契约，保留。
+- `StrategyFillReplayService` 是上游成交事实重放恢复能力；`StrategyPositionReviewExecutionService` 是可供审核工作流调用的持仓修正能力。未接 Controller 不代表没有受控运维入口，禁止按普通死代码删除。
+- `RealtimeKlineMomentumStrategy` 是 Spring 策略插件实现且有策略契约测试；数据库暂时没有实例不能证明实现不可达。
+- `RestRequestScheduler` 的其他参数重载和 `StrategyRuntimeExtensionCoordinator` 的弃用 fail-closed 入口可能被外部调用或被兼容测试依赖；保留。
+
+**34.3 仓库卫生与 Schema**
+
+- `graphify-out` 当前已被 Git 跟踪；`ruoyi-admin/src/test` 中的 Binance 诊断类属于本轮开始前已暂存文件。均未清理。
+- 当前 CSV、`.workbuddy`、`docs/superpowers`、`ruoyi-ui` 等未跟踪内容用途未确认，保持原样；没有清理其他人的工作区文件。
+- 当前代码及基准 SQL 未检出 `quant_strategy_fill_event` 表定义/写入链。未访问数据库，无法据此判断部署库是否存在该表或该展示字段是否仍被使用；没有增加表结构或写入路径。
+
+**34.4 处置结论**
+
+- 本轮只删除有“仅自引用 + 不注入 + 基准表缺失 + 已有真实失败记录”四重证据的凭证授权实体/Mapper。
+- 其他候选均保留并记录理由；全仓反射和部署外部消费者仍未得到证明，故不宣称全仓死代码审计完成。

@@ -162,6 +162,67 @@ public class OpenCapacityService {
             freshPositions, balance, true, true, true);
     }
 
+    /**
+     * 消费双腿共同预留中的一条腿。双腿在同一账户锁和可信快照下已完成准入，
+     * 后续任一腿成交导致缓存失效时，不重复执行账户快照准入；仍核对两个占位身份。
+     */
+    public void requireReservedHedgePairLeg(OpenPositionCommand command, String siblingIdempotencyKey) {
+        if (command == null || command.credentialId() == null || command.strategyId() == null
+            || command.strategyInstanceId() == null || command.symbol() == null
+            || command.idempotencyKey() == null || command.idempotencyKey().isBlank()
+            || siblingIdempotencyKey == null || siblingIdempotencyKey.isBlank()
+            || siblingIdempotencyKey.equals(command.idempotencyKey())
+            || command.quantity() == null || command.quantity().signum() <= 0
+            || command.notional() == null || command.notional().signum() <= 0
+            || command.leverage() == null || command.leverage() <= 0
+            || !("LONG".equalsIgnoreCase(command.positionSide()) || "SHORT".equalsIgnoreCase(command.positionSide()))) {
+            throw new CapacityBlockedException("双腿预留消费上下文无效");
+        }
+        transaction.executeWithoutResult(status -> {
+            if (mapper.lockCredential(command.credentialId()).isEmpty()) {
+                throw new CapacityBlockedException("双腿预留账户不存在");
+            }
+            List<Map<String, Object>> slots = mapper.reservedSlots(command.credentialId());
+            String currentSide = command.positionSide().toUpperCase(Locale.ROOT);
+            String siblingSide = "LONG".equals(currentSide) ? "SHORT" : "LONG";
+            Map<String, Object> current = null;
+            Map<String, Object> sibling = null;
+            for (Map<String, Object> slot : slots) {
+                Object key = slot.get("idempotency_key");
+                if (command.idempotencyKey().equals(key)) current = slot;
+                if (siblingIdempotencyKey.equals(key)) sibling = slot;
+            }
+            BigDecimal expectedMargin = command.notional().divide(BigDecimal.valueOf(command.leverage()), 16,
+                java.math.RoundingMode.UP);
+            if (!matchesPairSlot(current, command, currentSide, expectedMargin)
+                || !matchesPairSlot(sibling, command, siblingSide, expectedMargin)) {
+                throw new CapacityBlockedException("双腿容量预留缺失或身份、金额不匹配，拒绝消费");
+            }
+            String executionStatus = Objects.toString(current.get("execution_status"), "");
+            if (!"RESERVED".equalsIgnoreCase(executionStatus)) {
+                throw new CapacityBlockedException("当前双腿执行预留已变化，拒绝重复派发");
+            }
+        });
+    }
+
+    private static boolean matchesPairSlot(Map<String, Object> slot, OpenPositionCommand command,
+                                           String expectedSide, BigDecimal expectedMargin) {
+        if (slot == null || !Objects.equals(command.credentialId(), asLong(slot.get("credential_id")))
+            || !Objects.equals(command.strategyId(), asLong(slot.get("strategy_id")))
+            || !Objects.equals(command.strategyInstanceId(), asLong(slot.get("instance_id")))
+            || !command.symbol().equalsIgnoreCase(Objects.toString(slot.get("symbol"), ""))
+            || !expectedSide.equalsIgnoreCase(Objects.toString(slot.get("position_side"), ""))
+            || !"RESERVED".equalsIgnoreCase(Objects.toString(slot.get("status"), ""))) {
+            return false;
+        }
+        Object margin = slot.get("reserved_margin");
+        return margin instanceof BigDecimal amount && amount.compareTo(expectedMargin) == 0;
+    }
+
+    private static Long asLong(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
     private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
                                AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed) {
         checkCapacity(requests, freshPositions, balance, reserve, hedgeModeConfirmed, false);

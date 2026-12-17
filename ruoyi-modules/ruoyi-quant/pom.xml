@@ -187,12 +187,14 @@
                                 <testInclude>**/StrategyFillSyncCursorMapperTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenNotificationTest.java</testInclude>
+                                <testInclude>**/StrategyOpenNotificationTest.java</testInclude>
                                 <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>
                                 <testInclude>**/StrategyTradeFillNotificationTest.java</testInclude>
                                 <testInclude>**/StrategyTradeFillLifecycleServiceTest.java</testInclude>
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeExtensionCoordinatorTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeTestSnapshots.java</testInclude>
                                 <testInclude>**/StrategyPackageDependencyBoundaryTest.java</testInclude>
                                 <testInclude>**/StrategyPluginRegistryTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSchedulerTest.java</testInclude>
@@ -256,6 +258,7 @@
                                 <testInclude>**/RecoverySourceMapperTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
+                                <testInclude>**/StrategyOpenNotificationRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateSnapshotMergerTest.java</testInclude>
                                 <testInclude>**/StrategyPositionPerformanceServiceTest.java</testInclude>

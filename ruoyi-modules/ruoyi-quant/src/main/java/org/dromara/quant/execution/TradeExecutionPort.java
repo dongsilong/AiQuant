@@ -19,6 +19,11 @@ public interface TradeExecutionPort {
      */
     ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation, String claimToken);
 
+    /** 消费双向策略同一事务共同预留容量的单腿命令。 */
+    ExecutionResult openPreapprovedHedgeLeg(OpenPositionCommand command,
+        org.dromara.quant.execution.domain.QuantExecutionRecord reservation, String claimToken,
+        String siblingIdempotencyKey);
+
     /**
      * 执行撤单流程。
      */

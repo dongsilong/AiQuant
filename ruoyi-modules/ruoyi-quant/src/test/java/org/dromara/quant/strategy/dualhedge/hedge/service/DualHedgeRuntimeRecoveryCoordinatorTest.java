@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,10 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
     private final DualHedgeRuntimeRecoveryCoordinator coordinator =
         new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, closeReservations, opening, admission);
+
+    DualHedgeRuntimeRecoveryCoordinatorTest() {
+        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
+    }
 
     @Test
     void startupClearsAnOrphanedOpenPendingOnlyWhenItsExactExecutionIsFailedUnsent() {

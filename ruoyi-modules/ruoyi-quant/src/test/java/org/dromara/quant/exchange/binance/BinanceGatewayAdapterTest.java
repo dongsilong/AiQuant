@@ -45,8 +45,20 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void preservesZeroLeverageAsUninitializedExchangeFact() {
+        var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
+            .symbol("RIVERUSDT")
+            .marginType("ISOLATED")
+            .leverage(0L);
+
+        var settings = BinanceGatewayAdapter.parseSymbolTradingSettings("RIVERUSDT", List.of(row));
+
+        assertEquals(0, settings.leverage());
+    }
+
+    @Test
     void rejectsSymbolConfigurationLeverageOutsideRangeWithDiagnosticValues() {
-        for (long invalidLeverage : List.of(0L, 126L)) {
+        for (long invalidLeverage : List.of(-1L, 126L)) {
             var row = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner()
                 .symbol("RIVERUSDT")
                 .marginType("ISOLATED")

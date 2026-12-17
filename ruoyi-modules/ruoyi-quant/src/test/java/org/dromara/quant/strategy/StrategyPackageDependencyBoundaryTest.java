@@ -74,6 +74,25 @@ class StrategyPackageDependencyBoundaryTest {
     }
 
     @Test
+    void runtimeExtensionBoundaryDoesNotExposePersistenceEntities() throws IOException {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+        List<Path> boundaryFiles = List.of(
+            strategySource.resolve("spi/StrategyRuntimeExtension.java"),
+            strategySource.resolve("spi/StrategyRuntimeDefinitionSnapshot.java"),
+            strategySource.resolve("spi/StrategyRuntimeInstanceSnapshot.java"),
+            strategySource.resolve("StrategyRuntimeExtensionCoordinator.java")
+        );
+        List<String> forbiddenTypes = List.of("QuantStrategy", "QuantStrategyInstance");
+        for (Path file : boundaryFiles) {
+            String source = withoutComments(Files.readString(file));
+            for (String forbiddenType : forbiddenTypes) {
+                assertFalse(source.contains(forbiddenType),
+                    file + " 不得将持久化实体暴露到 Runtime 扩展边界：" + forbiddenType);
+            }
+        }
+    }
+
+    @Test
     void optionalStrategyCapabilitiesAreNotPartOfTheBasePluginContract() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         String pluginContract = Files.readString(strategySource.resolve("StrategyPlugin.java"));

@@ -2,9 +2,6 @@ package org.dromara.quant.strategy.spi;
 
 import org.dromara.quant.strategy.StrategyPlugin;
 
-import org.dromara.quant.strategy.domain.QuantStrategy;
-import org.dromara.quant.strategy.domain.QuantStrategyInstance;
-
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -16,7 +13,8 @@ import java.util.Set;
  */
 public interface StrategyRuntimeExtension extends StrategyPlugin {
     /** 初始化或刷新该策略自己的运行时；返回 true 表示该实例由扩展运行时接管。 */
-    boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy, Map<String, Object> params);
+    boolean ensureRuntime(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy,
+                          Map<String, Object> params);
 
     /**
      * 是否具备持续管理已有持仓的完整能力，包括保护、对账和恢复。
@@ -30,7 +28,7 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
      * 公共 Runtime 已完成账户、策略、交易对和实例准入判断后，将权限边界传递给扩展。
      * 禁止新开仓时，扩展必须显式实现保护模式；默认拒绝，不能回退到普通开仓路径。
      */
-    default boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+    default boolean ensureRuntime(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy,
                                   Map<String, Object> params, RuntimeAdmission admission) {
         if (admission == null || !admission.allowPositionManagement() || !supportsPositionManagement()) {
             throw new IllegalStateException("独立策略扩展未声明持仓管理能力或未获持仓管理准入");
@@ -41,7 +39,7 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
         return ensureRuntime(instance, strategy, params);
     }
 
-    default boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+    default boolean ensureRuntime(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy,
                                   Map<String, Object> params, RuntimeAdmission admission,
                                   StrategyRuntimeInstanceContext context) {
         return ensureRuntime(instance, strategy, params, admission);
@@ -52,7 +50,7 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
      * 恢复无法确认时应保留阻断事实，由后续 inspectRuntimeAdmission 只读拒绝接管。
      * 默认空实现，普通策略行为不变。
      */
-    default void recoverBeforeAdmission(QuantStrategyInstance instance, QuantStrategy strategy,
+    default void recoverBeforeAdmission(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy,
                                         Map<String, Object> params) {
     }
 

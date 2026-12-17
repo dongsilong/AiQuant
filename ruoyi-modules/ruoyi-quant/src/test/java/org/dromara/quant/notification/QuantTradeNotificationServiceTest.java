@@ -1103,7 +1103,7 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
-    void multipleProtectionOrdersProduceOneAggregatedSystemAndEmailNotification() {
+    void multipleProtectionOrdersAggregatePerLogicalCloseAndDistinctClosesEachNotifyOnce() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
                 "notification-protection-child-aggregate-test"), QuantNotification.class);
@@ -1145,18 +1145,27 @@ class QuantTradeNotificationServiceTest {
             BigDecimal.ONE, BigDecimal.valueOf(100), List.of(91L, 92L), "USDT", null,
             Instant.parse("2026-12-07T00:00:00Z"), null, "EXCHANGE_PROTECTION", "two child orders",
             "POSITION:10:51:close-2");
+        service.notifyCloseByProtectionOrders(null, credential, 21L, "cycle-abc", "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.valueOf(100), List.of(93L, 94L), "USDT", null,
+            Instant.parse("2026-12-07T00:00:00Z"), null, "EXCHANGE_PROTECTION", "separate logical close",
+            "POSITION:10:51:close-3");
 
         var system = inserted.stream().filter(row -> "SYSTEM".equals(row.getChannel())).toList();
         var email = inserted.stream().filter(row -> "EMAIL".equals(row.getChannel())).toList();
-        assertEquals(1, system.size());
-        assertEquals(1, email.size());
-        assertEquals(system.getFirst().getEventKey(), email.getFirst().getEventKey());
-        assertEquals("POSITION:10:51:close-2", system.getFirst().getEventKey());
+        assertEquals(2, system.size());
+        assertEquals(2, email.size());
+        assertEquals(2L, system.stream().map(QuantNotification::getEventKey).distinct().count());
+        assertEquals(2L, email.stream().map(QuantNotification::getEventKey).distinct().count());
+        for (var notification : system) {
+            assertEquals(1L, email.stream().filter(row -> row.getEventKey().equals(notification.getEventKey())).count());
+        }
+        assertTrue(system.stream().anyMatch(row -> "POSITION:10:51:close-2".equals(row.getEventKey())));
+        assertTrue(system.stream().anyMatch(row -> "POSITION:10:51:close-3".equals(row.getEventKey())));
         assertTrue(system.getFirst().getContent().contains("平仓订单: 91, 92"));
         assertTrue(system.getFirst().getContent().contains("平仓数量: 1"));
         assertTrue(system.getFirst().getContent().contains("实际平仓均价: 101"));
         assertTrue(system.getFirst().getContent().contains("交易所已实现盈亏（未扣手续费）: 2.00 USDT"));
-        assertEquals(1L, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
+        assertEquals(2L, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
     }
 
     @Test

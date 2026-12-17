@@ -10,9 +10,9 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
-import org.dromara.quant.strategy.domain.QuantStrategy;
-import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitor;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
 import org.dromara.quant.strategy.dualhedge.hedge.service.HedgeProtectionCleanupRecoveryService;
@@ -62,13 +62,9 @@ class DualHedgeStrategyRuntimePluginTest {
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
         when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
 
-        QuantStrategy strategy = mock(QuantStrategy.class);
-        when(strategy.getId()).thenReturn(22L);
-        QuantStrategyInstance instance = mock(QuantStrategyInstance.class);
-        when(instance.getId()).thenReturn(11L);
-        when(instance.getCredentialId()).thenReturn(22L);
-        when(instance.getStrategySymbolId()).thenReturn(33L);
-        when(instance.getStrategyId()).thenReturn(22L);
+        StrategyRuntimeDefinitionSnapshot strategy = new StrategyRuntimeDefinitionSnapshot(22L,
+            "dual_hedge_slope", 10, "ISOLATED");
+        StrategyRuntimeInstanceSnapshot instance = new StrategyRuntimeInstanceSnapshot(11L, 22L, 33L, 22L);
 
         QuantStrategySymbol binding = mock(QuantStrategySymbol.class);
         when(binding.getStrategyId()).thenReturn(22L);
@@ -142,13 +138,9 @@ class DualHedgeStrategyRuntimePluginTest {
         when(computeLease.isValid()).thenReturn(true);
         when(computeLease.epoch()).thenReturn(7L);
 
-        QuantStrategy strategy = mock(QuantStrategy.class);
-        when(strategy.getId()).thenReturn(22L);
-        QuantStrategyInstance instance = mock(QuantStrategyInstance.class);
-        when(instance.getId()).thenReturn(11L);
-        when(instance.getCredentialId()).thenReturn(22L);
-        when(instance.getStrategySymbolId()).thenReturn(33L);
-        when(instance.getStrategyId()).thenReturn(22L);
+        StrategyRuntimeDefinitionSnapshot strategy = new StrategyRuntimeDefinitionSnapshot(22L,
+            "dual_hedge_slope", 10, "ISOLATED");
+        StrategyRuntimeInstanceSnapshot instance = new StrategyRuntimeInstanceSnapshot(11L, 22L, 33L, 22L);
 
         QuantStrategySymbol binding = new QuantStrategySymbol();
         binding.setStrategyId(22L);

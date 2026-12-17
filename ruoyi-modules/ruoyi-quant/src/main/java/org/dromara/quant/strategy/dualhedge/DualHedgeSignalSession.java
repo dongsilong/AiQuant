@@ -70,17 +70,17 @@ public final class DualHedgeSignalSession {
                 if (!active.get()) {
                     return;
                 }
-                if (!snapshot.replay() && !snapshot.stale() && snapshot.markPrice() != null) {
+                /* if (!snapshot.replay() && !snapshot.stale() && snapshot.markPrice() != null) {
                     log.info("******  双向策略收到实时行情 instanceId={} symbol={} price={}",
                         context.instanceId(), snapshot.symbol(), snapshot.markPrice());
-                }
+                } */
                 plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
                     if (!active.get()) {
                         return;
                     }
-                    log.info("****** 双向策略实时斜率 instanceId={} symbol={} price={} slopePercent={} degrees={}",
+                    /* log.info("****** 双向策略实时斜率 instanceId={} symbol={} price={} slopePercent={} degrees={}",
                         context.instanceId(), snapshot.symbol(), evaluation.currentPrice(),
-                        evaluation.slopePercent(), evaluation.angleDegrees());
+                        evaluation.slopePercent(), evaluation.angleDegrees()); */
                     Instant publishedAt = Instant.now();
                     telemetryHub.publish(new StrategySlopeTelemetry(
                         strategyId, context.instanceId(), context.credentialId(), snapshot.symbol(), snapshot.interval(),

@@ -93,8 +93,8 @@ class QuantCredentialSingleUserTest {
 
     @Test
     void credentialServiceMustNotQueryDeletedGrantsTable() throws Exception {
-        var fields = QuantCredentialServiceImpl.class.getDeclaredFields();
-        assertTrue(java.util.Arrays.stream(fields).noneMatch(f -> f.getType().getSimpleName().equals("QuantCredentialUserMapper")));
+        assertThrows(ClassNotFoundException.class, () -> Class.forName(
+            "org.dromara.quant.credential.mapper.QuantCredentialUserMapper"));
         assertThrows(NoSuchFieldException.class, () -> org.dromara.quant.credential.domain.bo.QuantCredentialBo.class.getDeclaredField("userIds"));
         assertThrows(NoSuchFieldException.class, () -> org.dromara.quant.credential.domain.vo.QuantCredentialVo.class.getDeclaredField("userIds"));
     }

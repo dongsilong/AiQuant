@@ -277,9 +277,8 @@ public class TradingPreparationService {
                         if (!state.configured) {
                             stage = "INITIAL_CONFIGURATION_CHECK";
                             updateLoadingStage(state, stage);
-                            if (active.stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                throw new IllegalStateException("已有持仓，禁止后台修改保证金模式或杠杆");
-                            }
+                            boolean hasOpenPosition = active.stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol())
+                                && position.quantity().signum() != 0);
                             if ("LIVE".equalsIgnoreCase(state.credential.runMode())) {
                                 stage = "LIVE_SAFETY_GATE";
                                 updateLoadingStage(state, stage);
@@ -291,126 +290,155 @@ public class TradingPreparationService {
                                     safety.withdrawalDisabled(), safety.connectivityVerified(), safety.accountAuthorized(), safety.riskConfigured(), true,
                                     safety.approvedAndNotTripped()));
                             }
-                            // REST 读取期间发生外部配置变化/断线时不得继续设置。
-                            synchronized (state) {
-                                if (states.get(key) != state || revision != state.revision) {
-                                    return;
+                            boolean existingPositionConfigurationMatches = false;
+                            if (hasOpenPosition) {
+                                stage = "VERIFY_EXISTING_POSITION_CONFIGURATION";
+                                updateLoadingStage(state, stage);
+                                var current = gateway.querySymbolTradingSettings(state.credential, state.symbol);
+                                if (current == null || !state.symbol.equalsIgnoreCase(current.symbol())
+                                    || current.marginMode() == null || current.leverage() < 1) {
+                                    throw new OpenCapacityService.CapacityBlockedException(
+                                        "已有持仓，且无法核实交易所当前保证金模式和杠杆；禁止修改交易设置");
                                 }
-                            }
-                            balances.requireSnapshot(state.id);
-                            if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                throw new IllegalStateException("准备期间出现持仓，禁止修改交易设置");
+                                if (state.marginMode.equalsIgnoreCase(current.marginMode()) && state.leverage == current.leverage()) {
+                                    // 只读确认现有设置与目标一致时，可准备开仓；绝不在有仓时写入保证金或杠杆。
+                                    synchronized (state) {
+                                        if (states.get(key) != state || revision != state.revision) {
+                                            return;
+                                        }
+                                    }
+                                    balances.requireSnapshot(state.id);
+                                    existingPositionConfigurationMatches = true;
+                                } else if (positions.requirePositions(state.id).stream().anyMatch(position ->
+                                    state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                    throw new OpenCapacityService.CapacityBlockedException(
+                                        "已有持仓，交易所当前设置与策略目标不一致；拒绝自动修改保证金模式或杠杆: currentMarginMode=" + current.marginMode()
+                                        + ", currentLeverage=" + current.leverage() + ", targetMarginMode=" + state.marginMode
+                                        + ", targetLeverage=" + state.leverage);
+                                }
                             }
                             LiveOrderDispatcher.Ticket configTicket = null;
                             LiveOrderDispatcher.ConfigurationReservation configReservation = null;
                             LiveOrderDispatcher dispatcher = null;
                             try {
-                                if ("LIVE".equalsIgnoreCase(state.credential.runMode())) {
-                                    dispatcher = liveOrderDispatcher;
-                                    if (dispatcher == null) {
-                                        throw new IllegalStateException("LIVE 账户配置缺少跨节点调度器，拒绝直接修改 Binance");
-                                    }
-                                    String dispatchKey = "CFG:" + java.util.UUID.randomUUID();
-                                    stage = "LIVE_CONFIGURATION_DISPATCH";
-                                    updateLoadingStage(state, stage);
-                                    configReservation = dispatcher.beginConfigurationChange(state.id, state.symbol, dispatchKey, state.marginMode, state.leverage);
-                                    configTicket = configReservation.ticket();
+                                if (!existingPositionConfigurationMatches) {
+                                    // REST 读取期间发生外部配置变化/断线时不得继续设置。
                                     synchronized (state) {
                                         if (states.get(key) != state || revision != state.revision) {
-                                            throw new IllegalStateException("配置等待调度锁期间发生版本变化，拒绝旧配置写入");
+                                            return;
                                         }
                                     }
                                     balances.requireSnapshot(state.id);
                                     if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                        throw new IllegalStateException("取得配置锁后出现持仓，禁止修改保证金或杠杆");
+                                        throw new IllegalStateException("准备期间出现持仓，禁止修改交易设置");
                                     }
-                                    stage = "QUERY_LIVE_CONFIGURATION";
-                                    updateLoadingStage(state, stage);
-                                    var current = gateway.querySymbolTradingSettings(state.credential, state.symbol);
-                                    if (current == null || !state.symbol.equalsIgnoreCase(current.symbol())
-                                        || current.marginMode() == null || current.leverage() < 1) {
-                                        throw new IllegalStateException("无法取得 Binance 当前交易对配置，保留调度阻断");
-                                    }
-                                    synchronized (state) {
-                                        if (states.get(key) != state || revision != state.revision) {
-                                            throw new IllegalStateException("查询 Binance 配置期间发生版本变化，拒绝旧配置写入");
+                                    if ("LIVE".equalsIgnoreCase(state.credential.runMode())) {
+                                        dispatcher = liveOrderDispatcher;
+                                        if (dispatcher == null) {
+                                            throw new IllegalStateException("LIVE 账户配置缺少跨节点调度器，拒绝直接修改 Binance");
                                         }
-                                    }
-                                    balances.requireSnapshot(state.id);
-                                    if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                        throw new IllegalStateException("查询 Binance 配置后出现持仓，禁止修改保证金或杠杆");
-                                    }
-                                    if (!state.marginMode.equalsIgnoreCase(current.marginMode())) {
-                                        stage = "SET_MARGIN_TYPE";
+                                        String dispatchKey = "CFG:" + java.util.UUID.randomUUID();
+                                        stage = "LIVE_CONFIGURATION_DISPATCH";
                                         updateLoadingStage(state, stage);
-                                        gateway.setMarginType(state.credential, state.symbol, state.marginMode);
-                                    }
-                                    synchronized (state) {
-                                        if (states.get(key) != state || revision != state.revision) {
-                                            throw new IllegalStateException("保证金设置后配置版本变化，拒绝继续修改杠杆");
+                                        configReservation = dispatcher.beginConfigurationChange(state.id, state.symbol, dispatchKey, state.marginMode, state.leverage);
+                                        configTicket = configReservation.ticket();
+                                        synchronized (state) {
+                                            if (states.get(key) != state || revision != state.revision) {
+                                                throw new IllegalStateException("配置等待调度锁期间发生版本变化，拒绝旧配置写入");
+                                            }
                                         }
-                                    }
-                                    balances.requireSnapshot(state.id);
-                                    if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                        throw new IllegalStateException("准备期间出现持仓，禁止修改杠杆");
-                                    }
-                                    if (current.leverage() != state.leverage) {
-                                        stage = "SET_LEVERAGE";
-                                        updateLoadingStage(state, stage);
-                                        gateway.setLeverage(state.credential, state.symbol, state.leverage);
-                                    }
-                                    stage = "VERIFY_LIVE_CONFIGURATION";
-                                    updateLoadingStage(state, stage);
-                                    var verified = gateway.querySymbolTradingSettings(state.credential, state.symbol);
-                                    if (verified == null || !state.symbol.equalsIgnoreCase(verified.symbol())
-                                        || !state.marginMode.equalsIgnoreCase(verified.marginMode()) || state.leverage != verified.leverage()) {
-                                        throw new IllegalStateException("Binance 实际保证金或杠杆与目标配置不一致，保留调度阻断");
-                                    }
-                                    dispatcher.configurationIntentApplied(configReservation);
-                                    dispatcher.configurationApplied(configTicket);
-                                    configTicket = null;
-                                } else {
-                                    stage = "QUERY_TESTNET_CONFIGURATION";
-                                    updateLoadingStage(state, stage);
-                                    var current = gateway.querySymbolTradingSettings(state.credential, state.symbol);
-                                    if (current == null || !state.symbol.equalsIgnoreCase(current.symbol())
-                                        || current.marginMode() == null || current.leverage() < 1) {
-                                        throw new IllegalStateException("无法取得 TESTNET 当前交易对配置");
-                                    }
-                                    synchronized (state) {
-                                        if (states.get(key) != state || revision != state.revision) {
-                                            throw new IllegalStateException("查询 TESTNET 配置期间发生版本变化，拒绝旧配置写入");
+                                        balances.requireSnapshot(state.id);
+                                        if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                            throw new IllegalStateException("取得配置锁后出现持仓，禁止修改保证金或杠杆");
                                         }
-                                    }
-                                    balances.requireSnapshot(state.id);
-                                    if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                        throw new IllegalStateException("查询 TESTNET 配置后出现持仓，禁止修改保证金或杠杆");
-                                    }
-                                    if (!state.marginMode.equalsIgnoreCase(current.marginMode())) {
-                                        stage = "SET_MARGIN_TYPE";
+                                        stage = "QUERY_LIVE_CONFIGURATION";
                                         updateLoadingStage(state, stage);
-                                        gateway.setMarginType(state.credential, state.symbol, state.marginMode);
-                                    }
-                                    synchronized (state) {
-                                        if (states.get(key) != state || revision != state.revision) {
-                                            throw new IllegalStateException("保证金设置后配置版本变化，拒绝继续修改杠杆");
+                                        var current = gateway.querySymbolTradingSettings(state.credential, state.symbol);
+                                        if (current == null || !state.symbol.equalsIgnoreCase(current.symbol())
+                                            || current.marginMode() == null || current.leverage() < 0) {
+                                            throw new IllegalStateException("无法取得 Binance 当前交易对配置，保留调度阻断");
                                         }
-                                    }
-                                    balances.requireSnapshot(state.id);
-                                    if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
-                                        throw new IllegalStateException("准备期间出现持仓，禁止修改杠杆");
-                                    }
-                                    if (current.leverage() != state.leverage) {
-                                        stage = "SET_LEVERAGE";
+                                        synchronized (state) {
+                                            if (states.get(key) != state || revision != state.revision) {
+                                                throw new IllegalStateException("查询 Binance 配置期间发生版本变化，拒绝旧配置写入");
+                                            }
+                                        }
+                                        balances.requireSnapshot(state.id);
+                                        if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                            throw new IllegalStateException("查询 Binance 配置后出现持仓，禁止修改保证金或杠杆");
+                                        }
+                                        if (!state.marginMode.equalsIgnoreCase(current.marginMode())) {
+                                            stage = "SET_MARGIN_TYPE";
+                                            updateLoadingStage(state, stage);
+                                            gateway.setMarginType(state.credential, state.symbol, state.marginMode);
+                                        }
+                                        synchronized (state) {
+                                            if (states.get(key) != state || revision != state.revision) {
+                                                throw new IllegalStateException("保证金设置后配置版本变化，拒绝继续修改杠杆");
+                                            }
+                                        }
+                                        balances.requireSnapshot(state.id);
+                                        if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                            throw new IllegalStateException("准备期间出现持仓，禁止修改杠杆");
+                                        }
+                                        if (current.leverage() != state.leverage) {
+                                            stage = "SET_LEVERAGE";
+                                            updateLoadingStage(state, stage);
+                                            gateway.setLeverage(state.credential, state.symbol, state.leverage);
+                                        }
+                                        stage = "VERIFY_LIVE_CONFIGURATION";
                                         updateLoadingStage(state, stage);
-                                        gateway.setLeverage(state.credential, state.symbol, state.leverage);
-                                    }
-                                    stage = "VERIFY_TESTNET_CONFIGURATION";
-                                    updateLoadingStage(state, stage);
-                                    var verified = gateway.querySymbolTradingSettings(state.credential, state.symbol);
-                                    if (verified == null || !state.symbol.equalsIgnoreCase(verified.symbol())
-                                        || !state.marginMode.equalsIgnoreCase(verified.marginMode()) || state.leverage != verified.leverage()) {
-                                        throw new IllegalStateException("TESTNET 实际保证金或杠杆与目标配置不一致");
+                                        var verified = gateway.querySymbolTradingSettings(state.credential, state.symbol);
+                                        if (verified == null || !state.symbol.equalsIgnoreCase(verified.symbol())
+                                            || !state.marginMode.equalsIgnoreCase(verified.marginMode()) || state.leverage != verified.leverage()) {
+                                            throw new IllegalStateException("Binance 实际保证金或杠杆与目标配置不一致，保留调度阻断");
+                                        }
+                                        dispatcher.configurationIntentApplied(configReservation);
+                                        dispatcher.configurationApplied(configTicket);
+                                        configTicket = null;
+                                    } else {
+                                        stage = "QUERY_TESTNET_CONFIGURATION";
+                                        updateLoadingStage(state, stage);
+                                        var current = gateway.querySymbolTradingSettings(state.credential, state.symbol);
+                                        if (current == null || !state.symbol.equalsIgnoreCase(current.symbol())
+                                            || current.marginMode() == null || current.leverage() < 0) {
+                                            throw new IllegalStateException("无法取得 TESTNET 当前交易对配置");
+                                        }
+                                        synchronized (state) {
+                                            if (states.get(key) != state || revision != state.revision) {
+                                                throw new IllegalStateException("查询 TESTNET 配置期间发生版本变化，拒绝旧配置写入");
+                                            }
+                                        }
+                                        balances.requireSnapshot(state.id);
+                                        if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                            throw new IllegalStateException("查询 TESTNET 配置后出现持仓，禁止修改保证金或杠杆");
+                                        }
+                                        if (!state.marginMode.equalsIgnoreCase(current.marginMode())) {
+                                            stage = "SET_MARGIN_TYPE";
+                                            updateLoadingStage(state, stage);
+                                            gateway.setMarginType(state.credential, state.symbol, state.marginMode);
+                                        }
+                                        synchronized (state) {
+                                            if (states.get(key) != state || revision != state.revision) {
+                                                throw new IllegalStateException("保证金设置后配置版本变化，拒绝继续修改杠杆");
+                                            }
+                                        }
+                                        balances.requireSnapshot(state.id);
+                                        if (positions.requirePositions(state.id).stream().anyMatch(position -> state.symbol.equalsIgnoreCase(position.symbol()) && position.quantity().signum() != 0)) {
+                                            throw new IllegalStateException("准备期间出现持仓，禁止修改杠杆");
+                                        }
+                                        if (current.leverage() != state.leverage) {
+                                            stage = "SET_LEVERAGE";
+                                            updateLoadingStage(state, stage);
+                                            gateway.setLeverage(state.credential, state.symbol, state.leverage);
+                                        }
+                                        stage = "VERIFY_TESTNET_CONFIGURATION";
+                                        updateLoadingStage(state, stage);
+                                        var verified = gateway.querySymbolTradingSettings(state.credential, state.symbol);
+                                        if (verified == null || !state.symbol.equalsIgnoreCase(verified.symbol())
+                                            || !state.marginMode.equalsIgnoreCase(verified.marginMode()) || state.leverage != verified.leverage()) {
+                                            throw new IllegalStateException("TESTNET 实际保证金或杠杆与目标配置不一致");
+                                        }
                                     }
                                 }
                             } catch (RuntimeException ex) {

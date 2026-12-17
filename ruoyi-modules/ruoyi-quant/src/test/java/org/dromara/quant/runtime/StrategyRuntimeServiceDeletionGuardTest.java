@@ -5,8 +5,8 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -34,8 +34,13 @@ class StrategyRuntimeServiceDeletionGuardTest {
     private org.dromara.quant.exchange.ExchangeGateway exchangeGateway;
     @Mock
     private org.dromara.quant.execution.TradeExecutionApplicationService tradeExecutionApplicationService;
-    @InjectMocks
-    private StrategyRuntimeService service;
+    private StrategyRuntimeDeletionGuardService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new StrategyRuntimeDeletionGuardService(
+            runtimeExtensionCoordinator, protectionOrderService, stateService, executionRecordService);
+    }
 
     @Test
     void unresolvedPersistedExecutionPreventsStrategyDeletion() {
@@ -45,14 +50,14 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(stateService.findUnclosed()).thenReturn(List.of());
         when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of(record));
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), Set.of(), java.util.Map.of()));
     }
 
     @Test
     void unresolvedExtensionFactsAreCheckedOnlyForTheOwningPlugin() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds("dual_hedge_slope")).thenReturn(Set.of(10L));
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), "dual_hedge_slope"));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), "dual_hedge_slope", java.util.Map.of()));
 
         org.mockito.Mockito.verify(runtimeExtensionCoordinator).unresolvedInstanceIds("dual_hedge_slope");
         org.mockito.Mockito.verify(runtimeExtensionCoordinator, org.mockito.Mockito.never()).unresolvedInstanceIds();
@@ -63,7 +68,7 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), Set.of(), java.util.Map.of()));
     }
 
     @Test
@@ -94,7 +99,7 @@ class StrategyRuntimeServiceDeletionGuardTest {
         record.setId(99L);
         when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of(record));
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L, java.util.Map.of()));
     }
 
     @Test
@@ -102,7 +107,7 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of());
         when(protectionOrderService.hasUnresolvedOrdersForStrategy(20L)).thenReturn(true);
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L, java.util.Map.of()));
     }
 
     @Test
@@ -112,7 +117,7 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(runtimeExtensionCoordinator.hasUnresolvedFactsForStrategy("dual_hedge_slope", 20L))
             .thenReturn(true);
 
-        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "dual_hedge_slope", 20L));
+        assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "dual_hedge_slope", 20L, java.util.Map.of()));
     }
 
     @Test
@@ -122,6 +127,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(false);
         when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of());
 
-        assertFalse(service.hasUnresolvedPositionFacts(Set.of(10L)));
+        assertFalse(service.hasUnresolvedPositionFacts(Set.of(10L), Set.of(), java.util.Map.of()));
     }
 }

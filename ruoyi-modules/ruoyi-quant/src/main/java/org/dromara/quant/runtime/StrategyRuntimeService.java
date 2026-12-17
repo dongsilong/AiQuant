@@ -1,6 +1,8 @@
 package org.dromara.quant.runtime;
 
 import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -27,6 +29,7 @@ import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.notification.PaperTradeNotificationContext;
+import org.dromara.quant.notification.StrategyOpenNotification;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -122,6 +125,8 @@ public class StrategyRuntimeService {
      */
     private final StrategyPluginRegistry pluginRegistry;
     private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
+    private final StrategyRuntimeDeletionGuardService runtimeDeletionGuardService;
+    private final StrategySymbolRuntimeToggleService strategySymbolRuntimeToggleService;
     /**
      * 交易所统一网关。
      */
@@ -484,35 +489,7 @@ public class StrategyRuntimeService {
      * 更新指定策略交易对的独立运行开关。等待当前开仓决策/派单临界区结束后再返回。
      */
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
-        if (strategySymbolId == null) {
-            throw new org.dromara.common.core.exception.ServiceException("策略交易对绑定标识不能为空");
-        }
-        // 分布式锁让暂停接口等待其他节点正在执行的开仓决策/派单结束后再返回。
-        RLock distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
-        distributedLock.lock();
-        try {
-            QuantStrategySymbol binding = strategySymbolMapper.selectById(strategySymbolId);
-            if (binding == null) {
-                throw new org.dromara.common.core.exception.ServiceException("策略交易对绑定不存在");
-            }
-            boolean stateChanged = !Objects.equals(binding.getRuntimeEnabled(), enabled);
-            binding.setRuntimeEnabled(enabled);
-            // 相同状态的重复请求直接视为成功，避免受 JDBC affected-rows 配置影响。
-            if (stateChanged && strategySymbolMapper.updateById(binding) != 1) {
-                throw new org.dromara.common.core.exception.ServiceException("保存策略交易对运行状态失败");
-            }
-            runtimeExtensionCoordinator.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
-            activeRuntimes.values().stream()
-                .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
-                .forEach(runtime -> {
-                    synchronized (runtime.entryDispatchLock) {
-                        runtime.runtimeEnabled = enabled;
-                        runtime.strategySymbol.setRuntimeEnabled(enabled);
-                    }
-                });
-        } finally {
-            if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
-        }
+        strategySymbolRuntimeToggleService.setRuntimeEnabled(strategySymbolId, enabled, activeRuntimes.values());
     }
 
     private static String strategySymbolRuntimeLockKey(Long strategySymbolId) {
@@ -711,53 +688,17 @@ public class StrategyRuntimeService {
         if (instanceIds == null || instanceIds.isEmpty()) {
             return false;
         }
-        return hasUnresolvedPositionFacts(instanceIds, runtimeExtensionCoordinator.unresolvedInstanceIds());
+        return runtimeDeletionGuardService.hasUnresolvedPositionFacts(instanceIds,
+            runtimeExtensionCoordinator.unresolvedInstanceIds(), activeRuntimes);
     }
 
     public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, String pluginCode) {
-        if (instanceIds == null || instanceIds.isEmpty()) {
-            return false;
-        }
-        return hasUnresolvedPositionFacts(instanceIds, runtimeExtensionCoordinator.unresolvedInstanceIds(pluginCode));
+        return runtimeDeletionGuardService.hasUnresolvedPositionFacts(instanceIds, pluginCode, activeRuntimes);
     }
 
     /** 删除策略定义前同时按策略身份检查历史执行与保护事实，避免实例 ID 缺失时漏检。 */
     public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, String pluginCode, Long strategyId) {
-        if (strategyId == null) {
-            throw new IllegalArgumentException("策略删除事实检查必须提供策略 ID");
-        }
-        if (instanceIds != null && !instanceIds.isEmpty()
-            && hasUnresolvedPositionFacts(instanceIds, pluginCode)) {
-            return true;
-        }
-        return !executionRecordService.findUnresolvedByStrategy(strategyId).isEmpty()
-            || protectionOrderService.hasUnresolvedOrdersForStrategy(strategyId)
-            || runtimeExtensionCoordinator.hasUnresolvedFactsForStrategy(pluginCode, strategyId);
-    }
-
-    private boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, Set<Long> unresolvedExtensionInstances) {
-        if (unresolvedExtensionInstances.stream().anyMatch(instanceIds::contains)) {
-            return true;
-        }
-        if (protectionOrderService.hasUnresolvedOrdersForInstances(instanceIds)) {
-            return true;
-        }
-        if (stateService.findUnclosed().stream()
-            .anyMatch(state -> instanceIds.contains(state.getInstanceId()))) {
-            return true;
-        }
-        for (Long instanceId : instanceIds) {
-            if (!executionRecordService.findUnresolvedByStrategyInstance(instanceId).isEmpty()) {
-                return true;
-            }
-            ActiveRuntime runtime = activeRuntimes.get(instanceId);
-            if (runtime != null && (runtime.hasPendingAction()
-                || runtime.position != null && runtime.position.getQuantity() != null
-                    && runtime.position.getQuantity().signum() != 0)) {
-                return true;
-            }
-        }
-        return false;
+        return runtimeDeletionGuardService.hasUnresolvedPositionFacts(instanceIds, pluginCode, strategyId, activeRuntimes);
     }
 
     /**
@@ -1446,14 +1387,6 @@ public class StrategyRuntimeService {
         entryMarketDataService.onEntryMaMarketEvent(runtime, event, this::scheduleEntryMaRecoveryEvaluation);
     }
 
-    private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
-        return marketDataReadinessService.entryMaMarketBlockReason(runtime, snapshot);
-    }
-
-    private String marketEventFreshnessFailure(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        return marketDataReadinessService.marketEventFreshnessFailure(runtime, event);
-    }
-
     private boolean ensureRuntime(QuantStrategyInstance instance) {
         Long strategySymbolId = instance.getStrategySymbolId();
         if (strategySymbolId == null) return ensureRuntimeLocked(instance);
@@ -1486,11 +1419,15 @@ public class StrategyRuntimeService {
 
         if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
             Map<String, Object> params = mergedParams(strategy, strategySymbol);
+            StrategyRuntimeInstanceSnapshot instanceSnapshot = new StrategyRuntimeInstanceSnapshot(
+                instance.getId(), instance.getStrategyId(), instance.getStrategySymbolId(), instance.getCredentialId());
+            StrategyRuntimeDefinitionSnapshot strategySnapshot = new StrategyRuntimeDefinitionSnapshot(
+                strategy.getId(), strategy.getPluginCode(), strategy.getDefaultLeverage(), strategy.getDefaultMarginMode());
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
             StrategyRuntimeExtension.RuntimeAdmission admission =
                 new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true);
             if (!runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
-                runtimeExtensionCoordinator.recoverBeforeAdmission(plugin, instance, strategy, params);
+                runtimeExtensionCoordinator.recoverBeforeAdmission(plugin, instanceSnapshot, strategySnapshot, params);
                 Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectedAdmission =
                     ((StrategyRuntimeExtension) plugin).inspectRuntimeAdmission(instance.getId(), tradingAllowed);
                 if (inspectedAdmission.isEmpty()) {
@@ -1510,7 +1447,7 @@ public class StrategyRuntimeService {
                 // 否则余额/持仓缓存不会初始化，交易准备将持续停留在 BALANCE_SNAPSHOT。
                 accountStreamFactory = () -> userDataStreamHub.subscribe(credential, event -> { });
             }
-            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params, admission, accountStreamFactory);
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instanceSnapshot, strategySnapshot, params, admission, accountStreamFactory);
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
@@ -1810,7 +1747,7 @@ public class StrategyRuntimeService {
                     if (!runtime.closed && runtime.latestDecisionMarketEvent == candidate) {
                         onMarketEvent(runtime, candidate);
                         if (runtime.latestMaBlockedEntryEvent == candidate
-                            && marketEventFreshnessFailure(runtime, candidate) == null) {
+                            && marketDataReadinessService.marketEventFreshnessFailure(runtime, candidate) == null) {
                             // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
                             runtime.lastEntryMaRecoveryEvaluationEvent = null;
                         }
@@ -1851,7 +1788,7 @@ public class StrategyRuntimeService {
                 runtime.symbol.getSymbol(), event.price(), event.type());
         }
         long callbackStartedNanos = System.nanoTime();
-        String freshnessFailure = marketEventFreshnessFailure(runtime, event);
+        String freshnessFailure = marketDataReadinessService.marketEventFreshnessFailure(runtime, event);
         if (freshnessFailure != null) {
             reportExpiredMarketEvent(runtime, event, freshnessFailure, "STRATEGY_ENTRY", callbackStartedNanos, -1L, -1L);
             return;
@@ -1864,7 +1801,7 @@ public class StrategyRuntimeService {
                 if (runtime.closed) {
                     return;
                 }
-                String lockFreshnessFailure = marketEventFreshnessFailure(runtime, event);
+                String lockFreshnessFailure = marketDataReadinessService.marketEventFreshnessFailure(runtime, event);
                 if (lockFreshnessFailure != null) {
                     reportExpiredMarketEvent(runtime, event, lockFreshnessFailure, "RUNTIME_LOCK", callbackStartedNanos,
                         runtimeLockRequestedNanos, runtimeLockAcquiredNanos);
@@ -3180,15 +3117,22 @@ public class StrategyRuntimeService {
             state.setProtectionRecoveryRequired(true);
             state.setRecoveryRequired(true);
             runtime.protectionDegraded = true;
-            clearPending(state);
-            stateService.save(state);
-            stateService.updateProtectionRecoveryState(state.getId(), true,
-                Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
             ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, idempotencyKey, paper ? null : filledOpen, openTime);
-            notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, signal.get().reason());
+            StrategyOpenNotification openNotification = paper ? null
+                : openNotificationSnapshot(confirmedOpen, runtime, leverage, openRatio, signal.get().reason(), openedContext);
+            if (openNotification != null) {
+                runtimeNotificationService.appendOpenNotificationSnapshot(state, openNotification);
+            }
+            clearPending(state);
+            stateService.save(state);
+            stateService.updateProtectionRecoveryState(state.getId(), true,
+                Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+            if (openNotification != null) {
+                runtimeNotificationService.notifyOpenSafely(openNotification, runtime);
+            }
             log.info("******实时策略开仓 instanceId={} symbol={} direction={} price={} slopePercent={} degrees={} quantity={} reason={}",
                 runtime.instance.getId(), runtime.symbol.getSymbol(), direction, context.currentPrice(),
                 decisionSlope == null ? null : decisionSlope.slopePercent(),
@@ -4897,6 +4841,28 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 freezeFilledProtection(runtime);
                 freezeOrderEntryPrice(runtime.state, order, runtime.partialOpenProtectionVerified);
                 runtime.state.setStatus("OPEN");
+                runtime.state.setProtectionRecoveryRequired(true);
+                runtime.state.setRecoveryRequired(true);
+                runtime.protectionDegraded = true;
+                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                Instant openTime = order.updateTime() != null ? order.updateTime() : runtime.state.getOpenedAt() == null ? null
+                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                if (runtime.state.getOpenedAt() == null && openTime != null) {
+                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+                }
+                String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                    ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+                if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
+                    log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                } else {
+                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, openTime);
+                    StrategyContext notificationContext = recoveryContext(runtime);
+                    StrategyOpenNotification notification = openNotificationSnapshot(confirmedOpen, runtime, leverage,
+                        openRatio, "未知执行恢复后确认开仓成交", notificationContext);
+                    runtimeNotificationService.appendOpenNotificationSnapshot(runtime.state, notification);
+                }
                 clearPending(runtime.state);
                 runtime.partialOpenProtectionVerified = false;
                 updateOtherRecoveryState(runtime.state, false, false);
@@ -4907,22 +4873,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
                      runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
                 }
-                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-                int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-                Instant openTime = order.updateTime() != null ? order.updateTime() : runtime.state.getOpenedAt() == null ? null
-                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-                if (runtime.state.getOpenedAt() == null && openTime != null) {
-                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
-                    stateService.save(runtime.state);
-                }
-                String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
-                    ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
-                if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
-                    log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
-                        runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                } else {
-                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                    notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "未知执行恢复后确认开仓成交");
+                if (runtime.state.getOpenNotificationSnapshot() != null) {
+                    runtimeNotificationService.notifyOpenSafely(null, runtime);
                 }
         return true;
     }
@@ -5162,6 +5114,24 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         boolean recoveredCloseFill = !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
             && (executed.signum() > 0 || concurrentProtectionFill != null) && runtime.position != null;
         if (recoveredOpenFill) {
+            runtime.state.setProtectionRecoveryRequired(true);
+            runtime.state.setRecoveryRequired(true);
+            runtime.protectionDegraded = true;
+            String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+            if (confirmedOpenKey != null && !confirmedOpenKey.isBlank()) {
+                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
+                    ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                int leverage = runtime.strategySymbol.getLeverage() == null
+                    ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order,
+                    order.updateTime() == null ? Instant.now() : order.updateTime());
+                StrategyOpenNotification notification = openNotificationSnapshot(confirmedOpen, runtime, leverage,
+                    openRatio, "开仓订单终态部分成交后确认持仓", recoveryContext(runtime));
+                runtimeNotificationService.appendOpenNotificationSnapshot(runtime.state, notification);
+            }
+        }
+        if (recoveredOpenFill) {
             freezeOrderEntryPrice(runtime.state, order, true);
             updateOtherRecoveryState(runtime.state, true, false);
             runtime.protectionDegraded = true;
@@ -5195,9 +5165,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
                     log.warn("终态部分成交恢复已确认持仓，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
-                } else {
-                    ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
-                    notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "开仓订单终态部分成交后确认持仓");
+                } else if (runtime.state.getOpenNotificationSnapshot() != null) {
+                runtimeNotificationService.notifyOpenSafely(null, runtime);
                 }
             } else if (recoveredCloseFill) {
                 ensureHardStop(runtime);
@@ -5631,7 +5600,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 int leverage = runtime.strategySymbol.getLeverage() == null
                     ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
                 ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, key, null, confirmedAt);
-                notifyOpenSafely(confirmedOpen, runtime, leverage, openRatio, "PAPER 未知执行恢复后确认本地结算成交");
                 BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                     : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
                 StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
@@ -5794,17 +5762,41 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     /**
      * 通知属于交易事实的旁路投递；通知设施故障不得跳过开仓后的硬止损和动态保护同步。
      */
-    private void notifyOpenSafely(ConfirmedOpenExecution execution, ActiveRuntime runtime, int leverage,
-                                  BigDecimal openRatio, String reason) {
-        if (execution.source() == ConfirmedOpenExecution.Source.PAPER_SETTLEMENT) {
-            return;
+    private StrategyOpenNotification openNotificationSnapshot(ConfirmedOpenExecution execution, ActiveRuntime runtime,
+                                                               int leverage, BigDecimal openRatio, String reason,
+                                                               StrategyContext context) {
+        List<ProtectionSignal> signals = List.of();
+        if (context != null) {
+            try {
+                signals = protectionSignals(runtime, context, frozenParams(runtime));
+            } catch (RuntimeException ex) {
+                log.warn("开仓通知保护目标暂不能计算，保留恢复快照并继续保护同步 instanceId={} symbol={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
+            }
         }
-        try {
-            notificationService.notifyOpen(execution, runtime.strategy, runtime.credential.getId(), leverage, openRatio, reason);
-        } catch (RuntimeException ex) {
-            log.error("开仓成交已确认，但开仓通知入队失败；继续执行止盈止损保护同步 instanceId={} symbol={} positionId={}",
-                runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.position == null ? null : runtime.position.getId(), ex);
+        String targets = signals.isEmpty() ? "保护目标同步中"
+            : signals.stream().map(signal -> signal.type() + "=" + (signal.triggerPrice() == null ? "N/A"
+                : signal.triggerPrice().stripTrailingZeros().toPlainString())
+                + (signal.stepIndex() > 0 ? "(第" + signal.stepIndex() + "阶)" : ""))
+                .collect(java.util.stream.Collectors.joining(", "));
+        String protectionStatus = Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery())
+            ? "UNKNOWN，保护状态待核验"
+            : Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired())
+                ? "待交易所确认" : "交易所已确认";
+        return new StrategyOpenNotification(execution, runtime.strategy.getStrategyName(), leverage, openRatio,
+            reason, runtime.state.getStopLossPrice(), runtime.state.getHighestStep(),
+            runtime.state.getConfirmedProtectionStep(), runtime.state.getFirstTakeProfitTriggered(),
+            runtime.state.getFirstTakeProfitTargetQty(), protectionStatus, targets);
+    }
+
+    private StrategyContext recoveryContext(ActiveRuntime runtime) {
+        BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
+        if (current == null || current.signum() <= 0) {
+            current = runtime.position == null ? null : runtime.position.getMarkPrice();
         }
+        return current == null || current.signum() <= 0 ? null : buildContext(runtime, current,
+            new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
+                runtime.strategySymbol.getIntervalCode(), current, null, Instant.now()));
     }
 
     /**

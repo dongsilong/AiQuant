@@ -9,6 +9,7 @@ import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -58,6 +59,39 @@ class DualHedgeProtectionCoordinatorTest {
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
         verify(stateService).updateProtectionRecoveryState(22L, false, false);
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+    @Test
+    void synchronizesAndConfirmsTheDualHedgeOwnedTrailingStepAfterExchangeConfirmation() {
+        var shortPosition = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setId(22L);
+        state.setPositionId(12L);
+        state.setPositionCycleKey("short-cycle");
+        state.setDirection("SHORT");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setFrozenLeverage(5);
+        state.setInitialPositionQty(new BigDecimal("2"));
+        state.setMaximumReturnRate(new BigDecimal("19.99"));
+        state.setFirstTakeProfitTriggered(true);
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition,
+                new BigDecimal("0.04"), state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(protectionService.confirmedProtectionStep(3L, shortPosition, "DUAL_HEDGE_STEP_SL")).thenReturn(2);
+        when(stateService.confirmHedgeProtectionStep(state, 2, new BigDecimal("98.039215686275"))).thenReturn(1);
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
+
+        var signalCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(protectionService).syncStrategyProtections(eq(3L), eq(shortPosition), eq(new BigDecimal("2")),
+            signalCaptor.capture(), eq(true));
+        assertEquals("DUAL_HEDGE_STEP_SL", ((org.dromara.quant.strategy.ProtectionSignal)
+            signalCaptor.getValue().getFirst()).type());
+        assertEquals(new BigDecimal("98.039215686275"),
+            ((org.dromara.quant.strategy.ProtectionSignal) signalCaptor.getValue().getFirst()).triggerPrice());
+        verify(stateService).confirmHedgeProtectionStep(state, 2, new BigDecimal("98.039215686275"));
     }
 
     @Test
