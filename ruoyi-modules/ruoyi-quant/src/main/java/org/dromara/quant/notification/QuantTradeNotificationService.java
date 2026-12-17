@@ -81,6 +81,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     @Autowired
     private QuantCredentialMapper credentialMapper;
     @Autowired
+    private QuantNotificationEventRecorder notificationEventRecorder;
+    @Autowired
     private StrategyOrderIntentMapper strategyOrderIntentMapper;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> blockedNoticeTimes = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -1954,6 +1956,10 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     }
 
     private boolean send(Long credentialId, String subject, String content, String eventKey) {
+        if (eventKey != null && !eventKey.isBlank()
+            && (subject != null && (subject.startsWith("量化开仓通知 - ") || subject.startsWith("量化平仓通知 - ")))) {
+            return recordConfirmedTradeEvent(credentialId, subject, content, eventKey);
+        }
         boolean persisted = true;
         // 站内消息也走 Outbox，避免即时推送失败后仍被误标记为已发送。
         QuantNotification systemNotification = new QuantNotification();
@@ -2021,6 +2027,48 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             }
         }
         return persisted;
+    }
+
+    private boolean recordConfirmedTradeEvent(Long credentialId, String subject, String content, String eventKey) {
+        QuantCredential credential = credentialId == null ? null : credentialMapper.selectById(credentialId);
+        if (credential == null || credential.getRunMode() == null
+            || !Set.of("TESTNET", "LIVE").contains(credential.getRunMode().toUpperCase(java.util.Locale.ROOT))) {
+            log.error("交易所开平仓通知缺少有效凭证运行模式，事件事实未入队 credentialId={} eventKey={}", credentialId, eventKey);
+            return false;
+        }
+        boolean open = subject.startsWith("量化开仓通知 - ");
+        String prefix = open ? "量化开仓通知 - " : "量化平仓通知 - ";
+        String title = subject.substring(prefix.length());
+        int directionSeparator = title.lastIndexOf(' ');
+        if (directionSeparator <= 0) {
+            log.error("交易通知主题无法解析交易对和方向 credentialId={} eventKey={} subject={}", credentialId, eventKey, subject);
+            return false;
+        }
+        String symbol = title.substring(0, directionSeparator);
+        String directionText = title.substring(directionSeparator + 1);
+        String direction = "做空".equals(directionText) ? "SHORT" : "做多".equals(directionText) ? "LONG" : null;
+        if (direction == null) {
+            log.error("交易通知主题方向无效 credentialId={} eventKey={} subject={}", credentialId, eventKey, subject);
+            return false;
+        }
+        String eventSource = open ? "EXCHANGE_ORDER"
+            : content != null && content.matches("(?s).*平仓订单: [^\\n,]+, [^\\n]+.*")
+                ? "PROTECTION_ORDERS" : "EXCHANGE_ORDER";
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("subject", subject);
+        payload.put("content", content);
+        payload.put("confirmedAt", LocalDateTime.now(ZoneOffset.UTC).toString());
+        try {
+            notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
+                credentialId, eventKey, open ? "OPEN" : "CLOSE", eventSource,
+                null, null, null, null, symbol, direction, credential.getRunMode(),
+                subject, content, payload));
+            return true;
+        } catch (RuntimeException ex) {
+            log.error("已确认交易通知事件事实写入失败，保留 FACT_PENDING 任务供重试 credentialId={} eventKey={}",
+                credentialId, eventKey, ex);
+            return false;
+        }
     }
 
     /**
