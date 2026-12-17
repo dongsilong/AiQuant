@@ -26,7 +26,7 @@ class StrategyOpenNotificationRecoveryServiceTest {
         state.setPositionCycleKey("cycle-1");
         String snapshot = QuantJsonMapper.writeMap(notification().toMap());
         state.setOpenNotificationSnapshot(snapshot);
-        when(stateService.findPendingOpenNotifications()).thenReturn(List.of(state));
+        when(stateService.findPendingOpenNotificationsAfter(null)).thenReturn(List.of(state));
         when(notificationService.enqueueOpen(any())).thenReturn(false, true);
         when(stateService.clearOpenNotificationSnapshot(state, snapshot)).thenReturn(true);
         var recovery = new StrategyOpenNotificationRecoveryService(stateService, notificationService);
@@ -59,6 +59,37 @@ class StrategyOpenNotificationRecoveryServiceTest {
 
         verify(notificationService, times(2)).enqueueOpen(any());
         verify(stateService, never()).clearOpenNotificationSnapshot(any(), any());
+    }
+
+    @Test
+    void continuesPastTheFirstFiftyRowsWhenEarlierFactsCannotBeEnqueued() throws Exception {
+        var stateService = mock(StrategyPositionStateService.class);
+        var notificationService = mock(StrategyTradeNotificationCapability.class);
+        var firstPage = new java.util.ArrayList<QuantStrategyPositionState>();
+        for (long id = 1; id <= 50; id++) {
+            firstPage.add(state(id));
+        }
+        var laterState = state(51L);
+        when(stateService.findPendingOpenNotificationsAfter(null)).thenReturn(firstPage);
+        when(stateService.findPendingOpenNotificationsAfter(50L)).thenReturn(List.of(laterState));
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        when(notificationService.enqueueOpen(any())).thenAnswer(invocation -> attempts.incrementAndGet() == 51);
+        when(stateService.clearOpenNotificationSnapshot(eq(laterState), any())).thenReturn(true);
+
+        new StrategyOpenNotificationRecoveryService(stateService, notificationService).recoverPendingOpenNotifications();
+
+        verify(notificationService, times(51)).enqueueOpen(any());
+        verify(stateService).clearOpenNotificationSnapshot(eq(laterState), any());
+    }
+
+    private static QuantStrategyPositionState state(long id) throws Exception {
+        var state = new QuantStrategyPositionState();
+        state.setId(id);
+        state.setInstanceId(30L);
+        state.setPositionId(40L);
+        state.setPositionCycleKey("cycle-" + id);
+        state.setOpenNotificationSnapshot(QuantJsonMapper.writeMap(notification().toMap()));
+        return state;
     }
 
     private static StrategyOpenNotification notification() {
