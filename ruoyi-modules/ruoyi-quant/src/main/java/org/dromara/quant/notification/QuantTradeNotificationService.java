@@ -229,8 +229,9 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         Instant from = to.minus(Duration.ofDays(6));
         ExchangeGateway.OrderSnapshot order = gateway.queryOrder(exchangeCredential, symbol, orderId, null);
         if (order == null || !orderId.equals(order.orderId()) || !symbol.equalsIgnoreCase(order.symbol())
-            || !"FILLED".equalsIgnoreCase(order.status()) || order.executedQuantity() == null
-            || order.executedQuantity().signum() <= 0) {
+            || order.status() == null
+            || !Set.of("FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH").contains(order.status().toUpperCase(java.util.Locale.ROOT))
+            || order.executedQuantity() == null || order.executedQuantity().signum() <= 0) {
             return null;
         }
         List<ExchangeGateway.TradeSnapshot> fills = gateway.queryTradesByOrder(
