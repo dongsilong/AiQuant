@@ -114,6 +114,40 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedUnattributedProtectionOrdersAreFoundByStrategyAccountWhenInstancesAreMissing() {
+        when(mapper.selectCount(any())).thenReturn(0L);
+        when(mapper.countUnattributedLegacyOrdersForStrategy(20L,
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED")))
+            .thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedOrdersForStrategy(20L));
+
+        verify(mapper).countUnattributedLegacyOrdersForStrategy(20L,
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED"));
+    }
+
+    @Test
+    void strategyLevelLegacyProtectionQueryUsesAccountBindingsAndIgnoresOtherStrategyInstances() throws Exception {
+        var dataSource = new DriverManagerDataSource("jdbc:h2:mem:protection_strategy_mapper_" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(new org.apache.ibatis.session.Configuration());
+        factory.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/QuantProtectionOrderMapper.xml"));
+        var configuration = Objects.requireNonNull(factory.getObject()).getConfiguration();
+        var sql = configuration.getMappedStatement(
+            "org.dromara.quant.protection.mapper.QuantProtectionOrderMapper.countUnattributedLegacyOrdersForStrategy")
+            .getBoundSql(java.util.Map.of("statuses", List.of("NEW"), "strategyId", 20L)).getSql()
+            .replaceAll("\\s+", " ");
+
+        assertTrue(sql.contains("p.credential_id IN"));
+        assertTrue(sql.contains("FROM quant_strategy_account"));
+        assertTrue(sql.contains("WHERE strategy_id=?"));
+        assertTrue(sql.contains("p.strategy_instance_id IS NULL"));
+        assertTrue(sql.contains("owner.strategy_id <> ?"));
+    }
+
+    @Test
     void unresolvedLegacyProtectionOrdersAreAttributedByExactPositionCycle() {
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.countUnresolvedLegacyOrdersForInstances(java.util.Set.of(10L),
