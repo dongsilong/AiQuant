@@ -23,6 +23,8 @@ class StrategyRuntimeLeaseServiceTest {
             assertTrue(mapperXml.contains("INSERT IGNORE"));
             assertTrue(mapperXml.contains("lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}"));
             assertTrue(mapperXml.contains("i.strategy_id=#{scopeStrategyId}"));
+            assertTrue(mapperXml.contains("i.status='RUNNING'"));
+            assertTrue(mapperXml.contains("status='RUNNING'"));
             assertTrue(mapperXml.contains("lease_type='TRADE' AND scope_strategy_id=0"));
             assertTrue(mapperXml.contains("lease_until=DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND)"));
             assertTrue(mapperXml.contains("lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()"));
@@ -36,6 +38,18 @@ class StrategyRuntimeLeaseServiceTest {
             Long.class, String.class, int.class, Long.class).getParameterTypes()[7]);
         assertEquals(Long.class, type.getMethod("currentEpoch", Long.class, Long.class, String.class, String.class,
             Long.class, String.class, Long.class).getParameterTypes()[6]);
+    }
+
+    @Test
+    void stoppedInstanceCannotPassEntryAdmissionButProtectionLeaseChecksRemainSeparate() {
+        var mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.countRunningInstance(1L, 99L, 2L)).thenReturn(0L, 1L);
+
+        assertThrows(IllegalStateException.class, () -> service.requireEntryEnabled(1L, 99L, 2L));
+        service.requireEntryEnabled(1L, 99L, 2L);
+
+        verify(mapper, times(2)).countRunningInstance(1L, 99L, 2L);
     }
 
     @Test
