@@ -342,6 +342,10 @@ class TradeDecisionRepositoryTest {
 
         repository.writeBatch(List.of(fill));
 
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).selectByEventKey(
+            org.mockito.ArgumentMatchers.eq(TradeDecisionLogRepository.key("X:1:open-1")));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).selectByEventKey(
+            org.mockito.ArgumentMatchers.eq(TradeDecisionLogRepository.key("O:1:BTCUSDT:99")));
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).selectFillTotals(org.mockito.ArgumentMatchers.anyString());
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
