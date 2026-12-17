@@ -186,6 +186,15 @@ public class StrategyRuntimeLeaseService {
     }
 
     /** 最终交易边界只检查 TRADE 租约。 */
+    /** 新开仓专用状态栅栏；不用于平仓、保护单或恢复路径。 */
+    public void requireEntryEnabled(Long instanceId, Long strategyId, Long credentialId) {
+        Long running = instanceId == null || strategyId == null || credentialId == null
+            ? null : mapper.countRunningInstance(instanceId, strategyId, credentialId);
+        if (running == null || running != 1L) {
+            throw new IllegalStateException("策略实例已停止或身份不匹配，拒绝新开仓 instanceId=" + instanceId);
+        }
+    }
+
     public void requireCurrentOwner(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
         requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE, null);
     }
