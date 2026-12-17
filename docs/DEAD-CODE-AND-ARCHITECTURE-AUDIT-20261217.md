@@ -1089,3 +1089,23 @@
 - 已静态核实三种账本的职责粒度、LIVE/TESTNET 分流、唯一身份、冲突处理和主要事务边界。
 - 已审查 Journal/Allocation 的 Mapper XML、服务单元测试及 MySQL 集成测试源码。
 - 未运行 Maven 编译、单元测试、MySQL 集成测试或 CI；未修改业务代码、SQL 或数据库。
+
+
+**26.5 重复 UPDATE 的最小修复与边界修正**
+
+进一步结合 `StrategyFillJournalService.attribute` 的完整实现与 `TradingReconciliationTransactionTest`，确认 Journal 服务在 Allocation 成功后会自行通过 `QuantTradeMapper.update(... CAS ...)` 回填主账本归属。此前报告将同步服务中的第二次 `updateById` 判断为冗余写入，这一判断只对数据库写入层面成立；但同步服务仍需要将已确认归属刷新到当前内存 `QuantTrade entity`，供后续 `tradeFillLifecycle.onReconciledFill` 使用。
+
+已在本轮做最小修复：
+- 保留 `mergeStrategyAttribution(entity, sourceOrder)`，继续校验并刷新当前内存实体。
+- 移除其后的第二次 `tradeMapper.updateById(entity)`。数据库归属仍由 `StrategyFillJournalService.attribute` 的事务内 CAS 负责。
+- 保留 `projectionDirty = true`，不改变周期投影标脏行为。
+- 将 `liveMainTradeBackfillsStrategyAttributionOnlyAfterAllocationIsConfirmed` 测试改为 `liveMainTradeRefreshesInMemoryAttributionAfterJournalConfirmsAtomicBackfill`，验证实体归属仍刷新，同时该分支不再调用第二次 `updateById`。
+
+这项修复依赖既有调用契约：`fillJournal.attribute(...)` 返回 ATTRIBUTED，意味着 Allocation、主账本 CAS 和 Journal 状态已在该服务事务中完成；如果该契约未来改变，调用方必须重新评估。当前 MySQL 集成测试源码覆盖了 CAS 成功/失败的原子性，但本轮未实际运行。
+
+**本轮代码变更：**
+- `TradingReconciliationService.java`：删除 LIVE 成功归属分支中的第二次主账本 UPDATE，仅刷新内存实体。
+- `TradingReconciliationTransactionTest.java`：更新对应测试名称与断言，确保内存实体归属正确且不再重复更新 Mapper。
+- 未修改 SQL、Mapper XML、表结构或其他交易执行逻辑。
+
+**验证状态：** 已通过 GitHub Contents API 回读代码与测试文件并检查修改片段；未运行 Maven 编译、单元测试、MySQL 集成测试或 CI。因此这属于源码级修复，尚未达到运行时验收。
