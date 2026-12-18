@@ -3037,7 +3037,7 @@ public class StrategyRuntimeService {
                     decisionLogs.order(runtime.credential.getId(), filledOpen);
                 }
                 if (filledOpen == null || !"FILLED".equalsIgnoreCase(filledOpen.status())
-                    || !matchesConfirmedOpenOrder(filledOpen, runtime.symbol.getSymbol(), direction, executionResult.orderId(), executionResult.clientOrderId())
+                    || !StrategyPendingOrderFacts.matchesConfirmedOpenOrder(filledOpen, runtime.symbol.getSymbol(), direction, executionResult.orderId(), executionResult.clientOrderId())
                     || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0
                     || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0
                     || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
@@ -4450,21 +4450,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             state.getPendingNotFoundConfirmations());
     }
 
-    static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
-                                             Long expectedOrderId, String expectedClientOrderId) {
-        if (order == null || symbol == null || direction == null || order.orderId() == null
-            || !symbol.equalsIgnoreCase(order.symbol())
-            || expectedOrderId == null && (expectedClientOrderId == null || expectedClientOrderId.isBlank())
-            || expectedOrderId != null && !expectedOrderId.equals(order.orderId())
-            || expectedClientOrderId != null && !expectedClientOrderId.isBlank()
-                && !expectedClientOrderId.equals(order.clientOrderId())) {
-            return false;
-        }
-        String expectedSide = "LONG".equalsIgnoreCase(direction) ? "BUY"
-            : "SHORT".equalsIgnoreCase(direction) ? "SELL" : null;
-        return expectedSide != null && expectedSide.equalsIgnoreCase(order.side());
-    }
-
     private static boolean StrategyPendingOrderFacts.hasExactOrderIdentity(ExchangeGateway.OrderSnapshot order, String symbol, Long expectedOrderId,
                                                          String expectedClientOrderId) {
         return order != null && symbol.equalsIgnoreCase(order.symbol()) && order.orderId() != null
@@ -4723,7 +4708,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
                 String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
                     ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-                if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                if (!StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
                         expectedOpenOrderId, expectedOpenClientOrderId)
                     || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
                     || runtime.state.getDirection() == null
@@ -4849,7 +4834,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
         String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
             ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-        if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+        if (!StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
                 expectedOpenOrderId, expectedOpenClientOrderId)
             || runtime.position == null || runtime.state.getDirection() == null
             || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
