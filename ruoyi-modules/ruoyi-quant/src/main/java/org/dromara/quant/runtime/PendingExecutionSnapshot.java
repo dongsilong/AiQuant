@@ -1,8 +1,8 @@
 package org.dromara.quant.runtime;
 
-import java.math.BigDecimal;
-
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+
+import java.math.BigDecimal;
 
 /** 待确认执行恢复期间用于检测运行状态变化的不可变身份快照。 */
 record PendingExecutionSnapshot(
