@@ -75,14 +75,20 @@ final class BinanceSdkStreamTransport implements AutoCloseable {
 
     static BinanceSdkStreamTransport market(StreamConnectionInterface connection, String symbol, String interval,
                                             Consumer<String> events, Runnable disconnected, int backlogLimit) {
+        String stage = "CREATE_MARKET_API";
         try {
             var api = new MarketApi(connection);
+            stage = "CONNECT";
             ensureConnected(connection);
+            stage = "SUBSCRIBE_AGGREGATE_TRADES";
             var trades = api.aggregateTradeStreams(new AggregateTradeStreamsRequest().symbol(symbol));
+            stage = "SUBSCRIBE_MARK_PRICE";
             var marks = subscribeMarkPriceAtOneSecond(connection, symbol);
+            stage = "SUBSCRIBE_KLINE";
             var klines = api.klineCandlestickStreams(new KlineCandlestickStreamsRequest().symbol(symbol).interval(Interval.fromValue(interval)));
             return new BinanceSdkStreamTransport(connection, List.of(trades.getInnerQueue(), marks, klines.getInnerQueue()), events, disconnected, backlogLimit);
         } catch (RuntimeException ex) {
+            log.error("Binance SDK 行情流初始化失败 stage={} errorType={}", stage, ex.getClass().getSimpleName());
             // 未连通也必须 stop，SDK stop() 会禁止重连、取消定时器并释放客户端线程。
             stop(connection);
             throw ex;
