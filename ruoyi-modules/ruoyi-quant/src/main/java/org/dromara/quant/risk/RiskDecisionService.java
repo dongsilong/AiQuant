@@ -212,7 +212,35 @@ public class RiskDecisionService {
     public void requireOpenApproved(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
         String reason = refusalReason(credentialId, symbol, notional, runMode, currentKey);
         if (reason != null) {
-            throw new ServiceException("交易前风控未通过[" + reason + "]: " + symbol);
+            throw new OpenRiskRejectedException("交易前风控未通过[" + reason + "]: " + symbol,
+                isSignalInvalidRefusal(reason));
         }
+
+    /**
+     * 判断拒绝是否使当前冻结信号永久失效；动态容量和快照状态仍允许后续重新评估。
+     */
+    private boolean isSignalInvalidRefusal(String reason) {
+        return switch (reason) {
+            case "未配置账户风控", "账户未启用交易白名单", "账户未启用实盘交易",
+                 "单笔订单名义金额超限", "当日亏损达到上限" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * 开仓风控拒绝及其对当前冻结信号的处置语义。
+     */
+    public static final class OpenRiskRejectedException extends RuntimeException {
+        private final boolean signalInvalid;
+
+        public OpenRiskRejectedException(String message, boolean signalInvalid) {
+            super(message);
+            this.signalInvalid = signalInvalid;
+        }
+
+        public boolean signalInvalid() {
+            return signalInvalid;
+        }
+    }
     }
 }
