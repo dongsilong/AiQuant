@@ -20,8 +20,8 @@ public class BinancePositionCheckMain2 {
     private static final Long RECV_WINDOW = 10000L;
 
     private static DerivativesTradingUsdsFuturesRestApi createClient() {
-        String apiKey = "9hKRLOiXLEHCiRHKN8qswRAvpYUPpFjM5i1WdOuOd9e3SUAZRLZOCugDgbKbg2cb";
-        String secretKey = "JtfL6iQ9RjH6WSsvsNVSdhR25OkitaD96ln3p0v6pUjBWELUes0y3OyaBjny2C1U";
+        String apiKey = "9hKRLOiXLEHCiRHKN8qswRAvZRLZOCugDgbKbg2cb";
+        String secretKey = "JtfL6iQ9RjH6LUes0y3OyaBjny2C1U";
 
         ClientConfiguration config = new ClientConfiguration();
         config.setUrl(BASE_URL);
