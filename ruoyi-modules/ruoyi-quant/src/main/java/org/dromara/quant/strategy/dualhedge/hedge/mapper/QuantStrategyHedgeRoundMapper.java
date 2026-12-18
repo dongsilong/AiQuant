@@ -35,6 +35,10 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     /** 统计指定策略仍需恢复的非终态轮次，不依赖实例表记录。 */
     long countUnresolvedByStrategy(@Param("strategyId") Long strategyId);
 
+    /** 仅终止尚未派发且不存在订单或持仓身份的过期入场信号。 */
+    int abortSignalReady(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
+                         @Param("updatedAt") LocalDateTime updatedAt);
+
     /** 只有双腿均确定未发送且没有交易所订单/持仓时才允许结束失败轮次。 */
     int abortFailedOpening(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
                            @Param("updatedAt") LocalDateTime updatedAt);
