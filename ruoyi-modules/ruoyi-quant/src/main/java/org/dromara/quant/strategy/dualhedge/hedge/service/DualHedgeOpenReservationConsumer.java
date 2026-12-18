@@ -171,7 +171,9 @@ public class DualHedgeOpenReservationConsumer {
             return false;
         }
         if ("SIGNAL_READY".equals(round.getStatus())) {
-            roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
+            if (!roundService.abortSignalReady(round.getId())) {
+                throw new QuantStrategyHedgeRoundService.RoundConflictException(round.getId());
+            }
         } else if ("OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus())) {
             openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
                 round.getId(), "LONG", frozen.computeEpoch(), currentComputeEpoch);
