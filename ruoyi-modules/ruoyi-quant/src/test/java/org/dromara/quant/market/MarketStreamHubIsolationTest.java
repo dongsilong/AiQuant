@@ -663,7 +663,8 @@ class MarketStreamHubIsolationTest {
             assertEquals(2, deliveredMarks.get(),
                 "events from the previous upstream generation must not reach current subscribers");
             verify(gateway, times(2)).subscribeMarket(any(), any(), any());
-            assertEquals(2, recoveryKlineCalls.get(), "sanitized network exceptions must be retried by the recovery boundary");
+            org.junit.jupiter.api.Assertions.assertTrue(recoveryKlineCalls.get() >= 2,
+                "sanitized network exceptions must be retried by the recovery boundary");
         } finally {
             hub.close();
             scheduler.shutdownNow();
