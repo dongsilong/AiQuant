@@ -586,7 +586,14 @@ class MarketStreamHubIsolationTest {
     void upstreamDisconnectReconnectsAndRestoresHealthOnlyAfterFreshMark() throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         when(gateway.queryKlines(any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
-        when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
+        var recoveryKlineCalls = new AtomicInteger();
+        when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenAnswer(i -> {
+            if (recoveryKlineCalls.getAndIncrement() == 0) {
+                throw new org.dromara.quant.exchange.ExchangeTradingPort.ExchangeRequestException(
+                    "QUERY_KLINES", null, null, "temporary network failure", "SdkException", "java.io.IOException");
+            }
+            return history(i.getArgument(1));
+        });
         var scheduler = Executors.newScheduledThreadPool(2);
         var properties = new QuantProperties();
         properties.getMarket().setReconnectDelaySeconds(1);
@@ -656,6 +663,7 @@ class MarketStreamHubIsolationTest {
             assertEquals(2, deliveredMarks.get(),
                 "events from the previous upstream generation must not reach current subscribers");
             verify(gateway, times(2)).subscribeMarket(any(), any(), any());
+            assertEquals(2, recoveryKlineCalls.get(), "sanitized network exceptions must be retried by the recovery boundary");
         } finally {
             hub.close();
             scheduler.shutdownNow();
