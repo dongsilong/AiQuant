@@ -1,0 +1,147 @@
+package org.dromara.quant.runtime;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
+import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
+import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
+import org.dromara.quant.util.QuantJsonMapper;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.*;
+
+/** 构建策略决策上下文并读取持仓周期冻结参数。 */
+@RequiredArgsConstructor
+@Service
+class StrategyRuntimeContextService {
+    private final QuantProperties properties;
+    private final ExchangeGateway gateway;
+
+    static StrategyMarketDataCapability marketDataCapability(StrategyPlugin plugin) {
+        return StrategyMarketDataCapability.resolve(plugin);
+    }
+
+    static int referenceKlineLookbackBars(StrategyPlugin plugin, Map<String, Object> params) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability == null ? 0 : capability.referenceKlineLookbackBars(params);
+    }
+
+    static boolean requiresEntryMarketData(StrategyPlugin plugin, Map<String, Object> params) {
+        StrategyMarketDataCapability capability = marketDataCapability(plugin);
+        return capability != null && capability.requiresEntryMarketData(params);
+    }
+
+    static StrategyPositionLifecyclePolicy positionLifecyclePolicy(StrategyPlugin plugin) {
+        return StrategyPositionLifecyclePolicy.resolve(plugin);
+    }
+
+    static StrategyProtectionPolicy protectionPolicy(StrategyPlugin plugin) {
+        return StrategyProtectionPolicy.resolve(plugin);
+    }
+
+    /** 将均线阻断原因与同一版本的行情快照写入决策日志。 */
+    String entryMaMarketDiagnostic(ActiveRuntime runtime, EntryMaSnapshot snapshot, String blockReason) {
+        Instant now = Instant.now();
+        return "1分钟均线行情不可用，禁止开仓；原因=" + blockReason
+            + "；historyReady=" + snapshot.historyReady()
+            + "；streamReady=" + snapshot.streamReady()
+            + "；maReady=" + (snapshot.ma5() != null && snapshot.ma7() != null && snapshot.closedKlines() >= 7)
+            + "；streamEventReady=" + snapshot.ready()
+            + "；closedKlines=" + snapshot.closedKlines() + "/7"
+            + "；lastClosedKlineOpenTime=" + snapshot.lastClosedKlineOpenTime()
+            + "；eventTime=" + snapshot.eventTime()
+            + "；receivedAt=" + snapshot.receivedAt()
+            + "；eventAgeMillis=" + (snapshot.eventTime() == null ? null : java.time.Duration.between(snapshot.eventTime(), now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()))).toMillis())
+            + "；receivedAgeMillis=" + (snapshot.receivedAt() == null ? null : java.time.Duration.between(snapshot.receivedAt(), now).toMillis())
+            + "；maxEventAgeMillis=" + Math.max(1, properties.getMarket().getMaxEventAgeMillis());
+    }
+
+    /**
+     * 构建不暴露基础设施依赖的 StrategyContext 快照。
+     */
+    StrategyContext buildContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event) {
+        QuantPosition position = runtime.position;
+        int leverage = runtime.state != null && runtime.state.getFrozenLeverage() != null ? runtime.state.getFrozenLeverage() : runtime.strategySymbol.getLeverage() == null ?
+         runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+        return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
+ runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
+runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin, runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
+           event.eventTime(), position == null ? BigDecimal.ZERO : position.getQuantity(), runtime.state == null || runtime.state.getInitialPositionQty() == null ?
+            (position == null ? BigDecimal.ZERO : position.getQuantity()) : runtime.state.getInitialPositionQty(), position == null ? BigDecimal.ZERO : position.getMargin(),
+             leverage, runtime.state == null ? null : runtime.state.getHighestPriceSinceEntry(), runtime.state == null ? null : runtime.state.getLowestPriceSinceEntry(),
+            runtime.state != null && Boolean.TRUE.equals(runtime.state.getFirstTakeProfitTriggered()), runtime.state == null || runtime.state.getHighestStep() == null ? 0 :
+               runtime.state.getHighestStep(), runtime.latestMarkPrice != null ? runtime.latestMarkPrice : position == null ? null : position.getMarkPrice());
+    }
+
+    /**
+     * 读取开仓时冻结的策略参数。
+     */
+    Map<String, Object> frozenParams(ActiveRuntime runtime) {
+        if (runtime.state == null || runtime.state.getStrategyParamsSnapshot() == null || runtime.state.getStrategyParamsSnapshot().isBlank()) {
+            return positionLifecyclePolicy(runtime.plugin).legacyPositionParams(runtime.params);
+        }
+        Map<String, Object> frozen = parseParams(runtime.state.getStrategyParamsSnapshot());
+        positionLifecyclePolicy(runtime.plugin).protectionPolicyVersion(frozen);
+        return frozen;
+    }
+
+    StrategyContext recoveryContext(ActiveRuntime runtime) {
+        BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
+        if (current == null || current.signum() <= 0) {
+            current = runtime.position == null ? null : runtime.position.getMarkPrice();
+        }
+        return current == null || current.signum() <= 0 ? null : buildContext(runtime, current,
+            new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
+                runtime.strategySymbol.getIntervalCode(), current, null, Instant.now()));
+    }
+
+    /**
+     * 解析当前持仓应使用的固定硬止损比例。
+     */
+    BigDecimal resolveHardStopRatio(ActiveRuntime runtime) {
+        BigDecimal frozenRatio = null;
+        BigDecimal snapshotRatio = null;
+        if (runtime.position != null && runtime.state != null) {
+            frozenRatio = runtime.state.getFrozenStopLossRatio();
+            if (frozenRatio == null || frozenRatio.signum() <= 0) {
+                snapshotRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
+            }
+        }
+        return StrategyRuntimeHardStopRatio.resolve(frozenRatio, snapshotRatio,
+            runtime.strategy.getDefaultStopLossRatio(), runtime.strategy.getStopLossRatio(),
+            runtime.strategySymbol.getHardStopMarginLossRatio(), runtime.strategy.getHardStopMarginLossRatio());
+    }
+
+    /**
+     * 解析对应业务数据。
+     */
+    Map<String, Object> parseParams(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return QuantJsonMapper.readMap(json);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("策略参数 JSON 无效", ex);
+        }
+    }
+
+    /**
+     * 序列化并保存策略参数 JSON。
+     */
+    String writeParams(Map<String, Object> params) {
+        try {
+            return QuantJsonMapper.writeMap(params);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("策略参数快照序列化失败", ex);
+        }
+    }
+    boolean hasFrozenProtectionFacts(ActiveRuntime runtime) {
+        return !positionLifecyclePolicy(runtime.plugin).requiresFrozenProtectionFacts() || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
+    }
+}

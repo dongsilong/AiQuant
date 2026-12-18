@@ -14,10 +14,10 @@ class StrategyMarketHealthRecoveryTest {
 
     @Test
     void onlyExpiredTradeAndKlineEventsInvalidateDecisionSlope() {
-        assertTrue(StrategyRuntimeService.shouldInvalidateSlopeForExpiredEvent("TRADE"));
-        assertTrue(StrategyRuntimeService.shouldInvalidateSlopeForExpiredEvent("KLINE"));
-        assertFalse(StrategyRuntimeService.shouldInvalidateSlopeForExpiredEvent("MARK"));
-        assertFalse(StrategyRuntimeService.shouldInvalidateSlopeForExpiredEvent("CONNECTED"));
+        assertTrue(StrategyRuntimeDecisionService.shouldInvalidateSlopeForExpiredEvent("TRADE"));
+        assertTrue(StrategyRuntimeDecisionService.shouldInvalidateSlopeForExpiredEvent("KLINE"));
+        assertFalse(StrategyRuntimeDecisionService.shouldInvalidateSlopeForExpiredEvent("MARK"));
+        assertFalse(StrategyRuntimeDecisionService.shouldInvalidateSlopeForExpiredEvent("CONNECTED"));
     }
 
     @Test
@@ -31,42 +31,42 @@ class StrategyMarketHealthRecoveryTest {
             null, java.time.Instant.parse("2026-11-28T06:55:00Z"), true
         ).withStale(true);
 
-        assertTrue(StrategyRuntimeService.isStaleLiveMarketEvent(staleLive));
-        assertFalse(StrategyRuntimeService.isStaleLiveMarketEvent(staleReplay));
+        assertTrue(StrategyMarketDataReadinessService.isStaleLiveMarketEvent(staleLive));
+        assertFalse(StrategyMarketDataReadinessService.isStaleLiveMarketEvent(staleReplay));
     }
 
     @Test
     void mapsStreamStatusEventsToSlopeTelemetryReasons() {
-        assertEquals("STREAM_CONNECTING_OR_RECOVERING", StrategyRuntimeService.slopeBlockReasonForStreamStatus("CONNECTING"));
-        assertEquals("STREAM_DISCONNECTED", StrategyRuntimeService.slopeBlockReasonForStreamStatus("DISCONNECTED"));
-        assertEquals("STREAM_TERMINAL_ERROR", StrategyRuntimeService.slopeBlockReasonForStreamStatus("ERROR"));
-        assertEquals("WAITING_FOR_LIVE_MARKET_EVENT", StrategyRuntimeService.slopeBlockReasonForStreamStatus("CONNECTED"));
+        assertEquals("STREAM_CONNECTING_OR_RECOVERING", StrategyRuntimeDecisionService.slopeBlockReasonForStreamStatus("CONNECTING"));
+        assertEquals("STREAM_DISCONNECTED", StrategyRuntimeDecisionService.slopeBlockReasonForStreamStatus("DISCONNECTED"));
+        assertEquals("STREAM_TERMINAL_ERROR", StrategyRuntimeDecisionService.slopeBlockReasonForStreamStatus("ERROR"));
+        assertEquals("WAITING_FOR_LIVE_MARKET_EVENT", StrategyRuntimeDecisionService.slopeBlockReasonForStreamStatus("CONNECTED"));
     }
 
     @Test
     void restoresHealthOnFreshTradeWhenSharedStreamIsReady() {
-        assertTrue(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "TRADE"));
+        assertTrue(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "TRADE"));
     }
 
     @Test
     void restoresHealthOnFreshKlineWhenSharedStreamIsReady() {
-        assertTrue(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "KLINE"));
-        assertTrue(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "kline"));
+        assertTrue(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "KLINE"));
+        assertTrue(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "kline"));
     }
 
     @Test
     void doesNotRestoreHealthWhenStreamIsNotReady() {
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(false, false, "TRADE"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(false, false, "KLINE"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(false, false, "TRADE"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(false, false, "KLINE"));
     }
 
     @Test
     void replayAndStatusEventsCannotReopenHealthGate() {
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, true, "TRADE"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, true, "KLINE"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "CONNECTED"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "MARK"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, "DISCONNECTED"));
-        assertFalse(StrategyRuntimeService.shouldRestoreMarketHealth(true, false, null));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, true, "TRADE"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, true, "KLINE"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "CONNECTED"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "MARK"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, "DISCONNECTED"));
+        assertFalse(StrategyRuntimeDecisionService.shouldRestoreMarketHealth(true, false, null));
     }
 }

@@ -238,6 +238,10 @@
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeServiceDeletionGuardTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeRetryDelayTest.java</testInclude>
+                                <testInclude>**/PendingCloseExecutionRecoveryTest.java</testInclude>
+                                <testInclude>**/StrategyMarketHealthRecoveryTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataReadinessServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPendingOrderFactsReaderTest.java</testInclude>
                                 <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>

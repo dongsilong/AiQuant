@@ -25,10 +25,10 @@ class ConfirmedOpenOrderValidationTest {
     @Test
     void mapsFilledAndTerminalPartialOrderStatesToDistinctOpenFacts() {
         assertEquals(org.dromara.quant.execution.ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER,
-            StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus("FILLED")));
+            StrategyRuntimeExecutionState.confirmedOpenSource(false, orderWithStatus("FILLED")));
         for (String status : java.util.List.of("CANCELED", "EXPIRED", "REJECTED")) {
             assertEquals(org.dromara.quant.execution.ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER,
-                StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus(status)));
+                StrategyRuntimeExecutionState.confirmedOpenSource(false, orderWithStatus(status)));
         }
     }
 
@@ -36,10 +36,10 @@ class ConfirmedOpenOrderValidationTest {
     void refusesNonTerminalOrdersAsConfirmedOpenFacts() {
         for (String status : java.util.List.of("NEW", "PARTIALLY_FILLED", "PENDING_CANCEL")) {
             assertThrows(IllegalArgumentException.class,
-                () -> StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus(status)));
+                () -> StrategyRuntimeExecutionState.confirmedOpenSource(false, orderWithStatus(status)));
         }
         assertThrows(IllegalArgumentException.class,
-            () -> StrategyRuntimeService.confirmedOpenSource(false, null));
+            () -> StrategyRuntimeExecutionState.confirmedOpenSource(false, null));
     }
 
     @Test

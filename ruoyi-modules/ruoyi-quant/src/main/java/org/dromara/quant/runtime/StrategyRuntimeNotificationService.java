@@ -7,6 +7,7 @@ import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.notification.StrategyOpenNotification;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
+import org.dromara.quant.strategy.ProtectionSignal;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.util.QuantJsonMapper;
@@ -25,6 +26,23 @@ public class StrategyRuntimeNotificationService {
     private final PaperTradingService paperTradingService;
     private final StrategyTradeNotificationCapability notificationService;
     private final StrategyPositionStateService stateService;
+
+    StrategyOpenNotification createOpenNotificationSnapshot(ConfirmedOpenExecution execution, ActiveRuntime runtime,
+            int leverage, BigDecimal openRatio, String reason, List<ProtectionSignal> signals) {
+        String targets = signals == null || signals.isEmpty() ? "保护目标同步中"
+            : signals.stream().map(signal -> signal.type() + "=" + (signal.triggerPrice() == null ? "N/A"
+                : signal.triggerPrice().stripTrailingZeros().toPlainString())
+                + (signal.stepIndex() > 0 ? "(第" + signal.stepIndex() + "阶)" : ""))
+                .collect(java.util.stream.Collectors.joining(", "));
+        String protectionStatus = Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery())
+            ? "UNKNOWN，保护状态待核验"
+            : Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired())
+                ? "待交易所确认" : "交易所已确认";
+        return new StrategyOpenNotification(execution, runtime.strategy.getStrategyName(), leverage, openRatio,
+            reason, runtime.state.getStopLossPrice(), runtime.state.getHighestStep(),
+            runtime.state.getConfirmedProtectionStep(), runtime.state.getFirstTakeProfitTriggered(),
+            runtime.state.getFirstTakeProfitTargetQty(), protectionStatus, targets);
+    }
 
     public void appendOpenNotificationSnapshot(QuantStrategyPositionState state, StrategyOpenNotification notification) {
         try {

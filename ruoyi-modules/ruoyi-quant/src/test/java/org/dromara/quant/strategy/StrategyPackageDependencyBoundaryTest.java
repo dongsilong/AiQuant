@@ -385,8 +385,7 @@ class StrategyPackageDependencyBoundaryTest {
 
     @Test
     void runtimeExecutionUsesPublicDecisionAndNotificationCapabilities() throws IOException {
-        Path runtime = Path.of("src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java");
-        String runtimeSource = Files.readString(runtime);
+        String runtimeSource = commonRuntimeSource();
         assertTrue(runtimeSource.contains("StrategyDecisionLogCapability decisionLogs"),
             "策略运行时必须通过公共决策日志能力写入事件");
         assertTrue(runtimeSource.contains("StrategyTradeNotificationCapability notificationService"),
@@ -473,8 +472,7 @@ class StrategyPackageDependencyBoundaryTest {
 
     @Test
     void commonRuntimeDoesNotContainConcreteStrategyIdentifiers() throws IOException {
-        Path runtime = Path.of("src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java");
-        String source = withoutComments(Files.readString(runtime));
+        String source = withoutComments(commonRuntimeSource());
         for (String strategyIdentifier : List.of(
             "kline_slope_rate", "dual_hedge_slope",
             "KlineSlopeRateStrategy", "DualHedgeStrategy",
@@ -483,6 +481,17 @@ class StrategyPackageDependencyBoundaryTest {
             assertFalse(source.contains(strategyIdentifier),
                 "公共运行时不得包含具体策略标识或实现名称：" + strategyIdentifier);
         }
+    }
+
+    private String commonRuntimeSource() throws IOException {
+        Path runtimePackage = Path.of("src/main/java/org/dromara/quant/runtime");
+        StringBuilder source = new StringBuilder();
+        try (var paths = Files.list(runtimePackage)) {
+            for (Path path : paths.filter(path -> path.toString().endsWith(".java")).toList()) {
+                source.append(Files.readString(path)).append('\n');
+            }
+        }
+        return source.toString();
     }
 
     @Test

@@ -2,6 +2,7 @@ package org.dromara.quant.runtime;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.decision.DecisionLogEvent;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketEventFreshness;
 import org.dromara.quant.strategy.StrategyContext;
@@ -290,5 +291,13 @@ public class StrategyRuntimeTelemetryService {
         long eventAgeMillis = java.time.Duration.between(eventTime, exchangeNow).toMillis();
         long receivedAgeMillis = java.time.Duration.between(receivedAt, localNow).toMillis();
         return Math.max(0L, Math.min(maxEventAgeMillis - eventAgeMillis, maxEventAgeMillis - receivedAgeMillis));
+    }
+
+    /**
+     * 构造决策日志快照，只保存本次判断所需的行情与策略上下文。
+     */
+    DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context) {
+        var slope = evaluate(runtime.plugin, context, runtime.params);
+        return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 }

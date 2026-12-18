@@ -112,7 +112,7 @@ class StrategyRuntimeSafetyTest {
     }
 
     private void closeRuntime(Fixture fixture) {
-        Object shutdownService = ReflectionTestUtils.getField(fixture.service, "runtimeShutdownService");
+        Object shutdownService = fixture.dependencies.get(StrategyRuntimeShutdownService.class);
         ReflectionTestUtils.invokeMethod(shutdownService, "closeRuntime", fixture.runtime);
     }
     @Test
@@ -120,10 +120,10 @@ class StrategyRuntimeSafetyTest {
         var state = new QuantStrategyPositionState();
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
-        assertFalse(StrategyRuntimeService.hasProtectionRecoverySource(state));
+        assertFalse(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(state));
 
         state.setProtectionUnsafeRecovery(true);
-        assertTrue(StrategyRuntimeService.hasProtectionRecoverySource(state));
+        assertTrue(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(state));
     }
 
     @Test
@@ -219,47 +219,47 @@ class StrategyRuntimeSafetyTest {
 
     @Test
     void reportsTheFirstFailedEntryProtectionProofCondition() {
-        assertEquals("RUNTIME_CLOSED", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("RUNTIME_CLOSED", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             true, true, true, false, 1L, 2L, "cycle-a", "cycle-b"));
-        assertEquals("POSITION_EXISTS", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("POSITION_EXISTS", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, true, true, false, 1L, 2L, "cycle-a", "cycle-b"));
-        assertEquals("PENDING_ACTION", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("PENDING_ACTION", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, false, true, false, 1L, 2L, "cycle-a", "cycle-b"));
-        assertEquals("POSITION_FACTS_NOT_READY", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("POSITION_FACTS_NOT_READY", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, false, false, false, 1L, 2L, "cycle-a", "cycle-b"));
-        assertEquals("GENERATION_CHANGED", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("GENERATION_CHANGED", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, false, false, true, 1L, 2L, "cycle-a", "cycle-b"));
-        assertEquals("CYCLE_CHANGED", StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertEquals("CYCLE_CHANGED", StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, false, false, true, 1L, 1L, "cycle-a", "cycle-b"));
-        assertNull(StrategyRuntimeService.entryProtectionProofStateFailureReason(
+        assertNull(StrategyRuntimeProtectionService.entryProtectionProofStateFailureReason(
             false, false, false, true, 1L, 1L, "cycle-a", "cycle-a"));
     }
 
     @Test
     void distinguishesUnavailableAndChangedProtectionProofLeaseEpoch() {
-        assertEquals("LEASE_EPOCH_UNAVAILABLE", StrategyRuntimeService.entryProtectionProofLeaseFailureReason(7L, null));
-        assertEquals("LEASE_EPOCH_CHANGED", StrategyRuntimeService.entryProtectionProofLeaseFailureReason(7L, 8L));
-        assertNull(StrategyRuntimeService.entryProtectionProofLeaseFailureReason(7L, 7L));
+        assertEquals("LEASE_EPOCH_UNAVAILABLE", StrategyRuntimeProtectionService.entryProtectionProofLeaseFailureReason(7L, null));
+        assertEquals("LEASE_EPOCH_CHANGED", StrategyRuntimeProtectionService.entryProtectionProofLeaseFailureReason(7L, 8L));
+        assertNull(StrategyRuntimeProtectionService.entryProtectionProofLeaseFailureReason(7L, 7L));
     }
 
     @Test
     void identifiesStaleOrUnavailableTradeFeedForProtectionFallback() {
         Instant now = Instant.parse("2026-11-09T12:00:00Z");
 
-        assertTrue(StrategyRuntimeService.isMarketPriceStale(false, true, now, now, 5_000L));
-        assertTrue(StrategyRuntimeService.isMarketPriceStale(true, false, now, now, 5_000L));
-        assertTrue(StrategyRuntimeService.isMarketPriceStale(true, true, null, now, 5_000L));
-        assertTrue(StrategyRuntimeService.isMarketPriceStale(true, true, now.minusMillis(5_001), now, 5_000L));
-        assertTrue(StrategyRuntimeService.isMarketPriceStale(true, true, now.plusMillis(1), now, 5_000L));
-        assertFalse(StrategyRuntimeService.isMarketPriceStale(true, true, now.minusMillis(5_000), now, 5_000L));
+        assertTrue(StrategyRuntimeDecisionService.isMarketPriceStale(false, true, now, now, 5_000L));
+        assertTrue(StrategyRuntimeDecisionService.isMarketPriceStale(true, false, now, now, 5_000L));
+        assertTrue(StrategyRuntimeDecisionService.isMarketPriceStale(true, true, null, now, 5_000L));
+        assertTrue(StrategyRuntimeDecisionService.isMarketPriceStale(true, true, now.minusMillis(5_001), now, 5_000L));
+        assertTrue(StrategyRuntimeDecisionService.isMarketPriceStale(true, true, now.plusMillis(1), now, 5_000L));
+        assertFalse(StrategyRuntimeDecisionService.isMarketPriceStale(true, true, now.minusMillis(5_000), now, 5_000L));
     }
 
     @Test
     void mapsExchangeCloseTimeToTheOwningKlineForSupportedIntervals() {
-        assertEquals(Instant.parse("2026-10-17T08:00:00Z"), StrategyRuntimeService.klineOpenAt(Instant.parse("2026-10-17T08:14:59.999Z"), "15m"));
-        assertEquals(Instant.parse("2026-10-17T00:00:00Z"), StrategyRuntimeService.klineOpenAt(Instant.parse("2026-10-17T23:59:59Z"), "1d"));
-        assertEquals(Instant.parse("2026-10-01T00:00:00Z"), StrategyRuntimeService.klineOpenAt(Instant.parse("2026-10-19T00:00:00Z"), "1M"));
-        assertNull(StrategyRuntimeService.klineOpenAt(Instant.now(), "unsupported"));
+        assertEquals(Instant.parse("2026-10-17T08:00:00Z"), StrategyRuntimeCalculations.klineOpenAt(Instant.parse("2026-10-17T08:14:59.999Z"), "15m"));
+        assertEquals(Instant.parse("2026-10-17T00:00:00Z"), StrategyRuntimeCalculations.klineOpenAt(Instant.parse("2026-10-17T23:59:59Z"), "1d"));
+        assertEquals(Instant.parse("2026-10-01T00:00:00Z"), StrategyRuntimeCalculations.klineOpenAt(Instant.parse("2026-10-19T00:00:00Z"), "1M"));
+        assertNull(StrategyRuntimeCalculations.klineOpenAt(Instant.now(), "unsupported"));
     }
 
     @Test
@@ -281,7 +281,7 @@ class StrategyRuntimeSafetyTest {
             remaining.setQuantity(new BigDecimal("0.5"));
             ReflectionTestUtils.setField(runtime, "position", remaining);
 
-            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime, closeCandle, "LONG",
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "completeConfirmedClose", runtime, closeCandle, "LONG",
                 new BigDecimal("0.5"), new BigDecimal("100"), new BigDecimal("110"), new BigDecimal("5"), new BigDecimal("0.1"),
                 "TAKE_PROFIT", "partial close", true, new BigDecimal("0.5"));
 
@@ -292,7 +292,7 @@ class StrategyRuntimeSafetyTest {
             assertNull(state.getPendingIdempotencyKey());
             assertFalse(state.getRecoveryRequired());
             assertFalse(state.getUnsafeRecovery());
-            verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
+            verify((StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class)).save(state);
         } finally {
             closeRuntime(f);
         }
@@ -317,14 +317,14 @@ class StrategyRuntimeSafetyTest {
             remaining.setQuantity(new BigDecimal("0.4"));
             ReflectionTestUtils.setField(runtime, "position", remaining);
 
-            ReflectionTestUtils.invokeMethod(f.service, "syncRuntimeStateWithPosition", runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "syncRuntimeStateWithPosition", runtime);
 
             assertEquals(new BigDecimal("0.4"), state.getPositionQty());
             assertEquals(new BigDecimal("1.0"), state.getInitialPositionQty());
             assertEquals("cycle-1", state.getPositionCycleKey());
             assertEquals(4L, state.getPositionId());
             assertEquals("OPEN", state.getStatus());
-            verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
+            verify((StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class)).save(state);
         } finally {
             closeRuntime(f);
         }
@@ -347,11 +347,11 @@ class StrategyRuntimeSafetyTest {
             remaining.setQuantity(new BigDecimal("0.4"));
             ReflectionTestUtils.setField(f.runtime, "position", remaining);
             var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
-            ReflectionTestUtils.setField(f.service, "decisionLogs", logs);
+            f.dependencies.replace("decisionLogs", logs);
 
-            ReflectionTestUtils.invokeMethod(f.service, "recordPositionDecrease", f.runtime, before,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "recordPositionDecrease", f.runtime, before,
                 new BigDecimal("0.6"), "外部部分减仓，成交来源待确认");
-            ReflectionTestUtils.invokeMethod(f.service, "recordPositionDecrease", f.runtime, before,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "recordPositionDecrease", f.runtime, before,
                 new BigDecimal("0.6"), "外部部分减仓，成交来源待确认");
 
             var captor = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.decision.DecisionLogEvent.class);
@@ -367,7 +367,7 @@ class StrategyRuntimeSafetyTest {
             assertEquals(null, first.price());
             assertEquals(null, first.averagePrice());
             assertEquals(null, first.tradeId());
-            var entryGuard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            var entryGuard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
             verify(entryGuard, org.mockito.Mockito.times(2)).blockClosedCandle(eq(1L), eq(3L), eq("BTCUSDT"), any());
         } finally {
             f.service.destroy();
@@ -385,11 +385,11 @@ class StrategyRuntimeSafetyTest {
             state.setPendingIdempotencyKey("exit-attempt-2");
             ReflectionTestUtils.setField(runtime, "position", null);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
-            when(((ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway"))
+            when(((ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class))
                 .queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = (StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
 
-            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime, closeCandle, "LONG",
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "completeConfirmedClose", runtime, closeCandle, "LONG",
                 BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
                 "STOP_LOSS", "full close", false, BigDecimal.ONE);
 
@@ -412,13 +412,13 @@ class StrategyRuntimeSafetyTest {
             state.setPendingIdempotencyKey("exit-attempt-unmatched-protection");
             ReflectionTestUtils.setField(runtime, "position", null);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
-            when(((ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway"))
+            when(((ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class))
                 .queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
                     new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 99L, "orphan-protection", "NEW",
                         "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("90"), Instant.now(),
                         BigDecimal.ZERO)));
 
-            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime,
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "completeConfirmedClose", runtime,
                 Instant.parse("2026-12-05T10:15:00Z"), "LONG", BigDecimal.ONE,
                 new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
                 "STOP_LOSS", "exchange protection remains after local cleanup", false, BigDecimal.ONE);
@@ -448,9 +448,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingIdempotencyKey("exit-attempt-cleanup-failed");
             ReflectionTestUtils.setField(runtime, "position", null);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(false);
-            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = (StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
 
-            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime,
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionSettlementService.class), "completeConfirmedClose", runtime,
                 Instant.parse("2026-12-05T10:15:00Z"), "LONG", BigDecimal.ONE,
                 new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
                 "STOP_LOSS", "full close protection cleanup failed", false, BigDecimal.ONE);
@@ -482,17 +482,17 @@ class StrategyRuntimeSafetyTest {
             when(protection.quiesceCycleProtections(3L, before)).thenReturn(true);
             when(protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
             var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
-                ReflectionTestUtils.getField(f.service, "reconciliationService");
+                f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any()))
                 .thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO,
                     BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                     10, null, null)));
             var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper)
-                ReflectionTestUtils.getField(f.service, "positionMapper");
+                f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             when(positionMapper.selectList(any())).thenReturn(List.of());
-            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = (StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
 
-            Boolean handled = ReflectionTestUtils.invokeMethod(f.service, "handleExchangeProtectedExit", runtime,
+            Boolean handled = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "handleExchangeProtectedExit", f.callbacks(), runtime,
                 new org.dromara.quant.strategy.StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"),
                     new BigDecimal("90"), null, Instant.now(), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE),
                 new org.dromara.quant.strategy.ExitSignal("STOP_LOSS", BigDecimal.ONE, "test", false, "STOP_MARKET"));
@@ -517,7 +517,7 @@ class StrategyRuntimeSafetyTest {
     void staleMarketRestPriceEvaluatesOnlyExistingPositionExitSignals() throws Exception {
         Fixture f = fixture();
         try {
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", false);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
             ReflectionTestUtils.setField(f.runtime, "latestTradeEventAt", null);
@@ -539,13 +539,13 @@ class StrategyRuntimeSafetyTest {
     void publishesNewPositionPeakOnlyAfterStateSave() throws Exception {
         Fixture f = fixture();
         try {
-            var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             StrategyPositionPerformanceHub hub = mock(StrategyPositionPerformanceHub.class);
-            ReflectionTestUtils.setField(f.service, "positionPerformanceService", new StrategyPositionPerformanceService(stateService, hub));
+            f.dependencies.replace("positionPerformanceService", new StrategyPositionPerformanceService(stateService, hub));
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setHighestPriceSinceEntry(new BigDecimal("110"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "updateRuntimeExtrema", f.runtime, new BigDecimal("120"));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateRuntimeExtrema", f.callbacks(), f.runtime, new BigDecimal("120"));
 
             var order = inOrder(stateService, hub);
             order.verify(stateService).save(state);
@@ -565,13 +565,14 @@ class StrategyRuntimeSafetyTest {
             state.setPositionQty(BigDecimal.ZERO);
             state.setPositionId(4L);
 
-            var pending = (QuantStrategyPositionState) ReflectionTestUtils.invokeMethod(f.service, "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE,
-                new BigDecimal("100"), Instant.parse("2026-10-17T08:00:00Z"), "open-key");
+            var pending = f.dependencies.get(StrategyRuntimePendingStateService.class).prepareOpen((ActiveRuntime) f.runtime, "LONG", BigDecimal.ONE,
+                new BigDecimal("100"), Instant.parse("2026-10-17T08:00:00Z"), "open-key",
+                () -> f.dependencies.get(StrategyRuntimeContextService.class).resolveHardStopRatio((ActiveRuntime) f.runtime));
 
             assertEquals("OPEN_PENDING", pending.getStatus());
             assertEquals("OPEN", pending.getPendingAction());
             assertNull(pending.getPositionId());
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(pending);
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class)).save(pending);
         } finally {
             f.service.destroy();
         }
@@ -588,16 +589,16 @@ class StrategyRuntimeSafetyTest {
             var recovering = new ExchangeGateway.MarketEvent("CONNECTING", "BTCUSDT", "1m", null, null, Instant.now());
             var disconnected = new ExchangeGateway.MarketEvent("DISCONNECTED", "BTCUSDT", "1m", null, null, Instant.now());
 
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, connected);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, connected);
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
             // CONNECTING also means Kline REST recovery while WS remains open.
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, recovering);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, recovering);
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, disconnected);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, disconnected);
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, connected);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, connected);
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
             // CONNECTED event alone is insufficient: the independent hub health callback must also approve trading.
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
@@ -620,11 +621,11 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(market, "currentKline", new ExchangeGateway.Kline(open, open.plusSeconds(60), new BigDecimal("101"), new BigDecimal("103"),
                 new BigDecimal("99"), new BigDecimal("102"), BigDecimal.ONE, false));
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, Instant.now());
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, event);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, event);
             assertEquals(new BigDecimal("102"), ReflectionTestUtils.getField(f.runtime, "latestTradePrice"));
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
-            var telemetry = (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(f.service, "slopeTelemetryHub");
+            var telemetry = f.dependencies.get(StrategySlopeTelemetryHub.class);
             verify(telemetry, atLeastOnce()).publish(any());
         } finally {
             f.service.destroy();
@@ -651,11 +652,11 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.empty());
 
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
                 Instant.now()));
 
             verify(f.plugin, times(1)).evaluateEntry(argThat(ctx -> new BigDecimal("102").compareTo(ctx.currentPrice()) == 0), anyMap());
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -684,25 +685,25 @@ class StrategyRuntimeSafetyTest {
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(
                 Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")),
                 Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")));
-            var balance = (org.dromara.quant.market.AccountBalanceCache) ReflectionTestUtils.getField(f.service, "balanceCache");
+            var balance = f.dependencies.get(org.dromara.quant.market.AccountBalanceCache.class);
             var snapshot = new org.dromara.quant.market.AccountBalanceSnapshot(3L, new BigDecimal("100"),
                 new BigDecimal("100"), Set.of(), System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
             when(balance.requireSnapshot(3L)).thenThrow(
                 new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额未就绪")).thenReturn(snapshot);
-            var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
+            var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(3L, snapshot)).thenReturn(BigDecimal.ZERO);
 
             Instant firstAt = Instant.now();
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime,
                 new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, firstAt));
             Instant secondAt = Instant.now();
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime,
                 new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("103"), null, secondAt));
 
             verify(f.plugin, times(2)).evaluateEntry(any(), anyMap());
             verify(balance, times(2)).requireSnapshot(3L);
             verify(capacity).availableBalance(3L, snapshot);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -714,7 +715,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode("LIVE");
-            ExchangeGateway gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            ExchangeGateway gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(0L);
             KlineSlopeRateStrategy slopePlugin = org.mockito.Mockito.spy(new KlineSlopeRateStrategy());
             ReflectionTestUtils.setField(f.runtime, "plugin", slopePlugin);
@@ -764,7 +765,7 @@ class StrategyRuntimeSafetyTest {
             Deque<BigDecimal> primaryCloses = (Deque<BigDecimal>) ReflectionTestUtils.getField(
                 ReflectionTestUtils.getField(f.runtime, "market"), "closedKlineCloses");
             assertTrue(primaryCloses.isEmpty(), "1m candles must not be mixed into the strategy's primary interval market state");
-            assertNull(ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason", f.runtime, snapshot));
+            assertNull(ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason", f.runtime, snapshot));
 
             ((QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol")).setIntervalCode("15m");
             ReflectionTestUtils.setField(f.runtime, "position", null);
@@ -776,7 +777,7 @@ class StrategyRuntimeSafetyTest {
                 new BigDecimal("100"), decisionTime, false, decisionTime, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 10, null, null, false, 0);
 
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntryLocked", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntryLocked", f.callbacks(), f.runtime, context, null, null);
 
             verify(slopePlugin).evaluateEntry(eq(context), eq(Map.of("entryAngleDegrees", 30)),
                 argThat((BigDecimal ma5) -> ma5 != null && ma5.compareTo(new BigDecimal("5")) == 0),
@@ -803,7 +804,7 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
 
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
                 Instant.now()));
 
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
@@ -826,9 +827,9 @@ class StrategyRuntimeSafetyTest {
             Instant closeCandle = Instant.parse("2026-10-17T08:15:00Z");
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, closeCandle, false, Instant.now(),
                 BigDecimal.ZERO, BigDecimal.ZERO);
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            var guard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
 
-            ReflectionTestUtils.invokeMethod(f.service, "fenceSnapshotClosedCandle", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "fenceSnapshotClosedCandle", f.callbacks(), f.runtime, context);
 
             verify(guard).blockClosedCandle(any(), any(), eq("BTCUSDT"), eq(closeCandle));
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
@@ -849,12 +850,12 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "protectionDegraded", true);
 
-            ReflectionTestUtils.invokeMethod(f.service, "clearProtectionDegradedAfterConfirmedFlat", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionStatusService.class), "clearProtectionDegradedAfterConfirmedFlat", f.runtime);
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"), "unresolved protection cleanup must keep entries blocked");
 
             state.setRecoveryRequired(false);
             state.setUnsafeRecovery(false);
-            ReflectionTestUtils.invokeMethod(f.service, "clearProtectionDegradedAfterConfirmedFlat", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionStatusService.class), "clearProtectionDegradedAfterConfirmedFlat", f.runtime);
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
         } finally {
             f.service.destroy();
@@ -865,7 +866,7 @@ class StrategyRuntimeSafetyTest {
     void confirmedProtectionRecoveryClearsOnlyItsStaleInstanceError() throws Exception {
         Fixture f = fixture();
         try {
-            var mapper = (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(f.service, "instanceMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
             when(mapper.updateById(f.instance)).thenReturn(1);
             f.instance.setLastError("交易所保护创建/同步失败，保留本地止损并等待恢复: timeout");
 
@@ -897,13 +898,13 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "latestTradePrice", new BigDecimal("90"));
             Instant receivedAt = Instant.now();
             var staleTrade = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, receivedAt.minusSeconds(120), 25L, receivedAt, false);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, staleTrade);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, staleTrade);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, staleTrade);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, staleTrade);
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
             assertEquals(new BigDecimal("90"), ReflectionTestUtils.getField(f.runtime, "latestTradePrice"), "stale events must not overwrite the runtime price");
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconcileRequested")).get(),
                 "stale market events must not enqueue repeated position reconciliation");
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any());
         } finally {
             f.service.destroy();
@@ -914,7 +915,7 @@ class StrategyRuntimeSafetyTest {
     void exchangeFreshTradeIsNotDroppedBecauseLocalClockIsAhead() throws Exception {
         Fixture f = fixture();
         try {
-            ExchangeGateway gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            ExchangeGateway gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(-2_979L);
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode("LIVE");
             ReflectionTestUtils.setField(f.runtime, "position", null);
@@ -933,7 +934,7 @@ class StrategyRuntimeSafetyTest {
 
             Instant receivedAt = now.minusMillis(40);
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, now.minusMillis(3_100), 25L, receivedAt, false);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, event);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, event);
 
             verify(f.plugin, times(1)).evaluateEntry(any(), anyMap());
         } finally {
@@ -952,7 +953,7 @@ class StrategyRuntimeSafetyTest {
             exitCoordinating.set(true);
             // UserDataStreamHub's order-fill listener invokes this method; concurrent
             // exit coordination must coalesce the request instead of losing it.
-            ReflectionTestUtils.invokeMethod(f.service, "requestReconciliation", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "requestReconciliation", f.callbacks(), f.runtime);
             assertTrue(reconcileRequested.get(), "fill-driven reconciliation must remain queued");
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).get(), "exit coordinator owns the position until it " +
                 "releases its gate");
@@ -976,14 +977,14 @@ class StrategyRuntimeSafetyTest {
     void marketEventLeaseGateDoesNotPerformSynchronousLeaseRenewal() throws Exception {
         Fixture f = fixture();
         try {
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             ReflectionTestUtils.setField(f.runtime, "leaseValid", false);
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime),
+            assertFalse((boolean) StrategyRuntimeLeaseSnapshots.ensureEventLease((ActiveRuntime) f.runtime),
                 "an unverified lease must fail closed");
             verify(lease, never()).acquireOrRenew(any(), any(), any(), any());
 
             ReflectionTestUtils.setField(f.runtime, "leaseValid", true);
-            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime));
+            assertTrue((boolean) StrategyRuntimeLeaseSnapshots.ensureEventLease((ActiveRuntime) f.runtime));
             verify(lease, never()).acquireOrRenew(any(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -994,7 +995,7 @@ class StrategyRuntimeSafetyTest {
     void independentLeaseRenewalFailureFencesRuntimeDecisions() throws Exception {
         Fixture f = fixture();
         try {
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(false);
 
@@ -1008,7 +1009,7 @@ class StrategyRuntimeSafetyTest {
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "leaseValid"), "a failed renewal must immediately fence event decisions");
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"),
                 "lease renewal failure must not poison the independent public-market health state");
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime));
+            assertFalse((boolean) StrategyRuntimeLeaseSnapshots.ensureEventLease((ActiveRuntime) f.runtime));
             verify(lease, atLeastOnce()).acquireOrRenew(any(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -1018,7 +1019,7 @@ class StrategyRuntimeSafetyTest {
     @Test
     void shutdownDoesNotWaitForeverOrReleaseLeaseWhileRenewalIsStuck() throws Exception {
         Fixture f = fixture();
-        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+        var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         var renewalEntered = new java.util.concurrent.CountDownLatch(1);
         var allowRenewalToFinish = new java.util.concurrent.CountDownLatch(1);
         try {
@@ -1055,7 +1056,7 @@ class StrategyRuntimeSafetyTest {
     void lateLeaseRenewalReleasesLeaseWhenRuntimeClosesInFlight() throws Exception {
         Fixture f = fixture();
         try {
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             var renewalEntered = new java.util.concurrent.CountDownLatch(1);
             var allowRenewalToFinish = new java.util.concurrent.CountDownLatch(1);
             when(lease.acquireOrRenew(any(), any(), any(), any())).thenAnswer(invocation -> {
@@ -1094,7 +1095,7 @@ class StrategyRuntimeSafetyTest {
     void shutdownRenewsLeaseWhileWaitingForInFlightProtectionTask() throws Exception {
         Fixture f = fixture();
         try {
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             java.util.concurrent.Future<?> protectionTask = mock(java.util.concurrent.Future.class);
             when(protectionTask.get(anyLong(), any(java.util.concurrent.TimeUnit.class)))
                 .thenThrow(new java.util.concurrent.TimeoutException("still running"))
@@ -1115,7 +1116,7 @@ class StrategyRuntimeSafetyTest {
     void leaseRenewalExceptionKeepsRuntimeFencedAndReleasesRenewalGuard() throws Exception {
         Fixture f = fixture();
         try {
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             when(lease.acquireOrRenew(any(), any(), any(), any())).thenThrow(new IllegalStateException("database unavailable"));
 
             f.service.renewActiveRuntimeLeases();
@@ -1129,7 +1130,7 @@ class StrategyRuntimeSafetyTest {
                 "an exception makes lease ownership ambiguous and must fence decisions");
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "leaseRenewing")).get(),
                 "the renewal guard must be released after an exception");
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime));
+            assertFalse((boolean) StrategyRuntimeLeaseSnapshots.ensureEventLease((ActiveRuntime) f.runtime));
         } finally {
             f.service.destroy();
         }
@@ -1144,14 +1145,14 @@ class StrategyRuntimeSafetyTest {
             state.setHighestStep(7);
             state.setHighestPriceSinceEntry(new BigDecimal("100"));
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("100"), null, Instant.now());
-            StrategyContext restored = ReflectionTestUtils.invokeMethod(f.service, "buildContext", f.runtime, new BigDecimal("100"), event);
+            StrategyContext restored = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeContextService.class), "buildContext", f.runtime, new BigDecimal("100"), event);
             assertEquals(7, restored.highestStep());
-            ReflectionTestUtils.invokeMethod(f.service, "updateRuntimeExtrema", f.runtime, new BigDecimal("110"));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateRuntimeExtrema", f.callbacks(), f.runtime, new BigDecimal("110"));
             assertTrue(state.getHighestStep() > 7);
             int peak = state.getHighestStep();
-            ReflectionTestUtils.invokeMethod(f.service, "updateRuntimeExtrema", f.runtime, new BigDecimal("100"));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateRuntimeExtrema", f.callbacks(), f.runtime, new BigDecimal("100"));
             assertEquals(peak, state.getHighestStep());
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"), atLeastOnce()).save(state);
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class), atLeastOnce()).save(state);
         } finally {
             f.service.destroy();
         }
@@ -1162,18 +1163,18 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).when(states).save(state);
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("120"), null, Instant.now());
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, event));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, event));
             assertEquals(true, ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
             assertEquals(true, ReflectionTestUtils.getField(f.runtime, "stateRefreshRequired"));
             assertEquals(false, ReflectionTestUtils.getField(f.runtime, "positionFactsReady"));
             assertEquals(new BigDecimal("120"), state.getHighestPriceSinceEntry());
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime,
                 new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("125"), null, Instant.now())));
             verify(states, times(1)).save(state);
             verify(f.plugin, never()).evaluateExit(any(), anyMap());
@@ -1207,16 +1208,16 @@ class StrategyRuntimeSafetyTest {
             if (!sameCycle) {
                 latest.setPositionCycleKey("next-cycle");
             }
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             when(states.findByInstance(1L)).thenReturn(latest);
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
                 new org.apache.ibatis.session.Configuration(), "extrema-reload-test"), QuantPosition.class);
             when(mapper.selectList(any())).thenReturn(List.of());
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of());
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             assertSame(latest, ReflectionTestUtils.getField(f.runtime, "state"));
             boolean merge = sameCycle && !"CLOSED".equals(status);
@@ -1236,18 +1237,18 @@ class StrategyRuntimeSafetyTest {
             state.setVersion(2);
             ReflectionTestUtils.setField(f.runtime, "stateRefreshRequired", true);
             ReflectionTestUtils.setField(f.runtime, "positionFactsReady", false);
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             when(states.findByInstance(1L)).thenReturn(state);
             var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
                 new org.apache.ibatis.session.Configuration(), "extrema-resume-test"), QuantPosition.class);
             when(mapper.selectList(any())).thenReturn(List.of(position));
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
                 new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             verify(states).save(state);
             assertEquals(false, ReflectionTestUtils.getField(f.runtime, "stateRefreshRequired"));
@@ -1279,12 +1280,12 @@ class StrategyRuntimeSafetyTest {
                 return new org.dromara.quant.protection.domain.QuantProtectionOrder();
             }).when(f.protection).ensureMarginHardStop(any(), any(), any(), anyBoolean());
 
-            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
             assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
 
             position.setQuantity(new BigDecimal("0.4"));
             state.setPositionQty(new BigDecimal("0.4"));
-            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
             release.countDown();
 
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
@@ -1317,7 +1318,7 @@ class StrategyRuntimeSafetyTest {
 
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.parse("2026-10-16T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null,
                 (KlineSlopeRateStrategy.SlopeEvaluation) null);
 
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
@@ -1337,7 +1338,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             when(f.protection.confirmedStep(any(), any())).thenReturn(5);
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             verify(f.protection, timeout(2_000)).confirmedStep(any(), any());
             for (int i = 0; i < 100 && ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).get(); i++) {
                 Thread.sleep(20);
@@ -1359,7 +1360,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
 
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             for (int i = 0; i < 100 && ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).get(); i++) {
                 Thread.sleep(20);
             }
@@ -1378,12 +1379,12 @@ class StrategyRuntimeSafetyTest {
         try {
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new IllegalStateException("database unavailable")).doNothing().when(states).save(state);
-            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "updateRuntimeExtrema", f.runtime, new BigDecimal("110")));
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateRuntimeExtrema", f.callbacks(), f.runtime, new BigDecimal("110")));
             int peak = state.getHighestStep();
             assertTrue(peak > 0);
-            ReflectionTestUtils.invokeMethod(f.service, "updateRuntimeExtrema", f.runtime, new BigDecimal("100"));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateRuntimeExtrema", f.callbacks(), f.runtime, new BigDecimal("100"));
             verify(states, times(2)).save(state);
             assertEquals(peak, state.getHighestStep());
         } finally {
@@ -1400,7 +1401,7 @@ class StrategyRuntimeSafetyTest {
             state.setConfirmedProtectionStep(2);
             doThrow(new IllegalStateException("query timeout")).when(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             when(f.protection.confirmedStep(any(), any())).thenReturn(5);
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             for (int i = 0; i < 100 && ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).get(); i++) {
                 Thread.sleep(20);
             }
@@ -1420,7 +1421,7 @@ class StrategyRuntimeSafetyTest {
         state.setPendingAction("OPEN");
         state.setPendingOrderId(55L);
         state.setPendingOrderTime(System.currentTimeMillis());
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+        var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
@@ -1430,12 +1431,14 @@ class StrategyRuntimeSafetyTest {
             return new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "old", "BUY", "MARKET", "CANCELED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
         });
         try {
-            var recovery = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, fullReconciliation ? "reconcilePosition" : "reconcilePendingExecution", f.runtime));
+            var recovery = executor.submit(() -> ReflectionTestUtils.invokeMethod(
+                f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class),
+                fullReconciliation ? "reconcilePosition" : "reconcilePendingExecution", f.callbacks(), f.runtime));
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var update = executor.submit(() -> {
                 synchronized (f.runtime) {
                     state.setPendingOrderId(66L);
-                    ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null
+                    ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null
                         , Instant.now()));
                 }
             });
@@ -1465,15 +1468,15 @@ class StrategyRuntimeSafetyTest {
             state.setPendingNotFoundConfirmations(2);
             var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             record.setExecutionStatus(failed ? "FAILED" : "UNKNOWN");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, record, null, List.of());
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, record, null, List.of());
             if (failed) {
                 verify(states).markClosed(state);
-                verify((org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService"))
+                verify(f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class))
                     .release(any(), any(), any(), any());
             } else {
                 verify(states, never()).markClosed(any());
-                verify((org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService"), never())
+                verify(f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class), never())
                     .release(any(), any(), any(), any());
                 assertEquals("OPEN", state.getPendingAction());
                 assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()));
@@ -1499,13 +1502,13 @@ class StrategyRuntimeSafetyTest {
             state.setPendingNotFoundConfirmations(2);
             var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             record.setExecutionStatus("FAILED");
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            var guard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, record, null, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, record, null, List.of());
 
             verify(guard).release(instance.getId(), credential.getId(), symbol.getSymbol(),
                 java.time.Instant.ofEpochMilli(candleOpenMillis));
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).markClosed(state);
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class)).markClosed(state);
         } finally {
             f.service.destroy();
         }
@@ -1522,17 +1525,17 @@ class StrategyRuntimeSafetyTest {
             state.setPendingNotFoundConfirmations(2);
             var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             record.setExecutionStatus("FAILED");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"), QuantPosition.class);
             QuantPosition position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
             position.setQuantity(new BigDecimal("0.5"));
             when(mapper.selectList(any())).thenReturn(List.of(position));
             var snapshots = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.5"), new BigDecimal("100"), new BigDecimal("101"), BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.TEN, 10, null, null));
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, record, null, snapshots);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, record, null, snapshots);
             assertEquals(new BigDecimal("0.5"), ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).getQuantity());
             assertEquals("OPEN", state.getPendingAction());
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"), never()).markClosed(any());
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class), never()).markClosed(any());
         } finally {
             f.service.destroy();
         }
@@ -1542,15 +1545,15 @@ class StrategyRuntimeSafetyTest {
     void slopeWarmupRejectsMissingAndDiscontinuousReferenceCandles() throws Exception {
         Fixture f = fixture();
         try {
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
-            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "loadInitialMarket", "LIVE", "BTCUSDT", "1m", Map.of(), true));
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "loadInitialMarket", "LIVE", "BTCUSDT", "1m", Map.of(), 1));
             var now = Instant.now();
             var older = new ExchangeGateway.Kline(now.minusSeconds(120), now.minusSeconds(60).minusMillis(1), BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN,
                 BigDecimal.ONE, true);
             var current = new ExchangeGateway.Kline(now, now.plusSeconds(60).minusMillis(1), BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ONE, false);
             when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of(older, current));
-            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "loadInitialMarket", "LIVE", "BTCUSDT", "1m", Map.of(), true));
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "loadInitialMarket", "LIVE", "BTCUSDT", "1m", Map.of(), 1));
         } finally {
             f.service.destroy();
         }
@@ -1562,20 +1565,20 @@ class StrategyRuntimeSafetyTest {
         try {
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).set(true);
             var requested = (java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionRequested");
-            StrategyContext context = ReflectionTestUtils.invokeMethod(f.service, "buildContext", f.runtime, new BigDecimal("100"), new ExchangeGateway.MarketEvent("TRADE",
+            StrategyContext context = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeContextService.class), "buildContext", f.runtime, new BigDecimal("100"), new ExchangeGateway.MarketEvent("TRADE",
                 "BTCUSDT", "1m", new BigDecimal("100"), null, Instant.now()));
             when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
                 ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("99"), "test")));
-            ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "syncPluginProtections", f.callbacks(), f.runtime, context);
             assertTrue(requested.getAndSet(false));
-            ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "syncPluginProtections", f.callbacks(), f.runtime, context);
             assertFalse(requested.get());
             ReflectionTestUtils.setField(f.runtime, "lastProtectionRequestNanos", System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(16));
-            ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "syncPluginProtections", f.callbacks(), f.runtime, context);
             assertTrue(requested.getAndSet(false));
             when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenReturn(List.of(new ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
                 ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("100"), "test")));
-            ReflectionTestUtils.invokeMethod(f.service, "syncPluginProtections", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "syncPluginProtections", f.callbacks(), f.runtime, context);
             assertTrue(requested.get());
         } finally {
             f.service.destroy();
@@ -1586,11 +1589,11 @@ class StrategyRuntimeSafetyTest {
     void protectionFailureKeepsLocalExitAndSupervisionAlive() throws Exception {
         Fixture f = fixture();
         when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenThrow(new IllegalStateException("timeout"));
-        ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
         assertEquals("RUNNING", f.instance.getStatus(), "must retain protection supervision");
         ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("90"), null,
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("90"), null,
             Instant.now()));
         verify(f.plugin).evaluateExit(any(), anyMap());
     }
@@ -1601,14 +1604,14 @@ class StrategyRuntimeSafetyTest {
         try {
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             ReflectionTestUtils.setField(f.runtime, "positionReconciling", true);
-            var properties = (QuantProperties) ReflectionTestUtils.getField(f.service, "properties");
+            var properties = (QuantProperties) f.dependencies.get(org.dromara.quant.config.QuantProperties.class);
             properties.getProtection().setConfirmationWaitMillis(10_000);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false, "LOCAL_STOP",
                 ExitSignal.QuantityBase.CURRENT)));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("90"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
 
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
 
             verify(f.plugin).evaluateExit(any(), anyMap());
             assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "exitCoordinating")).get());
@@ -1620,10 +1623,10 @@ class StrategyRuntimeSafetyTest {
     @Test
     void historicalReplayOnlyUpdatesMarketAndMustNotTrade() throws Exception {
         Fixture f = fixture();
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
         var candle = new ExchangeGateway.Kline(Instant.now().minusSeconds(60), Instant.now(), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, true);
         var replay = new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, candle, Instant.now(), null, Instant.now(), true);
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, replay);
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, replay);
         verify(f.plugin, never()).evaluateExit(any(), anyMap());
         verify(f.plugin, never()).evaluateEntry(any(), anyMap());
     }
@@ -1637,9 +1640,9 @@ class StrategyRuntimeSafetyTest {
         state.setPendingOrderId(55L);
         state.setPendingOrderTime(System.currentTimeMillis());
         state.setDirection("LONG");
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-        var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+        var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+        var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantPosition.class);
         when(mapper.selectList(any())).thenReturn(List.of((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")));
@@ -1649,7 +1652,7 @@ class StrategyRuntimeSafetyTest {
             new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now()));
         when(gateway.queryPositions(any(), any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
             new BigDecimal("101"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
-        ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
         assertEquals("EXIT_PENDING", state.getStatus());
         assertEquals(55L, state.getPendingOrderId());
         assertFalse(Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()));
@@ -1660,9 +1663,9 @@ class StrategyRuntimeSafetyTest {
     void partiallyFilledExitRetainsPendingEvenWhenPositionIsEmpty(boolean emptyPosition) throws Exception {
         Fixture f = fixture();
         var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-        var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-        var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+        var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+        var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+        var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantPosition.class);
         when(mapper.selectOne(any())).thenReturn((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position"));
@@ -1672,8 +1675,8 @@ class StrategyRuntimeSafetyTest {
             , 55L, "close"));
         when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("FIRST_TAKE_PROFIT", new BigDecimal("0.5"), "test", true)));
         ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("101"), null,
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("101"), null,
             Instant.now()));
         ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "exitTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals("EXIT_PENDING", state.getStatus());
@@ -1687,8 +1690,8 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
         try {
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
                 Instant.now().minusSeconds(4), 42L, Instant.now().minusSeconds(4), false));
             assertNull(state.getHighestPriceSinceEntry(), "expired events must not mutate position facts");
             verify(f.plugin, never()).evaluateExit(any(), anyMap());
@@ -1711,12 +1714,12 @@ class StrategyRuntimeSafetyTest {
         try {
             executor.submit(() -> {
                 synchronized (f.runtime) {
-                    ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+                    ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
                 }
             });
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var update = executor.submit(() -> {
-                ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
                     Instant.now()));
             });
             assertDoesNotThrow(() -> update.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
@@ -1741,7 +1744,7 @@ class StrategyRuntimeSafetyTest {
         });
         try {
             var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
-            executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime));
+            executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime));
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             synchronized (f.runtime) {
                 ReflectionTestUtils.setField(f.runtime, "position", null);
@@ -1762,8 +1765,8 @@ class StrategyRuntimeSafetyTest {
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
-        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
+        var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(reconciliation.runtimePositionSnapshot(any())).thenAnswer(invocation -> {
             entered.countDown();
@@ -1771,9 +1774,9 @@ class StrategyRuntimeSafetyTest {
             return List.of();
         });
         try {
-            executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime));
+            executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime));
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            var update = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
+            var update = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
                 new BigDecimal("110"), null, Instant.now())));
             assertDoesNotThrow(() -> update.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
         } finally {
@@ -1788,9 +1791,9 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).set(true);
         when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("FIRST_TAKE_PROFIT", new BigDecimal("0.5"), "test", true)));
-        var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-        ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
+        var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+        ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
             Instant.now()));
         verify(execution, never()).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
         f.service.destroy();
@@ -1807,9 +1810,9 @@ class StrategyRuntimeSafetyTest {
         state.setDirection("LONG");
         var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
         ReflectionTestUtils.setField(f.runtime, "position", null);
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-        var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+        var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+        var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantPosition.class);
         when(mapper.selectList(any())).thenReturn(List.of(position));
@@ -1818,7 +1821,7 @@ class StrategyRuntimeSafetyTest {
         when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "FILLED", BigDecimal.ZERO,
             BigDecimal.ONE, BigDecimal.ONE, Instant.now()));
         try {
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
             assertNotNull(ReflectionTestUtils.getField(f.runtime, "position"));
             var reads = inOrder(gateway);
             reads.verify(gateway).queryOrder(any(), any(), any(), any());
@@ -1840,14 +1843,14 @@ class StrategyRuntimeSafetyTest {
             state.setDirection(null);
             var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
             position.setQuantity(new BigDecimal("0.5"));
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
                 "test"), QuantPosition.class);
             when(mapper.selectList(any())).thenReturn(List.of(position));
             var partialOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "CANCELED", BigDecimal.ZERO, new BigDecimal("0.5"),
                 new BigDecimal("0.5"), Instant.now());
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, partialOrder, List.of()));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, null, partialOrder, List.of()));
 
             assertEquals("OPEN", state.getPendingAction());
             assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()));
@@ -1863,14 +1866,14 @@ class StrategyRuntimeSafetyTest {
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
-        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+        var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenAnswer(invocation -> {
             entered.countDown();
             release.await(3, java.util.concurrent.TimeUnit.SECONDS);
             return new org.dromara.quant.protection.domain.QuantProtectionOrder();
         });
         try {
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var closing = executor.submit(() -> closeRuntime(f));
             Thread.sleep(100);
@@ -1891,7 +1894,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         var task = new java.util.concurrent.CompletableFuture<Void>();
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
-        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+        var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         try {
             ReflectionTestUtils.setField(f.runtime, "manualCloseTask", task);
             var closing = executor.submit(() -> closeRuntime(f));
@@ -1988,7 +1991,7 @@ class StrategyRuntimeSafetyTest {
             latest.setClaimToken("claim-1");
 
             var records = (org.dromara.quant.execution.ExecutionRecordService)
-                ReflectionTestUtils.getField(f.service, "executionRecordService");
+                f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             when(records.findById(91L)).thenReturn(latest);
             when(records.failReservedManualClose(eq(latest), eq("claim-1"), anyString())).thenAnswer(invocation -> {
                 latest.setExecutionStatus("FAILED");
@@ -1996,20 +1999,20 @@ class StrategyRuntimeSafetyTest {
             });
 
             var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService)
-                ReflectionTestUtils.getField(f.service, "leaseService");
+                f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             when(lease.acquireOrRenew(eq(1L), eq(3L), eq("BTCUSDT"), eq(1L))).thenReturn(true);
 
             var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
-                ReflectionTestUtils.getField(f.service, "reconciliationService");
+                f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
                 new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.7"),
                     new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                     BigDecimal.TEN, 10, null, null)));
 
             var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper)
-                ReflectionTestUtils.getField(f.service, "positionMapper");
+                f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
                 new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"),
                 QuantPosition.class);
@@ -2022,7 +2025,7 @@ class StrategyRuntimeSafetyTest {
             when(positionMapper.selectList(any())).thenReturn(List.of(refreshed));
 
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
-            ReflectionTestUtils.invokeMethod(f.service, "executeReservedManualClose", f.runtime, reservation, "claim-1");
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "executeReservedManualClose", f.callbacks(), f.runtime, reservation, "claim-1");
 
             assertEquals(BigDecimal.ONE, runtimePosition.getQuantity(), "预检不得用新数量静默覆盖旧持仓基线");
             assertEquals("FAILED", latest.getExecutionStatus());
@@ -2057,17 +2060,17 @@ class StrategyRuntimeSafetyTest {
             configureFreshPosition(f, new BigDecimal("0.2"));
             var credential = (QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential");
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var protectionFill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(901L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", status,
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, order, List.of());
 
             assertEquals("OPEN", state.getStatus());
             assertNull(state.getPendingAction());
@@ -2102,11 +2105,11 @@ class StrategyRuntimeSafetyTest {
             var execution = new QuantExecutionRecord();
             execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "FILLED",
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, order, List.of());
 
             assertEquals("EXIT_PENDING", state.getStatus());
             assertEquals("MANUAL_CLOSE", state.getPendingAction());
@@ -2114,7 +2117,7 @@ class StrategyRuntimeSafetyTest {
             assertTrue(state.getOtherRecoveryRequired());
             assertTrue(state.getOtherUnsafeRecovery());
             verify((org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService"), never())
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class), never())
                 .notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -2139,17 +2142,17 @@ class StrategyRuntimeSafetyTest {
             var execution = new QuantExecutionRecord();
             execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var protectionFill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(902L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "CANCELED",
                 new BigDecimal("100"), new BigDecimal("0.5"), BigDecimal.ZERO, Instant.now());
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, order, List.of());
 
             assertEquals("OPEN", state.getStatus());
             assertNull(state.getPendingAction());
@@ -2191,15 +2194,15 @@ class StrategyRuntimeSafetyTest {
             execution.setExecutionStatus("UNKNOWN");
             execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var fill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
                 new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(903L));
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(fill);
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, null,
                 List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.7"),
                     new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                     BigDecimal.TEN, 10, null, null)));
@@ -2268,7 +2271,7 @@ class StrategyRuntimeSafetyTest {
             execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
 
             var records = (org.dromara.quant.execution.ExecutionRecordService)
-                ReflectionTestUtils.getField(f.service, "executionRecordService");
+                f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             when(records.hasVerifiedCloseAbsence(execution)).thenReturn(absenceVerified);
             when(records.hasVerifiedAbsencePending(execution)).thenReturn(false);
             var fill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
@@ -2277,16 +2280,16 @@ class StrategyRuntimeSafetyTest {
                 eq(execution.getCreatedAt()), eq(BigDecimal.ONE))).thenReturn(fill);
 
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
-                ReflectionTestUtils.getField(f.service, "stateService");
+                f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, null,
                 List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
                     new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                     BigDecimal.ZERO, 10, null, null)), false, true, false, false);
@@ -2357,7 +2360,7 @@ class StrategyRuntimeSafetyTest {
             execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
 
             var records = (org.dromara.quant.execution.ExecutionRecordService)
-                ReflectionTestUtils.getField(f.service, "executionRecordService");
+                f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             var absencePending = new java.util.concurrent.atomic.AtomicBoolean();
             var absenceVerified = new java.util.concurrent.atomic.AtomicBoolean();
             when(records.hasVerifiedCloseAbsence(execution)).thenAnswer(invocation -> absenceVerified.get());
@@ -2379,14 +2382,14 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
                 eq(execution.getCreatedAt()), eq(BigDecimal.ONE))).thenReturn(fill);
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
-                ReflectionTestUtils.getField(f.service, "stateService");
+                f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doAnswer(invocation -> {
                 state.setStatus("CLOSED");
                 state.setPositionQty(BigDecimal.ZERO);
@@ -2402,7 +2405,7 @@ class StrategyRuntimeSafetyTest {
                 new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, 10, null, null));
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, null,
                 flat, false, true, false, true);
 
             assertTrue(absencePending.get());
@@ -2415,7 +2418,7 @@ class StrategyRuntimeSafetyTest {
             verify(f.protection, never()).cancelActiveProtectionOrders(any(), any(), anyBoolean());
 
             // 仅有首轮 VERIFIED_ABSENCE_PENDING 标记，不代表第二轮完整历史核验已经完成。
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, null,
                 flat, false, true, false, false);
 
             assertFalse(absenceVerified.get());
@@ -2425,7 +2428,7 @@ class StrategyRuntimeSafetyTest {
             verify(stateService, never()).markClosed(any());
 
             // 第二轮也必须明确确认历史订单不存在，服务层再依据至少一分钟的时间间隔执行 FAILED CAS。
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, execution, null,
                 flat, false, true, false, true);
 
             assertTrue(absenceVerified.get());
@@ -2461,13 +2464,13 @@ class StrategyRuntimeSafetyTest {
             configureFreshPosition(f, new BigDecimal("0.2"));
 
             var executionService = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "strategy-close-client", "SELL", "MARKET", status,
                 new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
             var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability)
-                ReflectionTestUtils.getField(f.service, "notificationService");
+                f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
 
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, order, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, null, order, List.of());
 
             assertEquals("EXIT_PENDING", state.getStatus());
             assertEquals("STOP_LOSS", state.getPendingAction());
@@ -2487,8 +2490,8 @@ class StrategyRuntimeSafetyTest {
         try {
             var protectionSyncing = (java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing");
             protectionSyncing.set(true);
-            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var records = f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
 
             assertFalse(f.service.dispatchReservedManualClose(1L, 91L));
 
@@ -2507,8 +2510,8 @@ class StrategyRuntimeSafetyTest {
     void delayedExchangeEventMustNotTradeEvenWhenJustReceived() throws Exception {
         Fixture f = fixture();
         try {
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
                 Instant.now().minusSeconds(10), 42L, Instant.now(), false));
             verify(f.plugin, never()).evaluateExit(any(), anyMap());
         } finally {
@@ -2521,14 +2524,14 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             // 只设置旧价格缓存，避免过期事件触发异步持仓对账干扰本测试。
             ReflectionTestUtils.setField(f.runtime, "latestTradePrice", new BigDecimal("90"));
             ReflectionTestUtils.setField(f.runtime, "latestTradeEventAt", Instant.now().minusSeconds(10));
             var now = Instant.now();
             var candle = new ExchangeGateway.Kline(now.minusSeconds(30), now.plusSeconds(30), new BigDecimal("100"), new BigDecimal("111"), new BigDecimal("100"),
                 new BigDecimal("110"), BigDecimal.ONE, false);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, candle, now));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, candle, now));
             verify(f.plugin).evaluateExit(argThat(context -> new BigDecimal("110").compareTo(context.currentPrice()) == 0), anyMap());
         } finally {
             f.service.destroy();
@@ -2539,9 +2542,9 @@ class StrategyRuntimeSafetyTest {
     void externalHealthGateStopsDecisionsBeforeQueuedDisconnectArrives() throws Exception {
         Fixture f = fixture();
         try {
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
                 Instant.now()));
             verify(f.plugin, never()).evaluateExit(any(), anyMap());
         } finally {
@@ -2557,16 +2560,16 @@ class StrategyRuntimeSafetyTest {
             var strategy = (QuantStrategy) ReflectionTestUtils.getField(f.runtime, "strategy");
             strategy.setDefaultOpenRatio(new BigDecimal("0.1"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(any(), any())).thenAnswer(i -> {
                 ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
                 return BigDecimal.TEN;
             });
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, Instant.now(), false, Instant.now(), BigDecimal.ZERO,
                 BigDecimal.ZERO);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
+            var guard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
             verify(guard, never()).tryClaim(any(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -2595,31 +2598,31 @@ class StrategyRuntimeSafetyTest {
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
-            var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
+            var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(any(), any())).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test slope")));
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            var guard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
             when(guard.tryClaim(any(), any(), any(), any())).thenReturn(true);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any()))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, status, 55L, "confirmed-open"));
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.refreshSymbolPosition(any(), any(), any())).thenReturn(List.of());
-            var positions = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var positions = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
                 new org.apache.ibatis.session.Configuration(), "open-log-test"), QuantPosition.class);
             when(positions.selectList(any())).thenReturn(List.of(position));
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             BigDecimal filled = "NEW".equals(status) ? BigDecimal.ZERO : "PARTIALLY_FILLED".equals(status) ? new BigDecimal("0.5") : BigDecimal.ONE;
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "confirmed-open", "BUY", "MARKET", status,
                 BigDecimal.ZERO, BigDecimal.ONE, filled, Instant.now(), new BigDecimal("101"));
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(order);
             var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
-            ReflectionTestUtils.setField(f.service, "decisionLogs", logs);
+            f.dependencies.replace("decisionLogs", logs);
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
 
             verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("confirmed-open"));
             verify(logs).order(3L, order);
@@ -2652,18 +2655,18 @@ class StrategyRuntimeSafetyTest {
             var symbolConfig = (QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol");
             symbolConfig.setOpenRatio(new BigDecimal("0.1"));
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(any(), any())).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            var guard = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class);
             when(guard.tryClaim(any(), any(), any(), any())).thenReturn(true);
-            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var records = f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             var attempted = new java.util.concurrent.atomic.AtomicBoolean();
             var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             record.setExecutionStatus(unknown ? "UNKNOWN" : "FAILED");
             when(records.find(any(), any())).thenAnswer(i -> attempted.get() ? record : null);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             doAnswer(i -> {
                 assertEquals("CLOSED", state.getStatus(), "cleanup must run before pending overwrites close evidence");
                 assertNull(state.getPendingAction());
@@ -2687,7 +2690,7 @@ class StrategyRuntimeSafetyTest {
                 }
                 throw new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-4023, "step size");
             });
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doAnswer(i -> {
                 state.setStatus("CLOSED");
                 state.setPositionQty(BigDecimal.ZERO);
@@ -2695,10 +2698,10 @@ class StrategyRuntimeSafetyTest {
                 return null;
             }).when(states).markClosed(state);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, Instant.now(), false, Instant.now(), BigDecimal.ZERO,
                 BigDecimal.ZERO);
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null));
             assertTrue(attempted.get(), "test must actually attempt execution");
             var order = inOrder(execution);
             order.verify(execution).releaseClosedOpenReservationsForRuntime(any(), any(), any(), any());
@@ -2712,29 +2715,29 @@ class StrategyRuntimeSafetyTest {
                 verify(guard).release(any(), any(), any(), any());
                 assertNull(state.getPendingAction());
                 assertEquals(0, state.getPositionQty().signum());
-                verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).markClosed(state);
+                verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class)).markClosed(state);
             }
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
             verify(execution, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             // 价格或行情时间变化不能绕过执行退避，策略仍会评估信号。
             var changedPrice = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("101"), BigDecimal.ONE, context.klineOpenTime(), false, context.eventTime()
                 , BigDecimal.ZERO, BigDecimal.ZERO);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, changedPrice);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, changedPrice, null, null);
             verify(execution, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             var fresh = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("102"), BigDecimal.ONE, context.klineOpenTime(), false,
                 context.eventTime().plusMillis(1), BigDecimal.ZERO, BigDecimal.ZERO);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, fresh);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, fresh, null, null);
             verify(execution, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             if (!unknown) {
                 var retryGate = ReflectionTestUtils.getField(f.runtime, "entryRetryGate");
                 ReflectionTestUtils.setField(retryGate, "nextCheckAt", 0L);
                 if (capacityBlocked) {
-                    ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, fresh);
+                    ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, fresh, null, null);
                     verify(execution, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
                     capacityState.set("released");
                     ReflectionTestUtils.setField(retryGate, "nextCheckAt", 0L);
                 }
-                ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, fresh);
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, fresh, null, null);
                 verify(execution, times(2)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             }
             verify(gateway, never()).queryAccount(any());
@@ -2747,11 +2750,11 @@ class StrategyRuntimeSafetyTest {
     void failedReconciliationBacksOffInsteadOfImmediatelyQueueingAgain() throws Exception {
         Fixture f = fixture();
         try {
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(reconciliation.runtimePositionSnapshot(any())).thenThrow(new IllegalStateException("REST queue timeout"));
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
             assertTrue((long) ReflectionTestUtils.getField(f.runtime, "nextReconcileAt") > System.currentTimeMillis());
-            ReflectionTestUtils.invokeMethod(f.service, "requestReconciliation", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "requestReconciliation", f.callbacks(), f.runtime);
             verify(reconciliation, times(1)).runtimePositionSnapshot(any());
         } finally {
             f.service.destroy();
@@ -2764,8 +2767,8 @@ class StrategyRuntimeSafetyTest {
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             position.setCredentialId(3L);
             f.instance.setLastError("previous-error");
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
@@ -2773,7 +2776,7 @@ class StrategyRuntimeSafetyTest {
             when(mapper.selectList(any())).thenReturn(List.of(position));
             when(f.protection.firstTakeProfitExecutedQuantity(any(), any())).thenThrow(new ProtectionExecutionPendingException());
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             assertEquals("previous-error", f.instance.getLastError(), "transient protection execution is not a strategy runtime failure");
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "positionFactsReady"), "unresolved protection facts must continue blocking decisions");
@@ -2789,7 +2792,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
-            var mapper = (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(f.service, "instanceMapper");
+            var mapper = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
             f.instance.setLastError("previous-error");
 
             f.protectionStatusService.markProtectionDegraded((ActiveRuntime) f.runtime, "交易所保护创建/同步失败",
@@ -2819,19 +2822,19 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setPendingAction("OPEN");
             state.setPendingOrderTime(System.currentTimeMillis());
-            var hub = (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(f.service, "slopeTelemetryHub");
+            var hub = f.dependencies.get(StrategySlopeTelemetryHub.class);
             var now = Instant.now();
             var candle = new ExchangeGateway.Kline(now.minusSeconds(60), now, new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"),
                 BigDecimal.ONE, true);
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, now));
-            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, candle, now));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, now));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, candle, now));
             var market = ReflectionTestUtils.getField(f.runtime, "market");
             for (String field : List.of("previousKlineOpen", "secondPreviousKlineOpen", "thirdPreviousKlineOpen")) {
                 ReflectionTestUtils.setField(market, field, new BigDecimal("100"));
             }
             clearInvocations(hub);
             for (String price : List.of("101", "102")) {
-                ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal(price), null,
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal(price), null,
                     Instant.now()));
             }
             var updates = org.mockito.ArgumentCaptor.forClass(StrategySlopeTelemetry.class);
@@ -2854,14 +2857,14 @@ class StrategyRuntimeSafetyTest {
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void slowPositionReconciliationMustNotHoldMarketMonitor(boolean slowDatabase) throws Exception {
         Fixture f = fixture();
-        var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+        var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantPosition.class);
         var existing = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
         existing.setCredentialId(3L);
         when(mapper.selectList(any())).thenReturn(List.of(existing));
         when(mapper.update(any(QuantPosition.class), any())).thenReturn(1);
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
         when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
             new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
         var entered = new java.util.concurrent.CountDownLatch(1);
@@ -2884,9 +2887,9 @@ class StrategyRuntimeSafetyTest {
         }
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var recovery = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime));
+            var recovery = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime));
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            var update = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT",
+            var update = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT",
                 "1m", null, null, Instant.now())));
             assertDoesNotThrow(() -> update.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
@@ -2909,8 +2912,8 @@ class StrategyRuntimeSafetyTest {
     void changedDatabasePositionRejectsStaleReconciliationBeforeRuntimeCommit() throws Exception {
         Fixture f = fixture();
         try {
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"), QuantPosition.class);
             var existing = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
             existing.setCredentialId(3L);
@@ -2918,7 +2921,7 @@ class StrategyRuntimeSafetyTest {
             when(mapper.update(any(QuantPosition.class), any())).thenReturn(0);
             when(gateway.queryPositions(any(), any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.5"), new BigDecimal("100"),
                 new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
             assertSame(existing, ReflectionTestUtils.getField(f.runtime, "position"));
             assertEquals(BigDecimal.ONE, existing.getQuantity());
             verify(f.protection, never()).isFirstTakeProfitFilled(any(), any(), any());
@@ -3046,9 +3049,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingAction(null);
             ReflectionTestUtils.setField(f.runtime, "position", null);
 
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(mapper.selectList(any())).thenReturn(List.of());
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(false);
@@ -3062,7 +3065,7 @@ class StrategyRuntimeSafetyTest {
                 return null;
             }).when(states).markClosed(state);
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             assertEquals("CLOSED", state.getStatus());
             assertEquals(BigDecimal.ZERO, state.getPositionQty());
@@ -3089,9 +3092,9 @@ class StrategyRuntimeSafetyTest {
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
             ReflectionTestUtils.setField(f.runtime, "position", null);
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(mapper.selectList(any())).thenReturn(List.of());
             when(reconciliation.runtimePositionSnapshot(any())).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
@@ -3105,7 +3108,7 @@ class StrategyRuntimeSafetyTest {
                 return null;
             }).when(states).markClosed(state);
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             assertTrue(appender.list.stream().anyMatch(event -> event.getFormattedMessage().contains("持仓核实完成")
                 && event.getFormattedMessage().contains("恢复阻断已解除") && event.getFormattedMessage().contains("instanceId=1")
@@ -3131,11 +3134,11 @@ class StrategyRuntimeSafetyTest {
             state.setUnsafeRecovery(true);
             ReflectionTestUtils.setField(f.runtime, "position", null);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT"))).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrdersForSymbol(3L, "BTCUSDT", true)).thenReturn(true);
 
-            assertTrue((boolean) ReflectionTestUtils.invokeMethod(ReflectionTestUtils.getField(f.service, "protectionCleanupService"), "cancelStaleProtection", f.runtime));
+            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionCleanupService.class), "cancelStaleProtection", f.runtime));
             verify(f.protection).cancelActiveProtectionOrdersForSymbol(3L, "BTCUSDT", true);
             assertFalse(state.getRecoveryRequired());
             assertFalse(state.getUnsafeRecovery());
@@ -3157,11 +3160,11 @@ class StrategyRuntimeSafetyTest {
             state.setUnsafeRecovery(false);
             ReflectionTestUtils.setField(f.runtime, "position", null);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT")))
                 .thenThrow(new IllegalStateException("REST unavailable"));
 
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(ReflectionTestUtils.getField(f.service, "protectionCleanupService"), "cancelStaleProtection", f.runtime));
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionCleanupService.class), "cancelStaleProtection", f.runtime));
             verify(f.protection, never()).cancelActiveProtectionOrdersForSymbol(any(), anyString(), anyBoolean());
             assertEquals("EXIT_PENDING", state.getStatus());
             assertEquals("CLOSE", state.getPendingAction());
@@ -3185,9 +3188,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingAction(null);
             ReflectionTestUtils.setField(f.runtime, "position", null);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"), QuantPosition.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
             when(mapper.selectList(any())).thenReturn(List.of());
@@ -3198,7 +3201,7 @@ class StrategyRuntimeSafetyTest {
                 return null;
             }).when(states).markClosed(state);
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePosition", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePosition", f.callbacks(), f.runtime);
 
             verify(states).markClosed(state);
             assertFalse(state.getRecoveryRequired());
@@ -3218,21 +3221,21 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderId(55L);
             ReflectionTestUtils.setField(f.runtime, "position", null);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, order, List.of());
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, null, order, List.of());
             assertEquals("OPEN", state.getPendingAction());
             verify(states, never()).markClosed(any());
             when(f.protection.cancelActiveProtectionOrders(any(), any(), anyBoolean())).thenReturn(false);
-            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, order, List.of(), true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "applyPendingExecution", f.callbacks(), f.runtime, null, order, List.of(), true);
             verify(states, never()).markClosed(any());
             assertEquals("CLOSED", state.getStatus());
             assertNull(state.getPendingAction());
             assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()), "failed protection cleanup must keep opening blocked");
             when(f.protection.cancelActiveProtectionOrders(any(), any(), anyBoolean())).thenReturn(true);
             when(f.protection.cancelActiveProtectionOrders(any(), any(), any(), anyBoolean())).thenReturn(true);
-            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "retryProtectionCleanupIfNeeded", f.callbacks(), f.runtime);
             assertFalse(Boolean.TRUE.equals(state.getRecoveryRequired()));
             assertFalse(Boolean.TRUE.equals(state.getUnsafeRecovery()));
         } finally {
@@ -3253,12 +3256,12 @@ class StrategyRuntimeSafetyTest {
             state.setUnsafeRecovery(true);
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "protectionCleanupPending", true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
             when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenThrow(new IllegalStateException("algo query unavailable"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "retryProtectionCleanupIfNeeded", f.callbacks(), f.runtime);
 
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
             assertTrue(state.getProtectionRecoveryRequired());
@@ -3277,11 +3280,11 @@ class StrategyRuntimeSafetyTest {
         try {
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "protectionCleanupPending", true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
                 new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
 
-            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "retryProtectionCleanupIfNeeded", f.callbacks(), f.runtime);
 
             verify(f.protection, never()).cancelActiveProtectionOrders(any(), any(), any(), anyBoolean());
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
@@ -3310,14 +3313,14 @@ class StrategyRuntimeSafetyTest {
             latest.setPositionQty(BigDecimal.ZERO);
             latest.setRecoveryRequired(false);
             latest.setUnsafeRecovery(false);
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).when(states).save(state);
             when(states.findByInstance(1L)).thenReturn(latest);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
 
-            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "retryProtectionCleanupIfNeeded", f.callbacks(), f.runtime);
 
             assertSame(latest, ReflectionTestUtils.getField(f.runtime, "state"));
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
@@ -3348,14 +3351,14 @@ class StrategyRuntimeSafetyTest {
             latest.setPositionQty(BigDecimal.ZERO);
             latest.setRecoveryRequired(true);
             latest.setUnsafeRecovery(true);
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).when(states).save(state);
             when(states.findByInstance(1L)).thenReturn(latest);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
             when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
 
-            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime));
+            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "retryProtectionCleanupIfNeeded", f.callbacks(), f.runtime));
 
             assertSame(latest, ReflectionTestUtils.getField(f.runtime, "state"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
@@ -3407,9 +3410,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(time.toEpochMilli());
             state.setPendingOrderId(55L);
             state.setDirection("LONG");
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
-            var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
+            var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, time);
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(order);
             when(reconciliation.refreshSymbolPosition(any(), any(), any())).thenReturn(List.of());
@@ -3421,7 +3424,7 @@ class StrategyRuntimeSafetyTest {
             });
             when(f.protection.cancelActiveProtectionOrders(any(), any(), anyBoolean())).thenReturn(true);
             when(f.protection.cancelActiveProtectionOrders(any(), any(), any(), anyBoolean())).thenReturn(true);
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
             if (hedgeMode) {
                 verify(states, never()).markClosed(any());
                 verify(gateway, never()).queryTrades(any(), any(), any());
@@ -3445,8 +3448,8 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(time.toEpochMilli());
             state.setPendingOrderId(55L);
             state.setDirection("LONG");
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
             com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
                 "test"), QuantPosition.class);
             when(mapper.selectList(any())).thenReturn(List.of());
@@ -3455,7 +3458,7 @@ class StrategyRuntimeSafetyTest {
             when(gateway.queryPositions(any(), any())).thenReturn(List.of());
             when(gateway.queryPositionMode(any())).thenReturn(null);
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             assertEquals("OPEN", state.getPendingAction());
             assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()));
@@ -3472,15 +3475,15 @@ class StrategyRuntimeSafetyTest {
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var notifications = (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(f.service, "notificationService");
+            var notifications = f.dependencies.get(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
             doAnswer(invocation -> {
                 entered.countDown();
                 release.await(2, java.util.concurrent.TimeUnit.SECONDS);
                 return null;
             }).when(notifications).notifyLiveBlocked(any(), any(), any());
             var dispatch = executor.submit(() -> {
-                ReflectionTestUtils.invokeMethod(f.service, "notifyPreparationBlocked", f.runtime, "系统未开启实盘");
-                ReflectionTestUtils.invokeMethod(f.service, "notifyPreparationBlocked", f.runtime, "系统未开启实盘");
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "notifyPreparationBlocked", f.runtime, "系统未开启实盘");
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "notifyPreparationBlocked", f.runtime, "系统未开启实盘");
             });
             dispatch.get(300, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
@@ -3497,13 +3500,13 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
-            ReflectionTestUtils.setField(f.service, "decisionLogs", logs);
+            f.dependencies.replace("decisionLogs", logs);
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
             var strategy = (QuantStrategy) ReflectionTestUtils.getField(f.runtime, "strategy");
             strategy.setMaxOpenCount(1);
             strategy.setDefaultOpenRatio(new BigDecimal("0.1"));
             strategy.setStrategyName("当前策略快照");
-            var ledger = (org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper) ReflectionTestUtils.getField(f.service, "runtimeLedgerMapper");
+            var ledger = f.dependencies.get(org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper.class);
             when(ledger.countStrategyExposures(anyLong(), anyLong())).thenReturn(1L, 0L);
             Map<String, Object> exposure = new HashMap<>();
             exposure.put("symbol", "ETHUSDT");
@@ -3517,9 +3520,9 @@ class StrategyRuntimeSafetyTest {
             when(ledger.findStrategyExposures(anyLong(), anyLong())).thenReturn(List.of(exposure));
             var context = new StrategyContext("BTCUSDT", null, null, new BigDecimal("102"), null, new BigDecimal("100"), Instant.now(), false, Instant.now(), null, null, null,
                 10, null, null, false);
-            var balance = (org.dromara.quant.market.AccountBalanceCache) ReflectionTestUtils.getField(f.service, "balanceCache");
+            var balance = f.dependencies.get(org.dromara.quant.market.AccountBalanceCache.class);
             when(balance.requireSnapshot(any())).thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额未就绪"));
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
             var captured = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.decision.DecisionLogEvent.class);
             verify(logs).record(captured.capture());
             assertEquals("MAX_POSITIONS", captured.getValue().reasonCode());
@@ -3528,9 +3531,9 @@ class StrategyRuntimeSafetyTest {
             assertTrue(captured.getValue().reason().contains("持仓ID=101"));
             assertEquals("当前策略快照", captured.getValue().strategyName());
             verify(ledger).findStrategyExposures(anyLong(), anyLong());
-            verify((org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService"), never()).tryClaim(any(),
+            verify(f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyEntryGuardService.class), never()).tryClaim(any(),
                 any(), any(), any());
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
             verify(logs, times(2)).record(captured.capture());
             assertEquals("ACCOUNT_NOT_READY", captured.getValue().reasonCode());
         } finally {
@@ -3550,7 +3553,7 @@ class StrategyRuntimeSafetyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.parse("2026-10-16T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE);
 
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
 
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
         } finally {
@@ -3578,9 +3581,9 @@ class StrategyRuntimeSafetyTest {
                     "-0.05"), leverage), rule);
                 var context = new StrategyContext("BTCUSDT", direction, new BigDecimal("100"), trigger, null, BigDecimal.TEN, Instant.now(), false, Instant.now(), BigDecimal.ONE
                     , BigDecimal.ONE, BigDecimal.TEN, leverage, new BigDecimal("100"), new BigDecimal("100"), false);
-                List<ExitSignal> exits = ReflectionTestUtils.invokeMethod(f.service, "protectionExits", f.runtime, context);
+                List<ExitSignal> exits = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "protectionExits", f.runtime, context);
                 assertEquals(expected, exits.getFirst().exchangeProtectionType());
-                List<ProtectionSignal> signals = ReflectionTestUtils.invokeMethod(f.service, "protectionSignals", f.runtime, context, Map.of("localStopLossRate",
+                List<ProtectionSignal> signals = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "protectionSignals", f.runtime, context, Map.of("localStopLossRate",
                     expected.equals("LOCAL_STOP") ? "0.05" : "0.3"));
                 assertTrue(signals.stream().anyMatch(x -> x.type().equals("LOCAL_STOP")));
                 assertTrue(signals.stream().anyMatch(x -> x.type().equals("SYMBOL_STOP")));
@@ -3621,7 +3624,7 @@ class StrategyRuntimeSafetyTest {
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var properties = (QuantProperties) ReflectionTestUtils.getField(f.service, "properties");
+            var properties = (QuantProperties) f.dependencies.get(org.dromara.quant.config.QuantProperties.class);
             properties.getProtection().setConfirmationWaitMillis(0);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false, "LOCAL_STOP",
                 ExitSignal.QuantityBase.CURRENT)));
@@ -3633,16 +3636,16 @@ class StrategyRuntimeSafetyTest {
             });
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            var future = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
+            var future = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
                 new BigDecimal("98"), null, Instant.now())));
             assertDoesNotThrow(() -> future.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
             verify(f.protection, times(1)).prepareLocalExit(any(), any(), anyString());
             release.countDown();
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "exitTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
-            verify((org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService"), never()).closeByRuntime(any(),
+            verify(f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class), never()).closeByRuntime(any(),
                 any(), any(), any(), any(), any(), any(), any());
         } finally {
             release.countDown();
@@ -3658,7 +3661,7 @@ class StrategyRuntimeSafetyTest {
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var properties = (QuantProperties) ReflectionTestUtils.getField(f.service, "properties");
+            var properties = (QuantProperties) f.dependencies.get(org.dromara.quant.config.QuantProperties.class);
             properties.getProtection().setConfirmationWaitMillis(0);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false, "LOCAL_STOP",
                 ExitSignal.QuantityBase.CURRENT)));
@@ -3674,10 +3677,10 @@ class StrategyRuntimeSafetyTest {
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
             assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "exitCoordinating")).get());
             verify(f.protection, never()).prepareLocalExit(any(), any(), anyString());
-            var event = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
+            var event = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m",
                 new BigDecimal("98"), null, Instant.now())));
             assertDoesNotThrow(() -> event.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
             release.countDown();
@@ -3698,7 +3701,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode(mode);
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             doThrow(new IllegalStateException("take profit rejected")).when(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -3732,7 +3735,7 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean()))
                 .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
 
-            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
                 .get(7, java.util.concurrent.TimeUnit.SECONDS);
 
@@ -3755,7 +3758,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenThrow(new IllegalStateException("invalid protection parameter"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -3772,7 +3775,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
 
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "hardStopConfirmed"));
@@ -3789,7 +3792,7 @@ class StrategyRuntimeSafetyTest {
         try {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             doThrow(new IllegalStateException("hard stop rejected")).when(f.protection).ensureMarginHardStop(any(), any(), any(), anyBoolean());
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(2, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection, never()).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "hardStopConfirmed"));
@@ -3809,7 +3812,7 @@ class StrategyRuntimeSafetyTest {
         var release = new java.util.concurrent.CountDownLatch(1);
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            var properties = (QuantProperties) ReflectionTestUtils.getField(f.service, "properties");
+            var properties = (QuantProperties) f.dependencies.get(org.dromara.quant.config.QuantProperties.class);
             properties.getProtection().setConfirmationWaitMillis(0);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false, "LOCAL_STOP",
                 ExitSignal.QuantityBase.CURRENT)));
@@ -3825,7 +3828,7 @@ class StrategyRuntimeSafetyTest {
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
             var exit = (java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "exitTask");
             assertDoesNotThrow(() -> exit.get(7, java.util.concurrent.TimeUnit.SECONDS), "exit coordinator waited indefinitely for protection");
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "exitCoordinating")).get());
@@ -3834,7 +3837,7 @@ class StrategyRuntimeSafetyTest {
             assertFalse(state.getUnsafeRecovery(), "在途保护仍由精确停单门禁阻断，不能永久否定持仓归属");
             assertFalse(protection.isCancelled(), "timeout cannot cancel an uncertain exchange request and assume it was not sent");
             verify(f.protection, never()).prepareLocalExit(any(), any(), anyString());
-            verify((org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService"), never()).closeByRuntime(any(),
+            verify(f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class), never()).closeByRuntime(any(),
                 any(), any(), any(), any(), any(), any(), any());
         } finally {
             release.countDown();
@@ -3858,15 +3861,15 @@ class StrategyRuntimeSafetyTest {
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             var matching = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open-client", "BUY", "MARKET", "NEW",
                 new BigDecimal("100"), BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
             when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("open-client"))).thenReturn(null);
             when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(matching));
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("open-client"));
             verify(gateway).queryOrders(any(), eq("BTCUSDT"));
@@ -3894,13 +3897,13 @@ class StrategyRuntimeSafetyTest {
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(56L), eq("open-client-56")))
                 .thenThrow(new IllegalStateException("simulated REST rate limit"));
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(56L), eq("open-client-56"));
             verify(gateway, never()).queryOrders(any(), anyString());
@@ -3936,17 +3939,17 @@ class StrategyRuntimeSafetyTest {
             state.setOtherUnsafeRecovery(true);
 
             var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
-                ReflectionTestUtils.getField(f.service, "reconciliationService");
+                f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(58L), eq("close-client-58")))
                 .thenThrow(new IllegalStateException("simulated REST rate limit"));
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
                 new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
                     new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(58L), eq("close-client-58"));
             verify(gateway, never()).queryOrders(any(), anyString());
@@ -3979,15 +3982,15 @@ class StrategyRuntimeSafetyTest {
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
 
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
             var wrongIdentity = new ExchangeGateway.OrderSnapshot("BTCUSDT", 57L, "different-client-id", "BUY", "MARKET", "NEW",
                 new BigDecimal("100"), BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
             when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(57L), eq("expected-client-57"))).thenReturn(null);
             when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(wrongIdentity));
             when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             verify(gateway).queryOrders(any(), eq("BTCUSDT"));
             assertEquals("OPEN", state.getPendingAction(), "订单号相同但客户订单号不符时不得接受模糊匹配");
@@ -4015,14 +4018,14 @@ class StrategyRuntimeSafetyTest {
                 new ExchangeGateway.TradeSnapshot("BTCUSDT", 12L, 66L, "SELL", BigDecimal.ONE, new BigDecimal("101"),
                     BigDecimal.ZERO, BigDecimal.ZERO, now.minusSeconds(10)));
             configureFlatLiveCloseRecovery(f, active, canceled, trades);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55"))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "CANCEL_ACCEPTED", 55L, "close-client"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             verify(execution).cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"))
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class))
                 .markClosed((QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state"));
             assertEquals("CLOSED", ((QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state")).getStatus());
         } finally {
@@ -4047,14 +4050,14 @@ class StrategyRuntimeSafetyTest {
             configureFlatLiveCloseRecovery(f, active, canceled, trades);
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setPendingIdempotencyKey(null);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55"))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "CANCEL_ACCEPTED", 55L, "close-client"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             verify(execution).cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"))
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class))
                 .markClosed(state);
         } finally {
             f.service.destroy();
@@ -4069,15 +4072,15 @@ class StrategyRuntimeSafetyTest {
             var active = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "close-client", "SELL", "MARKET", "NEW",
                 BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ZERO, now);
             configureFlatLiveCloseRecovery(f, active, active, List.of());
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55"))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "CANCEL_ACCEPTED", 55L, "close-client"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             verify(execution).cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"), never())
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class), never())
                 .markClosed(any());
             assertEquals("CLOSE", state.getPendingAction());
             assertEquals("EXIT_PENDING", state.getStatus());
@@ -4097,15 +4100,15 @@ class StrategyRuntimeSafetyTest {
             var canceled = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "close-client", "SELL", "MARKET", "CANCELED",
                 BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ZERO, now);
             configureFlatLiveCloseRecovery(f, active, canceled, null);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55"))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "CANCEL_ACCEPTED", 55L, "close-client"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             verify(execution).cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"), never())
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class), never())
                 .markClosed(any());
             assertEquals("CLOSE", state.getPendingAction());
             assertEquals("EXIT_PENDING", state.getStatus());
@@ -4125,15 +4128,15 @@ class StrategyRuntimeSafetyTest {
             var active = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "close-client", "SELL", "MARKET", "NEW",
                 BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ZERO, now);
             configureFlatLiveCloseRecovery(f, active, active, null);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             doThrow(new IllegalStateException("cancel outcome unknown")).when(execution)
                 .cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             verify(execution, times(2)).cancelByRuntime(3L, "BTCUSDT", 55L, "close-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
-            verify((org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"), never())
+            verify(f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class), never())
                 .markClosed(any());
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             assertEquals("CLOSE", state.getPendingAction());
@@ -4155,12 +4158,12 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(System.currentTimeMillis());
             state.setDirection("LONG");
             state.setUnsafeRecovery(true);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             var reconciliation = configureFreshPosition(f, new BigDecimal("0.5"));
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", status,
                 new BigDecimal("100"), BigDecimal.ONE, new BigDecimal("0.5"), Instant.now()));
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime));
 
             var reads = inOrder(gateway, reconciliation);
             reads.verify(gateway).queryOrder(any(), any(), any(), any());
@@ -4187,18 +4190,18 @@ class StrategyRuntimeSafetyTest {
             state.setFirstTakeProfitTargetQty(null);
             state.setHighestPriceSinceEntry(new BigDecimal("110"));
             state.setLowestPriceSinceEntry(new BigDecimal("90"));
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             configureFreshPosition(f, new BigDecimal("0.5"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "PARTIALLY_FILLED",
                 new BigDecimal("100"), BigDecimal.ONE, new BigDecimal("0.5"), Instant.now()));
 
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
-            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
             var task = (java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask");
             assertNotNull(task, "已确认部分成交必须请求硬止损");
             task.get(3, java.util.concurrent.TimeUnit.SECONDS);
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
 
             verify(f.protection, atLeastOnce()).ensureMarginHardStop(any(), argThat(p -> p.getQuantity().compareTo(new BigDecimal("0.5")) == 0), any(), eq(true));
             verify(f.protection, never()).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
@@ -4221,10 +4224,10 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(System.currentTimeMillis());
             state.setDirection("LONG");
             configureFreshPosition(f, BigDecimal.ONE);
-            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "CANCELED",
                 new BigDecimal("100"), BigDecimal.ONE, BigDecimal.ZERO, Instant.now()));
-            ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
             assertEquals("OPEN", state.getPendingAction());
             assertTrue(state.getUnsafeRecovery());
             assertTrue(state.getRecoveryRequired());
@@ -4241,15 +4244,15 @@ class StrategyRuntimeSafetyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null,
                 Instant.parse("2026-10-20T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false)));
-            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var records = f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             var failed = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             failed.setExecutionStatus("FAILED");
             String base = "STRATEGY:1:LOCAL_STOP_LOSS:" + context.klineOpenTime().toEpochMilli();
             when(records.find(3L, base)).thenReturn(failed);
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             doThrow(new IllegalStateException("not sent")).when(execution).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
 
-            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "executeProtectedExit", f.runtime, context,
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "executeProtectedExit", f.callbacks(), f.runtime, context,
                 new java.util.concurrent.atomic.AtomicBoolean(true)));
 
             verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"), any(), startsWith(base + ":RETRY:"));
@@ -4261,11 +4264,11 @@ class StrategyRuntimeSafetyTest {
     private org.dromara.quant.reconcile.TradingReconciliationService configureFreshPosition(Fixture f, BigDecimal quantity) {
         var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
         position.setQuantity(quantity);
-        var mapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+        var mapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantPosition.class);
         when(mapper.selectList(any())).thenReturn(List.of(position));
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
         when(reconciliation.refreshSymbolPosition(any(), any(), any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", quantity,
             new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
         return reconciliation;
@@ -4299,7 +4302,7 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "latestTradeEventAt", Instant.now());
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
-            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue(state.getUnsafeRecovery());
             assertTrue(state.getRecoveryRequired());
@@ -4325,7 +4328,7 @@ class StrategyRuntimeSafetyTest {
                 nullable(Long.class), nullable(String.class))).thenAnswer(call -> Map.of("status", state.getStatus(), "direction", state.getDirection(),
                 "position_qty", state.getPositionQty(), "pending_action", state.getPendingAction(), "pending_idempotency_key", state.getPendingIdempotencyKey(),
                 "unsafe_recovery", state.getUnsafeRecovery()));
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             doAnswer(call -> {
                 guard.requireOwnedClose(3L, 2L, 1L, "BTCUSDT", "SELL", call.getArgument(6), call.getArgument(7));
                 throw new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("test stop before network");
@@ -4334,7 +4337,7 @@ class StrategyRuntimeSafetyTest {
                 Instant.now(), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
 
             assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException.class,
-                () -> ReflectionTestUtils.invokeMethod(f.service, "executeProtectedExit", f.runtime, context, new java.util.concurrent.atomic.AtomicBoolean(true)));
+                () -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "executeProtectedExit", f.callbacks(), f.runtime, context, new java.util.concurrent.atomic.AtomicBoolean(true)));
             var sequence = inOrder(f.protection, execution);
             sequence.verify(f.protection).prepareLocalExit(any(), any(), anyString());
             sequence.verify(execution).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
@@ -4353,9 +4356,9 @@ class StrategyRuntimeSafetyTest {
             String base = "STRATEGY:1:LOCAL_STOP_LOSS:" + candle.toEpochMilli();
             var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
             record.setExecutionStatus(status);
-            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var records = f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             when(records.find(3L, base)).thenReturn(record);
-            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "nextExitAttemptKey", f.runtime, "LOCAL_STOP_LOSS", candle));
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "nextExitAttemptKey", f.runtime, "LOCAL_STOP_LOSS", candle));
             verify(records, never()).find(3L, base + ":RETRY:1");
         } finally {
             f.service.destroy();
@@ -4369,8 +4372,9 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
             ReflectionTestUtils.setField(f.runtime, "params", Map.of("localStopLossRate", "0.05", "_quantProtectionPolicyVersion", 999));
             ReflectionTestUtils.setField(f.runtime, "position", null);
-            org.dromara.quant.runtime.domain.QuantStrategyPositionState state = ReflectionTestUtils.invokeMethod(f.service,
-                "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), "open-policy-v2");
+            var state = f.dependencies.get(StrategyRuntimePendingStateService.class).prepareOpen(
+                (ActiveRuntime) f.runtime, "LONG", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), "open-policy-v2",
+                () -> f.dependencies.get(StrategyRuntimeContextService.class).resolveHardStopRatio((ActiveRuntime) f.runtime));
             assertEquals(0, new BigDecimal("0.05").compareTo(state.getFrozenStopLossRatio()));
             assertTrue(state.getStrategyParamsSnapshot().contains("\"_quantProtectionPolicyVersion\":2"));
         } finally {
@@ -4389,7 +4393,7 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             when(lease.requireCurrentEpoch(any(), any(), any(), any())).thenReturn(1L);
             when(f.protection.prepareEntryProtectionCleanup(any(), any(), anyBoolean())).thenAnswer(call -> {
                 entered.countDown();
@@ -4397,18 +4401,18 @@ class StrategyRuntimeSafetyTest {
                 return true;
             });
             long start = System.nanoTime();
-            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReady", f.runtime));
+            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReady", f.callbacks(), f.runtime));
             assertTrue(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 500);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReady", f.runtime));
-            ReflectionTestUtils.invokeMethod(f.service, "invalidateEntryProtectionCleanup", f.runtime);
+            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReady", f.callbacks(), f.runtime));
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "invalidateEntryProtectionCleanup", f.runtime);
             release.countDown();
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
             assertEquals(false, ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupReady"));
             ReflectionTestUtils.setField(f.runtime, "nextEntryProtectionCleanupAt", 0L);
-            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReady", f.runtime));
+            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReady", f.callbacks(), f.runtime));
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals(Boolean.TRUE, ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReady", f.runtime));
+            assertEquals(Boolean.TRUE, ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReady", f.callbacks(), f.runtime));
             verify(f.protection, times(2)).prepareEntryProtectionCleanup(any(), any(), anyBoolean());
         } finally {
             release.countDown();
@@ -4427,7 +4431,7 @@ class StrategyRuntimeSafetyTest {
             state.setStopLossPrice(new BigDecimal("99"));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("101"), new BigDecimal("99.5"), null, new BigDecimal("100"),
                 Instant.now(), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, new BigDecimal("101"), new BigDecimal("99.5"), false);
-            List<ExitSignal> exits = ReflectionTestUtils.invokeMethod(f.service, "protectionExits", f.runtime, context);
+            List<ExitSignal> exits = ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "protectionExits", f.runtime, context);
             assertTrue(exits.isEmpty());
         } finally {
             f.service.destroy();
@@ -4440,7 +4444,7 @@ class StrategyRuntimeSafetyTest {
         try {
             ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
             var task = new java.util.concurrent.FutureTask<Void>(() -> {
-                ReflectionTestUtils.invokeMethod(f.service, "invalidateEntryProtectionCleanup", f.runtime);
+                ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "invalidateEntryProtectionCleanup", f.runtime);
                 return null;
             });
             synchronized (f.runtime) {
@@ -4461,9 +4465,9 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":2,\"localStopLossRate\":0.05}");
             state.setFrozenStopLossRatio(new BigDecimal("0.05"));
-            var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).doNothing().when(stateService).save(state);
-            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, false);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, false);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
             assertNull(state.getStopLossPrice());
             verify(f.protection, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
@@ -4477,12 +4481,12 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode("LIVE");
-            ExchangeGateway gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            ExchangeGateway gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(0L);
 
             Object entryMa = ReflectionTestUtils.getField(f.runtime, "entryMa");
             Object market = ReflectionTestUtils.getField(entryMa, "market");
-            assertEquals("STREAM_NOT_READY", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("STREAM_NOT_READY", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             ReflectionTestUtils.setField(entryMa, "historyReady", true);
@@ -4496,32 +4500,32 @@ class StrategyRuntimeSafetyTest {
             for (int i = 1; i <= 6; i++) {
                 closes.addLast(BigDecimal.valueOf(i));
             }
-            assertEquals("INSUFFICIENT_CLOSED_KLINES", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("INSUFFICIENT_CLOSED_KLINES", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             closes.addLast(BigDecimal.valueOf(7));
             ReflectionTestUtils.setField(entryMa, "ma5", new BigDecimal("5"));
             ReflectionTestUtils.setField(entryMa, "ma7", new BigDecimal("4"));
-            assertEquals("LATEST_CLOSED_KLINE_MISSING", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("LATEST_CLOSED_KLINE_MISSING", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             Instant expectedLatestClosedOpen = now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).minusSeconds(60L);
             ReflectionTestUtils.setField(market, "lastClosedKlineOpenTime", expectedLatestClosedOpen.minusSeconds(60L));
-            assertEquals("LATEST_CLOSED_KLINE_STALE", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("LATEST_CLOSED_KLINE_STALE", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             ReflectionTestUtils.setField(market, "lastClosedKlineOpenTime", expectedLatestClosedOpen);
             ReflectionTestUtils.setField(entryMa, "eventTime", null);
-            assertEquals("EVENT_TIME_MISSING", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("EVENT_TIME_MISSING", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             ReflectionTestUtils.setField(entryMa, "eventTime", now.minusSeconds(60L));
-            assertEquals("STALE_EVENT", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertEquals("STALE_EVENT", ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
             ReflectionTestUtils.setField(entryMa, "eventTime", Instant.now());
             ReflectionTestUtils.setField(entryMa, "receivedAt", Instant.now());
-            assertNull(ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
+            assertNull(ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyMarketDataReadinessService.class), "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
         } finally {
             f.service.destroy();
@@ -4535,11 +4539,11 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "positionFactsReady", true);
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             when(lease.requireCurrentEpoch(any(), any(), any(), any())).thenReturn(1L);
             when(f.protection.prepareEntryProtectionCleanup(3L, "BTCUSDT", true)).thenReturn(false);
 
-            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReady", f.runtime));
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReady", f.callbacks(), f.runtime));
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
 
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupReady"));
@@ -4558,14 +4562,14 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
             ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupEpoch", 1L);
-            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
             when(lease.requireCurrentEpoch(any(), any(), any(), any())).thenReturn(1L);
             Instant completed = Instant.now();
             ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupConfirmedAt", completed);
             for (int delta : new int[] {-1, 0, 1}) {
                 var context = new StrategyContext("BTCUSDT", null, null, new BigDecimal("100"), null, Instant.now(), false,
                     completed.plusMillis(delta), BigDecimal.ONE, BigDecimal.TEN);
-                assertEquals(delta > 0, ReflectionTestUtils.invokeMethod(f.service, "entryProtectionReadyForEvent", f.runtime, context));
+                assertEquals(delta > 0, ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "entryProtectionReadyForEvent", f.callbacks(), f.runtime, context));
             }
             verify(f.protection, never()).prepareEntryProtectionCleanup(any(), any(), anyBoolean());
         } finally {
@@ -4585,10 +4589,10 @@ class StrategyRuntimeSafetyTest {
 
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "evaluateEntry", f.callbacks(), f.runtime, context, null, null);
 
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
-            var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
         } finally {
             f.service.destroy();
@@ -4603,7 +4607,7 @@ class StrategyRuntimeSafetyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateExit", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "evaluateExit", f.callbacks(), f.runtime, context);
 
             verify(f.plugin, times(1)).evaluateExit(any(), anyMap());
         } finally {
@@ -4617,8 +4621,8 @@ class StrategyRuntimeSafetyTest {
         try {
             var binding = (QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol");
             binding.setId(10L);
-            var mapper = (org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper) ReflectionTestUtils.getField(f.service, "strategySymbolMapper");
-            var redisson = (org.redisson.api.RedissonClient) ReflectionTestUtils.getField(f.service, "redissonClient");
+            var mapper = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper.class);
+            var redisson = f.dependencies.get(org.redisson.api.RedissonClient.class);
             var lock = mock(org.redisson.api.RLock.class);
             when(redisson.getLock("quant:strategy-symbol-runtime:10")).thenReturn(lock);
             when(lock.isHeldByCurrentThread()).thenReturn(true);
@@ -4647,17 +4651,17 @@ class StrategyRuntimeSafetyTest {
             state.setProtectionRecoveryRequired(true);
             state.setProtectionUnsafeRecovery(true);
 
-            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, true, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateOtherRecoveryState", state, true, true);
             assertTrue(state.getRecoveryRequired());
             assertTrue(state.getUnsafeRecovery());
 
-            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, false, false);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateOtherRecoveryState", state, false, false);
             assertTrue(state.getRecoveryRequired());
             assertTrue(state.getUnsafeRecovery());
             assertFalse(state.getOtherRecoveryRequired());
             assertFalse(state.getOtherUnsafeRecovery());
 
-            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = (StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             verify(stateService).updateOtherRecoveryState(77L, true, true);
             verify(stateService).updateOtherRecoveryState(77L, false, false);
         } finally {
@@ -4674,13 +4678,13 @@ class StrategyRuntimeSafetyTest {
             state.setStatus("OPEN");
             state.setPositionQty(new BigDecimal("0.4"));
 
-            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, true, true);
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimePositionService.class), "updateOtherRecoveryState", state, true, true);
 
             assertTrue(state.getOtherRecoveryRequired());
             assertTrue(state.getOtherUnsafeRecovery());
             assertTrue(state.getRecoveryRequired());
             assertTrue(state.getUnsafeRecovery());
-            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            var stateService = (StrategyPositionStateService) f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             verify(stateService).updateOtherRecoveryState(78L, true, true);
         } finally {
             f.service.destroy();
@@ -4707,15 +4711,15 @@ class StrategyRuntimeSafetyTest {
         state.setUnsafeRecovery(true);
         ReflectionTestUtils.setField(f.runtime, "position", null);
 
-        var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(f.service, "executionService");
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+        var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+        var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("close-client"))).thenReturn(active, terminal);
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(false));
         when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
         when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(trades);
-        var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService) ReflectionTestUtils.getField(f.service, "reconciliationService");
+        var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
         when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
-        var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+        var positionMapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"), QuantPosition.class);
         when(positionMapper.selectList(any())).thenReturn(List.of());
@@ -4758,12 +4762,12 @@ class StrategyRuntimeSafetyTest {
             reservation.setExecutionStatus("RESERVED");
 
             var execution = (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability)
-                ReflectionTestUtils.getField(f.service, "executionService");
+                f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
             when(execution.closeReservedByRuntime(eq(reservation), eq("LONG"), eq("claim-1"), any(), any()))
                 .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "FILLED", null, "paper-close-client"));
 
             var paper = (org.dromara.quant.paper.PaperTradingService)
-                ReflectionTestUtils.getField(f.service, "paperTradingService");
+                f.dependencies.get(org.dromara.quant.paper.PaperTradingService.class);
             when(paper.settlePaperExecution(3L, "paper-manual-close-1", 4L, BigDecimal.ONE, new BigDecimal("110")))
                 .thenThrow(new IllegalStateException("模拟结算故障"));
 
@@ -4771,10 +4775,10 @@ class StrategyRuntimeSafetyTest {
             latest.setId(91L);
             latest.setExecutionStatus("CONFIRMED");
             var records = (org.dromara.quant.execution.ExecutionRecordService)
-                ReflectionTestUtils.getField(f.service, "executionRecordService");
+                f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
             when(records.findById(91L)).thenReturn(latest);
 
-            ReflectionTestUtils.invokeMethod(f.service, "executeReservedManualClose", runtime, reservation, "claim-1");
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "executeReservedManualClose", f.callbacks(), runtime, reservation, "claim-1");
 
             assertEquals("EXIT_PENDING", state.getStatus());
             assertEquals("MANUAL_CLOSE", state.getPendingAction());
@@ -4917,52 +4921,10 @@ class StrategyRuntimeSafetyTest {
             new BigDecimal("10"), new BigDecimal("10"), BigDecimal.ZERO, "LONG", null, true));
     }
     private Fixture fixture() throws Exception {
-        var constructor = StrategyRuntimeService.class.getConstructors()[0];
-        Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
-        var service = (StrategyRuntimeService) constructor.newInstance(args);
-        ReflectionTestUtils.setField(service, "strategySymbolRuntimeToggleService", new StrategySymbolRuntimeToggleService(
-            (org.redisson.api.RedissonClient) ReflectionTestUtils.getField(service, "redissonClient"),
-            (org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper) ReflectionTestUtils.getField(service, "strategySymbolMapper"),
-            (org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator) ReflectionTestUtils.getField(service, "runtimeExtensionCoordinator")));
-        ReflectionTestUtils.setField(service, "runtimeDeletionGuardService", new StrategyRuntimeDeletionGuardService(
-            (org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator) ReflectionTestUtils.getField(service, "runtimeExtensionCoordinator"),
-            (org.dromara.quant.protection.spi.StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
-            (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
-            (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(service, "executionRecordService")));
-        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
-        var properties = (QuantProperties) ReflectionTestUtils.getField(service, "properties");
-        var readinessService = new StrategyMarketDataReadinessService(properties, gateway);
-        ReflectionTestUtils.setField(service, "marketDataReadinessService", readinessService);
-        ReflectionTestUtils.setField(service, "runtimeTelemetryService",
-            new StrategyRuntimeTelemetryService(properties, gateway,
-                (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), readinessService));
-        ReflectionTestUtils.setField(service, "entryMarketDataService",
-            new StrategyEntryMarketDataService(
-                (MarketStreamHub) ReflectionTestUtils.getField(service, "marketStreamHub"),
-                readinessService,
-                (StrategyRuntimeTelemetryService) ReflectionTestUtils.getField(service, "runtimeTelemetryService")));
-        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(service, "leaseService");
-        ReflectionTestUtils.setField(service, "runtimeShutdownService", new StrategyRuntimeShutdownService(
-            (org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability) ReflectionTestUtils.getField(service, "executionService"),
-            (StrategyRuntimeTelemetryService) ReflectionTestUtils.getField(service, "runtimeTelemetryService"),
-            (StrategySlopeTelemetryHub) ReflectionTestUtils.getField(service, "slopeTelemetryHub"), lease));
-        ReflectionTestUtils.setField(service, "runtimeNotificationService", new StrategyRuntimeNotificationService(
-            (org.dromara.quant.paper.PaperTradingService) ReflectionTestUtils.getField(service, "paperTradingService"),
-            (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService"),
-            (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService")));
-        ReflectionTestUtils.setField(service, "manualCloseProtectionFillService", new StrategyManualCloseProtectionFillService(
-            (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
-            (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(service, "entryGuardService"),
-            (StrategyRuntimeNotificationService) ReflectionTestUtils.getField(service, "runtimeNotificationService")));
-        ReflectionTestUtils.setField(service, "protectionCleanupService", new StrategyRuntimeProtectionCleanupService(
-            gateway,
-            (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
-            (StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
-            (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(service, "instanceMapper")));
-        var protectionStatusService = new StrategyRuntimeProtectionStatusService(
-            (StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
-            (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(service, "instanceMapper"));
-        ReflectionTestUtils.setField(service, "protectionStatusService", protectionStatusService);
+        var dependencies = new RuntimeTestDependencies();
+        var service = dependencies.get(StrategyRuntimeService.class);
+        var gateway = dependencies.get(ExchangeGateway.class);
+        var lease = dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
         var instance = new QuantStrategyInstance();
@@ -5008,7 +4970,7 @@ class StrategyRuntimeSafetyTest {
         state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
         state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
         state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
-        when(((StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService")).firstTakeProfitExecutedQuantity(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(((StrategyProtectionCapability) dependencies.get(StrategyProtectionCapability.class)).firstTakeProfitExecutedQuantity(any(), any())).thenReturn(BigDecimal.ZERO);
         ReflectionTestUtils.setField(runtime, "position", position);
         ReflectionTestUtils.setField(runtime, "positionFactsReady", true);
         ReflectionTestUtils.setField(runtime, "positionFactsVerifiedAt", System.currentTimeMillis());
@@ -5018,9 +4980,76 @@ class StrategyRuntimeSafetyTest {
             new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
                 1L, System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
         ((java.util.Map) ReflectionTestUtils.getField(service, "activeRuntimes")).put(1L, runtime);
-        return new Fixture(service, runtime, plugin, instance, (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"), protectionStatusService);
+        return new Fixture(service, runtime, plugin, instance, dependencies.get(StrategyProtectionCapability.class),
+            dependencies.get(StrategyRuntimeProtectionStatusService.class), dependencies);
     }
 
-    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, StrategyProtectionCapability protection, StrategyRuntimeProtectionStatusService protectionStatusService) {
+    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, StrategyProtectionCapability protection, StrategyRuntimeProtectionStatusService protectionStatusService, RuntimeTestDependencies dependencies) {
+        StrategyRuntimeCallbacks callbacks() {
+            return (StrategyRuntimeCallbacks) ReflectionTestUtils.getField(service, "callbacks");
+        }
+    }
+
+    /** Construct the runtime services with the same mock dependency shared by each caller. */
+    private static final class RuntimeTestDependencies {
+        private static final Set<Class<?>> REAL = Set.of(
+            StrategyRuntimeService.class,
+            StrategyRuntimeExecutionRecoveryService.class,
+            StrategyRuntimeProtectionService.class,
+            StrategyRuntimeDecisionService.class,
+            StrategyRuntimeExecutionService.class,
+            StrategyRuntimePositionService.class,
+            StrategyRuntimeContextService.class,
+            StrategyRuntimeProtectionStatusService.class,
+            StrategyRuntimeProtectionCleanupService.class,
+            org.dromara.quant.runtime.service.StrategyPendingOrderFactsReader.class,
+            org.dromara.quant.runtime.service.StrategyPositionFactsReader.class,
+            StrategyRuntimePendingStateService.class,
+            StrategyRuntimePositionSettlementService.class,
+            StrategyRuntimeNotificationService.class,
+            StrategyRuntimeTelemetryService.class,
+            StrategyEntryMarketDataService.class,
+            StrategyMarketDataReadinessService.class,
+            StrategyRuntimeShutdownService.class,
+            StrategySymbolRuntimeToggleService.class,
+            StrategyRuntimeDeletionGuardService.class,
+            StrategyManualCloseProtectionFillService.class
+        );
+        private final Map<Class<?>, Object> instances = new HashMap<>();
+
+        <T> T get(Class<T> type) {
+            if (!instances.containsKey(type)) {
+                instances.put(type, create(type));
+            }
+            return type.cast(instances.get(type));
+        }
+
+        private Object create(Class<?> type) {
+            if (type == QuantProperties.class) {
+                return new QuantProperties();
+            }
+            if (type == org.dromara.quant.decision.spi.StrategyDecisionLogCapability.class) {
+                return null;
+            }
+            if (!REAL.contains(type)) {
+                return mock(type);
+            }
+            var constructor = type.getDeclaredConstructors()[0];
+            var arguments = Arrays.stream(constructor.getParameterTypes()).map(this::get).toArray();
+            try {
+                return constructor.newInstance(arguments);
+            } catch (ReflectiveOperationException ex) {
+                throw new IllegalStateException("Unable to construct runtime test dependency " + type.getName(), ex);
+            }
+        }
+
+        void replace(String fieldName, Object value) {
+            for (Class<?> type : REAL) {
+                if (instances.containsKey(type)
+                    && org.springframework.util.ReflectionUtils.findField(type, fieldName) != null) {
+                    ReflectionTestUtils.setField(instances.get(type), fieldName, value);
+                }
+            }
+        }
     }
 }

@@ -24,7 +24,7 @@ public class StrategySymbolRuntimeToggleService {
         if (strategySymbolId == null) {
             throw new ServiceException("策略交易对绑定标识不能为空");
         }
-        RLock distributedLock = redissonClient.getLock("quant:strategy-symbol-runtime:" + strategySymbolId);
+        RLock distributedLock = redissonClient.getLock(StrategyRuntimeKeys.strategySymbolLock(strategySymbolId));
         distributedLock.lock();
         try {
             QuantStrategySymbol binding = strategySymbolMapper.selectById(strategySymbolId);

@@ -34,7 +34,7 @@ public class StrategyMarketDataReadinessService {
             || "KLINE".equalsIgnoreCase(type))) {
             return null;
         }
-        if (event.stale()) {
+        if (isStaleLiveMarketEvent(event)) {
             return "UPSTREAM_EVENT_STALE";
         }
         long offsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
@@ -42,6 +42,10 @@ public class StrategyMarketDataReadinessService {
         Instant exchangeNow = localNow.plusMillis(offsetMillis);
         return MarketEventFreshness.rejectionReason(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
             properties.getMarket().getMaxEventAgeMillis());
+    }
+
+    static boolean isStaleLiveMarketEvent(ExchangeGateway.MarketEvent event) {
+        return event != null && !event.replay() && event.stale();
     }
 
     public String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
