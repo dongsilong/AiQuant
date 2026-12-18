@@ -108,30 +108,30 @@ public class RiskDecisionService {
         return refusalReason(credentialId, symbol, notional, runMode, currentKey) == null;
     }
 
-    private String refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
+    private OpenRiskRefusal refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         if (risk == null) {
             log.warn("交易前风控未通过[未配置风控] credentialId={} symbol={} runMode={} notional={}", credentialId, symbol, runMode, notional);
-            return "未配置账户风控";
+            return new OpenRiskRefusal("未配置账户风控", true);
         }
         if (!Boolean.TRUE.equals(risk.getWhitelist())) {
             log.warn("交易前风控未通过[白名单未开启] credentialId={} symbol={} runMode={} notional={} whitelist={}", credentialId, symbol, runMode, notional, risk.getWhitelist());
-            return "账户未启用交易白名单";
+            return new OpenRiskRefusal("账户未启用交易白名单", true);
         }
         if ("LIVE".equalsIgnoreCase(runMode) && !Boolean.TRUE.equals(risk.getLiveEnabled())) {
             log.warn("交易前风控未通过[实盘交易未启用] credentialId={} symbol={} runMode={} notional={} liveEnabled={}", credentialId, symbol, runMode, notional, risk.getLiveEnabled());
-            return "账户未启用实盘交易";
+            return new OpenRiskRefusal("账户未启用实盘交易", true);
         }
         if (risk.getMaxOrderNotional() != null && risk.getMaxOrderNotional().signum() > 0 && notional.compareTo(risk.getMaxOrderNotional()) > 0) {
             log.warn("交易前风控未通过[单笔名义价值超限] credentialId={} symbol={} runMode={} notional={} maxOrderNotional={}", credentialId, symbol, runMode, notional,
                 risk.getMaxOrderNotional());
-            return "单笔订单名义金额超限";
+            return new OpenRiskRefusal("单笔订单名义金额超限", true);
         }
         // Stale or absent full Binance snapshot MUST NOT permit new LIVE exposure.
         // Closing/reducing exposure does not use requireOpenApproved.
         if ("LIVE".equalsIgnoreCase(runMode) && (positionFreshness == null || !positionFreshness.fresh(credentialId))) {
             log.warn("交易前风控未通过[交易所持仓快照缺失或过期] credentialId={} symbol={}", credentialId, symbol);
-            return "交易所持仓快照缺失或过期";
+            return new OpenRiskRefusal("交易所持仓快照缺失或过期", false);
         }
         if (risk.getMaxOpenPositions() != null && risk.getMaxOpenPositions() > 0) {
             long count;
@@ -141,19 +141,19 @@ public class RiskDecisionService {
             } else {
                 if (positionCache == null) {
                     log.warn("交易前风控未通过[交易所持仓缓存不可用] credentialId={} symbol={} runMode={}", credentialId, symbol, runMode);
-                    return "交易所持仓缓存不可用";
+                    return new OpenRiskRefusal("交易所持仓缓存不可用", false);
                 }
                 try {
                     count = positionCache.requirePositions(credentialId).stream().filter(position -> position.quantity() != null && position.quantity().signum() != 0).count();
                 } catch (OpenCapacityService.CapacityBlockedException ex) {
                     log.warn("交易前风控未通过[交易所持仓快照未知或过期] credentialId={} symbol={} runMode={}", credentialId, symbol, runMode);
-                    return "交易所持仓快照未知或过期";
+                    return new OpenRiskRefusal("交易所持仓快照未知或过期", false);
                 }
             }
             if (count >= risk.getMaxOpenPositions()) {
                 log.warn("交易前风控未通过[最大持仓数达到上限] credentialId={} symbol={} runMode={} notional={} currentOpenPositions={} maxOpenPositions={}", credentialId, symbol, runMode,
                     notional, count, risk.getMaxOpenPositions());
-                return "账户持仓数量达到上限";
+                return new OpenRiskRefusal("账户持仓数量达到上限", false);
             }
         }
         if (risk.getMaxOrdersPerMinute() != null && risk.getMaxOrdersPerMinute() > 0) {
@@ -163,7 +163,7 @@ public class RiskDecisionService {
             if (count >= risk.getMaxOrdersPerMinute()) {
                 log.warn("交易前风控未通过[每分钟下单频率超限] credentialId={} symbol={} runMode={} notional={} ordersLastMinute={} maxOrdersPerMinute={}", credentialId, symbol, runMode,
                     notional, count, risk.getMaxOrdersPerMinute());
-                return "每分钟开仓次数达到上限";
+                return new OpenRiskRefusal("每分钟开仓次数达到上限", false);
             }
         }
         if (risk.getDailyLossLimit() != null && risk.getDailyLossLimit().signum() > 0) {
@@ -193,7 +193,7 @@ public class RiskDecisionService {
             if (blocked) {
                 log.warn("交易前风控未通过[当日亏损达到上限] credentialId={} symbol={} runMode={} notional={} realized={} dailyLossLimit={}", credentialId, symbol, runMode, notional, realized,
                     risk.getDailyLossLimit());
-                return "当日亏损达到上限";
+                return new OpenRiskRefusal("当日亏损达到上限", true);
             }
         }
         return null;
@@ -210,22 +210,14 @@ public class RiskDecisionService {
      * 当前请求已创建 PENDING，但不能在频率检查中把自身作为历史订单。
      */
     public void requireOpenApproved(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
-        String reason = refusalReason(credentialId, symbol, notional, runMode, currentKey);
-        if (reason != null) {
-            throw new OpenRiskRejectedException("交易前风控未通过[" + reason + "]: " + symbol,
-                isSignalInvalidRefusal(reason));
+        OpenRiskRefusal refusal = refusalReason(credentialId, symbol, notional, runMode, currentKey);
+        if (refusal != null) {
+            throw new OpenRiskRejectedException("交易前风控未通过[" + refusal.message() + "]: " + symbol,
+                refusal.signalInvalid());
         }
     }
 
-    /**
-     * 判断拒绝是否使当前冻结信号永久失效；动态容量和快照状态仍允许后续重新评估。
-     */
-    private boolean isSignalInvalidRefusal(String reason) {
-        return switch (reason) {
-            case "未配置账户风控", "账户未启用交易白名单", "账户未启用实盘交易",
-                 "单笔订单名义金额超限", "当日亏损达到上限" -> true;
-            default -> false;
-        };
+    private record OpenRiskRefusal(String message, boolean signalInvalid) {
     }
 
     /**
