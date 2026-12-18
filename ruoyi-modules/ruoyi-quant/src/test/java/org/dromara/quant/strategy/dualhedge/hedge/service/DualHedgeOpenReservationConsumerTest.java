@@ -60,6 +60,7 @@ class DualHedgeOpenReservationConsumerTest {
         round.setLongLegStatus("NOT_STARTED");
         round.setShortLegStatus("NOT_STARTED");
         when(rounds.findById(11L)).thenReturn(round);
+        when(rounds.abortSignalReady(11L)).thenReturn(true);
         when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
 
         long snapshotAt = System.nanoTime();
@@ -74,7 +75,8 @@ class DualHedgeOpenReservationConsumerTest {
 
         consumer.consume(11L, context(17L), 3L, preparation());
 
-        verify(rounds).transition(11L, "SIGNAL_READY", "ABORTED", 4);
+        verify(rounds).abortSignalReady(11L);
+        verify(rounds, never()).transition(11L, "SIGNAL_READY", "ABORTED", 4);
         verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
             anyString(), anyString(), anyString());
         verify(execution, never()).openPreapprovedHedgeLegByRuntime(any(), anyString(), anyString(), anyString(),
@@ -198,10 +200,12 @@ class DualHedgeOpenReservationConsumerTest {
         round.setLongLegStatus("NOT_STARTED");
         round.setShortLegStatus("NOT_STARTED");
         when(rounds.findById(11L)).thenReturn(round);
+        when(rounds.abortSignalReady(11L)).thenReturn(true);
 
         consumer.consume(11L, context(18L), 3L, preparation());
 
-        verify(rounds).transition(11L, "SIGNAL_READY", "ABORTED", 4);
+        verify(rounds).abortSignalReady(11L);
+        verify(rounds, never()).transition(11L, "SIGNAL_READY", "ABORTED", 4);
         verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
             anyInt(), anyString(), any(), any(), any(), any());
