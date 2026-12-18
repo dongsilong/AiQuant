@@ -796,7 +796,7 @@ class StrategyRuntimeSafetyTest {
 
             f.instance.setLastError("strategy execution failed");
             clearInvocations(mapper);
-            ReflectionTestUtils.invokeMethod(f.service, "clearProtectionErrorAfterConfirmedSync", f.runtime);
+            f.protectionStatusService.clearProtectionErrorAfterConfirmedSync((ActiveRuntime) f.runtime);
 
             assertEquals("strategy execution failed", f.instance.getLastError());
             verify(mapper, never()).updateById(any(QuantStrategyInstance.class));
@@ -4238,7 +4238,7 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.prepareLocalExit(any(), any(), anyString())).thenReturn(true);
             when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false,
                 "LOCAL_STOP", ExitSignal.QuantityBase.CURRENT)));
-            ReflectionTestUtils.invokeMethod(f.service, "markProtectionDegraded", f.runtime, "test", new IllegalStateException("timeout"));
+            f.protectionStatusService.markProtectionDegraded((ActiveRuntime) f.runtime, "test", new IllegalStateException("timeout"));
             var ownership = mock(org.dromara.quant.runtime.coordination.mapper.StrategyCloseOwnershipMapper.class);
             var guard = new org.dromara.quant.runtime.coordination.StrategyCloseOwnershipGuard(ownership);
             when(ownership.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(),
