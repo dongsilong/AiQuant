@@ -87,6 +87,96 @@ class StrategyOrderIntentMapperTest {
     }
 
     @Test
+    void promotesHedgeIntentOnlyWhenRoundExecutionTicketAndPendingCycleMatch() throws Exception {
+        var source = new DriverManagerDataSource(
+            "jdbc:h2:mem:strategy_order_intent_recovery_" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_order (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT,
+              client_order_id VARCHAR(80), strategy_id BIGINT, strategy_instance_id BIGINT,
+              side VARCHAR(8), position_side VARCHAR(8), reduce_only BOOLEAN
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_hedge_round (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, instance_id BIGINT,
+              symbol VARCHAR(32), status VARCHAR(24), long_order_id BIGINT, long_client_order_id VARCHAR(80),
+              long_idempotency_key VARCHAR(128), long_leg_status VARCHAR(24),
+              short_order_id BIGINT, short_client_order_id VARCHAR(80),
+              short_idempotency_key VARCHAR(128), short_leg_status VARCHAR(24)
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_execution_record (
+              credential_id BIGINT, strategy_id BIGINT, strategy_instance_id BIGINT, symbol VARCHAR(32),
+              operation_type VARCHAR(8), execution_status VARCHAR(16), idempotency_key VARCHAR(128),
+              client_order_id VARCHAR(80), exchange_order_id BIGINT
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_order_dispatch_ticket (
+              credential_id BIGINT, idempotency_key VARCHAR(128), symbol VARCHAR(32),
+              client_order_id VARCHAR(80), operation_type VARCHAR(8)
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_state (
+              instance_id BIGINT, position_cycle_key VARCHAR(36), status VARCHAR(20),
+              pending_action VARCHAR(20), leg_key VARCHAR(8), direction VARCHAR(8),
+              pending_idempotency_key VARCHAR(128), pending_client_order_id VARCHAR(80)
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_id BIGINT,
+              strategy_instance_id BIGINT, position_side VARCHAR(8), fill_role VARCHAR(8),
+              position_cycle_key VARCHAR(36), exchange_side VARCHAR(8), client_order_id VARCHAR(80),
+              created_at TIMESTAMP
+            )
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order VALUES
+              (10, 1, 'BTCUSDT', 77, 'cid-1', 2, 3, 'BUY', 'LONG', FALSE)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_hedge_round
+              (id,credential_id,strategy_id,instance_id,symbol,status,
+               long_order_id,long_client_order_id,long_idempotency_key,long_leg_status)
+            VALUES (20,1,2,3,'BTCUSDT','DEGRADED',77,'cid-1','cid-1','ACCEPTED')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_execution_record VALUES
+              (1,2,3,'BTCUSDT','OPEN','RECOVERED','cid-1','cid-1',77)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order_dispatch_ticket VALUES
+              (1,'cid-1','BTCUSDT','cid-1','OPEN')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state VALUES
+              (3,'cycle-1','OPEN_PENDING','OPEN','LONG','LONG','cid-1','cid-1')
+            """);
+
+        var configuration = new Configuration();
+        String resource = "mapper/quant/StrategyOrderIntentMapper.xml";
+        try (InputStream input = Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(configuration);
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
+            .getMapper(StrategyOrderIntentMapper.class);
+
+        assertEquals(1, mapper.promoteRecoveredHedgeOpen(10L, 1L, "BTCUSDT", 77L, "cid-1"));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_strategy_order_intent WHERE credential_id=1 AND exchange_order_id=77 AND position_cycle_key='cycle-1'",
+            Integer.class));
+    }
+
+    @Test
     void recoveredHedgeIntentRequiresExactRoundExecutionTicketAndPendingCycle() throws Exception {
         var configuration = new Configuration();
         String resource = "mapper/quant/StrategyOrderIntentMapper.xml";
