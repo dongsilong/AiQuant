@@ -4,6 +4,7 @@ import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -20,6 +21,11 @@ class DualHedgePositionExitMonitorTest {
     private final QuantStrategyHedgeCloseService closes = mock(QuantStrategyHedgeCloseService.class);
     private final DualHedgePositionExitMonitor monitor =
         new DualHedgePositionExitMonitor(positions, rounds, closes);
+
+    @BeforeEach
+    void allowLadderStateUpdate() {
+        when(positions.updateHedgeLadderState(any(), any(), any(), anyInt())).thenReturn(1);
+    }
 
     @Test
     void submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity() {
