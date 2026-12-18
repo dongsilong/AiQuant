@@ -4739,22 +4739,17 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill) {
                 BigDecimal beforeQty = runtime.state.getPositionQty();
                 BigDecimal executedQty = order.executedQuantity();
-                if (beforeQty == null || executedQty == null || executedQty.signum() <= 0
-                    || executedQty.compareTo(beforeQty) > 0 || runtime.state.getDirection() == null
-                    || runtime.position == null && !closedCloseProven
-                    || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                }
-                BigDecimal expectedRemaining = beforeQty.subtract(executedQty);
                 BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-                if (actualRemaining.compareTo(expectedRemaining) > 0) {
+                StrategyPendingOrderFacts.CloseFillQuantities quantities =
+                    StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(beforeQty, executedQty, actualRemaining,
+                        runtime.state.getDirection(), runtime.position == null ? null : runtime.position.getPositionSide(),
+                        closedCloseProven);
+                if (quantities == null) {
                     updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     return true;
                 }
-                BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+                BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
                 String completedAction = runtime.state.getPendingAction();
                 if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(completedAction)) {
                     concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
