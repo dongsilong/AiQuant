@@ -1202,8 +1202,8 @@ public class TradingReconciliationService {
         transaction.executeWithoutResult(status -> {
             boolean intentReady = orderIntentService != null
                 && orderIntentService.promoteRecoveredOrder(credential.getId(), order);
-            if (!intentReady && (order.getStrategyId() != null || order.getStrategyInstanceId() != null)) {
-                log.warn("精确订单成交已同步，但缺少可提升的不可变预派发策略意图；成交保持待归属，不建立策略持仓关联 credentialId={} symbol={} orderId={} clientOrderId={} strategyId={} instanceId={}",
+            if (!intentReady) {
+                log.warn("精确订单成交已同步，但缺少可验证的不可变策略订单意图；成交保持待归属，不建立策略持仓关联 credentialId={} symbol={} orderId={} clientOrderId={} strategyId={} instanceId={}",
                     credential.getId(), symbol, exchangeOrderId, order.getClientOrderId(),
                     order.getStrategyId(), order.getStrategyInstanceId());
             }
