@@ -190,10 +190,8 @@ class DualHedgeStrategyRuntimePluginTest {
         when(roundService.findUnfinishedByInstance(11L)).thenReturn(java.util.List.of());
         when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
             .thenReturn(round);
+        when(round.getStatus()).thenReturn("SIGNAL_READY");
         when(roundService.abortSignalReady(88L)).thenReturn(true);
-        org.mockito.Mockito.doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException(
-            "双向策略同交易对已有持仓", false, true))
-            .when(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
 
         DualHedgePositionMonitorSession positionMonitorSession =
             new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
@@ -202,6 +200,9 @@ class DualHedgeStrategyRuntimePluginTest {
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
             roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
+        org.mockito.Mockito.doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException(
+            "双向策略同交易对已有持仓", false, true))
+            .when(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
 
         var admission = new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true);
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
