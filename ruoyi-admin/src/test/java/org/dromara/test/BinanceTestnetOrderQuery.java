@@ -29,9 +29,9 @@ public class BinanceTestnetOrderQuery {
      */
     private static final String BASE_URL = getEnv("BINANCE_FUTURES_BASE_URL", "https://demo-fapi.binance.com");
 
-    private static final String API_KEY = "fkKxnvX17F9omG5d1LXH1VeWhovDfa23RhQvHZneWej7bXCYbjftnyh3gdcG2uqg";
+    private static final String API_KEY = "fkKxnvX17F9omG5jftnyh3gdcG2uqg";
 
-    private static final String API_SECRET = "iGTc2QK5aVSkksfsF9FqYtvFYFWSp4f8i8qOCzMoC01XzAU2ikMuPEUsdNEatOXU";
+    private static final String API_SECRET = "iGTc2QK5aVSkksMuPEUsdNEatOXU";
 
     /**
      * 本次需要排查的订单。
