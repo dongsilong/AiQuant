@@ -4842,7 +4842,28 @@ class StrategyRuntimeSafetyTest {
         assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
             null, BigDecimal.ZERO, BigDecimal.ZERO));
     }
-\n    private Fixture fixture() throws Exception {
+\n
+    @Test
+    void pendingOrderFactsRequireExactIdentityAndMatchingPositionForConfirmedOpenFill() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 12L, "client-12", "BUY", "MARKET",
+            "FILLED", BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("0.8"), Instant.EPOCH,
+            new BigDecimal("100"), "LONG", false);
+        assertTrue(StrategyPendingOrderFacts.isConfirmedOpenFill(order, "BTCUSDT", "LONG",
+            12L, "client-12", "LONG", new BigDecimal("0.8")));
+        assertFalse(StrategyPendingOrderFacts.isConfirmedOpenFill(order, "BTCUSDT", "LONG",
+            13L, "client-12", "LONG", new BigDecimal("0.8")));
+        assertFalse(StrategyPendingOrderFacts.isConfirmedOpenFill(order, "BTCUSDT", "SHORT",
+            12L, "client-12", "LONG", new BigDecimal("0.8")));
+        assertFalse(StrategyPendingOrderFacts.isConfirmedOpenFill(order, "BTCUSDT", "LONG",
+            12L, "client-12", "LONG", BigDecimal.ONE));
+        var noFill = new ExchangeGateway.OrderSnapshot("BTCUSDT", 12L, "client-12", "BUY", "MARKET",
+            "FILLED", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, Instant.EPOCH,
+            BigDecimal.ZERO, "LONG", false);
+        assertFalse(StrategyPendingOrderFacts.isConfirmedOpenFill(noFill, "BTCUSDT", "LONG",
+            12L, "client-12", "LONG", BigDecimal.ZERO));
+    }
+
+    private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
         var service = (StrategyRuntimeService) constructor.newInstance(args);
