@@ -2,7 +2,8 @@ package org.dromara.quant.runtime;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 
-import java.math.BigDecimal;\nimport java.util.List;
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /** 无副作用的待执行订单及交易所快照事实判定。 */
@@ -26,6 +27,14 @@ final class StrategyPendingOrderFacts {
             && order.clientOrderId() != null && !order.clientOrderId().isBlank()
             && (expectedClientOrderId == null || expectedClientOrderId.isBlank()
                 || expectedClientOrderId.equals(order.clientOrderId()));
+    }
+
+    static boolean isConfirmedOpenFill(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
+            Long expectedOrderId, String expectedClientOrderId, String positionSide, BigDecimal positionQuantity) {
+        return matchesConfirmedOpenOrder(order, symbol, direction, expectedOrderId, expectedClientOrderId)
+            && order.executedQuantity() != null && order.executedQuantity().signum() > 0
+            && direction.equalsIgnoreCase(positionSide)
+            && positionQuantity.compareTo(order.executedQuantity()) <= 0;
     }
 
     static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
