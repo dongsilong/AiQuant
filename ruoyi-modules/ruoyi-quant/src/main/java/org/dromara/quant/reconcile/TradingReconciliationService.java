@@ -129,6 +129,8 @@ public class TradingReconciliationService {
     private final StrictBinanceTradeCollector tradeCollector;
     private final org.dromara.quant.execution.StrictBinanceIncomeCollector incomeCollector;
     private final StrategyFillJournalService fillJournal;
+    @Autowired
+    private org.dromara.quant.execution.StrategyOrderIntentService orderIntentService;
     private final StrategyFillSyncCursorMapper fillSyncCursors;
     private final TradeLedgerRecoveryMapper tradeLedgerRecoveryMapper;
     private final TradeHistoryCollectionLeaseService tradeHistoryCollectionLeaseService;
@@ -1197,7 +1199,18 @@ public class TradingReconciliationService {
         if (total.compareTo(order.getExecutedQuantity()) != 0) {
             throw new IllegalStateException("交易所成交明细合计与订单累计成交数量不一致");
         }
-        transaction.executeWithoutResult(status -> syncTrades(credential, fills));
+        transaction.executeWithoutResult(status -> {
+            if (order.getStrategyId() != null && order.getStrategyInstanceId() != null) {
+                boolean intentReady = orderIntentService != null
+                    && orderIntentService.promoteRecoveredOrder(credential.getId(), order);
+                if (!intentReady) {
+                    log.warn("精确订单成交已同步，但缺少可提升的不可变预派发策略意图；成交保持待归属，不建立策略持仓关联 credentialId={} symbol={} orderId={} clientOrderId={} strategyId={} instanceId={}",
+                        credential.getId(), symbol, exchangeOrderId, order.getClientOrderId(),
+                        order.getStrategyId(), order.getStrategyInstanceId());
+                }
+            }
+            syncTrades(credential, fills);
+        });
         return fills.size();
     }
 
