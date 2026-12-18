@@ -86,10 +86,37 @@ class StrategyOrderIntentServiceTest {
         order.setClientOrderId("cid-1");
         order.setSide("BUY");
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(null);
+        when(mapper.find(1L, "BTCUSDT", 77L)).thenReturn(null);
 
         org.junit.jupiter.api.Assertions.assertFalse(service.promoteRecoveredOrder(1L, order));
 
         verify(mapper, never()).promote(anyLong(), anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void recoveredHedgeOrderUsesExactRoundExecutionAndPendingCycleFacts() {
+        QuantOrder order = new QuantOrder();
+        order.setId(10L);
+        order.setExchangeOrderId(77L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setClientOrderId("cid-1");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
+        order.setReduceOnly(false);
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(null);
+        when(mapper.find(1L, "BTCUSDT", 77L)).thenReturn(null, Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "OPEN",
+            "position_side", "LONG", "position_cycle_key", "cycle-1",
+            "exchange_side", "BUY", "client_order_id", "cid-1"));
+        when(mapper.promoteRecoveredHedgeOpen(10L, 1L, "BTCUSDT", 77L, "cid-1")).thenReturn(1);
+        when(mapper.bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false)).thenReturn(1);
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.promoteRecoveredOrder(1L, order));
+
+        verify(mapper).promoteRecoveredHedgeOpen(10L, 1L, "BTCUSDT", 77L, "cid-1");
+        verify(mapper).bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false);
     }
 
     @Test
