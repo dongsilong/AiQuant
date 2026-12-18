@@ -4526,17 +4526,17 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             return reconcilePendingExecutionWithoutOrder(runtime, execution, snapshots, credential,
                 closedCloseProven, closeNotExecutedProven, historicalOrderAbsenceConfirmed);
         }
-        String status = order.status();
-        if ("NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status)) {
+        StrategyPendingOrderFacts.OrderStatus orderStatus = StrategyPendingOrderFacts.classifyOrderStatus(order.status());
+        if (orderStatus == StrategyPendingOrderFacts.OrderStatus.ACTIVE) {
             return reconcileActivePendingOrder(runtime, order, snapshots, credential);
         }
-        if ("FILLED".equalsIgnoreCase(status)) {
+        if (orderStatus == StrategyPendingOrderFacts.OrderStatus.FILLED) {
             return reconcileFilledPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,
                 closedOpenProven, closedCloseProven);
         }
-        if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+        if (orderStatus == StrategyPendingOrderFacts.OrderStatus.TERMINAL) {
             return reconcileTerminalPendingOrder(runtime, execution, order, snapshots, credential, pendingKey,
-                closedCloseProven, status);
+                closedCloseProven, order.status());
         }
         return true;
     }
