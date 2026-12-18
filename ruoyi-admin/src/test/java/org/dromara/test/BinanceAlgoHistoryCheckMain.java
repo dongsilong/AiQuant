@@ -19,8 +19,8 @@ public class BinanceAlgoHistoryCheckMain {
 
     public static void main(String[] args) throws Exception {
 
-        String apiKey = "9hKRLOiXLEHCiRHKN8qswRAvpYUPpFjM5i1WdOuOd9e3SUAZRLZOCugDgbKbg2cb";
-        String secretKey = "JtfL6iQ9RjH6WSsvsNVSdhR25OkitaD96ln3p0v6pUjBWELUes0y3OyaBjny2C1U";
+        String apiKey = "9hKRLOiXLEHCiRHKN8qswZOCugDgbKbg2cb";
+        String secretKey = "JtfL6iQ9RjH6WSjBWELUes0y3OyaBjny2C1U";
 
         if (apiKey == null || apiKey.isBlank()
                 || secretKey == null || secretKey.isBlank()) {
