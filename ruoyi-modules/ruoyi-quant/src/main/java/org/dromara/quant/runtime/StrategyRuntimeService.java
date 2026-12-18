@@ -983,7 +983,7 @@ public class StrategyRuntimeService {
                 }
                 expectedState = runtime.state;
                 expectedPending = runtime.hasPendingAction();
-                expectedPendingIdentity = expectedState == null ? null : pendingIdentity(expectedState);
+                expectedPendingIdentity = expectedState == null ? null : PendingExecutionSnapshot.from(expectedState);
                 expectedPosition = runtime.position;
                 expectedQuantity = expectedPosition == null ? null : expectedPosition.getQuantity();
             }
@@ -1010,7 +1010,7 @@ public class StrategyRuntimeService {
                 if (runtime.closed) {
                     return;
                 }
-                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
+                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : PendingExecutionSnapshot.from(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
                     runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
                     runtime.reconcileRequested.set(true);
                     return;
@@ -1052,7 +1052,7 @@ public class StrategyRuntimeService {
             boolean leaseHeld = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
             finalLeaseCheckMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             synchronized (runtime) {
-                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
+                if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : PendingExecutionSnapshot.from(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
                     runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
                     runtime.reconcileRequested.set(true);
                     return;
@@ -4012,7 +4012,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 return reconcilePaperPendingExecution(runtime);
             }
             expectedState = runtime.state;
-            expectedPending = pendingIdentity(expectedState);
+            expectedPending = PendingExecutionSnapshot.from(expectedState);
             expectedDirection = expectedState.getDirection();
         }
         PendingExecutionTiming timing = new PendingExecutionTiming();
@@ -4109,7 +4109,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 boolean leaseAcquired;
                 synchronized (runtime) {
                     if (runtime.closed || runtime.state != expectedState
-                        || !Objects.equals(expectedPending, pendingIdentity(runtime.state))) {
+                        || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))) {
                         runtime.reconcileRequested.set(true);
                         return true;
                     }
@@ -4405,7 +4405,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 }
             }
             synchronized (runtime) {
-                if (runtime.closed || runtime.state != expectedState || !Objects.equals(expectedPending, pendingIdentity(runtime.state))) {
+                if (runtime.closed || runtime.state != expectedState || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))) {
                     runtime.reconcileRequested.set(true);
                     return true;
                 }
@@ -4444,11 +4444,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         }
     }
 
-    private PendingExecutionSnapshot pendingIdentity(QuantStrategyPositionState state) {
-        return new PendingExecutionSnapshot(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(),
-            state.getPendingClientOrderId(), state.getPendingOrderTime(), state.getStatus(), state.getPositionQty(),
-            state.getPendingNotFoundConfirmations());
-    }
 
     /**
      * 根据已确认的订单与成交推进等待中的策略动作。
