@@ -4777,6 +4777,16 @@ class StrategyRuntimeSafetyTest {
         assertFalse(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(null, "BTCUSDT"));
     }
 
+    @Test
+    void pendingOrderFactsMatchConfirmedOpenOrderSideAndIdentity() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 88L, "open-client", "BUY", "LIMIT", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+
+        assertTrue(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "btcusdt", "LONG", 88L, "open-client"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "SHORT", 88L, "open-client"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 89L, "open-client"));
+    }
+
     private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
