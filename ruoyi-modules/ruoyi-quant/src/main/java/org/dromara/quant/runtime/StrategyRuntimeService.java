@@ -5215,23 +5215,11 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
      * 只在执行记录明确证明开仓请求未发送时，释放该次请求占用的准确 K 线保护记录。
      */
     private void releaseFailedOpenEntryGuard(ActiveRuntime runtime) {
-        if (runtime == null || runtime.state == null || !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+        if (runtime == null || runtime.state == null) {
             return;
         }
-        String key = runtime.state.getPendingIdempotencyKey();
-        if (key == null) {
-            return;
-        }
-        String[] parts = key.split(":", 5);
-        if (parts.length < 4 || !"STRATEGY".equals(parts[0]) || !"OPEN".equals(parts[2]) || !String.valueOf(runtime.instance.getId()).equals(parts[1])) {
-            return;
-        }
-        try {
-            Instant candleOpenTime = Instant.ofEpochMilli(Long.parseLong(parts[3]));
-            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), candleOpenTime);
-        } catch (IllegalArgumentException ex) {
-            log.warn("未能从明确失败的开仓幂等键解析 K 线时间，保留开仓保护 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-        }
+        entryGuardService.releaseFailedOpenEntry(runtime.instance.getId(), runtime.credential.getId(),
+            runtime.symbol.getSymbol(), runtime.state.getPendingAction(), runtime.state.getPendingIdempotencyKey());
     }
 
     /**
