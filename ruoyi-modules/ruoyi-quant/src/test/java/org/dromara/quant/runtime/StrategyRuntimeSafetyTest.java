@@ -32,6 +32,23 @@ import static org.mockito.Mockito.*;
 @org.junit.jupiter.api.Tag("dev")
 class StrategyRuntimeSafetyTest {
     @Test
+    void protectionTargetKeyIsStableAcrossSignalOrderAndNormalizesDecimalScale() {
+        var first = new ProtectionSignal("TAKE_PROFIT", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
+            ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("110.00"), "first");
+        var second = new ProtectionSignal("STOP_LOSS", "STOP_MARKET", BigDecimal.ONE,
+            ProtectionSignal.QuantityBase.CURRENT, null, "stop");
+        String expected = StrategyRuntimeProtectionTargetKey.build(9L, "LONG", new BigDecimal("2.000"),
+            List.of(first, second));
+
+        assertEquals(expected, StrategyRuntimeProtectionTargetKey.build(9L, "LONG", new BigDecimal("2"),
+            List.of(second, first)));
+        assertTrue(expected.contains("TAKE_PROFIT_MARKET"));
+        assertTrue(expected.contains(":null"));
+        assertNotEquals(expected, StrategyRuntimeProtectionTargetKey.build(9L, "SHORT", new BigDecimal("2"),
+            List.of(first, second)));
+    }
+
+    @Test
     void hardStopRatioUsesFrozenThenSnapshotThenConfiguredFallbackPriority() {
         BigDecimal frozen = new BigDecimal("0.11");
         BigDecimal snapshot = new BigDecimal("0.12");
