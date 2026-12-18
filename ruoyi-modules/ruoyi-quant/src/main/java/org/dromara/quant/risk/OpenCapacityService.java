@@ -159,7 +159,7 @@ public class OpenCapacityService {
             throw new CapacityBlockedException("双腿开仓共同容量准备参数无效或 Hedge Mode 未确认");
         }
         checkCapacity(List.of(new CapacityRequest(longCommand, longNotional), new CapacityRequest(shortCommand, shortNotional)),
-            freshPositions, balance, true, true, true);
+            freshPositions, balance, true, true, true, true);
     }
 
     /**
@@ -230,6 +230,12 @@ public class OpenCapacityService {
 
     private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
                                AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed, boolean joinExistingTransaction) {
+        checkCapacity(requests, freshPositions, balance, reserve, hedgeModeConfirmed, joinExistingTransaction, false);
+    }
+
+    private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
+                               AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed,
+                               boolean joinExistingTransaction, boolean requireFlatSymbol) {
         if (requests.isEmpty() || requests.getFirst().command() == null) {
             throw new CapacityBlockedException("开仓容量检查缺少有效申请");
         }
@@ -350,6 +356,13 @@ public class OpenCapacityService {
                     }
                 }
                 return;
+            }
+            if (requireFlatSymbol) {
+                String symbolPrefix = command.symbol().toUpperCase(Locale.ROOT) + ":";
+                if (accountKeys.stream().anyMatch(positionKey -> positionKey.startsWith(symbolPrefix))) {
+                    throw new CapacityBlockedException("双向策略同交易对已有持仓或待确认开仓，必须全部平仓后等待新信号",
+                        false, true);
+                }
             }
             if ("LIVE".equalsIgnoreCase(command.runMode()) && command.strategyInstanceId() != null && !hedgeModeConfirmed) {
                 String symbolPrefix = command.symbol().toUpperCase(Locale.ROOT) + ":";
