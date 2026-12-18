@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
-import org.dromara.common.core.exception.ServiceException;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
@@ -172,6 +171,7 @@ class RiskDecisionServiceTest {
         var error = assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "BRUSDT", BigDecimal.TEN, "LIVE", "current"));
         assertTrue(error.getMessage().contains(expected), error.getMessage());
         assertTrue(error.getMessage().contains("BRUSDT"));
+        assertEquals(!("POSITIONS".equals(rule) || "FREQUENCY".equals(rule)), error.signalInvalid());
         assertFalse(service.approveOpen(1L, "BRUSDT", BigDecimal.TEN, "LIVE"));
     }
 
