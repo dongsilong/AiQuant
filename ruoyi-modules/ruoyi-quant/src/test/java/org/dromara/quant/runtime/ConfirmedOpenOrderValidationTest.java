@@ -44,26 +44,26 @@ class ConfirmedOpenOrderValidationTest {
 
     @Test
     void acceptsOnlyExactLongAndShortOrderIdentity() {
-        assertTrue(StrategyRuntimeService.matchesConfirmedOpenOrder(
+        assertTrue(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(
             order("BTCUSDT", 101L, "open-101", "BUY"), "BTCUSDT", "LONG", 101L, "open-101"));
-        assertTrue(StrategyRuntimeService.matchesConfirmedOpenOrder(
+        assertTrue(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(
             order("ETHUSDT", 102L, "open-102", "SELL"), "ETHUSDT", "SHORT", 102L, "open-102"));
     }
 
     @Test
     void rejectsWrongSymbolOrderClientIdOrSide() {
         var order = order("BTCUSDT", 101L, "open-101", "BUY");
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "ETHUSDT", "LONG", 101L, "open-101"));
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 102L, "open-101"));
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 101L, "other-client"));
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "BTCUSDT", "SHORT", 101L, "open-101"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "ETHUSDT", "LONG", 101L, "open-101"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 102L, "open-101"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 101L, "other-client"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "SHORT", 101L, "open-101"));
     }
 
     @Test
     void rejectsMissingOrderIdentityAndUnsupportedDirection() {
         var order = order("BTCUSDT", 101L, "open-101", "BUY");
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", null, null));
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(order, "BTCUSDT", "BOTH", 101L, "open-101"));
-        assertFalse(StrategyRuntimeService.matchesConfirmedOpenOrder(null, "BTCUSDT", "LONG", 101L, "open-101"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", null, null));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "BOTH", 101L, "open-101"));
+        assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(null, "BTCUSDT", "LONG", 101L, "open-101"));
     }
 }
