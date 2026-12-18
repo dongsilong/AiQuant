@@ -684,15 +684,18 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         BigDecimal stopPrice = normalizeProtectionPrice(credentialId, position, hardStopPrice(position, marginLossRatio), "STOP_MARKET", live);
         QuantProtectionOrder existing = findActive(credentialId, position, "HARD_STOP");
         boolean working = existing != null && (!live || confirmOnExchange(credentialId, existing, true, position.getQuantity()));
-        // 固定保护价在该持仓生命周期内冻结，保证金波动不能驱动撤单重挂。
-        if (working && existing.getStopPrice() != null) {
+        String desiredWorkingType = protectionWorkingType(position);
+        String existingWorkingType = existing == null || existing.getWorkingType() == null ? "CONTRACT_PRICE" : existing.getWorkingType();
+        boolean sameWorkingType = existing != null && desiredWorkingType.equalsIgnoreCase(existingWorkingType);
+        // 固定保护价在该持仓生命周期内冻结，保证金波动不能驱动撤单重挂；价格源变化则必须替换旧单。
+        if (working && sameWorkingType && existing.getStopPrice() != null) {
             stopPrice = existing.getStopPrice();
         }
-        if (working && targetLease.get() != null) {
+        if (working && sameWorkingType && targetLease.get() != null) {
             targetLease.get().confirmed(existing, 0);
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
         }
-        if (working && sameTarget(existing, "STOP_MARKET", quantity, stopPrice)) {
+        if (working && sameWorkingType && sameTarget(existing, "STOP_MARKET", quantity, stopPrice)) {
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
             return existing;
         }
