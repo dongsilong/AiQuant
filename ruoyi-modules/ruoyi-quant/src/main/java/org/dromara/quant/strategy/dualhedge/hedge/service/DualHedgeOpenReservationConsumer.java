@@ -122,9 +122,11 @@ public class DualHedgeOpenReservationConsumer {
                 if (!ex.signalInvalid()) {
                     throw ex;
                 }
-                // 风控已确认当前冻结信号永久失效；共同预留事务已回滚，安全结束尚未派发的轮次。
-                roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
-                log.warn("双向策略开仓信号因不可恢复风控拒绝已终止 instanceId={} roundId={} symbol={} reason={}",
+                // 持仓互斥或不可恢复风控拒绝使冻结信号失效；共同预留事务已回滚，只终止确认未派发的轮次。
+                if (!roundService.abortSignalReady(round.getId())) {
+                    throw ex;
+                }
+                log.warn("双向策略开仓信号因持仓互斥或不可恢复风控拒绝已终止 instanceId={} roundId={} symbol={} reason={}",
                     round.getInstanceId(), round.getId(), round.getSymbol(), ex.getMessage());
                 return;
             }
