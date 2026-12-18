@@ -4840,20 +4840,17 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
     private TerminalCloseFillReconciliation reconcileTerminalCloseFill(ActiveRuntime runtime,
             QuantExecutionRecord execution, ExchangeGateway.OrderSnapshot order, BigDecimal executed,
             BigDecimal beforeQty) {
-        if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
-            || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
-            updateOtherRecoveryState(runtime.state, true, true);
-            stateService.save(runtime.state);
-            return new TerminalCloseFillReconciliation(false, null);
-        }
-        BigDecimal expectedRemaining = beforeQty.subtract(executed);
         BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-        if (actualRemaining.compareTo(expectedRemaining) > 0) {
+        StrategyPendingOrderFacts.CloseFillQuantities quantities =
+            StrategyPendingOrderFacts.calculateCloseFillQuantities(beforeQty, executed, actualRemaining);
+        if (runtime.state.getDirection() == null
+            || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+            || quantities == null) {
             updateOtherRecoveryState(runtime.state, true, true);
             stateService.save(runtime.state);
             return new TerminalCloseFillReconciliation(false, null);
         }
-        BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+        BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
         ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
         if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
             concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
@@ -4879,18 +4876,15 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
 
     private TerminalCloseFillReconciliation reconcileTerminalZeroFillClose(ActiveRuntime runtime,
             QuantExecutionRecord execution, BigDecimal beforeQty) {
-        if (beforeQty == null || runtime.state.getDirection() == null) {
-            updateOtherRecoveryState(runtime.state, true, true);
-            stateService.save(runtime.state);
-            return new TerminalCloseFillReconciliation(false, null);
-        }
         BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-        if (actualRemaining.compareTo(beforeQty) > 0) {
+        StrategyPendingOrderFacts.CloseFillQuantities quantities =
+            StrategyPendingOrderFacts.calculateCloseFillQuantities(beforeQty, BigDecimal.ZERO, actualRemaining);
+        if (runtime.state.getDirection() == null || quantities == null) {
             updateOtherRecoveryState(runtime.state, true, true);
             stateService.save(runtime.state);
             return new TerminalCloseFillReconciliation(false, null);
         }
-        BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
+        BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
         ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
         if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
             concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
