@@ -789,7 +789,7 @@ class StrategyRuntimeSafetyTest {
             when(mapper.updateById(f.instance)).thenReturn(1);
             f.instance.setLastError("交易所保护创建/同步失败，保留本地止损并等待恢复: timeout");
 
-            ReflectionTestUtils.invokeMethod(f.service, "clearProtectionErrorAfterConfirmedSync", f.runtime);
+            f.protectionStatusService.clearProtectionErrorAfterConfirmedSync((ActiveRuntime) f.runtime);
 
             assertEquals("", f.instance.getLastError());
             verify(mapper).updateById(f.instance);
@@ -2712,7 +2712,7 @@ class StrategyRuntimeSafetyTest {
             var mapper = (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(f.service, "instanceMapper");
             f.instance.setLastError("previous-error");
 
-            ReflectionTestUtils.invokeMethod(f.service, "markProtectionDegraded", f.runtime, "交易所保护创建/同步失败",
+            f.protectionStatusService.markProtectionDegraded((ActiveRuntime) f.runtime, "交易所保护创建/同步失败",
                 new org.dromara.quant.protection.ProtectionTargetCoordinator.PendingTargetException(null, 77L));
 
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -4196,11 +4196,11 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
-            ReflectionTestUtils.invokeMethod(f.service, "markProtectionDegraded", f.runtime, "test", new IllegalStateException("timeout"));
+            f.protectionStatusService.markProtectionDegraded((ActiveRuntime) f.runtime, "test", new IllegalStateException("timeout"));
             assertTrue(state.getRecoveryRequired());
             assertFalse(state.getUnsafeRecovery(), "保护失败不能使 LIVE 的本地安全减仓被归属门禁拒绝");
             state.setUnsafeRecovery(true);
-            ReflectionTestUtils.invokeMethod(f.service, "markProtectionDegraded", f.runtime, "test", new IllegalStateException("timeout"));
+            f.protectionStatusService.markProtectionDegraded((ActiveRuntime) f.runtime, "test", new IllegalStateException("timeout"));
             assertTrue(state.getUnsafeRecovery(), "既有归属未知状态不能因保护失败而被清除");
         } finally {
             f.service.destroy();
@@ -4749,6 +4749,10 @@ class StrategyRuntimeSafetyTest {
             (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
             (StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
             (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(service, "instanceMapper")));
+        var protectionStatusService = new StrategyRuntimeProtectionStatusService(
+            (StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService"),
+            (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper) ReflectionTestUtils.getField(service, "instanceMapper"));
+        ReflectionTestUtils.setField(service, "protectionStatusService", protectionStatusService);
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
         when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(List.of());
         var instance = new QuantStrategyInstance();
@@ -4804,9 +4808,9 @@ class StrategyRuntimeSafetyTest {
             new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
                 1L, System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
         ((java.util.Map) ReflectionTestUtils.getField(service, "activeRuntimes")).put(1L, runtime);
-        return new Fixture(service, runtime, plugin, instance, (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"));
+        return new Fixture(service, runtime, plugin, instance, (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"), protectionStatusService);
     }
 
-    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, StrategyProtectionCapability protection) {
+    private record Fixture(StrategyRuntimeService service, Object runtime, StrategyPlugin plugin, QuantStrategyInstance instance, StrategyProtectionCapability protection, StrategyRuntimeProtectionStatusService protectionStatusService) {
     }
 }
