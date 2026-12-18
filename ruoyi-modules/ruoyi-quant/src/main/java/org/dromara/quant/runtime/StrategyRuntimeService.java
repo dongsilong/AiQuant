@@ -6362,7 +6362,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         BigDecimal snapshotRatio = null;
         if (runtime.position != null && runtime.state != null) {
             frozenRatio = runtime.state.getFrozenStopLossRatio();
-            snapshotRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
+            if (frozenRatio == null || frozenRatio.signum() <= 0) {
+                snapshotRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
+            }
         }
         return StrategyRuntimeHardStopRatio.resolve(frozenRatio, snapshotRatio,
             runtime.strategy.getDefaultStopLossRatio(), runtime.strategy.getStopLossRatio(),
