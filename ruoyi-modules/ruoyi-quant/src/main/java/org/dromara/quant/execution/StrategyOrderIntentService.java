@@ -96,7 +96,16 @@ public class StrategyOrderIntentService {
         Map<String, Object> pre = mapper.pendingByClient(credentialId, symbol, order.getClientOrderId());
         Map<String, Object> intent = mapper.find(credentialId, symbol, order.getExchangeOrderId());
         if (pre == null && intent == null) {
-            return false;
+            try {
+                mapper.promoteRecoveredHedgeOpen(order.getId(), credentialId, symbol,
+                    order.getExchangeOrderId(), order.getClientOrderId());
+            } catch (DuplicateKeyException replay) {
+                // A concurrent recovery may have inserted the same immutable round-derived intent.
+            }
+            intent = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+            if (intent == null) {
+                return false;
+            }
         }
         if (pre != null && (!equalsId(pre.get("credential_id"), credentialId)
             || !symbol.equalsIgnoreCase(String.valueOf(pre.get("symbol")))
