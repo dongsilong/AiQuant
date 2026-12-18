@@ -1,6 +1,7 @@
 package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.order.domain.QuantOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,7 +28,7 @@ class StrategyOrderIntentServiceTest {
     }
 
     private Map<String, Object> preDispatch() {
-        return Map.of("credential_id", 1L, "symbol", "BTCUSDT", "strategy_id", 2L,
+        return Map.of("credential_id", 1L, "symbol", "BTCUSDT", "idempotency_key", "key-1", "strategy_id", 2L,
             "strategy_instance_id", 3L, "operation_type", "OPEN", "position_side", "LONG",
             "exchange_side", "BUY", "client_order_id", "cid-1", "position_cycle_key", "cycle-1");
     }
@@ -46,6 +47,58 @@ class StrategyOrderIntentServiceTest {
         when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(1);
         service.record(1L, 2L, 3L, "OPEN", request("BUY", "BOTH", false), result());
         verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN", "cycle-1", "BUY", "cid-1");
+    }
+
+    @Test
+    void recoveredOrderPromotesOnlyItsExactPersistedPreDispatchIntent() {
+        QuantOrder order = new QuantOrder();
+        order.setExchangeOrderId(77L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setClientOrderId("cid-1");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
+        order.setReduceOnly(false);
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
+        when(mapper.promote(1L, "BTCUSDT", "key-1", "cid-1", 77L)).thenReturn(1);
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.promoteRecoveredOrder(1L, order));
+
+        verify(mapper).promote(1L, "BTCUSDT", "key-1", "cid-1", 77L);
+    }
+
+    @Test
+    void recoveredOrderWithoutPreDispatchIntentRemainsUnattributed() {
+        QuantOrder order = new QuantOrder();
+        order.setExchangeOrderId(77L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setClientOrderId("cid-1");
+        order.setSide("BUY");
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(null);
+
+        org.junit.jupiter.api.Assertions.assertFalse(service.promoteRecoveredOrder(1L, order));
+
+        verify(mapper, never()).promote(anyLong(), anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void recoveredOrderDirectionConflictCannotPromotePreDispatchIntent() {
+        QuantOrder order = new QuantOrder();
+        order.setExchangeOrderId(77L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setClientOrderId("cid-1");
+        order.setSide("SELL");
+        order.setPositionSide("LONG");
+        order.setReduceOnly(false);
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
+
+        assertThrows(IllegalStateException.class, () -> service.promoteRecoveredOrder(1L, order));
+        verify(mapper, never()).promote(anyLong(), anyString(), anyString(), anyString(), anyLong());
     }
 
     @Test
