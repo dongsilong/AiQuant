@@ -4751,6 +4751,32 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void pendingOrderFactsClassifyStatusesAndRequireExactIdentity() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "client-55", "BUY", "LIMIT", "NEW",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
+
+        assertTrue(StrategyPendingOrderFacts.isActiveOrder("new"));
+        assertTrue(StrategyPendingOrderFacts.isActiveOrder("PARTIALLY_FILLED"));
+        assertFalse(StrategyPendingOrderFacts.isActiveOrder("UNKNOWN"));
+        assertTrue(StrategyPendingOrderFacts.isTerminalOrder("filled"));
+        assertTrue(StrategyPendingOrderFacts.isTerminalOrder("CANCELED"));
+        assertFalse(StrategyPendingOrderFacts.isTerminalOrder("UNKNOWN"));
+        assertTrue(StrategyPendingOrderFacts.hasExactOrderIdentity(order, "btcusdt", 55L, "client-55"));
+        assertFalse(StrategyPendingOrderFacts.hasExactOrderIdentity(order, "BTCUSDT", 56L, "client-55"));
+        assertFalse(StrategyPendingOrderFacts.hasExactOrderIdentity(order, "BTCUSDT", 55L, "other-client"));
+    }
+
+    @Test
+    void pendingOrderFactsOnlyTreatCompleteZeroPositionSnapshotAsFlat() {
+        var flat = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO, BigDecimal.ZERO, null, null);
+        var open = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ONE, BigDecimal.ZERO, null, null);
+
+        assertTrue(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(List.of(flat), "BTCUSDT"));
+        assertFalse(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(List.of(open), "BTCUSDT"));
+        assertFalse(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(null, "BTCUSDT"));
+    }
+
     private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
