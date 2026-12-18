@@ -34,6 +34,8 @@ class DualHedgeProtectionPositionResolverTest {
 
         assertSame(position, resolved);
         assertEquals("long-cycle", resolved.getProtectionCycleKey());
+        assertEquals(3, resolved.getProtectionPolicyVersion());
+        assertEquals(10, resolved.getLeverage());
         verify(positionMapper).selectById(101L);
     }
 
@@ -168,6 +170,7 @@ class DualHedgeProtectionPositionResolverTest {
         state.setDirection(leg);
         state.setStatus("OPEN");
         state.setPositionQty(new BigDecimal("1.25"));
+        state.setFrozenLeverage(10);
         state.setFrozenStopLossRatio(new BigDecimal("0.03"));
         return state;
     }
