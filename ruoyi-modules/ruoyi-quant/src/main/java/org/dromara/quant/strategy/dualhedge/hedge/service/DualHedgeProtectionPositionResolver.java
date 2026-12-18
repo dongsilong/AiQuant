@@ -18,6 +18,8 @@ import java.math.BigDecimal;
 @Service
 @RequiredArgsConstructor
 public class DualHedgeProtectionPositionResolver {
+    private static final BigDecimal HEDGE_HARD_STOP_LOSS_RATIO = new BigDecimal("0.03");
+
 
     public record ProtectionPosition(Long stateId, QuantPosition position, BigDecimal marginLossRatio,
                                      org.dromara.quant.runtime.domain.QuantStrategyPositionState state) {
@@ -106,6 +108,23 @@ public class DualHedgeProtectionPositionResolver {
             throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
                 round.getSymbol(), "读取策略持仓状态失败: " + ex.getMessage(), ex);
         }
+        if (state != null && state.getId() != null && legKey.equals(state.getLegKey())
+            && roundPositionId.equals(state.getPositionId()) && legKey.equals(state.getDirection())
+            && "OPEN".equals(state.getStatus()) && state.getPositionCycleKey() != null
+            && !state.getPositionCycleKey().isBlank() && state.getPositionQty() != null
+            && state.getPositionQty().signum() > 0 && state.getPendingAction() == null
+            && state.getFrozenStopLossRatio() == null
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired())) {
+            // 旧版双向持仓未冻结硬止损比例；仅对身份完整且无恢复阻断的 OPEN 持仓补齐策略既定 3% ROI。
+            state.setFrozenStopLossRatio(HEDGE_HARD_STOP_LOSS_RATIO);
+            positionStateService.save(state);
+        }
+
         if (state == null || state.getId() == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
