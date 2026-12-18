@@ -2,7 +2,7 @@ package org.dromara.quant.runtime;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 
-import java.util.List;
+import java.math.BigDecimal;\nimport java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /** 无副作用的待执行订单及交易所快照事实判定。 */
@@ -41,6 +41,26 @@ final class StrategyPendingOrderFacts {
         String expectedSide = "LONG".equalsIgnoreCase(direction) ? "BUY"
             : "SHORT".equalsIgnoreCase(direction) ? "SELL" : null;
         return expectedSide != null && expectedSide.equalsIgnoreCase(order.side());
+    }
+
+
+    record CloseFillQuantities(BigDecimal expectedRemaining, BigDecimal actualRemaining,
+                               BigDecimal additionalProtectedClose) {
+    }
+
+    static CloseFillQuantities calculateCloseFillQuantities(BigDecimal beforeQuantity,
+            BigDecimal executedQuantity, BigDecimal actualRemaining) {
+        if (beforeQuantity == null || executedQuantity == null || actualRemaining == null
+            || beforeQuantity.signum() < 0 || executedQuantity.signum() < 0
+            || actualRemaining.signum() < 0 || executedQuantity.compareTo(beforeQuantity) > 0) {
+            return null;
+        }
+        BigDecimal expectedRemaining = beforeQuantity.subtract(executedQuantity);
+        if (actualRemaining.compareTo(expectedRemaining) > 0) {
+            return null;
+        }
+        return new CloseFillQuantities(expectedRemaining, actualRemaining,
+            expectedRemaining.subtract(actualRemaining));
     }
 
     enum OrderStatus {
