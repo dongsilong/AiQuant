@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.protection.ProtectionExecutionPendingException;
 import org.dromara.quant.protection.ProtectionTargetCoordinator;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.springframework.stereotype.Service;
