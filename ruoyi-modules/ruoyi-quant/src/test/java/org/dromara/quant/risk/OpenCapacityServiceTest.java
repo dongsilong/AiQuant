@@ -74,6 +74,38 @@ class OpenCapacityServiceTest {
         assertEquals("SHORT", f.jdbc.queryForObject("SELECT position_side FROM quant_open_capacity WHERE idempotency_key='dual-short'", String.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"LONG", "SHORT"})
+    void dualHedgeRejectsAnyExistingPositionOnSymbolBeforeAccountSlotLimit(String side) {
+        Fixture f = fixture(1, 2);
+        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT',?,1)", side);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+
+        assertTrue(blocked.signalInvalid());
+        assertFalse(blocked.waitForCapacityChange());
+        assertTrue(blocked.getMessage().contains("必须全部平仓"));
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRejectsOtherUnresolvedReservationOnSameSymbolAsExpiredSignal() {
+        Fixture f = fixture(10, 10);
+        f.jdbc.update("INSERT INTO quant_open_capacity VALUES (1,'other-instance',20,200,'BTCUSDT','SHORT',10,'RESERVED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+
+        assertTrue(blocked.signalInvalid());
+        assertFalse(blocked.waitForCapacityChange());
+        assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
     @Test
     void preapprovedHedgeLegConsumesExactPairSlotsWithoutReadingBalanceSnapshot() {
         Fixture f = fixture(2, 2);
