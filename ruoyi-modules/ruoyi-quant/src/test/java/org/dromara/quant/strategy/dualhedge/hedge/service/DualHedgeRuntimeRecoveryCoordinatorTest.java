@@ -1,6 +1,10 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -13,6 +17,8 @@ import static org.mockito.Mockito.*;
 class DualHedgeRuntimeRecoveryCoordinatorTest {
 
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
+    private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
     private final QuantStrategyHedgeCloseSettlementCoordinator settlement =
@@ -22,11 +28,12 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         mock(DualHedgeCloseReservationConsumer.class);
     private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
     private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
+    private final StrategyRuntimeExecutionCapability executionCapability = mock(StrategyRuntimeExecutionCapability.class);
     private final DualHedgeRuntimeRecoveryCoordinator coordinator =
-        new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, closeReservations, opening, admission);
+        new DualHedgeRuntimeRecoveryCoordinator(executions, positions, orders, rounds, recovery, settlement, protection, closeReservations, opening, admission);
 
     DualHedgeRuntimeRecoveryCoordinatorTest() {
-        coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
+        coordinator.setExecutionCapability(executionCapability);
     }
 
     @Test
@@ -197,6 +204,36 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         verify(settlement).settle(11L, "LONG");
         verify(protection).ensureHardStop(11L, "SHORT");
         verify(protection, never()).ensureHardStop(11L, "LONG");
+    }
+
+    @Test
+    void reconcilesExactCloseOrderFillsBeforeSettlement() {
+        QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
+        closing.setCredentialId(9L);
+        closing.setSymbol("BTCUSDT");
+        QuantStrategyHedgeRound settled = round("DEGRADED", "CLOSED", "OPEN");
+        var position = new QuantStrategyPositionState();
+        position.setPendingIdempotencyKey("close-key");
+        var execution = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setOperationType("CLOSE");
+        execution.setExecutionStatus("CONFIRMED");
+        execution.setExchangeOrderStatus("FILLED");
+        execution.setExchangeOrderId(501L);
+        var order = new QuantOrder();
+        order.setExecutedQuantity(new java.math.BigDecimal("2"));
+
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing));
+        when(rounds.findById(11L)).thenReturn(settled);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(position);
+        when(executions.find(9L, "close-key")).thenReturn(execution);
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+        when(executionCapability.reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L))
+            .thenReturn(1);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L);
+        verify(settlement).settle(11L, "LONG");
     }
 
     @Test
