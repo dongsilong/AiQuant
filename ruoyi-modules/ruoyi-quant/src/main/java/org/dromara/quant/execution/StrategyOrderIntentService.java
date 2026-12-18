@@ -150,7 +150,7 @@ public class StrategyOrderIntentService {
         return equalsId(intent.get("strategy_id"), order.getStrategyId())
             && equalsId(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
             && Objects.equals(text(intent.get("exchange_side")), side)
-            && Objects.equals(text(intent.get("client_order_id")), order.getClientOrderId())
+            && Objects.equals(stringValue(intent.get("client_order_id")), order.getClientOrderId())
             && ("LONG".equals(positionSide) || "SHORT".equals(positionSide))
             && ("OPEN".equals(role) || "CLOSE".equals(role))
             && expectedExchangeSide(positionSide, role).equals(side)
@@ -165,6 +165,10 @@ public class StrategyOrderIntentService {
 
     private static String text(Object value) {
         return value == null ? null : value.toString().trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? null : value.toString();
     }
 
     /**
