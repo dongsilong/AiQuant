@@ -3,6 +3,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ConfirmedOpenPosition;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
@@ -164,7 +166,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -194,7 +196,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -225,7 +227,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of());
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -246,7 +248,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         QuantStrategyHedgeCloseSettlementCoordinator closeSettlement = mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
