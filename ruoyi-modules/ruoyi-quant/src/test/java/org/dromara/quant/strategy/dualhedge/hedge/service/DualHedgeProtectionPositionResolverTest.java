@@ -108,10 +108,13 @@ class DualHedgeProtectionPositionResolverTest {
         when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
         when(positionMapper.selectById(101L)).thenReturn(position("LONG"));
 
-        QuantPosition resolved = resolver.requireProtectionPosition(1L, "LONG");
+        DualHedgeProtectionPositionResolver.ProtectionPosition resolved =
+            resolver.requireProtectionPosition(1L, "LONG");
 
         assertNotNull(resolved);
-        assertEquals(new BigDecimal("0.03"), state.getFrozenStopLossRatio());
+        assertEquals(new BigDecimal("0.03"), resolved.marginLossRatio());
+        assertSame(state, resolved.state());
+        assertNotNull(resolved.position());
         verify(stateService).save(state);
     }
 
