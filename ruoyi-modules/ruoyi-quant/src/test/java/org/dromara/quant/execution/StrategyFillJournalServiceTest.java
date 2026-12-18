@@ -80,16 +80,22 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
-    void attributeIfPresentDoesNotCreateJournalRowsForUnseenCompleteTestnetFills() {
+    void attributeIfPresentCapturesUnseenCompleteTestnetFillsWithoutInventingStrategyOwnership() {
         var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
             Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), anyString(), any())).thenReturn(1);
 
-        assertNull(service.attributeIfPresent(completeFill, null, 1L));
+        assertEquals("WAITING_ORDER", service.attributeIfPresent(completeFill, null, 1L));
 
-        verify(journal).selectByKey(1L, "BTCUSDT", 101L);
-        verify(journal, never()).insertRaw(any());
+        var raw = org.mockito.ArgumentCaptor.forClass(StrategyFillJournalRecord.class);
+        verify(journal).insertRaw(raw.capture());
+        assertEquals(101L, raw.getValue().getExchangeTradeId());
+        assertEquals(202L, raw.getValue().getExchangeOrderId());
+        assertEquals("WAITING_ORDER", raw.getValue().getAttributionStatus());
+        verify(journal).updateStatus(anyLong(), eq("WAITING_ORDER"), anyString());
         verifyNoInteractions(allocations);
     }
 

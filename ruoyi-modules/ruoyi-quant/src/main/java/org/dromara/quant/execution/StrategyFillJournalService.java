@@ -119,9 +119,10 @@ public class StrategyFillJournalService {
             || credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("Valid exchange fill identity required");
         }
-        StrategyFillJournalRecord existing = journal.selectByKey(
-            credentialId, fill.symbol().trim().toUpperCase(Locale.ROOT), fill.tradeId());
-        return existing == null ? null : attribute(fill, order, credentialId);
+        // TESTNET/PAPER must persist the first immutable exchange fill too. A missing raw row
+        // is not evidence that the fill is irrelevant; capture it and leave unresolved ownership
+        // in WAITING_ORDER/PENDING_FACTS until an exact strategy intent becomes available.
+        return attribute(fill, order, credentialId);
     }
 
     /**
