@@ -417,7 +417,22 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 handle.signalReadyRetryGates.remove(round.getId());
             }
         } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
-            if (retryGate != null) {
+            if (retryGate != null && ex.signalInvalid()) {
+                if (roundService.abortSignalReady(round.getId())) {
+                    handle.signalReadyRetryGates.remove(round.getId());
+                    log.info("双向策略入场信号已失效，安全终止未派发轮次并等待新信号 instanceId={} roundId={} reason={}",
+                        handle.instance.id(), round.getId(), ex.getMessage());
+                } else {
+                    var currentRound = roundService.findById(round.getId());
+                    if (currentRound == null || !"SIGNAL_READY".equals(currentRound.getStatus())) {
+                        handle.signalReadyRetryGates.remove(round.getId());
+                    } else {
+                        retryGate.failed(System.currentTimeMillis(), false);
+                        log.error("双向策略过期信号轮次不满足安全终止条件，保持阻断且不派发 instanceId={} roundId={} reason={}",
+                            handle.instance.id(), round.getId(), ex.getMessage());
+                    }
+                }
+            } else if (retryGate != null) {
                 retryGate.failed(System.currentTimeMillis(), ex.waitForCapacityChange());
                 if (ex.waitForCapacityChange()) {
                     log.debug("双向策略共同容量暂不可用，SIGNAL_READY轮次等待容量变化后重试 instanceId={} roundId={} reason={}",
