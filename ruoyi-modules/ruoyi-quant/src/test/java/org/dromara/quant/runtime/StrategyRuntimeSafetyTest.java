@@ -4842,7 +4842,6 @@ class StrategyRuntimeSafetyTest {
         assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
             null, BigDecimal.ZERO, BigDecimal.ZERO));
     }
-\n
     @Test
     void pendingOrderFactsRequireExactIdentityAndMatchingPositionForConfirmedOpenFill() {
         var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 12L, "client-12", "BUY", "MARKET",
