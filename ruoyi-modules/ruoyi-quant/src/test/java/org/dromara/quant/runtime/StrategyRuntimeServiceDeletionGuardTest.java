@@ -46,7 +46,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
     void unresolvedPersistedExecutionPreventsStrategyDeletion() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(99L);
-        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(stateService.findUnclosed()).thenReturn(List.of());
         when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of(record));
 
@@ -65,7 +64,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
 
     @Test
     void unresolvedProtectionOrderPreventsStrategyDeletion() {
-        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
 
         assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L), Set.of(), java.util.Map.of()));
@@ -122,7 +120,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
 
     @Test
     void resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted() {
-        when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
         when(stateService.findUnclosed()).thenReturn(List.of());
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(false);
         when(executionRecordService.findUnresolvedByStrategyInstance(10L)).thenReturn(List.of());
