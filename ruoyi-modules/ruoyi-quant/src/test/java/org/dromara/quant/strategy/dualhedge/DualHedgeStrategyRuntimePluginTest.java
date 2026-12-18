@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
@@ -38,6 +39,25 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DualHedgeStrategyRuntimePluginTest {
+
+    @Test
+    void signalReadyRetryGateSeparatesCapacityWaitFromTransientBackoff() {
+        DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate capacityGate =
+            new DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate();
+        assertTrue(capacityGate.due(1000L));
+        capacityGate.failed(1000L, true);
+        assertFalse(capacityGate.due(5999L));
+        assertTrue(capacityGate.due(6000L));
+
+        DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate transientGate =
+            new DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate();
+        transientGate.failed(1000L, false);
+        assertFalse(transientGate.due(1999L));
+        assertTrue(transientGate.due(2000L));
+        transientGate.failed(2000L, false);
+        assertFalse(transientGate.due(3999L));
+        assertTrue(transientGate.due(4000L));
+    }
 
     @Test
     void productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses() throws Exception {
