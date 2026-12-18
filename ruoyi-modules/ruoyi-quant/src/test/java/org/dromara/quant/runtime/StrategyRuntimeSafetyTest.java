@@ -4787,6 +4787,30 @@ class StrategyRuntimeSafetyTest {
         assertFalse(StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, "BTCUSDT", "LONG", 89L, "open-client"));
     }
 
+    @Test
+    void pendingExecutionSnapshotCapturesOnlyPendingIdentityFields() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("close-key");
+        state.setPendingOrderId(55L);
+        state.setPendingClientOrderId("client-55");
+        state.setPendingOrderTime(123456L);
+        state.setStatus("CLOSING");
+        state.setPositionQty(new BigDecimal("2.5"));
+        state.setPendingNotFoundConfirmations(3);
+
+        PendingExecutionSnapshot snapshot = PendingExecutionSnapshot.from(state);
+
+        assertEquals("CLOSE", snapshot.pendingAction());
+        assertEquals("close-key", snapshot.pendingIdempotencyKey());
+        assertEquals(55L, snapshot.pendingOrderId());
+        assertEquals("client-55", snapshot.pendingClientOrderId());
+        assertEquals(123456L, snapshot.pendingOrderTime());
+        assertEquals("CLOSING", snapshot.status());
+        assertEquals(new BigDecimal("2.5"), snapshot.positionQty());
+        assertEquals(3, snapshot.pendingNotFoundConfirmations());
+    }
+
     private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
