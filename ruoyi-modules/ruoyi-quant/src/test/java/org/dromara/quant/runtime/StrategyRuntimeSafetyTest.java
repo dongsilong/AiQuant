@@ -31,6 +31,30 @@ import static org.mockito.Mockito.*;
 
 @org.junit.jupiter.api.Tag("dev")
 class StrategyRuntimeSafetyTest {
+    @Test
+    void hardStopRatioUsesFrozenThenSnapshotThenConfiguredFallbackPriority() {
+        BigDecimal frozen = new BigDecimal("0.11");
+        BigDecimal snapshot = new BigDecimal("0.12");
+        BigDecimal strategyDefault = new BigDecimal("0.13");
+        BigDecimal strategyStop = new BigDecimal("0.14");
+        BigDecimal symbolMargin = new BigDecimal("0.15");
+        BigDecimal strategyMargin = new BigDecimal("0.16");
+
+        assertEquals(frozen, StrategyRuntimeHardStopRatio.resolve(frozen, snapshot, strategyDefault,
+            strategyStop, symbolMargin, strategyMargin));
+        assertEquals(snapshot, StrategyRuntimeHardStopRatio.resolve(BigDecimal.ZERO, snapshot, strategyDefault,
+            strategyStop, symbolMargin, strategyMargin));
+        assertEquals(strategyDefault, StrategyRuntimeHardStopRatio.resolve(null, null, strategyDefault,
+            strategyStop, symbolMargin, strategyMargin));
+        assertEquals(strategyStop, StrategyRuntimeHardStopRatio.resolve(null, null, BigDecimal.ZERO,
+            strategyStop, symbolMargin, strategyMargin));
+        assertEquals(symbolMargin, StrategyRuntimeHardStopRatio.resolve(null, null, null,
+            null, symbolMargin, strategyMargin));
+        assertEquals(strategyMargin, StrategyRuntimeHardStopRatio.resolve(null, null, null,
+            null, null, strategyMargin));
+        assertNull(StrategyRuntimeHardStopRatio.resolve(null, null, null, null, null, BigDecimal.ZERO));
+    }
+
     private void closeRuntime(Fixture fixture) {
         Object shutdownService = ReflectionTestUtils.getField(fixture.service, "runtimeShutdownService");
         ReflectionTestUtils.invokeMethod(shutdownService, "closeRuntime", fixture.runtime);
