@@ -2,6 +2,8 @@ package org.dromara.quant.runtime;
 
 import java.math.BigDecimal;
 
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+
 /** 待确认执行恢复期间用于检测运行状态变化的不可变身份快照。 */
 record PendingExecutionSnapshot(
     String pendingAction,
@@ -13,4 +15,9 @@ record PendingExecutionSnapshot(
     BigDecimal positionQty,
     Integer pendingNotFoundConfirmations
 ) {
+    static PendingExecutionSnapshot from(QuantStrategyPositionState state) {
+        return new PendingExecutionSnapshot(state.getPendingAction(), state.getPendingIdempotencyKey(), state.getPendingOrderId(),
+            state.getPendingClientOrderId(), state.getPendingOrderTime(), state.getStatus(), state.getPositionQty(),
+            state.getPendingNotFoundConfirmations());
+    }
 }
