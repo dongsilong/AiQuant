@@ -375,7 +375,7 @@ public class OpenCapacityService {
                 totalMargin = totalMargin.add(request.notional().divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP));
                 try {
                     // 两腿分别执行原有风险判据，但共享同一账户行锁、持仓事实和总保证金预算。
-                    risk.requireOpenApproved(requested.credentialId(), requested.symbol(), request.notional(), requested.runMode(), requested.idempotencyKey());
+                    risk.requireOpenApprovedForCapacity(requested.credentialId(), requested.symbol(), request.notional(), requested.runMode(), requested.idempotencyKey());
                 } catch (RiskDecisionService.OpenRiskRejectedException ex) {
                     throw new CapacityBlockedException(ex.getMessage(), false, ex.signalInvalid());
                 } catch (org.dromara.common.core.exception.ServiceException ex) {
