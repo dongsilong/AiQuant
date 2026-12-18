@@ -58,12 +58,6 @@ JOIN quant_execution_record e
  AND e.symbol=r.symbol
  AND e.operation_type='OPEN'
  AND e.execution_status IN ('CONFIRMED','RECOVERED')
-JOIN quant_order_dispatch_ticket t
-  ON t.credential_id=e.credential_id
- AND t.idempotency_key=e.idempotency_key
- AND t.symbol=e.symbol
- AND t.client_order_id=e.client_order_id
- AND t.operation_type='OPEN'
 JOIN quant_strategy_position_state s
   ON s.instance_id=r.instance_id
  AND s.position_cycle_key IS NOT NULL
@@ -95,6 +89,18 @@ WHERE q.id=#{localOrderId}
      AND s.pending_client_order_id=r.short_client_order_id
      AND q.side='SELL'
      AND (q.position_side IS NULL OR q.position_side IN ('SHORT','BOTH')))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM quant_order_dispatch_ticket t
+    WHERE t.credential_id=e.credential_id
+      AND t.symbol=e.symbol
+      AND (t.idempotency_key=e.idempotency_key OR t.client_order_id=e.client_order_id)
+      AND (
+        t.idempotency_key<>e.idempotency_key
+        OR t.client_order_id<>e.client_order_id
+        OR t.operation_type<>'OPEN'
+        OR COALESCE(t.strategy_instance_id,0)<>r.instance_id
+      )
   )
   AND e.idempotency_key=e.client_order_id
   AND e.client_order_id=q.client_order_id
