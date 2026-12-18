@@ -4811,6 +4811,17 @@ class StrategyRuntimeSafetyTest {
         assertEquals(3, snapshot.pendingNotFoundConfirmations());
     }
 
+    @Test
+    void pendingOrderFactsClassifyAllKnownOrderStatesAndUnknown() {
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.ACTIVE, StrategyPendingOrderFacts.classifyOrderStatus("NEW"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.ACTIVE, StrategyPendingOrderFacts.classifyOrderStatus("partially_filled"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.FILLED, StrategyPendingOrderFacts.classifyOrderStatus("filled"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.TERMINAL, StrategyPendingOrderFacts.classifyOrderStatus("EXPIRED"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.TERMINAL, StrategyPendingOrderFacts.classifyOrderStatus("REJECTED"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.UNKNOWN, StrategyPendingOrderFacts.classifyOrderStatus("PENDING_NEW"));
+        assertEquals(StrategyPendingOrderFacts.OrderStatus.UNKNOWN, StrategyPendingOrderFacts.classifyOrderStatus(null));
+    }
+
     private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
