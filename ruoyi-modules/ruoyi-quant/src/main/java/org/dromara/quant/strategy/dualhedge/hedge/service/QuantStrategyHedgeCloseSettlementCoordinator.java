@@ -128,8 +128,9 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
 
     private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleVerified(
         Long roundId, String legKey, boolean exactOrderFillReconciled) {
-        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts =
-            verifier.verify(roundId, legKey, exactOrderFillReconciled);
+        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts = exactOrderFillReconciled
+            ? verifier.verify(roundId, legKey, true)
+            : verifier.verify(roundId, legKey);
         String legStatus = facts.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN";
 
         hedgePositionStateService.settleConfirmedHedgeLegClose(
