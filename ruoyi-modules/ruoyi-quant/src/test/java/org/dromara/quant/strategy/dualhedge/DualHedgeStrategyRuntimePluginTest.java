@@ -216,9 +216,7 @@ class DualHedgeStrategyRuntimePluginTest {
             applicationContext.registerBean(StrategyRuntimeLeaseService.class,
                 () -> mock(StrategyRuntimeLeaseService.class));
             applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",
-                mock(StrategyRuntimeTradingAccess.class));
-            applicationContext.registerBean(StrategyRuntimeExecutionCapability.class,
-                () -> mock(StrategyRuntimeExecutionCapability.class));
+                mock(StrategyRuntimeExecutionCapability.class));
             applicationContext.getBeanFactory().registerSingleton("liveOrderDispatcher",
                 mock(LiveOrderDispatcher.class));
             applicationContext.registerBean(QuantStrategySymbolMapper.class,
