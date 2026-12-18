@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.execution.LiveOrderDispatcher;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -216,6 +217,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(StrategyRuntimeLeaseService.class));
             applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",
                 mock(StrategyRuntimeTradingAccess.class));
+            applicationContext.registerBean(StrategyRuntimeExecutionCapability.class,
+                () -> mock(StrategyRuntimeExecutionCapability.class));
             applicationContext.getBeanFactory().registerSingleton("liveOrderDispatcher",
                 mock(LiveOrderDispatcher.class));
             applicationContext.registerBean(QuantStrategySymbolMapper.class,
