@@ -165,9 +165,6 @@ public class QuantStrategyHedgeRoundService {
     }
 
     /**
-     * 两条腿都在派发前被确定标记 FAILED，且没有交易所订单或持仓身份时结束失败轮次。
-     */
-    /**
      * 结束因持仓互斥或信号失效而过期的入场轮次。
      * 只允许 SIGNAL_READY 且两腿均未派发、没有订单或持仓身份的轮次终止。
      */
@@ -188,6 +185,9 @@ public class QuantStrategyHedgeRoundService {
         return mapper.abortSignalReady(roundId, round.getVersion(), LocalDateTime.now()) == 1;
     }
 
+    /**
+     * 两条腿都在派发前被确定标记 FAILED，且没有交易所订单或持仓身份时结束失败轮次。
+     */
     @Transactional(rollbackFor = Exception.class)
     public boolean abortFailedOpening(Long roundId) {
         if (roundId == null) {
