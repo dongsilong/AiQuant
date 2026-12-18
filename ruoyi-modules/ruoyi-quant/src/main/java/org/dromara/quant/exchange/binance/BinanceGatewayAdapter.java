@@ -623,9 +623,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     public List<Kline> queryKlinesFrom(String runMode, String symbol, String interval, Instant from, int limit) {
         try {
             var sdkInterval = Interval.fromValue(interval);
-            ApiResponse<KlineCandlestickDataResponse> response = executeWithNetworkRetries(
-                () -> marketApi(runMode).klineCandlestickData(symbol.trim(), sdkInterval, from == null ? null : from.toEpochMilli(),
-                    null, (long) Math.min(1000, limit)), RestRequestScheduler.Kind.BACKGROUND, runMode);
+            ApiResponse<KlineCandlestickDataResponse> response = marketApi(runMode).klineCandlestickData(symbol.trim(), sdkInterval,
+                from == null ? null : from.toEpochMilli(), null, (long) Math.min(1000, limit));
             List<Kline> result = new ArrayList<>(response.getData().size());
             long now = System.currentTimeMillis();
             for (var row : response.getData()) {
@@ -658,12 +657,19 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      */
     @Override
     public List<MarketEvent> queryAggregateTradesFrom(String runMode, String symbol, String interval, long fromId, int limit) {
-        var data = marketApi(runMode).compressedAggregateTradesList(symbol, fromId, null, null, (long) Math.min(1000, limit)).getData();
-        if (data == null) {
-            return List.of();
+        try {
+            var data = marketApi(runMode).compressedAggregateTradesList(symbol, fromId, null, null, (long) Math.min(1000, limit)).getData();
+            if (data == null) {
+                return List.of();
+            }
+            return data.stream().map(item -> new MarketEvent("TRADE", symbol, interval, decimal(item.getpLowerCase()), null, instant(item.getT()), item.getaLowerCase(),
+                Instant.now(), true)).toList();
+        } catch (RuntimeException ex) {
+            if (isInvalidSymbolError(ex)) {
+                throw new ExchangeMarketPort.UnsupportedMarketSymbolException(runMode, symbol.trim().toUpperCase(Locale.ROOT));
+            }
+            throw requestFailure("QUERY_AGGREGATE_TRADES", ex);
         }
-        return data.stream().map(item -> new MarketEvent("TRADE", symbol, interval, decimal(item.getpLowerCase()), null, instant(item.getT()), item.getaLowerCase(),
-            Instant.now(), true)).toList();
     }
 
     /**
