@@ -185,6 +185,47 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void abortsOnlyUnsentSignalReadyRoundWhenSignalExpires() {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setVersion(7);
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+        when(mapper.abortSignalReady(eq(9L), eq(7), any())).thenReturn(1);
+
+        assertTrue(service.abortSignalReady(9L));
+
+        verify(mapper).abortSignalReady(eq(9L), eq(7), any());
+    }
+
+    @Test
+    void refusesToAbortSignalReadyRoundWhenAnyLegMayHaveBeenDispatched() {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setVersion(7);
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("DISPATCHING");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+
+        assertFalse(service.abortSignalReady(9L));
+
+        verify(mapper, never()).abortSignalReady(anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void abortSignalReadySqlRequiresBothLegsUnsentAndNoExchangeIdentity() {
+        var sql = MapperXmlTestSupport.statement("abortSignalReady");
+
+        assertTrue(sql.contains("status='SIGNAL_READY'"));
+        assertTrue(sql.contains("long_leg_status='NOT_STARTED' AND short_leg_status='NOT_STARTED'"));
+        assertTrue(sql.contains("long_order_id IS NULL AND short_order_id IS NULL"));
+        assertTrue(sql.contains("long_position_id IS NULL AND short_position_id IS NULL"));
+    }
+
+    @Test
     void abortsOnlyDegradedRoundWhenBothLegsAreDefinitelyFailedWithoutOrdersOrPositions() {
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setId(9L);
