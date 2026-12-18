@@ -181,6 +181,7 @@ public class StrategyRuntimeService {
      */
     private final StrategyProtectionCapability protectionOrderService;
     private final StrategyRuntimeProtectionCleanupService protectionCleanupService;
+    private final StrategyManualCloseProtectionFillService manualCloseProtectionFillService;
     private final StrategyRuntimeProtectionStatusService protectionStatusService;
     /**
      * PAPER 模拟交易服务。
@@ -4559,7 +4560,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             }
             BigDecimal additionalProtectedClose = beforeQty.subtract(executedQty);
             if (additionalProtectedClose.signum() > 0) {
-                concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                concurrentProtectionFill = manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
                 if (concurrentProtectionFill == null) {
                     updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
@@ -4625,7 +4626,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             return true;
         }
         if (concurrentProtectionFill != null) {
-            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+            manualCloseProtectionFillService.notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
         }
         return true;
     }
@@ -4719,7 +4720,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
                 String completedAction = runtime.state.getPendingAction();
                 if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(completedAction)) {
-                    concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                    concurrentProtectionFill = manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
                     if (concurrentProtectionFill == null) {
                         updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
@@ -4750,7 +4751,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     return true;
                 }
                 if (concurrentProtectionFill != null) {
-                    notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                    manualCloseProtectionFillService.notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
                 }
                 if (runtime.position != null) {
                     ensureHardStop(runtime);
@@ -4811,7 +4812,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
         ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
         if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-            concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+            concurrentProtectionFill = manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
             if (concurrentProtectionFill == null) {
                 updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
@@ -4845,7 +4846,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         BigDecimal additionalProtectedClose = quantities.additionalProtectedClose();
         ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
         if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
-            concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+            concurrentProtectionFill = manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
             if (concurrentProtectionFill == null) {
                 updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
@@ -4994,7 +4995,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             stateService.markClosed(runtime.state);
         }
         if (concurrentProtectionFill != null) {
-            notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+            manualCloseProtectionFillService.notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
         }
         return true;
     }
@@ -5081,7 +5082,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     return true;
                 }
                 ProtectionOrderJournalService.ConfirmedProtectionFill protectionFill =
-                    confirmedManualCloseProtectionFill(runtime, execution, recoveredPositionQty);
+                    manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, recoveredPositionQty);
                 if (protectionFill == null || protectionFill.quantity().compareTo(recoveredPositionQty) != 0) {
                     updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
@@ -5089,7 +5090,7 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                         runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId(), recoveredPositionQty);
                     return true;
                 }
-                notifyConcurrentProtectionFillSafely(runtime, protectionFill);
+                manualCloseProtectionFillService.notifyConcurrentProtectionFillSafely(runtime, protectionFill);
                 if (!closeAbsenceAlreadyVerified) {
                     closeAbsenceAlreadyVerified = executionRecordService.recordVerifiedCloseAbsence(execution,
                         "完整保护子订单成交精确覆盖本持仓周期全部减仓，且交易所订单/成交历史完整核验未发现人工平仓成交",
@@ -5144,14 +5145,14 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 && runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
                 BigDecimal protectedDecrease = runtime.state.getPositionQty().subtract(runtime.position.getQuantity());
                 ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill =
-                    confirmedManualCloseProtectionFill(runtime, execution, protectedDecrease);
+                    manualCloseProtectionFillService.confirmedManualCloseProtectionFill(runtime, execution, protectedDecrease);
                 if (concurrentProtectionFill != null) {
                     runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
                     runtime.state.setPositionQty(runtime.position.getQuantity());
                     // 只确认保护成交事实；未知人工订单身份及其恢复门禁必须继续保留。
                     updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
-                    notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                    manualCloseProtectionFillService.notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
                     log.info("人工平仓订单仍未知期间已独立确认保护单减仓，保留人工执行恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} protectedQuantity={} remainingQuantity={} executionId={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
                         runtime.state.getPositionCycleKey(), concurrentProtectionFill.quantity(),
@@ -5208,40 +5209,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                 snapshots == null ? null : snapshots.size(), runtime.lastPendingOrderQueryFailure, confirmations);
         }
         return true;
-    }
-
-    private ProtectionOrderJournalService.ConfirmedProtectionFill confirmedManualCloseProtectionFill(
-            ActiveRuntime runtime, QuantExecutionRecord execution, BigDecimal expectedAdditionalQuantity) {
-        if (runtime == null || runtime.state == null || execution == null || execution.getCreatedAt() == null
-            || expectedAdditionalQuantity == null || expectedAdditionalQuantity.signum() <= 0
-            || runtime.state.getPositionId() == null || runtime.state.getPositionCycleKey() == null
-            || runtime.state.getPositionCycleKey().isBlank() || runtime.state.getDirection() == null) {
-            return null;
-        }
-        QuantPosition positionIdentity = new QuantPosition();
-        positionIdentity.setId(runtime.state.getPositionId());
-        positionIdentity.setProtectionCycleKey(runtime.state.getPositionCycleKey());
-        positionIdentity.setSymbol(runtime.symbol.getSymbol());
-        positionIdentity.setPositionSide(runtime.state.getDirection());
-        return protectionOrderService.confirmedFillSince(runtime.credential.getId(), positionIdentity,
-            execution.getCreatedAt(), expectedAdditionalQuantity);
-    }
-
-    private void notifyConcurrentProtectionFillSafely(ActiveRuntime runtime,
-            ProtectionOrderJournalService.ConfirmedProtectionFill fill) {
-        if (runtime == null || runtime.state == null || fill == null || fill.orderIds() == null || fill.orderIds().isEmpty()) {
-            return;
-        }
-        Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
-        blockCloseCandle(runtime, closeKlineOpenTime);
-        BigDecimal entryPrice = runtime.state.getEntryPrice();
-        BigDecimal closePrice = fill.averagePrice();
-        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, fill.quantity());
-        BigDecimal profitRate = closePrice == null || entryPrice == null ? null
-            : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
-        runtimeNotificationService.notifyClose(runtime, runtime.state.getDirection(), fill.quantity(), entryPrice, closePrice,
-            profitAmount, profitRate, "EXCHANGE_PROTECTION",
-            "人工平仓执行期间同一持仓周期的保护子订单独立成交", fill.orderIds());
     }
 
     /**
