@@ -129,6 +129,7 @@ public class DualHedgeProtectionPositionResolver {
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getFrozenLeverage() == null || state.getFrozenLeverage() <= 0
             || state.getFrozenStopLossRatio() == null || state.getFrozenStopLossRatio().signum() <= 0
             || state.getFrozenStopLossRatio().compareTo(BigDecimal.ONE) >= 0
             || Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
@@ -160,6 +161,9 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         position.setProtectionCycleKey(state.getPositionCycleKey());
+        // 双向退出 ROI 使用 MARK_PRICE 和开仓冻结杠杆，硬止损必须采用相同价格口径。
+        position.setProtectionPolicyVersion(3);
+        position.setLeverage(state.getFrozenLeverage());
         return new ProtectionPosition(state.getId(), position, state.getFrozenStopLossRatio(), state);
     }
 }
