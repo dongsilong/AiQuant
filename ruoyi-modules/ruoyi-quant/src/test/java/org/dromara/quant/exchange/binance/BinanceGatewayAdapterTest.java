@@ -94,6 +94,24 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void automaticSdkFallbackKeepsExistingStreamsConnected() {
+        var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
+        org.springframework.test.util.ReflectionTestUtils.setField(adapter, "currentWebsocketTransport",
+            new java.util.concurrent.atomic.AtomicReference<>("BINANCE_SDK"));
+        var closeCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var disconnectCalls = new java.util.concurrent.atomic.AtomicInteger();
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "trackWebsocket",
+            (Runnable) closeCalls::incrementAndGet, (Runnable) disconnectCalls::incrementAndGet);
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "fallbackToRawWebsocketTransport",
+            new IllegalStateException("SDK bootstrap failed"));
+
+        assertEquals("RAW_OKHTTP", adapter.websocketTransport());
+        assertEquals(0, closeCalls.get());
+        assertEquals(0, disconnectCalls.get());
+    }
+
+    @Test
     void mapsKnownUsdMarginedFuturesEndpointWeights() {
         assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").build()));
