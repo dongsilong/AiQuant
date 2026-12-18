@@ -45,6 +45,11 @@ public interface StrategyOrderIntentMapper {
                 @Param("key") String key, @Param("clientOrderId") String clientOrderId,
                 @Param("orderId") long orderId);
 
+    /** Recover a hedge OPEN intent only from the exact round, execution, dispatch ticket and pending position cycle. */
+    int promoteRecoveredHedgeOpen(@Param("localOrderId") long localOrderId,
+                                  @Param("credentialId") long credentialId, @Param("symbol") String symbol,
+                                  @Param("orderId") long orderId, @Param("clientOrderId") String clientOrderId);
+
     int bindRecoveredOrder(@Param("localId") long localId, @Param("credentialId") long credentialId,
                            @Param("symbol") String symbol, @Param("orderId") long orderId,
                            @Param("clientOrderId") String clientOrderId, @Param("strategyId") long strategyId,
