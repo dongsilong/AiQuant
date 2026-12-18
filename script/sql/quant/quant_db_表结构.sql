@@ -834,6 +834,7 @@ CREATE TABLE `quant_strategy_position_state`  (
   `initial_margin` decimal(20, 8) NULL DEFAULT NULL COMMENT '初始保证金',
   `frozen_stop_loss_ratio` decimal(16, 8) NULL DEFAULT NULL COMMENT '冻结止损比例',
   `strategy_params_snapshot` json NULL COMMENT '开仓时冻结策略参数',
+  `open_notification_snapshot` json NULL COMMENT '待入队开仓通知原始事实快照',
   `highest_price_since_entry` decimal(20, 8) NULL DEFAULT NULL COMMENT '入场后最高价',
   `lowest_price_since_entry` decimal(20, 8) NULL DEFAULT NULL COMMENT '入场后最低价',
   `maximum_return_rate` decimal(32, 16) NULL DEFAULT NULL COMMENT '持仓周期实时标记价回报率峰值',
