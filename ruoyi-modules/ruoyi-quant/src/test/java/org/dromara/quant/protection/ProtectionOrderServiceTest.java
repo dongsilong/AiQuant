@@ -407,6 +407,24 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void v3ProtectionAllowsDualHedgeStepStopAndUsesMarkPrice() {
+        position.setProtectionPolicyVersion(3);
+        position.setProtectionCycleKey("dual-cycle");
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call ->
+            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null, new BigDecimal("99")));
+
+        service.syncStrategyProtections(1L, position, BigDecimal.ONE,
+            List.of(new org.dromara.quant.strategy.ProtectionSignal("DUAL_HEDGE_STEP_SL", "STOP_MARKET", BigDecimal.ONE,
+                org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("99"), "dual hedge step", 1)), true);
+
+        verify(gateway).placeProtectionOrder(argThat(request -> "MARK_PRICE".equals(request.workingType())
+            && "SELL".equals(request.side()) && "BOTH".equals(request.positionSide())
+            && new BigDecimal("99").compareTo(request.stopPrice()) == 0));
+    }
+
+    @Test
     void unknownLiveAlgoPlacementKeepsDispatchGuardOccupied() {
         when(gateway.placeProtectionOrder(any())).thenThrow(new IllegalStateException("Binance timeout"));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("query unavailable"));
