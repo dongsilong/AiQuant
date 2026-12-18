@@ -49,6 +49,45 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void protectionDegradedClearsOnlyAfterClosedPositionAndRecoveryCleanupAreConfirmed() {
+        ActiveRuntime runtime = new ActiveRuntime(
+            mock(QuantStrategyInstance.class),
+            mock(QuantStrategy.class),
+            mock(QuantStrategySymbol.class),
+            mock(QuantCredential.class),
+            mock(QuantSymbol.class),
+            mock(StrategyPlugin.class),
+            Map.of(),
+            new MarketRuntime());
+        var state = new QuantStrategyPositionState();
+        state.setStatus("CLOSED");
+        runtime.state = state;
+        runtime.protectionDegraded = true;
+
+        var service = new StrategyRuntimeProtectionStatusService(
+            mock(StrategyPositionStateService.class),
+            mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class));
+
+        runtime.protectionCleanupPending = true;
+        service.clearProtectionDegradedAfterConfirmedFlat(runtime);
+        assertTrue(runtime.protectionDegraded);
+
+        runtime.protectionCleanupPending = false;
+        runtime.protectionSyncing.set(true);
+        service.clearProtectionDegradedAfterConfirmedFlat(runtime);
+        assertTrue(runtime.protectionDegraded);
+
+        runtime.protectionSyncing.set(false);
+        state.setPendingAction("CLOSE");
+        service.clearProtectionDegradedAfterConfirmedFlat(runtime);
+        assertTrue(runtime.protectionDegraded);
+
+        state.setPendingAction(null);
+        service.clearProtectionDegradedAfterConfirmedFlat(runtime);
+        assertFalse(runtime.protectionDegraded);
+    }
+
+    @Test
     void hardStopRatioUsesFrozenThenSnapshotThenConfiguredFallbackPriority() {
         BigDecimal frozen = new BigDecimal("0.11");
         BigDecimal snapshot = new BigDecimal("0.12");
