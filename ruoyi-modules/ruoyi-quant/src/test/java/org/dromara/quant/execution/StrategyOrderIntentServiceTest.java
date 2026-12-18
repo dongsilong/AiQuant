@@ -52,6 +52,7 @@ class StrategyOrderIntentServiceTest {
     @Test
     void recoveredOrderPromotesOnlyItsExactPersistedPreDispatchIntent() {
         QuantOrder order = new QuantOrder();
+        order.setId(10L);
         order.setExchangeOrderId(77L);
         order.setStrategyId(2L);
         order.setStrategyInstanceId(3L);
@@ -62,10 +63,12 @@ class StrategyOrderIntentServiceTest {
         order.setReduceOnly(false);
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
         when(mapper.promote(1L, "BTCUSDT", "key-1", "cid-1", 77L)).thenReturn(1);
+        when(mapper.bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false)).thenReturn(1);
 
         org.junit.jupiter.api.Assertions.assertTrue(service.promoteRecoveredOrder(1L, order));
 
         verify(mapper).promote(1L, "BTCUSDT", "key-1", "cid-1", 77L);
+        verify(mapper).bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false);
     }
 
     @Test
