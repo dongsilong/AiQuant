@@ -116,7 +116,20 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settle(Long roundId, String legKey) {
-        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts = verifier.verify(roundId, legKey);
+        return settleVerified(roundId, legKey, false);
+    }
+
+    /** 仅供已完成该订单精确成交补采的 Runtime 恢复入口使用。 */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleAfterExactOrderFillReconciliation(
+        Long roundId, String legKey) {
+        return settleVerified(roundId, legKey, true);
+    }
+
+    private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleVerified(
+        Long roundId, String legKey, boolean exactOrderFillReconciled) {
+        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts =
+            verifier.verify(roundId, legKey, exactOrderFillReconciled);
         String legStatus = facts.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN";
 
         hedgePositionStateService.settleConfirmedHedgeLegClose(
