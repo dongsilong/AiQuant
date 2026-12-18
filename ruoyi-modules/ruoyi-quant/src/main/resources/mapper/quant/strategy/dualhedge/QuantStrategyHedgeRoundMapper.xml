@@ -49,6 +49,15 @@ SELECT COUNT(*) FROM quant_strategy_hedge_round
         WHERE strategy_id = #{strategyId}
           AND status IN ('SIGNAL_READY', 'OPENING', 'DEGRADED', 'OPEN', 'CLOSING')
 ]]></select>
+    <update id="abortSignalReady"><![CDATA[
+UPDATE quant_strategy_hedge_round
+        SET status='ABORTED', version=version+1, updated_at=#{updatedAt}
+        WHERE id=#{id} AND version=#{expectedVersion}
+          AND status='SIGNAL_READY'
+          AND long_leg_status='NOT_STARTED' AND short_leg_status='NOT_STARTED'
+          AND long_order_id IS NULL AND short_order_id IS NULL
+          AND long_position_id IS NULL AND short_position_id IS NULL
+]]></update>
     <update id="abortFailedOpening"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET status='ABORTED', version=version+1, updated_at=#{updatedAt}
