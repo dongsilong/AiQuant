@@ -78,6 +78,95 @@ public class StrategyOrderIntentService {
     }
 
     /**
+     * 从精确恢复的本地订单补齐不可变策略订单意图。
+     *
+     * <p>只允许提升此前已持久化的预派发意图；不会根据订单方向或当前账户持仓推断策略归属。
+     */
+    public boolean promoteRecoveredOrder(long credentialId, org.dromara.quant.order.domain.QuantOrder order) {
+        if (credentialId <= 0 || order == null || order.getExchangeOrderId() == null
+            || order.getExchangeOrderId() <= 0 || order.getStrategyId() == null
+            || order.getStrategyInstanceId() == null || order.getSymbol() == null || order.getSymbol().isBlank()
+            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
+            || order.getSide() == null || order.getSide().isBlank()) {
+            return false;
+        }
+        String symbol = order.getSymbol().trim().toUpperCase(Locale.ROOT);
+        String side = order.getSide().trim().toUpperCase(Locale.ROOT);
+        Map<String, Object> existing = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+        if (existing != null) {
+            if (!matchesRecoveredIntent(existing, order, side)) {
+                throw new IllegalStateException("已存在的策略订单意图与恢复订单身份冲突");
+            }
+            return true;
+        }
+
+        Map<String, Object> pre = mapper.pendingByClient(credentialId, symbol, order.getClientOrderId());
+        if (pre == null || !equalsId(pre.get("credential_id"), credentialId)
+            || !symbol.equalsIgnoreCase(String.valueOf(pre.get("symbol")))
+            || !equalsId(pre.get("strategy_id"), order.getStrategyId())
+            || !equalsId(pre.get("strategy_instance_id"), order.getStrategyInstanceId())
+            || !order.getClientOrderId().equals(pre.get("client_order_id"))) {
+            return false;
+        }
+        String role = text(pre.get("operation_type"));
+        String positionSide = text(pre.get("position_side"));
+        String exchangeSide = text(pre.get("exchange_side"));
+        Object cycleValue = pre.get("position_cycle_key");
+        Object keyValue = pre.get("idempotency_key");
+        if (!("OPEN".equals(role) || "CLOSE".equals(role))
+            || !("LONG".equals(positionSide) || "SHORT".equals(positionSide))
+            || !side.equals(exchangeSide)
+            || !(cycleValue instanceof String cycleKey) || cycleKey.isBlank()
+            || !(keyValue instanceof String key) || key.isBlank()
+            || order.getPositionSide() != null && !("BOTH".equalsIgnoreCase(order.getPositionSide())
+                || positionSide.equalsIgnoreCase(order.getPositionSide()))
+            || order.getReduceOnly() != null && order.getReduceOnly() != "CLOSE".equals(role)) {
+            throw new IllegalStateException("恢复订单与不可变预派发意图的方向、角色或持仓周期冲突");
+        }
+        if (!expectedExchangeSide(positionSide, role).equals(side)) {
+            throw new IllegalStateException("恢复订单买卖方向与不可变预派发意图冲突");
+        }
+        try {
+            int inserted = mapper.promote(credentialId, symbol, key, order.getClientOrderId(), order.getExchangeOrderId());
+            if (inserted == 1) {
+                return true;
+            }
+        } catch (DuplicateKeyException replay) {
+            // Another recovery worker may have promoted the same exact intent.
+        }
+        existing = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+        if (existing != null && matchesRecoveredIntent(existing, order, side)) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesRecoveredIntent(Map<String, Object> intent,
+                                                  org.dromara.quant.order.domain.QuantOrder order,
+                                                  String side) {
+        String positionSide = text(intent.get("position_side"));
+        String role = text(intent.get("fill_role"));
+        return equalsId(intent.get("strategy_id"), order.getStrategyId())
+            && equalsId(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
+            && Objects.equals(text(intent.get("exchange_side")), side)
+            && Objects.equals(text(intent.get("client_order_id")), order.getClientOrderId())
+            && ("LONG".equals(positionSide) || "SHORT".equals(positionSide))
+            && ("OPEN".equals(role) || "CLOSE".equals(role))
+            && expectedExchangeSide(positionSide, role).equals(side)
+            && (order.getPositionSide() == null || "BOTH".equalsIgnoreCase(order.getPositionSide())
+                || positionSide.equalsIgnoreCase(order.getPositionSide()))
+            && (order.getReduceOnly() == null || order.getReduceOnly() == "CLOSE".equals(role));
+    }
+
+    private static String expectedExchangeSide(String positionSide, String role) {
+        return (("LONG".equals(positionSide)) == "OPEN".equals(role)) ? "BUY" : "SELL";
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : value.toString().trim().toUpperCase(Locale.ROOT);
+    }
+
+    /**
      * Persist a protection child only after ProtectionOrderJournalService has verified
      * the exact algo-to-child relationship and frozen cycle owner.
      */
