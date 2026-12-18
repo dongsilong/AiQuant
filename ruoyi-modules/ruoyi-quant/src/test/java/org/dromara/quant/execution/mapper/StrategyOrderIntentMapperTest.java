@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class StrategyOrderIntentMapperTest {
@@ -83,6 +84,32 @@ class StrategyOrderIntentMapperTest {
         assertRejected(mapper, 10L, 110L, "cid-10", "LONG");
         assertRejected(mapper, 5L, 999L, "cid-5", "LONG");
         assertRejected(mapper, 5L, 105L, "wrong-client-id", "LONG");
+    }
+
+    @Test
+    void recoveredHedgeIntentRequiresExactRoundExecutionTicketAndPendingCycle() throws Exception {
+        var configuration = new Configuration();
+        String resource = "mapper/quant/StrategyOrderIntentMapper.xml";
+        try (InputStream input = Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        var parameters = new java.util.HashMap<String, Object>();
+        parameters.put("localOrderId", 10L);
+        parameters.put("credentialId", 1L);
+        parameters.put("symbol", "BTCUSDT");
+        parameters.put("orderId", 77L);
+        parameters.put("clientOrderId", "cid-1");
+        String sql = configuration.getMappedStatement(
+            StrategyOrderIntentMapper.class.getName() + ".promoteRecoveredHedgeOpen")
+            .getBoundSql(parameters).getSql().toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("quant_strategy_hedge_round"));
+        assertTrue(sql.contains("quant_execution_record"));
+        assertTrue(sql.contains("quant_order_dispatch_ticket"));
+        assertTrue(sql.contains("quant_strategy_position_state"));
+        assertTrue(sql.contains("pending_idempotency_key"));
+        assertTrue(sql.contains("position_cycle_key"));
+        assertTrue(sql.contains("exchange_order_id"));
     }
 
     private void assertRejected(StrategyOrderIntentMapper mapper, long localId, long orderId,
