@@ -57,6 +57,17 @@ final class StrategyPendingOrderFacts {
                                BigDecimal additionalProtectedClose) {
     }
 
+    static CloseFillQuantities calculateConfirmedCloseFillQuantities(BigDecimal beforeQuantity,
+            BigDecimal executedQuantity, BigDecimal actualRemaining, String direction, String positionSide,
+            boolean positionSnapshotConfirmedFlat) {
+        if (direction == null || direction.isBlank()
+            || positionSide == null && !positionSnapshotConfirmedFlat
+            || positionSide != null && !direction.equalsIgnoreCase(positionSide)
+            || executedQuantity == null || executedQuantity.signum() <= 0) {
+            return null;
+        }
+        return calculateCloseFillQuantities(beforeQuantity, executedQuantity, actualRemaining);
+    }
     static CloseFillQuantities calculateCloseFillQuantities(BigDecimal beforeQuantity,
             BigDecimal executedQuantity, BigDecimal actualRemaining) {
         if (beforeQuantity == null || executedQuantity == null || actualRemaining == null
