@@ -2,7 +2,6 @@ package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -14,7 +13,6 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
-@Tag("dev")
 class StrategyOrderIntentServiceTest {
     private final StrategyOrderIntentMapper mapper = mock(StrategyOrderIntentMapper.class);
     private final StrategyOrderIntentService service = new StrategyOrderIntentService(mapper);
