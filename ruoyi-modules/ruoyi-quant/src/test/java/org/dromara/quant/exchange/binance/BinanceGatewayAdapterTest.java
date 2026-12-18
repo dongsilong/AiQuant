@@ -96,8 +96,7 @@ class BinanceGatewayAdapterTest {
     @Test
     void automaticSdkFallbackKeepsExistingStreamsConnected() {
         var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
-        org.springframework.test.util.ReflectionTestUtils.setField(adapter, "currentWebsocketTransport",
-            new java.util.concurrent.atomic.AtomicReference<>("BINANCE_SDK"));
+        assertEquals("BINANCE_SDK", adapter.websocketTransport());
         var closeCalls = new java.util.concurrent.atomic.AtomicInteger();
         var disconnectCalls = new java.util.concurrent.atomic.AtomicInteger();
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "trackWebsocket",
