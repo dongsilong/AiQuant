@@ -407,6 +407,41 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void v3HardStopReplacesExistingContractPriceProtection() {
+        position.setProtectionPolicyVersion(3);
+        var old = scopedStop("HARD_STOP", "99.70");
+        old.setWorkingType("CONTRACT_PRICE");
+        old.setClientOrderId("QHARD_contract");
+        java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getSqlSegment().contains("status IN") ? selectedStops(call, List.of(old)) : List.of();
+        });
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            Long exchangeOrderId = call.getArgument(1);
+            if (old.getClientOrderId().equals(clientOrderId)) {
+                boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
+                return snapshot(exchangeOrderId, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED",
+                    BigDecimal.ZERO, old.getStopPrice());
+            }
+            return snapshot(exchangeOrderId, replacementRequest.get(), clientOrderId, "NEW", BigDecimal.ZERO);
+        });
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            replacementRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
+
+        QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.03"), true);
+
+        assertEquals("MARK_PRICE", replacement.getWorkingType());
+        verify(gateway).placeProtectionOrder(argThat(request -> "MARK_PRICE".equals(request.workingType())));
+        assertEquals("CANCELED", old.getStatus());
+    }
+
+    @Test
     void v3ProtectionAllowsDualHedgeStepStopAndUsesMarkPrice() {
         position.setProtectionPolicyVersion(3);
         position.setProtectionCycleKey("dual-cycle");
