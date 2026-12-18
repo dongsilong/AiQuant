@@ -24,10 +24,15 @@ class ManualCloseDispatchBoundaryTest {
         when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(false);
         when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
 
+        var dispatcher = testnetDispatcher();
         var service = service(gateway, records);
+        service.setTestnetDispatcher(dispatcher);
 
         assertThrows(IllegalStateException.class, () -> service.close(command()));
 
+        verify(dispatcher).beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), isNull(), eq("BOTH"), eq("SELL"));
+        verify(dispatcher).notSent(any(LiveOrderDispatcher.Ticket.class));
         verify(records).promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any());
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
@@ -52,6 +57,13 @@ class ManualCloseDispatchBoundaryTest {
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
         service.setRuntimeLease(lease);
+        var testnetDispatcher = testnetDispatcher();
+        var ticket = new LiveOrderDispatcher.Ticket(1L, "BTCUSDT", "manual-close-idempotency");
+        when(testnetDispatcher.beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), isNull(), eq("BOTH"), eq("SELL"))).thenReturn(ticket);
+        service.setTestnetDispatcher(testnetDispatcher);
+        var acceptanceJournal = mock(StrategyOrderAcceptanceJournal.class);
+        service.setAcceptanceJournal(acceptanceJournal);
 
         var result = service.close(command());
 
@@ -60,7 +72,9 @@ class ManualCloseDispatchBoundaryTest {
             && CLIENT_ORDER_ID.equals(request.clientOrderId())
             && request.quantity().compareTo(BigDecimal.ONE) == 0));
         verify(records).accepted(reserved, 123L, "FILLED");
-        verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), isNull(), isNull());
+        verify(acceptanceJournal).persist(eq(1L), eq(2L), eq(3L), eq("TESTNET"), eq("CLOSE"),
+            any(ExchangeGateway.OrderRequest.class), any(ExchangeGateway.OrderResult.class), isNull(), isNull());
+        verify(testnetDispatcher).acknowledged(ticket, 123L);
     }
 
 
@@ -220,6 +234,14 @@ class ManualCloseDispatchBoundaryTest {
         when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
         service.setRuntimeLease(lease);
         return service;
+    }
+
+    private static TestnetOrderDispatcher testnetDispatcher() {
+        var dispatcher = mock(TestnetOrderDispatcher.class);
+        when(dispatcher.beginStrategy(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong(), anyLong(),
+            anyLong(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class), anyString(), anyString()))
+            .thenAnswer(invocation -> new LiveOrderDispatcher.Ticket(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+        return dispatcher;
     }
 
     private static ClosePositionCommand command() {
