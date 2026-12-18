@@ -6341,8 +6341,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return;
         }
         List<ProtectionSignal> signals = protectionSignals(runtime, context, frozenParams(runtime));
-        String target =
-         runtime.position.getId() + ":" + runtime.position.getPositionSide() + ":" + runtime.position.getQuantity().stripTrailingZeros().toPlainString() + ":" + signals.stream().map(signal -> signal.type() + ":" + signal.orderType() + ":" + signal.quantityBase() + ":" + (signal.quantityRate() == null ? "1" : signal.quantityRate().stripTrailingZeros().toPlainString()) + ":" + (signal.triggerPrice() == null ? "null" : signal.triggerPrice().stripTrailingZeros().toPlainString())).sorted().collect(java.util.stream.Collectors.joining("|"));
+        String target = StrategyRuntimeProtectionTargetKey.build(runtime.position.getId(),
+            runtime.position.getPositionSide(), runtime.position.getQuantity(), signals);
         long now = System.nanoTime();
         // 正常状态下合并相同目标；保护降级时缩短重试间隔，避免失败目标被 15 秒去重窗口延迟恢复。
         long retryIntervalNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(runtime.protectionDegraded ? 2 : 15);
