@@ -6024,7 +6024,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                             }
                             // 先确认交易所确实空仓，再撤保护单；本地持仓过期不能作为撤单依据。
-                            ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, work.position().getId(), work.position().getProtectionCycleKey(),
+                            StrategyRuntimeProtectionCleanupService.ProtectionCleanupResult cleanup = protectionCleanupService.cleanupProtectionIfExchangeFlat(runtime, work.position().getId(), work.position().getProtectionCycleKey(),
                              work.live(), "迟到保护清理");
                             boolean exchangeFlat = cleanup.exchangeFlat();
                             boolean cleaned = cleanup.cleaned();
@@ -6216,7 +6216,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         boolean cleaned;
         try {
             boolean live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-            ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, positionId, expectedState.getPositionCycleKey(), live, "残留保护单重试");
+            StrategyRuntimeProtectionCleanupService.ProtectionCleanupResult cleanup = protectionCleanupService.cleanupProtectionIfExchangeFlat(runtime, positionId, expectedState.getPositionCycleKey(), live, "残留保护单重试");
             if (!cleanup.exchangeFlat()) {
                 requestReconciliation(runtime);
                 return false;
@@ -6505,8 +6505,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                   List<ProtectionSignal> signals, boolean dynamic, boolean live, RuntimeException signalFailure) {
     }
 
-    private record ProtectionCleanupResult(boolean exchangeFlat, boolean cleaned) {
-    }
 
     /**
      * 执行恢复流程使用的轻量执行状态投影。
