@@ -658,10 +658,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      */
     @Override
     public List<MarketEvent> queryAggregateTradesFrom(String runMode, String symbol, String interval, long fromId, int limit) {
-        var response = executeWithNetworkRetries(
-            () -> marketApi(runMode).compressedAggregateTradesList(symbol, fromId, null, null, (long) Math.min(1000, limit)),
-            RestRequestScheduler.Kind.BACKGROUND, runMode);
-        var data = response.getData();
+        var data = marketApi(runMode).compressedAggregateTradesList(symbol, fromId, null, null, (long) Math.min(1000, limit)).getData();
         if (data == null) {
             return List.of();
         }
