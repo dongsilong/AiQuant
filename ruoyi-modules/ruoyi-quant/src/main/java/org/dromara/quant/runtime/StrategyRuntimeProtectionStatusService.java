@@ -38,6 +38,16 @@ class StrategyRuntimeProtectionStatusService {
         log.error("{} instanceId={} symbol={}", reason, runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
     }
 
+    /** 只有持仓已确认关闭且恢复/保护清理均结束后，才解除 Runtime 保护降级标记。 */
+    void clearProtectionDegradedAfterConfirmedFlat(ActiveRuntime runtime) {
+        QuantStrategyPositionState state = runtime.state;
+        if (runtime.position == null && state != null && "CLOSED".equals(state.getStatus()) && !runtime.hasPendingAction()
+            && !Boolean.TRUE.equals(state.getRecoveryRequired()) && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !runtime.protectionCleanupPending && !runtime.protectionSyncing.get()) {
+            runtime.protectionDegraded = false;
+        }
+    }
+
     /** 仅在整轮保护同步已确认成功后清除本功能写入的旧错误，避免覆盖其他运行错误。 */
     void clearProtectionErrorAfterConfirmedSync(ActiveRuntime runtime) {
         String lastError = runtime.instance.getLastError();
