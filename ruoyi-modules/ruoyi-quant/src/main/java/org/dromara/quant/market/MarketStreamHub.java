@@ -639,6 +639,16 @@ public class MarketStreamHub {
                     cause instanceof ExchangeMarketPort.RateLimitException) {
                     return true;
                 }
+                if (!Thread.currentThread().isInterrupted() && cause instanceof org.dromara.quant.exchange.ExchangeTradingPort.ExchangeRequestException request) {
+                    String rootCauseType = request.rootCauseType();
+                    if ("java.io.IOException".equals(rootCauseType) || "java.io.EOFException".equals(rootCauseType)
+                        || "java.io.InterruptedIOException".equals(rootCauseType) || "java.net.SocketException".equals(rootCauseType)
+                        || "java.net.SocketTimeoutException".equals(rootCauseType) || "java.net.ConnectException".equals(rootCauseType)
+                        || "java.net.UnknownHostException".equals(rootCauseType) || "javax.net.ssl.SSLException".equals(rootCauseType)
+                        || "javax.net.ssl.SSLHandshakeException".equals(rootCauseType)) {
+                        return true;
+                    }
+                }
             }
             return false;
         }
