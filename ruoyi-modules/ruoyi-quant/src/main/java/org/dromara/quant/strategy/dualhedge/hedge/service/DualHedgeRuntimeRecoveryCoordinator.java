@@ -5,6 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -30,6 +33,8 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         Set.of("FILLED", "CANCELED", "EXPIRED");
 
     private final ExecutionRecordService executionRecordService;
+    private final StrategyPositionStateService positionStateService;
+    private final QuantOrderMapper orderMapper;
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeRecoveryService recoveryService;
     private final QuantStrategyHedgeCloseSettlementCoordinator closeSettlementCoordinator;
@@ -229,6 +234,30 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         try {
             if (closeSettlementCoordinator.recoverDefinitelyFailed(round.getId(), legKey)) {
                 return;
+            }
+            QuantStrategyPositionState position = positionStateService.findByInstance(round.getInstanceId(), legKey);
+            if (position != null && position.getPendingIdempotencyKey() != null
+                && round.getCredentialId() != null) {
+                QuantExecutionRecord execution = executionRecordService.find(
+                    round.getCredentialId(), position.getPendingIdempotencyKey());
+                if (execution != null && "CLOSE".equalsIgnoreCase(execution.getOperationType())
+                    && Set.of("CONFIRMED", "RECOVERED").contains(
+                        execution.getExecutionStatus() == null ? "" : execution.getExecutionStatus().toUpperCase(java.util.Locale.ROOT))
+                    && Set.of("FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
+                        execution.getExchangeOrderStatus() == null ? "" : execution.getExchangeOrderStatus().toUpperCase(java.util.Locale.ROOT))
+                    && execution.getExchangeOrderId() != null) {
+                    QuantOrder order = orderMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantOrder>()
+                        .eq(QuantOrder::getCredentialId, round.getCredentialId())
+                        .eq(QuantOrder::getSymbol, round.getSymbol())
+                        .eq(QuantOrder::getExchangeOrderId, execution.getExchangeOrderId()));
+                    if (order != null && order.getExecutedQuantity() != null
+                        && order.getExecutedQuantity().signum() > 0) {
+                        int fillCount = executionCapability.reconcileOrderFillsForRuntime(
+                            round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
+                        log.info("双向策略平仓前精确补齐订单成交事实 roundId={} legKey={} orderId={} exchangeFillCount={}",
+                            round.getId(), legKey, execution.getExchangeOrderId(), fillCount);
+                    }
+                }
             }
             closeSettlementCoordinator.settle(round.getId(), legKey);
         } catch (RuntimeException ex) {
