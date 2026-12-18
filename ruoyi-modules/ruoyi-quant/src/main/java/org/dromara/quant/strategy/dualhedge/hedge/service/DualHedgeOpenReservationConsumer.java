@@ -12,6 +12,7 @@ import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -112,10 +113,21 @@ public class DualHedgeOpenReservationConsumer {
                 throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝预留");
             }
             requireDispatchCredential(round, expectedCredentialRuntimeVersion);
-            openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
-                longCommand, quantity.multiply(round.getReferencePrice()),
-                shortCommand, quantity.multiply(round.getReferencePrice()),
-                positionView.positions(), balance, preparation);
+            try {
+                openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
+                    longCommand, quantity.multiply(round.getReferencePrice()),
+                    shortCommand, quantity.multiply(round.getReferencePrice()),
+                    positionView.positions(), balance, preparation);
+            } catch (OpenCapacityService.CapacityBlockedException ex) {
+                if (!ex.signalInvalid()) {
+                    throw ex;
+                }
+                // 风控已确认当前冻结信号永久失效；共同预留事务已回滚，安全结束尚未派发的轮次。
+                roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
+                log.warn("双向策略开仓信号因不可恢复风控拒绝已终止 instanceId={} roundId={} symbol={} reason={}",
+                    round.getInstanceId(), round.getId(), round.getSymbol(), ex.getMessage());
+                return;
+            }
             round = roundService.findById(round.getId());
             if (round == null || !"OPENING".equals(round.getStatus())) {
                 throw new IllegalStateException("双向开仓共同预留已提交但轮次未进入 OPENING");
