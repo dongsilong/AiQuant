@@ -27,8 +27,8 @@ public class BinanceAlgoOrderQuery {
 
     public static void main(String[] args) throws Exception {
 
-        String apiKey = "fkKxnvX17F9omG5d1LXH1VeWhovDfa23RhQvHZneWej7bXCYbjftnyh3gdcG2uqg";
-        String apiSecret = "iGTc2QK5aVSkksfsF9FqYtvFYFWSp4f8i8qOCzMoC01XzAU2ikMuPEUsdNEatOXU";
+        String apiKey = "fkKxnvX17F9omG5d1LXH1Vftnyh3gdcG2uqg";
+        String apiSecret = "iGTc2QK5aVSkksfsF9MuPEUsdNEatOXU";
 
         // 使用项目实际配置的 TESTNET Base URL
         String baseUrl = "https://demo-fapi.binance.com";
