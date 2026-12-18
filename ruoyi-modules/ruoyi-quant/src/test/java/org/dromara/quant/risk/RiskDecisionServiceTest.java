@@ -44,7 +44,7 @@ class RiskDecisionServiceTest {
         if (approved) {
             assertDoesNotThrow(() -> service.requireOpenApproved(1L, "TACUSDT", BigDecimal.TEN, "TESTNET"));
         } else {
-            assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "TACUSDT", BigDecimal.TEN, "TESTNET"));
+            assertThrows(RiskDecisionService.OpenRiskRejectedException.class, () -> service.requireOpenApproved(1L, "TACUSDT", BigDecimal.TEN, "TESTNET"));
         }
     }
 
@@ -168,7 +168,7 @@ class RiskDecisionServiceTest {
         ReflectionTestUtils.setField(service, "quantProperties", new org.dromara.quant.config.QuantProperties());
         ReflectionTestUtils.setField(service, "positionFreshness", freshness);
         ReflectionTestUtils.setField(service, "positionCache", positionCache);
-        var error = assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "BRUSDT", BigDecimal.TEN, "LIVE", "current"));
+        var error = assertThrows(RiskDecisionService.OpenRiskRejectedException.class, () -> service.requireOpenApproved(1L, "BRUSDT", BigDecimal.TEN, "LIVE", "current"));
         assertTrue(error.getMessage().contains(expected), error.getMessage());
         assertTrue(error.getMessage().contains("BRUSDT"));
         assertEquals(!("POSITIONS".equals(rule) || "FREQUENCY".equals(rule)), error.signalInvalid());
@@ -194,6 +194,6 @@ class RiskDecisionServiceTest {
         var service = new RiskDecisionService(mapper, mock(QuantPositionMapper.class), executions, mock(QuantTradeMapper.class), mock(QuantFinancialEventMapper.class));
         assertDoesNotThrow(() -> service.requireOpenApproved(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET", "current"));
         doReturn(1L).when(executions).selectCount(any());
-        assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET", "current"));
+        assertThrows(RiskDecisionService.OpenRiskRejectedException.class, () -> service.requireOpenApproved(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET", "current"));
     }
 }
