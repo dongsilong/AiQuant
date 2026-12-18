@@ -259,10 +259,10 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return;
         }
         try {
-            int recoveredFills = executionCapability.reconcileOrderFillsForRuntime(
+            int exchangeFillCount = executionCapability.reconcileOrderFillsForRuntime(
                 round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
-            log.info("双向策略精确成交事实补偿完成 roundId={} legKey={} orderId={} fillCount={}",
-                round.getId(), legKey, execution.getExchangeOrderId(), recoveredFills);
+            log.info("双向策略订单成交明细同步完成（不代表策略成交分配成功） roundId={} legKey={} orderId={} exchangeFillCount={}",
+                round.getId(), legKey, execution.getExchangeOrderId(), exchangeFillCount);
         } catch (RuntimeException ex) {
             log.warn("双向策略订单成交事实尚未完整，暂缓持仓关联和保护恢复 roundId={} legKey={} orderId={}",
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
