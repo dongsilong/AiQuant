@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.StrategyFillJournalService;
+import org.dromara.quant.reconcile.StrategyFillSyncCursorService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -29,8 +30,9 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     private final StrategyOrderIntentMapper intents = mock(StrategyOrderIntentMapper.class);
     private final StrategyFillAllocationMapper allocations = mock(StrategyFillAllocationMapper.class);
     private final StrategyFillJournalService fillJournal = mock(StrategyFillJournalService.class);
+    private final StrategyFillSyncCursorService fillSyncCursor = mock(StrategyFillSyncCursorService.class);
     private final QuantStrategyHedgeCloseFactVerifier verifier =
-        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations, fillJournal);
+        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations, fillJournal, fillSyncCursor);
 
     @Test
     void verifiesTerminalPartialCloseFromExactFillFacts() {
@@ -88,13 +90,26 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     }
 
     @Test
-    void acceptsExactOrderFillFactsWithoutWaitingForAccountWideCursor() {
+    void blocksSettlementWhenCompleteHistoryCursorDoesNotCoverCloseOrderUpdateTime() {
         stubBase("CONFIRMED", new BigDecimal("2"));
+        when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(false);
 
-        var result = verifier.verify(1L, "LONG");
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verify(fillSyncCursor).isCompleteThrough(eq(10L), eq("BTCUSDT"), any());
+        verifyNoInteractions(fillJournal, allocations);
+    }
+
+    @Test
+    void acceptsExactOrderFillFactsAfterExplicitOrderReconciliation() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(false);
+
+        var result = verifier.verify(1L, "LONG", true);
 
         assertEquals(new BigDecimal("2"), result.executedQuantity());
         assertEquals(new BigDecimal("8"), result.remainingQuantity());
+        verify(fillSyncCursor, never()).isCompleteThrough(eq(10L), eq("BTCUSDT"), any());
         verify(fillJournal).countUnresolved(10L, "BTCUSDT");
         verify(allocations).findAllocationsByOrder(10L, "BTCUSDT", 500L);
     }
@@ -212,6 +227,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         execution.setExchangeOrderId(500L);
         execution.setTargetQuantity(new BigDecimal("4"));
         when(executions.findForUpdate(10L, "close-key")).thenReturn(execution);
+        when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(true);
         when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(0L);
 
         var order = new QuantOrder();
