@@ -43,6 +43,26 @@ final class StrategyPendingOrderFacts {
         return expectedSide != null && expectedSide.equalsIgnoreCase(order.side());
     }
 
+    enum OrderStatus {
+        ACTIVE,
+        FILLED,
+        TERMINAL,
+        UNKNOWN
+    }
+
+    static OrderStatus classifyOrderStatus(String status) {
+        if (isActiveOrder(status)) {
+            return OrderStatus.ACTIVE;
+        }
+        if ("FILLED".equalsIgnoreCase(status)) {
+            return OrderStatus.FILLED;
+        }
+        if (isTerminalOrder(status)) {
+            return OrderStatus.TERMINAL;
+        }
+        return OrderStatus.UNKNOWN;
+    }
+
     static boolean isActiveOrder(String status) {
         return "NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status);
     }
