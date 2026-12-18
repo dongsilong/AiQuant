@@ -212,6 +212,17 @@ public class RiskDecisionService {
     public void requireOpenApproved(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
         OpenRiskRefusal refusal = refusalReason(credentialId, symbol, notional, runMode, currentKey);
         if (refusal != null) {
+            throw new ServiceException("交易前风控未通过[" + refusal.message() + "]: " + symbol);
+        }
+    }
+
+    /**
+     * 供容量预留事务使用，保留风控拒绝对当前冻结信号的处置语义。
+     */
+    public void requireOpenApprovedForCapacity(Long credentialId, String symbol, BigDecimal notional,
+                                                String runMode, String currentKey) {
+        OpenRiskRefusal refusal = refusalReason(credentialId, symbol, notional, runMode, currentKey);
+        if (refusal != null) {
             throw new OpenRiskRejectedException("交易前风控未通过[" + refusal.message() + "]: " + symbol,
                 refusal.signalInvalid());
         }
