@@ -4863,6 +4863,20 @@ class StrategyRuntimeSafetyTest {
             12L, "client-12", "LONG", BigDecimal.ZERO));
     }
 
+    @Test
+    void pendingOrderFactsRequireConfirmedCloseIdentityAndFlatnessFacts() {
+        var valid = StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("4"), new BigDecimal("6"), "LONG", "LONG", false);
+        assertEquals(new BigDecimal("6"), valid.expectedRemaining());
+        assertNull(StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(
+            new BigDecimal("10"), BigDecimal.ZERO, new BigDecimal("10"), "LONG", "LONG", false));
+        assertNull(StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("4"), new BigDecimal("6"), "LONG", "SHORT", false));
+        assertNull(StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("4"), new BigDecimal("6"), "LONG", null, false));
+        assertNotNull(StrategyPendingOrderFacts.calculateConfirmedCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("10"), BigDecimal.ZERO, "LONG", null, true));
+    }
     private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
