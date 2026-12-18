@@ -29,6 +29,7 @@ class DualHedgePositionStateServiceTest {
         assertEquals("LONG", state.getLegKey());
         assertEquals("LONG", state.getDirection());
         assertEquals("OPEN_PENDING", state.getStatus());
+        assertEquals(new BigDecimal("0.03"), state.getFrozenStopLossRatio());
         assertEquals("OPEN", state.getPendingAction());
         assertEquals("open-long", state.getPendingIdempotencyKey());
         assertEquals("client-long", state.getPendingClientOrderId());
