@@ -1899,9 +1899,13 @@ class ProtectionOrderServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"cycle", "direction", "quantity", "price", "account", "position", "symbol"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"cycle", "direction", "quantity", "price", "account", "position", "symbol", "workingType"})
     void differentScopeOrInsufficientProtectionCannotCoverHardStop(String mismatch) {
         var step = scopedStop("STEP_TP", "100");
+        if ("workingType".equals(mismatch)) {
+            position.setProtectionPolicyVersion(3);
+            step.setWorkingType("CONTRACT_PRICE");
+        }
         switch (mismatch) {
             case "cycle" -> step.setPositionCycleKey("old-cycle");
             case "direction" -> step.setPositionSide("SHORT");
