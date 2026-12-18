@@ -4842,6 +4842,7 @@ class StrategyRuntimeSafetyTest {
         assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
             null, BigDecimal.ZERO, BigDecimal.ZERO));
     }
+
     @Test
     void pendingOrderFactsRequireExactIdentityAndMatchingPositionForConfirmedOpenFill() {
         var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 12L, "client-12", "BUY", "MARKET",
@@ -4910,6 +4911,10 @@ class StrategyRuntimeSafetyTest {
             (org.dromara.quant.paper.PaperTradingService) ReflectionTestUtils.getField(service, "paperTradingService"),
             (org.dromara.quant.notification.spi.StrategyTradeNotificationCapability) ReflectionTestUtils.getField(service, "notificationService"),
             (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(service, "stateService")));
+        ReflectionTestUtils.setField(service, "manualCloseProtectionFillService", new StrategyManualCloseProtectionFillService(
+            (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
+            (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(service, "entryGuardService"),
+            (StrategyRuntimeNotificationService) ReflectionTestUtils.getField(service, "runtimeNotificationService")));
         ReflectionTestUtils.setField(service, "protectionCleanupService", new StrategyRuntimeProtectionCleanupService(
             gateway,
             (StrategyProtectionCapability) ReflectionTestUtils.getField(service, "protectionOrderService"),
