@@ -6,6 +6,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -216,7 +217,7 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
-    void abortSignalReadySqlRequiresBothLegsUnsentAndNoExchangeIdentity() {
+    void abortSignalReadySqlRequiresBothLegsUnsentAndNoExchangeIdentity() throws IOException {
         var sql = MapperXmlTestSupport.statement("abortSignalReady");
 
         assertTrue(sql.contains("status='SIGNAL_READY'"));
