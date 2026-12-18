@@ -12,6 +12,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 
@@ -104,6 +106,35 @@ class StrategyEntryGuardServiceTest {
         assertFalse(new StrategyEntryGuardService(db.mapper()).tryClaim(2L, 10L, "BTCUSDT", candle.plusSeconds(60)));
         assertTrue(new StrategyEntryGuardService(db.mapper()).tryClaim(2L, 10L, "BTCUSDT", candle.plusSeconds(120)));
         assertEquals(2, db.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_entry_guard WHERE guard_type='CLOSE'", Integer.class));
+    }
+
+    @Test
+    void releaseFailedOpenEntryUsesTheExactStrategyOpenKey() {
+        var mapper = org.mockito.Mockito.mock(StrategyEntryGuardMapper.class);
+        var guard = new StrategyEntryGuardService(mapper);
+        Instant candle = Instant.parse("2026-10-12T00:15:00.123Z");
+
+        guard.releaseFailedOpenEntry(1L, 10L, "btcusdt", "OPEN",
+            "STRATEGY:1:OPEN:" + candle.toEpochMilli());
+
+        org.mockito.Mockito.verify(mapper).release(1L, 10L, "BTCUSDT",
+            LocalDateTime.ofInstant(candle, ZoneOffset.UTC));
+        org.mockito.Mockito.verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void releaseFailedOpenEntryRequiresMatchingOpenActionAndInstanceIdentity() {
+        var mapper = org.mockito.Mockito.mock(StrategyEntryGuardMapper.class);
+        var guard = new StrategyEntryGuardService(mapper);
+        String validKey = "STRATEGY:1:OPEN:1791764100000";
+
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "CLOSE", validKey);
+        guard.releaseFailedOpenEntry(2L, 10L, "BTCUSDT", "OPEN", validKey);
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:CLOSE:1791764100000");
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:OPEN:not-a-time");
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:OPEN");
+
+        org.mockito.Mockito.verifyNoInteractions(mapper);
     }
 
     private record TestDatabase(JdbcTemplate jdbc, StrategyEntryGuardMapper mapper) {
