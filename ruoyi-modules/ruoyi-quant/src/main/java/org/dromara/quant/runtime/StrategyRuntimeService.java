@@ -3432,6 +3432,7 @@ public class StrategyRuntimeService {
         return StrategyRuntimeProtectionSignalCalculations.evaluate(runtime.plugin, context, params,
             runtime.state == null ? null : runtime.state.getFrozenSymbolStopLossRatio());
     }
+
     /**
      * 本地按与 Binance 相同的规范化触发价格判断，方向和杠杆均来自开仓冻结事实。
      */
