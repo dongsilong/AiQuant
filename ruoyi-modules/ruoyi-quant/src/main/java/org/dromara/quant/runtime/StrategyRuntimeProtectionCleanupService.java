@@ -119,4 +119,35 @@ class StrategyRuntimeProtectionCleanupService {
         runtime.instance.setLastError(reason + "，已暂停新开仓并等待再次核实");
         instanceMapper.updateById(runtime.instance);
     }
+
+    /**
+     * 只有交易所持仓确认归零后才清理该周期保护记录。
+     */
+    ProtectionCleanupResult cleanupProtectionIfExchangeFlat(ActiveRuntime runtime, Long positionId, String cycleKey, boolean live, String reason) {
+        List<ExchangeGateway.PositionSnapshot> snapshots;
+        try {
+            snapshots = gateway.queryPositions(ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
+        } catch (RuntimeException ex) {
+            log.warn("{}时无法确认交易所持仓，保留所有保护单 instanceId={} positionId={} symbol={} error={}", reason, runtime.instance.getId(), positionId, runtime.symbol.getSymbol(),
+                ex.getClass().getSimpleName());
+            return new ProtectionCleanupResult(false, false);
+        }
+        boolean exchangeFlat = snapshots != null && snapshots.stream()
+            .allMatch(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() == 0);
+        if (!exchangeFlat) {
+            log.warn("{}时交易所仍有持仓或持仓结果不完整，保留所有保护单 instanceId={} positionId={} symbol={}", reason, runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
+            return new ProtectionCleanupResult(false, false);
+        }
+        boolean cleaned = protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(), positionId, cycleKey, live);
+        if (cleaned && live) {
+            // Local journal cleanup alone cannot prove that no unmatched exchange-side algo order remains.
+            List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(
+                ExchangeCredentialFactory.from(runtime.credential), runtime.symbol.getSymbol());
+            cleaned = remaining != null && remaining.isEmpty();
+        }
+        return new ProtectionCleanupResult(true, cleaned);
+    }
+
+    record ProtectionCleanupResult(boolean exchangeFlat, boolean cleaned) {
+    }
 }
