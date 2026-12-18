@@ -4450,24 +4450,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             state.getPendingNotFoundConfirmations());
     }
 
-    private static boolean StrategyPendingOrderFacts.hasExactOrderIdentity(ExchangeGateway.OrderSnapshot order, String symbol, Long expectedOrderId,
-                                                         String expectedClientOrderId) {
-        return order != null && symbol.equalsIgnoreCase(order.symbol()) && order.orderId() != null
-            && (expectedOrderId == null || expectedOrderId.equals(order.orderId()))
-            && order.clientOrderId() != null && !order.clientOrderId().isBlank()
-            && (expectedClientOrderId == null || expectedClientOrderId.isBlank()
-                || expectedClientOrderId.equals(order.clientOrderId()));
-    }
-
-    private static boolean StrategyPendingOrderFacts.isActiveOrder(String status) {
-        return "NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status);
-    }
-
-    private static boolean StrategyPendingOrderFacts.isTerminalOrder(String status) {
-        return "FILLED".equalsIgnoreCase(status) || "CANCELED".equalsIgnoreCase(status)
-            || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status);
-    }
-
     /**
      * 根据已确认的订单与成交推进等待中的策略动作。
      */
