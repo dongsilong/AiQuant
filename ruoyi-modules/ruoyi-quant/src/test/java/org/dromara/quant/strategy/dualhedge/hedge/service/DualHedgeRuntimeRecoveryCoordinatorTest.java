@@ -233,7 +233,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.reconcileManagedPositions(7L);
 
         verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L);
-        verify(settlement).settle(11L, "LONG");
+        verify(settlement).settleAfterExactOrderFillReconciliation(11L, "LONG");
     }
 
     @Test
