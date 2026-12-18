@@ -4769,8 +4769,8 @@ class StrategyRuntimeSafetyTest {
 
     @Test
     void pendingOrderFactsOnlyTreatCompleteZeroPositionSnapshotAsFlat() {
-        var flat = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO, BigDecimal.ZERO, null, null);
-        var open = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ONE, BigDecimal.ZERO, null, null);
+        var flat = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null, null, null, null);
+        var open = new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ONE, BigDecimal.ZERO, null, null, null, null, null, null, null);
 
         assertTrue(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(List.of(flat), "BTCUSDT"));
         assertFalse(StrategyPendingOrderFacts.isVerifiedFlatSnapshot(List.of(open), "BTCUSDT"));
