@@ -796,7 +796,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             if (signal == null || signal.type() == null || !STRATEGY_PROTECTION_TYPES.contains(signal.type())) {
                 continue;
             }
-            if (isUnifiedProtection(position) && !Set.of("FIRST_TP", "STEP_TP").contains(signal.type())) {
+            if (isUnifiedProtection(position) && !Set.of("FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type())) {
                 continue;
             }
             desiredTypes.add(signal.type());
