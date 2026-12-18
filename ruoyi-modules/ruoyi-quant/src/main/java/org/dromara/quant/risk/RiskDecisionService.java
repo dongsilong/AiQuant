@@ -215,6 +215,7 @@ public class RiskDecisionService {
             throw new OpenRiskRejectedException("交易前风控未通过[" + reason + "]: " + symbol,
                 isSignalInvalidRefusal(reason));
         }
+    }
 
     /**
      * 判断拒绝是否使当前冻结信号永久失效；动态容量和快照状态仍允许后续重新评估。
@@ -241,6 +242,5 @@ public class RiskDecisionService {
         public boolean signalInvalid() {
             return signalInvalid;
         }
-    }
     }
 }
