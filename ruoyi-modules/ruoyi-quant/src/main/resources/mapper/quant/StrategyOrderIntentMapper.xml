@@ -38,6 +38,69 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
       AND t.client_order_id=#{clientOrderId}
       AND t.operation_type=quant_strategy_pre_dispatch_intent.operation_type
   )]]></insert>
+    <insert id="promoteRecoveredHedgeOpen" timeout="3"><![CDATA[
+INSERT INTO quant_strategy_order_intent
+(credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+ position_side,fill_role,position_cycle_key,exchange_side,client_order_id,created_at)
+SELECT q.credential_id,q.symbol,q.exchange_order_id,r.strategy_id,r.instance_id,
+       CASE WHEN r.long_order_id=q.exchange_order_id THEN 'LONG' ELSE 'SHORT' END,
+       'OPEN',s.position_cycle_key,q.side,q.client_order_id,UTC_TIMESTAMP(6)
+FROM quant_order q
+JOIN quant_strategy_hedge_round r
+  ON r.credential_id=q.credential_id
+ AND r.strategy_id=q.strategy_id
+ AND r.instance_id=q.strategy_instance_id
+ AND r.symbol=q.symbol
+JOIN quant_execution_record e
+  ON e.credential_id=r.credential_id
+ AND e.strategy_id=r.strategy_id
+ AND e.strategy_instance_id=r.instance_id
+ AND e.symbol=r.symbol
+ AND e.operation_type='OPEN'
+ AND e.execution_status IN ('CONFIRMED','RECOVERED')
+JOIN quant_order_dispatch_ticket t
+  ON t.credential_id=e.credential_id
+ AND t.idempotency_key=e.idempotency_key
+ AND t.symbol=e.symbol
+ AND t.client_order_id=e.client_order_id
+ AND t.operation_type='OPEN'
+JOIN quant_strategy_position_state s
+  ON s.instance_id=r.instance_id
+ AND s.position_cycle_key IS NOT NULL
+ AND s.status='OPEN_PENDING'
+ AND s.pending_action='OPEN'
+WHERE q.id=#{localOrderId}
+  AND q.credential_id=#{credentialId}
+  AND q.symbol=#{symbol}
+  AND q.exchange_order_id=#{orderId}
+  AND q.client_order_id=#{clientOrderId}
+  AND COALESCE(q.reduce_only,0)=0
+  AND (
+    (r.long_order_id=q.exchange_order_id
+     AND r.long_client_order_id=q.client_order_id
+     AND r.long_idempotency_key=e.idempotency_key
+     AND r.long_leg_status IN ('ACCEPTED','PARTIALLY_FILLED','OPEN')
+     AND s.leg_key='LONG' AND s.direction='LONG'
+     AND s.pending_idempotency_key=r.long_idempotency_key
+     AND s.pending_client_order_id=r.long_client_order_id
+     AND q.side='BUY'
+     AND (q.position_side IS NULL OR q.position_side IN ('LONG','BOTH')))
+    OR
+    (r.short_order_id=q.exchange_order_id
+     AND r.short_client_order_id=q.client_order_id
+     AND r.short_idempotency_key=e.idempotency_key
+     AND r.short_leg_status IN ('ACCEPTED','PARTIALLY_FILLED','OPEN')
+     AND s.leg_key='SHORT' AND s.direction='SHORT'
+     AND s.pending_idempotency_key=r.short_idempotency_key
+     AND s.pending_client_order_id=r.short_client_order_id
+     AND q.side='SELL'
+     AND (q.position_side IS NULL OR q.position_side IN ('SHORT','BOTH')))
+  )
+  AND e.idempotency_key=e.client_order_id
+  AND e.client_order_id=q.client_order_id
+  AND e.exchange_order_id=q.exchange_order_id
+  AND r.status IN ('OPENING','DEGRADED','OPEN')
+]]></insert>
     <update id="bindRecoveredOrder" timeout="3"><![CDATA[UPDATE quant_order
 SET strategy_id=#{strategyId},strategy_instance_id=#{instanceId},
     position_side=COALESCE(position_side,#{positionSide}),reduce_only=#{reduceOnly}
