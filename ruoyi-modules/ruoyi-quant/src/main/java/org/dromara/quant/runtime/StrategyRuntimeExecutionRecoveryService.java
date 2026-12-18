@@ -470,6 +470,7 @@ class StrategyRuntimeExecutionRecoveryService {
             log.debug("较早发起的交易对持仓快照已被新快照取代，等待后续对账 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
         } catch (ProtectionExecutionPendingException ex) {
             // Binance 已报告保护单正在触发或成交尚未完成；这是等待成交/持仓事实收敛的暂态，不记作运行错误。
+            positionService.invalidatePositionFacts(runtime);
             runtime.positionReconciliationBlockReason = "PROTECTION_EXECUTION_PENDING";
             runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
             log.debug("保护单执行事实尚未收敛，保持决策阻断并等待重核 instanceId={} symbol={} runMode={} retryAfterSeconds=5", runtime.instance.getId(),
@@ -1238,11 +1239,15 @@ class StrategyRuntimeExecutionRecoveryService {
             return true;
         }
         if ("OPEN".equals(runtime.state.getPendingAction())) {
-            if (closedOpenProven && protectionCleanupService.cancelStaleProtection(runtime)) {
+            if (closedOpenProven) {
+                // 成交归属已确认，保护单清理失败时只保留保护恢复来源。
                 positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                stateService.markClosedClearingOtherRecovery(runtime.state);
-                runtime.state = stateService.findByInstance(runtime.instance.getId());
-                log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                positionService.updateOtherRecoveryState(runtime.state, false, false);
+                if (protectionCleanupService.cancelStaleProtection(runtime)) {
+                    stateService.markClosedClearingOtherRecovery(runtime.state);
+                    runtime.state = stateService.findByInstance(runtime.instance.getId());
+                    log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                }
                 return true;
             }
             positionService.updateOtherRecoveryState(runtime.state, true, true);
@@ -1539,12 +1544,15 @@ class StrategyRuntimeExecutionRecoveryService {
                     stateService.save(runtime.state);
                     return true;
                 }
-            } else {
+            } else if (!closedCloseProven || runtime.position != null || "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                // 普通退出可以用完整周期成交和最终空仓证明结案，人工平仓仍需独立归属核验。
                 TerminalCloseFillReconciliation closeFill = reconcileTerminalZeroFillClose(runtime, execution, beforeQty);
                 if (!closeFill.confirmed()) {
                     return true;
                 }
                 concurrentProtectionFill = closeFill.concurrentProtectionFill();
+            } else {
+                positionSettlementService.blockCloseCandleAtExchangeTime(runtime, Instant.now());
             }
         }
         if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
