@@ -10,6 +10,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
@@ -50,6 +51,60 @@ class DualHedgeOpenReservationConsumerTest {
 
         verify(execution, never()).requireRuntimeCredential(anyLong());
         verifyNoInteractions(opening, balances, positions);
+    }
+
+    @Test
+    void abortsSignalReadyRoundWhenPermanentRiskRefusalInvalidatesTheSignal() {
+        QuantStrategyHedgeRound round = round("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+
+        long snapshotAt = System.nanoTime();
+        AccountBalanceSnapshot balance = new AccountBalanceSnapshot(8L, new BigDecimal("1000"),
+            new BigDecimal("1000"), java.util.Set.of(), snapshotAt + TimeUnit.SECONDS.toNanos(30));
+        when(balances.requireSnapshotView(8L)).thenReturn(
+            new AccountBalanceCache.SnapshotView(balance, 1L, 1L, snapshotAt));
+        when(positions.requireSnapshotView(8L)).thenReturn(
+            new AccountPositionCache.SnapshotView(java.util.List.of(), snapshotAt, 1L, 1L));
+        doThrow(new OpenCapacityService.CapacityBlockedException("当日亏损达到上限", false, true))
+            .when(opening).reserveAndBeginDispatch(eq(11L), eq(4), any(), any(), any(), any(), anyList(), any(), any());
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(rounds).transition(11L, "SIGNAL_READY", "ABORTED", 4);
+        verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString());
+        verify(execution, never()).openPreapprovedHedgeLegByRuntime(any(), anyString(), anyString(), anyString(),
+            any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
+            any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
+    }
+
+    @Test
+    void keepsSignalReadyRoundWhenCapacityBlockIsRetryable() {
+        QuantStrategyHedgeRound round = round("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+
+        long snapshotAt = System.nanoTime();
+        AccountBalanceSnapshot balance = new AccountBalanceSnapshot(8L, new BigDecimal("1000"),
+            new BigDecimal("1000"), java.util.Set.of(), snapshotAt + TimeUnit.SECONDS.toNanos(30));
+        when(balances.requireSnapshotView(8L)).thenReturn(
+            new AccountBalanceCache.SnapshotView(balance, 1L, 1L, snapshotAt));
+        when(positions.requireSnapshotView(8L)).thenReturn(
+            new AccountPositionCache.SnapshotView(java.util.List.of(), snapshotAt, 1L, 1L));
+        doThrow(new OpenCapacityService.CapacityBlockedException("账户快照暂不可用"))
+            .when(opening).reserveAndBeginDispatch(eq(11L), eq(4), any(), any(), any(), any(), anyList(), any(), any());
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> consumer.consume(11L, context(17L), 3L, preparation()));
+
+        verify(rounds, never()).transition(anyLong(), anyString(), anyString(), anyInt());
+        verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString());
     }
 
     @Test
