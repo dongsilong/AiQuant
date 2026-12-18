@@ -6358,31 +6358,15 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * 解析当前持仓应使用的固定硬止损比例。
      */
     private BigDecimal resolveHardStopRatio(ActiveRuntime runtime) {
-        // 1. 已冻结的历史止损比例优先（开仓时快照，中途不得改变）
-        if (runtime.position != null && runtime.state != null && runtime.state.getFrozenStopLossRatio() != null && runtime.state.getFrozenStopLossRatio().signum() > 0) {
-            return runtime.state.getFrozenStopLossRatio();
-        }
-        // 2. 冻结字段缺失时，优先从本持仓周期的参数快照恢复，不能使用修改后的当前策略参数覆盖。
+        BigDecimal frozenRatio = null;
+        BigDecimal snapshotRatio = null;
         if (runtime.position != null && runtime.state != null) {
-            BigDecimal snapshotStopLossRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
-            if (snapshotStopLossRatio != null && snapshotStopLossRatio.signum() > 0) {
-                return snapshotStopLossRatio;
-            }
+            frozenRatio = runtime.state.getFrozenStopLossRatio();
+            snapshotRatio = positionLifecyclePolicy(runtime.plugin).frozenStopLossRatio(frozenParams(runtime));
         }
-        // 3. 策略默认止损比例
-        if (runtime.strategy.getDefaultStopLossRatio() != null && runtime.strategy.getDefaultStopLossRatio().signum() > 0) {
-            return runtime.strategy.getDefaultStopLossRatio();
-        }
-        // 4. 策略固定硬止损
-        if (runtime.strategy.getStopLossRatio() != null && runtime.strategy.getStopLossRatio().signum() > 0) {
-            return runtime.strategy.getStopLossRatio();
-        }
-        // 5. 交易对级保证金亏损比例
-        if (runtime.strategySymbol.getHardStopMarginLossRatio() != null && runtime.strategySymbol.getHardStopMarginLossRatio().signum() > 0) {
-            return runtime.strategySymbol.getHardStopMarginLossRatio();
-        }
-        // 6. 策略级保证金亏损比例
-        return runtime.strategy.getHardStopMarginLossRatio();
+        return StrategyRuntimeHardStopRatio.resolve(frozenRatio, snapshotRatio,
+            runtime.strategy.getDefaultStopLossRatio(), runtime.strategy.getStopLossRatio(),
+            runtime.strategySymbol.getHardStopMarginLossRatio(), runtime.strategy.getHardStopMarginLossRatio());
     }
 
     /**
