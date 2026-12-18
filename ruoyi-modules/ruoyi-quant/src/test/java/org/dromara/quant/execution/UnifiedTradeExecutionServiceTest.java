@@ -603,6 +603,12 @@ class UnifiedTradeExecutionServiceTest {
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         service.setRuntimeLease(validLease());
         service.setLiveDispatcher(validDispatcher());
+        var testnetDispatcher = mock(TestnetOrderDispatcher.class);
+        when(testnetDispatcher.beginStrategy(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong(), anyLong(),
+            anyLong(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class), anyString(), anyString()))
+            .thenAnswer(invocation -> new LiveOrderDispatcher.Ticket(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+        service.setTestnetDispatcher(testnetDispatcher);
+        service.setAcceptanceJournal(mock(StrategyOrderAcceptanceJournal.class));
         service.setCloseOwnershipGuard(mock(org.dromara.quant.runtime.coordination.StrategyCloseOwnershipGuard.class));
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
         configureLivePreDispatchState(service);
