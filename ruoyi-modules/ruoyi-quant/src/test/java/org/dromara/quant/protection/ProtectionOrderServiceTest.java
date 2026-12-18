@@ -1918,7 +1918,7 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(step)));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
-        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> snapshot(66L, call.getArgument(2), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> snapshot(66L, call.getArgument(2), BigDecimal.ONE, "NEW", BigDecimal.ZERO, call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).stopPrice()));
 
         assertNotSame(step, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
