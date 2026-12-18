@@ -62,6 +62,10 @@ class StrategyOrderIntentServiceTest {
         order.setPositionSide("LONG");
         order.setReduceOnly(false);
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
+        when(mapper.find(1L, "BTCUSDT", 77L)).thenReturn(null, Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "OPEN",
+            "position_side", "LONG", "position_cycle_key", "cycle-1",
+            "exchange_side", "BUY", "client_order_id", "cid-1"));
         when(mapper.promote(1L, "BTCUSDT", "key-1", "cid-1", 77L)).thenReturn(1);
         when(mapper.bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false)).thenReturn(1);
 
@@ -74,6 +78,7 @@ class StrategyOrderIntentServiceTest {
     @Test
     void recoveredOrderWithoutPreDispatchIntentRemainsUnattributed() {
         QuantOrder order = new QuantOrder();
+        order.setId(10L);
         order.setExchangeOrderId(77L);
         order.setStrategyId(2L);
         order.setStrategyInstanceId(3L);
@@ -90,6 +95,7 @@ class StrategyOrderIntentServiceTest {
     @Test
     void recoveredOrderDirectionConflictCannotPromotePreDispatchIntent() {
         QuantOrder order = new QuantOrder();
+        order.setId(10L);
         order.setExchangeOrderId(77L);
         order.setStrategyId(2L);
         order.setStrategyInstanceId(3L);
