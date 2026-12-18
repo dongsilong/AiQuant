@@ -3437,42 +3437,23 @@ public class StrategyRuntimeService {
      * 本地按与 Binance 相同的规范化触发价格判断，方向和杠杆均来自开仓冻结事实。
      */
     private List<ExitSignal> protectionExits(ActiveRuntime runtime, StrategyContext context) {
+        Map<String, Object> params = frozenParams(runtime);
         if (!positionLifecyclePolicy(runtime.plugin).requiresFrozenProtectionFacts()) {
-            return runtime.plugin.evaluateExit(context, frozenParams(runtime));
+            return runtime.plugin.evaluateExit(context, params);
         }
         if (!hasFrozenProtectionFacts(runtime)) {
             return List.of();
         }
-        List<ProtectionSignal> signals = protectionSignals(runtime, context, frozenParams(runtime));
+        StrategyProtectionPolicy policy = protectionPolicy(runtime.plugin);
+        List<ProtectionSignal> signals = protectionSignals(runtime, context, params);
         BigDecimal hard = resolveHardStopRatio(runtime);
         if (hard != null) {
             signals.addFirst(new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-             protectionPolicy(runtime.plugin).usesUnifiedProtection(frozenParams(runtime)) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
-                : protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), frozenParams(runtime)), "固定硬止损"));
+                policy.usesUnifiedProtection(params) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
+                    : policy.protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), params), "固定硬止损"));
         }
-        for (ProtectionSignal signal : signals) {
-            BigDecimal trigger = runtime.protectionRule == null ? signal.triggerPrice()
-                : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(), runtime.protectionRule, context.direction(), signal.orderType());
-            boolean shortPosition = "SHORT".equalsIgnoreCase(context.direction());
-            boolean profit = "TAKE_PROFIT_MARKET".equals(signal.orderType());
-            BigDecimal triggerPrice = protectionPolicy(runtime.plugin).usesMarkPriceProtection(frozenParams(runtime)) ? context.markPrice() : context.currentPrice();
-            if (triggerPrice == null) {
-                continue;
-            }
-            boolean triggered = shortPosition == profit ? triggerPrice.compareTo(trigger) <= 0 : triggerPrice.compareTo(trigger) >= 0;
-            if (!triggered) {
-                continue;
-            }
-            String type = protectionPolicy(runtime.plugin).protectionExitType(signal.type());
-            boolean firstTakeProfit = protectionPolicy(runtime.plugin).isFirstTakeProfitProtection(signal);
-            ExitSignal.QuantityBase quantityBase = signal.quantityBase() == ProtectionSignal.QuantityBase.INITIAL
-                ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT;
-            return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger,
-                firstTakeProfit, signal.type(), quantityBase));
-        }
-        return List.of();
+        return StrategyRuntimeProtectionExitCalculations.evaluate(policy, signals, context, runtime.protectionRule, params);
     }
-
     /**
      * 根据当前持仓和实时价格计算退出信号。
      */
