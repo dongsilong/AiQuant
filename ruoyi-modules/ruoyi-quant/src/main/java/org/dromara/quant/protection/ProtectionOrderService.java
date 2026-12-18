@@ -873,7 +873,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return null;
         }
         for (var candidate : scopedStops(credentialId, position)) {
+            String candidateWorkingType = candidate.getWorkingType() == null ? "CONTRACT_PRICE" : candidate.getWorkingType();
             if (type.equals(candidate.getProtectionType()) || !"WORKING".equals(candidate.getStatus())
+                || !protectionWorkingType(position).equalsIgnoreCase(candidateWorkingType)
                 || !"STOP_MARKET".equalsIgnoreCase(candidate.getOrderType()) || candidate.getQuantity() == null
                 || candidate.getQuantity().compareTo(quantity) != 0 || candidate.getStopPrice() == null
                 || candidate.getExecutedQuantity() != null && candidate.getExecutedQuantity().signum() > 0) {
