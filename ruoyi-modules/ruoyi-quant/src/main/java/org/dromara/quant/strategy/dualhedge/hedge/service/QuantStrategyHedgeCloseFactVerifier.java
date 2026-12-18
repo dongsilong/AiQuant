@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.reconcile.StrategyFillSyncCursorService;
 import org.dromara.quant.execution.StrategyFillJournalService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
@@ -39,9 +40,16 @@ public class QuantStrategyHedgeCloseFactVerifier {
     private final StrategyOrderIntentMapper orderIntentMapper;
     private final StrategyFillAllocationMapper fillAllocationMapper;
     private final StrategyFillJournalService fillJournal;
+    private final StrategyFillSyncCursorService fillSyncCursorService;
 
     @Transactional(rollbackFor = Exception.class)
     public VerifiedCloseFacts verify(Long roundId, String legKey) {
+        return verify(roundId, legKey, false);
+    }
+
+    /** exactOrderFillReconciled 仅由已完成指定订单生命周期精确补采的结算入口传入。 */
+    @Transactional(rollbackFor = Exception.class)
+    VerifiedCloseFacts verify(Long roundId, String legKey, boolean exactOrderFillReconciled) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向策略平仓事实核验参数无效");
         }
@@ -128,8 +136,11 @@ public class QuantStrategyHedgeCloseFactVerifier {
             throw conflict("不可变订单意图无法证明该订单属于当前持仓腿和周期");
         }
 
-        // 结算入口先按当前订单生命周期精确补采，并验证成交合计等于订单累计成交量。
-        // 这里继续校验逐笔成交分配、未归属成交和持仓周期净数量，不依赖账户级周期游标追上平仓时刻。
+        if (!exactOrderFillReconciled && (order.getUpdatedAt() == null || !fillSyncCursorService.isCompleteThrough(
+            round.getCredentialId(), round.getSymbol(), order.getUpdatedAt()))) {
+            throw conflict("成交历史完整采集游标尚未覆盖平仓订单最后更新时间");
+        }
+
         if (fillJournal.countUnresolved(round.getCredentialId(), round.getSymbol()) > 0) {
             throw conflict("账户交易对仍存在未完成归属核验的原始成交，不能证明当前持仓周期成交汇总完整");
         }
