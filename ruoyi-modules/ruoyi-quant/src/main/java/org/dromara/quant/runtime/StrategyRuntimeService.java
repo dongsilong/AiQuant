@@ -3106,7 +3106,7 @@ public class StrategyRuntimeService {
             } else if ("FAILED".equals(status.value())) {
                 entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
                 if (paper && marginReserved) {
-                    releasePaperMargin(runtime.credential.getId(), idempotencyKey, margin);
+                    paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), idempotencyKey, margin);
                 }
                 stateService.markClosedClearingOtherRecovery(state);
                 boolean waitForChange = ex instanceof OpenCapacityService.CapacityBlockedException blocked && blocked.waitForCapacityChange();
@@ -5424,13 +5424,6 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
     private QuantExecutionRecordStatus findExecutionStatus(Long credentialId, String idempotencyKey) {
         var record = executionRecordService.find(credentialId, idempotencyKey);
         return new QuantExecutionRecordStatus(record == null ? "MISSING" : record.getExecutionStatus());
-    }
-
-    /**
-     * 释放 PAPER 中已预留但未形成有效持仓的保证金。
-     */
-    private void releasePaperMargin(Long credentialId, String idempotencyKey, BigDecimal margin) {
-        paperTradingService.refundFailedOpenMargin(credentialId, idempotencyKey, margin);
     }
 
     /**
