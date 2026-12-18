@@ -87,7 +87,7 @@ class StrategyOrderIntentMapperTest {
     }
 
     @Test
-    void promotesHedgeIntentOnlyWhenRoundExecutionTicketAndPendingCycleMatch() throws Exception {
+    void promotesHedgeIntentFromExactFactsWithOrWithoutLegacyTicket() throws Exception {
         var source = new DriverManagerDataSource(
             "jdbc:h2:mem:strategy_order_intent_recovery_" + UUID.randomUUID()
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
@@ -118,7 +118,7 @@ class StrategyOrderIntentMapperTest {
         jdbc.execute("""
             CREATE TABLE quant_order_dispatch_ticket (
               credential_id BIGINT, idempotency_key VARCHAR(128), symbol VARCHAR(32),
-              client_order_id VARCHAR(80), operation_type VARCHAR(8)
+              client_order_id VARCHAR(80), operation_type VARCHAR(8), strategy_instance_id BIGINT
             )
             """);
         jdbc.execute("""
@@ -152,7 +152,34 @@ class StrategyOrderIntentMapperTest {
             """);
         jdbc.update("""
             INSERT INTO quant_order_dispatch_ticket VALUES
-              (1,'cid-1','BTCUSDT','cid-1','OPEN')
+              (1,'cid-1','BTCUSDT','cid-1','OPEN',3)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order VALUES
+              (11, 1, 'BTCUSDT', 78, 'cid-2', 2, 3, 'BUY', 'LONG', FALSE),
+              (12, 1, 'BTCUSDT', 79, 'cid-3', 2, 3, 'BUY', 'LONG', FALSE)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_hedge_round
+              (id,credential_id,strategy_id,instance_id,symbol,status,
+               long_order_id,long_client_order_id,long_idempotency_key,long_leg_status)
+            VALUES
+              (21,1,2,3,'BTCUSDT','OPENING',78,'cid-2','cid-2','ACCEPTED'),
+              (22,1,2,3,'BTCUSDT','OPENING',79,'cid-3','cid-3','ACCEPTED')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_execution_record VALUES
+              (1,2,3,'BTCUSDT','OPEN','RECOVERED','cid-2','cid-2',78),
+              (1,2,3,'BTCUSDT','OPEN','RECOVERED','cid-3','cid-3',79)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state VALUES
+              (3,'cycle-2','OPEN_PENDING','OPEN','LONG','LONG','cid-2','cid-2'),
+              (3,'cycle-3','OPEN_PENDING','OPEN','LONG','LONG','cid-3','cid-3')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order_dispatch_ticket VALUES
+              (1,'cid-3','BTCUSDT','cid-3','CLOSE',3)
             """);
         jdbc.update("""
             INSERT INTO quant_strategy_position_state VALUES
@@ -174,6 +201,11 @@ class StrategyOrderIntentMapperTest {
         assertEquals(1, jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_strategy_order_intent WHERE credential_id=1 AND exchange_order_id=77 AND position_cycle_key='cycle-1'",
             Integer.class));
+        // A legacy order without any dispatch ticket remains recoverable from the exact round,
+        // pre-created execution record and pending position-cycle facts.
+        assertEquals(1, mapper.promoteRecoveredHedgeOpen(11L, 1L, "BTCUSDT", 78L, "cid-2"));
+        // A present but contradictory ticket must still fail closed.
+        assertEquals(0, mapper.promoteRecoveredHedgeOpen(12L, 1L, "BTCUSDT", 79L, "cid-3"));
     }
 
     @Test
@@ -196,6 +228,7 @@ class StrategyOrderIntentMapperTest {
         assertTrue(sql.contains("quant_strategy_hedge_round"));
         assertTrue(sql.contains("quant_execution_record"));
         assertTrue(sql.contains("quant_order_dispatch_ticket"));
+        assertTrue(sql.contains("not exists"));
         assertTrue(sql.contains("quant_strategy_position_state"));
         assertTrue(sql.contains("pending_idempotency_key"));
         assertTrue(sql.contains("position_cycle_key"));
