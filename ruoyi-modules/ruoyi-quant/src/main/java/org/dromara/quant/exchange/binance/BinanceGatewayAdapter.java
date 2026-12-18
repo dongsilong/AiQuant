@@ -825,23 +825,20 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     /**
-     * Fail over the node-wide stream transport after an SDK connection/bootstrap failure.
-     * Existing hubs are notified through their normal reconnect callback; the failing subscription
-     * continues below through RAW_OKHTTP. This is a transport failover, not permission to trade
-     * on stale data: MarketStreamHub still owns freshness checks and REST replay.
+     * Fail over new stream connections after an SDK connection/bootstrap failure.
+     * Existing sessions keep running and migrate on their next natural reconnect; a single
+     * failed subscription must not disconnect every healthy market and private stream.
+     * MarketStreamHub still owns freshness checks and REST replay.
      */
     private synchronized void fallbackToRawWebsocketTransport(RuntimeException cause) {
         if (!"BINANCE_SDK".equals(currentWebsocketTransport.get())) {
             return;
         }
         currentWebsocketTransport.set("RAW_OKHTTP");
-        int reconnecting = 0;
-        for (StreamHandle stream : java.util.List.copyOf(activeWebsocketStreams)) {
-            stream.reconnect();
-            reconnecting++;
-        }
-        log.error("Binance SDK WebSocket 初始化失败；本节点已切换为 RAW_OKHTTP，并请求重连现有的 {} 条行情流；errorType={}",
-            reconnecting, cause.getClass().getSimpleName());
+        var error = apiError(cause);
+        log.error("Binance SDK WebSocket 初始化失败；新建连接已切换为 RAW_OKHTTP，现有 {} 条连接保持当前会话并在自然重连时迁移；errorType={} httpStatus={} binanceCode={}",
+            activeWebsocketStreams.size(), cause.getClass().getSimpleName(), error == null ? null : error.getCode(),
+            error == null ? null : errorCode(error));
     }
 
     private StreamHandle trackWebsocket(Runnable close, Runnable notifyDisconnected) {
