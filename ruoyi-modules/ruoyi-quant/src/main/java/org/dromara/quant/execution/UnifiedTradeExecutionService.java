@@ -819,7 +819,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "PARTIALLY_FILLED".equals(exchangeResult.status()) ?
                 "PARTIALLY_FILLED" : "ACCEPTED", "交易所已受理，等待成交事实", request, exchangeResult, null, null);
             try {
-                if ("LIVE".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null) {
+                if (("LIVE".equalsIgnoreCase(runMode) || "TESTNET".equalsIgnoreCase(runMode))
+                    && strategyId != null && strategyInstanceId != null) {
                     if (acceptanceJournal == null) {
                         throw new IllegalStateException("缺少事务性策略订单来源记录");
                     }
