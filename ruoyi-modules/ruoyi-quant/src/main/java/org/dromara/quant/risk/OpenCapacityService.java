@@ -376,6 +376,8 @@ public class OpenCapacityService {
                 try {
                     // 两腿分别执行原有风险判据，但共享同一账户行锁、持仓事实和总保证金预算。
                     risk.requireOpenApproved(requested.credentialId(), requested.symbol(), request.notional(), requested.runMode(), requested.idempotencyKey());
+                } catch (RiskDecisionService.OpenRiskRejectedException ex) {
+                    throw new CapacityBlockedException(ex.getMessage(), false, ex.signalInvalid());
                 } catch (org.dromara.common.core.exception.ServiceException ex) {
                     throw new CapacityBlockedException(ex.getMessage());
                 }
@@ -470,14 +472,20 @@ public class OpenCapacityService {
      */
     public static class CapacityBlockedException extends IllegalStateException {
         private final boolean waitForCapacityChange;
+        private final boolean signalInvalid;
 
         public CapacityBlockedException(String reason) {
-            this(reason, false);
+            this(reason, false, false);
         }
 
         public CapacityBlockedException(String reason, boolean waitForCapacityChange) {
+            this(reason, waitForCapacityChange, false);
+        }
+
+        public CapacityBlockedException(String reason, boolean waitForCapacityChange, boolean signalInvalid) {
             super(reason);
             this.waitForCapacityChange = waitForCapacityChange;
+            this.signalInvalid = signalInvalid;
         }
 
         /**
@@ -485,6 +493,13 @@ public class OpenCapacityService {
          */
         public boolean waitForCapacityChange() {
             return waitForCapacityChange;
+        }
+
+        /**
+         * 指示当前冻结信号是否已永久失效。
+         */
+        public boolean signalInvalid() {
+            return signalInvalid;
         }
     }
 }
