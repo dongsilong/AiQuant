@@ -54,8 +54,6 @@ class StrategyOrderIntentServiceTest {
         QuantOrder order = new QuantOrder();
         order.setId(10L);
         order.setExchangeOrderId(77L);
-        order.setStrategyId(2L);
-        order.setStrategyInstanceId(3L);
         order.setSymbol("BTCUSDT");
         order.setClientOrderId("cid-1");
         order.setSide("BUY");
@@ -73,6 +71,8 @@ class StrategyOrderIntentServiceTest {
 
         verify(mapper).promote(1L, "BTCUSDT", "key-1", "cid-1", 77L);
         verify(mapper).bindRecoveredOrder(10L, 1L, "BTCUSDT", 77L, "cid-1", 2L, 3L, "LONG", false);
+        org.junit.jupiter.api.Assertions.assertEquals(2L, order.getStrategyId());
+        org.junit.jupiter.api.Assertions.assertEquals(3L, order.getStrategyInstanceId());
     }
 
     @Test
