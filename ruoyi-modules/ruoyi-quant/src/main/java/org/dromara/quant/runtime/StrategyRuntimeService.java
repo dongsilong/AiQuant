@@ -3095,7 +3095,7 @@ public class StrategyRuntimeService {
                 syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
             }
         } catch (RuntimeException ex) {
-            QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
+            String status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             if (executionResult != null && executionResult.accepted()) {
                 state.setOtherRecoveryRequired(true);
                 state.setOtherUnsafeRecovery(!paper);
@@ -3103,7 +3103,7 @@ public class StrategyRuntimeService {
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
                 stateService.updateOtherRecoveryState(state.getId(), true, !paper);
-            } else if ("FAILED".equals(status.value())) {
+            } else if ("FAILED".equals(status)) {
                 entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
                 if (paper && marginReserved) {
                     paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), idempotencyKey, margin);
@@ -3126,10 +3126,10 @@ public class StrategyRuntimeService {
              ex.getClass().getSimpleName();
             runtime.instance.setLastError(reason);
             instanceMapper.updateById(runtime.instance);
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FAILED".equals(status) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
  , org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), executionResult, false);
-            log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status.value(), reason);
-            if (!"FAILED".equals(status.value())) {
+            log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status, reason);
+            if (!"FAILED".equals(status)) {
                 requestReconciliation(runtime);
             }
         }
@@ -3702,10 +3702,10 @@ public class StrategyRuntimeService {
                 warmEntryProtectionCleanupIfReady(runtime);
             }
         } catch (RuntimeException ex) {
-            QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
-            recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
+            String status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
+            recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FAILED".equals(status) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
                 , org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), executionResult, false);
-            if (executionResult == null && "FAILED".equals(status.value())) {
+            if (executionResult == null && "FAILED".equals(status)) {
                 state.setStatus("OPEN");
                 clearPending(state);
                 state.setOtherRecoveryRequired(false);
@@ -3720,7 +3720,7 @@ public class StrategyRuntimeService {
                 state.setUnsafeRecovery(!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
             }
             stateService.save(state);
-            if (!("FAILED".equals(status.value()) && executionResult == null)) {
+            if (!("FAILED".equals(status) && executionResult == null)) {
                 stateService.updateOtherRecoveryState(state.getId(), true,
                     !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
             } else {
@@ -5421,9 +5421,9 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
         }
     }
 
-    private QuantExecutionRecordStatus findExecutionStatus(Long credentialId, String idempotencyKey) {
+    private String findExecutionStatus(Long credentialId, String idempotencyKey) {
         var record = executionRecordService.find(credentialId, idempotencyKey);
-        return new QuantExecutionRecordStatus(record == null ? "MISSING" : record.getExecutionStatus());
+        return record == null ? "MISSING" : record.getExecutionStatus();
     }
 
     /**
@@ -6276,14 +6276,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                   List<ProtectionSignal> signals, boolean dynamic, boolean live, RuntimeException signalFailure) {
     }
 
-
-    /**
-     * 执行恢复流程使用的轻量执行状态投影。
-     *
-     * @param value 内部状态值
-     */
-    private record QuantExecutionRecordStatus(String value) {
-    }
 
     private static final class PendingExecutionTiming {
         private final long startedAt = System.nanoTime();
