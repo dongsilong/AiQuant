@@ -60,8 +60,8 @@ public class MarketStreamConnectionWrapper extends StreamConnectionWrapper {
                 connectionId, symbol, interval, cause == null ? "unknown" : cause.getClass().getSimpleName());
             return;
         }
-        log.warn("Binance SDK 行情 WebSocket 传输异常 connectionId={} symbol={} interval={} errorType={}", connectionId, symbol, interval,
-            cause == null ? "unknown" : cause.getClass().getSimpleName());
+        log.warn("Binance SDK 行情 WebSocket 传输异常 connectionId={} symbol={} interval={} errorType={} errorMessage={}", connectionId, symbol, interval,
+            cause == null ? "unknown" : cause.getClass().getSimpleName(), cause == null ? null : cause.getMessage());
         notifyDisconnected();
     }
 
