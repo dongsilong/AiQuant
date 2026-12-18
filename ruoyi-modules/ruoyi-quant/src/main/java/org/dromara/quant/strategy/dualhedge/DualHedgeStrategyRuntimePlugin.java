@@ -383,17 +383,64 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private void dispatchPendingOpenRounds(RuntimeHandle handle, RuntimeTradingPreparationSnapshot prepared) {
         handle.context.requireCurrentEntryLease();
         handle.context.requireCurrentComputeEpoch();
+        Set<Long> signalReadyRoundIds = new java.util.HashSet<>();
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.id())) {
             if (round == null || round.getId() == null
                 || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus())
                     || "DEGRADED".equals(round.getStatus()))) {
                 continue;
             }
-            try {
-                openReservationConsumer.consume(round.getId(), handle.context,
-                    handle.credentialRuntimeVersion, prepared);
-            } catch (RuntimeException ex) {
-                log.warn("双向策略OPEN RESERVED恢复派发暂不可用，保留原执行账本事实 instanceId={} roundId={}",
+            if ("SIGNAL_READY".equals(round.getStatus())) {
+                signalReadyRoundIds.add(round.getId());
+            }
+            consumeRound(handle, round, prepared);
+        }
+        handle.signalReadyRetryGates.keySet().retainAll(signalReadyRoundIds);
+    }
+
+    private void consumeRound(RuntimeHandle handle, QuantStrategyHedgeRound round,
+                              RuntimeTradingPreparationSnapshot prepared) {
+        boolean signalReady = "SIGNAL_READY".equals(round.getStatus());
+        SignalReadyRetryGate retryGate = signalReady
+            ? handle.signalReadyRetryGates.computeIfAbsent(round.getId(), ignored -> new SignalReadyRetryGate())
+            : null;
+        long now = System.currentTimeMillis();
+        if (retryGate != null && !retryGate.due(now)) {
+            return;
+        }
+
+        try {
+            openReservationConsumer.consume(round.getId(), handle.context,
+                handle.credentialRuntimeVersion, prepared);
+            if (retryGate != null) {
+                QuantStrategyHedgeRound current = roundService.findById(round.getId());
+                if (current == null || !"SIGNAL_READY".equals(current.getStatus())) {
+                    handle.signalReadyRetryGates.remove(round.getId());
+                } else {
+                    retryGate.failed(System.currentTimeMillis(), false);
+                }
+            }
+        } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
+            if (retryGate != null) {
+                retryGate.failed(System.currentTimeMillis(), ex.waitForCapacityChange());
+                if (ex.waitForCapacityChange()) {
+                    log.debug("双向策略共同容量暂不可用，SIGNAL_READY轮次等待容量变化后重试 instanceId={} roundId={} reason={}",
+                        handle.instance.id(), round.getId(), ex.getMessage());
+                } else {
+                    log.warn("双向策略共同容量预留暂不可用，保留SIGNAL_READY轮次 instanceId={} roundId={} reason={}",
+                        handle.instance.id(), round.getId(), ex.getMessage());
+                }
+            } else {
+                log.warn("双向策略执行账本恢复暂不可用，保留轮次执行事实 instanceId={} roundId={}",
+                    handle.instance.id(), round.getId(), ex);
+            }
+        } catch (RuntimeException ex) {
+            if (retryGate != null) {
+                retryGate.failed(System.currentTimeMillis(), false);
+                log.warn("双向策略共同容量预留暂不可用，保留SIGNAL_READY轮次 instanceId={} roundId={}",
+                    handle.instance.id(), round.getId(), ex);
+            } else {
+                log.warn("双向策略执行账本恢复暂不可用，保留轮次执行事实 instanceId={} roundId={}",
                     handle.instance.id(), round.getId(), ex);
             }
         }
@@ -460,13 +507,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex);
             return;
         }
-        try {
-            openReservationConsumer.consume(round.getId(), handle.context,
-                handle.credentialRuntimeVersion, currentPreparation);
-        } catch (RuntimeException ex) {
-            log.warn("双向策略实时信号轮次已保存，OPEN RESERVED消费待Runtime周期重试 instanceId={} roundId={}",
-                handle.instance.id(), round.getId(), ex);
-        }
+        consumeRound(handle, round, currentPreparation);
     }
 
     private static int strategyLeverage(StrategyRuntimeDefinitionSnapshot strategy) {
@@ -655,10 +696,28 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile boolean positionMonitorStarted;
         private volatile long nextPreparationRequestAtNanos;
         private volatile RenewableComputeLease computeLease;
+        private final Map<Long, SignalReadyRetryGate> signalReadyRetryGates = new LinkedHashMap<>();
 
         private RuntimeHandle(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeInstanceContext context) {
             this.instance = instance;
             this.context = context;
+        }
+    }
+
+    static final class SignalReadyRetryGate {
+        private static final long[] BACKOFF_MILLIS = {1000, 2000, 5000, 10000, 30000};
+        private long nextAttemptAt;
+        private int failures;
+
+        boolean due(long now) {
+            return now >= nextAttemptAt;
+        }
+
+        void failed(long now, boolean waitForCapacityChange) {
+            long delay = waitForCapacityChange
+                ? 5000 : BACKOFF_MILLIS[Math.min(failures, BACKOFF_MILLIS.length - 1)];
+            failures = Math.min(failures + 1, BACKOFF_MILLIS.length);
+            nextAttemptAt = now + delay;
         }
     }
 
