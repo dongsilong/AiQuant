@@ -1178,7 +1178,7 @@ public class TradingReconciliationService {
             ? Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()))
             : order.getUpdatedAt().toInstant(ZoneOffset.UTC);
         if (from.isAfter(to) || Duration.between(from, to).compareTo(Duration.ofDays(180)) > 0) {
-            throw new IllegalStateException("开仓订单生命周期超出安全成交补偿查询范围");
+            throw new IllegalStateException("订单生命周期超出安全成交补偿查询范围");
         }
         ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(),
             credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
