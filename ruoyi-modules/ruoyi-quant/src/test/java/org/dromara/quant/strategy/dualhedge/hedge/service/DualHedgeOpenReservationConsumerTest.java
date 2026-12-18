@@ -11,6 +11,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
+import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
