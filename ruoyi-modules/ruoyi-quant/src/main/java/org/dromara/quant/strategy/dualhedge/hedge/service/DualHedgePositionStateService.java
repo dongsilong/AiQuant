@@ -96,7 +96,7 @@ public class DualHedgePositionStateService {
         state.setPositionQty(quantity);
         state.setInitialPositionQty(BigDecimal.ZERO);
         state.setInitialMargin(initialMargin);
-        state.setFrozenStopLossRatio(null);
+        state.setFrozenStopLossRatio(new BigDecimal("0.03"));
         state.setStrategyParamsSnapshot(strategyParamsSnapshot);
         state.setHighestPriceSinceEntry(entryPrice);
         state.setLowestPriceSinceEntry(entryPrice);
