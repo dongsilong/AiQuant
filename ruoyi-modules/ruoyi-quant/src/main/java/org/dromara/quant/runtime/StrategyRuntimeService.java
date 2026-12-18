@@ -2219,7 +2219,7 @@ public class StrategyRuntimeService {
         }
         runtimeTelemetryService.publishSlopeTelemetry(runtime, context, event.receivedAt(), event.type(), decisionMaSnapshot, decisionSlope);
         fenceSnapshotClosedCandle(runtime, context);
-        clearProtectionDegradedAfterConfirmedFlat(runtime);
+        protectionStatusService.clearProtectionDegradedAfterConfirmedFlat(runtime);
         // 待确认交易或退出协调会暂停本轮开仓、退出和保护同步；实时斜率仍随有效行情更新。
         if (runtime.hasPendingAction() || runtime.exitCoordinating.get()) {
             logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复");
@@ -2323,15 +2323,6 @@ public class StrategyRuntimeService {
         blockCloseCandle(runtime, context.klineOpenTime());
         runtime.nextReconcileAt = 0L;
         requestReconciliation(runtime);
-    }
-
-    private void clearProtectionDegradedAfterConfirmedFlat(ActiveRuntime runtime) {
-        QuantStrategyPositionState state = runtime.state;
-        if (runtime.position == null && state != null && "CLOSED".equals(state.getStatus()) && !runtime.hasPendingAction()
-            && !Boolean.TRUE.equals(state.getRecoveryRequired()) && !Boolean.TRUE.equals(state.getUnsafeRecovery())
-            && !runtime.protectionCleanupPending && !runtime.protectionSyncing.get()) {
-            runtime.protectionDegraded = false;
-        }
     }
 
     private boolean hasStateVersionChanged(QuantStrategyPositionState expected, QuantStrategyPositionState latest) {
