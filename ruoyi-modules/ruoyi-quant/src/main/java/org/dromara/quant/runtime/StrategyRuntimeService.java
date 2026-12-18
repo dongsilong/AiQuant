@@ -3454,6 +3454,7 @@ public class StrategyRuntimeService {
         }
         return StrategyRuntimeProtectionExitCalculations.evaluate(policy, signals, context, runtime.protectionRule, params);
     }
+
     /**
      * 根据当前持仓和实时价格计算退出信号。
      */
