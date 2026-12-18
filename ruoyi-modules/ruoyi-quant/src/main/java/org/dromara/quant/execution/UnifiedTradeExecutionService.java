@@ -60,6 +60,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     @Autowired
     private org.dromara.quant.config.QuantProperties quantProperties;
     private volatile LiveOrderDispatcher liveDispatcher;
+    private volatile TestnetOrderDispatcher testnetDispatcher;
     private volatile StrategyOrderAcceptanceJournal acceptanceJournal;
     private volatile org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService runtimeLease;
     private org.dromara.quant.reconcile.LiveUserStreamLeaseService liveUserStreamLease;
@@ -148,6 +149,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     @Autowired
     public void setLiveDispatcher(LiveOrderDispatcher dispatcher) {
         this.liveDispatcher = java.util.Objects.requireNonNull(dispatcher);
+    }
+
+    /** 注入 TESTNET 策略派发票据服务，不申请 LIVE 账户交易对门禁。 */
+    @Autowired
+    public void setTestnetDispatcher(TestnetOrderDispatcher dispatcher) {
+        this.testnetDispatcher = java.util.Objects.requireNonNull(dispatcher);
     }
 
     /**
@@ -565,6 +572,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         ExchangeGateway.OrderResult exchangeResult = null;
         boolean exchangeAttempted = false;
         LiveOrderDispatcher.Ticket dispatchTicket = null;
+        boolean testnetDispatchTicket = false;
         long startedNanos = System.nanoTime();
         org.dromara.quant.market.AccountBalanceSnapshot balance = null;
         BigDecimal openNotional = null;
@@ -781,6 +789,18 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if (openCommand != null && strategyInstanceId != null) {
                     runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
                 }
+                if ("TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
+                    && java.util.Set.of("LONG", "SHORT", "BOTH").contains(request.positionSide() == null ? ""
+                        : request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
+                    TestnetOrderDispatcher dispatcher = testnetDispatcher;
+                    if (dispatcher == null || preparationEpoch == null) {
+                        throw new IllegalStateException("TESTNET 策略派发缺少票据服务或运行租约代次，拒绝发送订单");
+                    }
+                    dispatchTicket = dispatcher.beginStrategy(credentialId, symbol, idempotencyKey, operationType,
+                        request.clientOrderId(), strategyId, strategyInstanceId, preparationEpoch, computePreparationEpoch,
+                        request.positionSide(), request.side());
+                    testnetDispatchTicket = true;
+                }
                 if (reservedRecord != null) {
                     promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
@@ -816,20 +836,30 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 throw ledgerEx;
             }
             if (dispatchTicket != null) {
-                requireLiveDispatcher().acknowledged(dispatchTicket, exchangeResult.orderId());
+                if (testnetDispatchTicket) {
+                    testnetDispatcher.acknowledged(dispatchTicket, exchangeResult.orderId());
+                } else {
+                    requireLiveDispatcher().acknowledged(dispatchTicket, exchangeResult.orderId());
+                }
                 dispatchTicket = null;
             }
             return new ExecutionResult(true, exchangeResult.status(), exchangeResult.orderId(), exchangeResult.clientOrderId());
         } catch (RuntimeException ex) {
             if (dispatchTicket != null) {
                 try {
-                    if (exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex))) {
+                    if (testnetDispatchTicket) {
+                        if (exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex))) {
+                            testnetDispatcher.notSent(dispatchTicket);
+                        } else {
+                            testnetDispatcher.unknown(dispatchTicket);
+                        }
+                    } else if (exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex))) {
                         requireLiveDispatcher().notSent(dispatchTicket);
                     } else {
                         requireLiveDispatcher().unknown(dispatchTicket);
                     }
                 } catch (RuntimeException dispatchEx) {
-                    ex.addSuppressed(dispatchEx); // Unresolved guard remains blocked until verified recovery.
+                    ex.addSuppressed(dispatchEx); // Keep unresolved dispatch facts for verified recovery.
                 }
             }
             boolean deferredHedgeSnapshot = preapprovedHedgeLeg && !exchangeAttempted && exchangeResult == null
