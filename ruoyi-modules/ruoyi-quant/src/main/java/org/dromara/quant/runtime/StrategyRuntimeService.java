@@ -6370,4 +6370,25 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record QuantExecutionRecordStatus(String value) {
     }
 
+    private static final class PendingExecutionTiming {
+        private final long startedAt = System.nanoTime();
+        private long executionRecordMs;
+        private long credentialResolveMs;
+        private long exactOrderMs;
+        private long openOrdersMs;
+        private long historicalOrderMs;
+        private long positionSnapshotMs;
+        private int positionSnapshotQueries;
+        private long positionModeMs;
+        private long tradeHistoryMs;
+        private long decisionLogMs;
+        private long finalLeaseCheckMs;
+        private long stateApplyMs;
+        private boolean executionFound;
+        private boolean orderFound;
+        private String orderStatus;
+        private String queryFailure;
+        private String failure;
+    }
+
 }
