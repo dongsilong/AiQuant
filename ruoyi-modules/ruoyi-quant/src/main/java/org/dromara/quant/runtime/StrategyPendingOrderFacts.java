@@ -28,6 +28,21 @@ final class StrategyPendingOrderFacts {
                 || expectedClientOrderId.equals(order.clientOrderId()));
     }
 
+    static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
+                                             Long expectedOrderId, String expectedClientOrderId) {
+        if (order == null || symbol == null || direction == null || order.orderId() == null
+            || !symbol.equalsIgnoreCase(order.symbol())
+            || expectedOrderId == null && (expectedClientOrderId == null || expectedClientOrderId.isBlank())
+            || expectedOrderId != null && !expectedOrderId.equals(order.orderId())
+            || expectedClientOrderId != null && !expectedClientOrderId.isBlank()
+                && !expectedClientOrderId.equals(order.clientOrderId())) {
+            return false;
+        }
+        String expectedSide = "LONG".equalsIgnoreCase(direction) ? "BUY"
+            : "SHORT".equalsIgnoreCase(direction) ? "SELL" : null;
+        return expectedSide != null && expectedSide.equalsIgnoreCase(order.side());
+    }
+
     static boolean isActiveOrder(String status) {
         return "NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status);
     }
