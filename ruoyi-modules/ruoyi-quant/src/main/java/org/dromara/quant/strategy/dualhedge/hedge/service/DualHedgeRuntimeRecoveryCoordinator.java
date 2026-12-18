@@ -235,6 +235,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (closeSettlementCoordinator.recoverDefinitelyFailed(round.getId(), legKey)) {
                 return;
             }
+            boolean exactOrderFillReconciled = false;
             QuantStrategyPositionState position = positionStateService.findByInstance(round.getInstanceId(), legKey);
             if (position != null && position.getPendingIdempotencyKey() != null
                 && round.getCredentialId() != null) {
@@ -256,10 +257,15 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                             round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
                         log.info("双向策略平仓前精确补齐订单成交事实 roundId={} legKey={} orderId={} exchangeFillCount={}",
                             round.getId(), legKey, execution.getExchangeOrderId(), fillCount);
+                        exactOrderFillReconciled = true;
                     }
                 }
             }
-            closeSettlementCoordinator.settle(round.getId(), legKey);
+            if (exactOrderFillReconciled) {
+                closeSettlementCoordinator.settleAfterExactOrderFillReconciliation(round.getId(), legKey);
+            } else {
+                closeSettlementCoordinator.settle(round.getId(), legKey);
+            }
         } catch (RuntimeException ex) {
             log.warn("双向策略平仓事实尚未满足自动结算条件，保留待恢复状态 roundId={} legKey={}",
                 round.getId(), legKey, ex);
