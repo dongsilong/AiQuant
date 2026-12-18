@@ -31,6 +31,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
     private static final long RECOVERY_ROUND_ID = 998877665544330022L;
     private static final long ABORT_ROUND_ID = 998877665544330023L;
     private static final long TRANSITION_ROUND_ID = 998877665544330024L;
+    private static final long SIGNAL_ABORT_ROUND_ID = 998877665544330025L;
 
     private JdbcTemplate jdbc;
     private SqlSessionFactory sessionFactory;
@@ -42,8 +43,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_USER"),
             System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_PASSWORD"));
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?)",
-            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID);
+        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?, ?)",
+            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID, SIGNAL_ABORT_ROUND_ID);
 
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
@@ -78,6 +79,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             "DEGRADED", "FAILED", "FAILED", null, null, null, null, null, null);
         insertRound(TRANSITION_ROUND_ID, "xml-query-hedge-transition", 92004L, "XMLQUERYHEDGED",
             "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
+        insertRound(SIGNAL_ABORT_ROUND_ID, "xml-query-hedge-signal-abort", 92005L, "XMLQUERYHEDGEF",
+            "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
 
         try (var session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
@@ -89,8 +92,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             assertTrue(mapper.findUnfinishedByInstance(92001L)
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
             assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
-                List.of(92001L, 92002L, 92003L, 92004L)));
-            assertEquals(4L, mapper.countUnresolvedByStrategy(STRATEGY_ID));
+                List.of(92001L, 92002L, 92003L, 92004L, 92005L)));
+            assertEquals(5L, mapper.countUnresolvedByStrategy(STRATEGY_ID));
             assertEquals(0L, mapper.countUnresolvedByStrategy(STRATEGY_ID + 1));
 
             LocalDateTime now = LocalDateTime.now();
@@ -111,6 +114,8 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             assertEquals(1, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 711L, 0, now));
             assertEquals(1, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 1, now));
             assertEquals(1, mapper.abortFailedOpening(ABORT_ROUND_ID, 0, now));
+            assertEquals(1, mapper.abortSignalReady(SIGNAL_ABORT_ROUND_ID, 0, now));
+            assertEquals("ABORTED", mapper.selectById(SIGNAL_ABORT_ROUND_ID).getStatus());
             assertEquals(1, mapper.transitionStatus(TRANSITION_ROUND_ID,
                 "SIGNAL_READY", "DEGRADED", 0, now));
         }
