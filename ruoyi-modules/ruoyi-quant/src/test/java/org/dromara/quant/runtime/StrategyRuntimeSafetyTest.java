@@ -4822,7 +4822,27 @@ class StrategyRuntimeSafetyTest {
         assertEquals(StrategyPendingOrderFacts.OrderStatus.UNKNOWN, StrategyPendingOrderFacts.classifyOrderStatus(null));
     }
 
-    private Fixture fixture() throws Exception {
+
+    @Test
+    void pendingOrderFactsCalculateCloseFillQuantitiesWithoutAcceptingUnexplainedGrowth() {
+        var partial = StrategyPendingOrderFacts.calculateCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("4"), new BigDecimal("5"));
+        assertEquals(new BigDecimal("6"), partial.expectedRemaining());
+        assertEquals(new BigDecimal("5"), partial.actualRemaining());
+        assertEquals(BigDecimal.ONE, partial.additionalProtectedClose());
+
+        var zeroFill = StrategyPendingOrderFacts.calculateCloseFillQuantities(
+            new BigDecimal("10"), BigDecimal.ZERO, new BigDecimal("10"));
+        assertEquals(BigDecimal.ZERO, zeroFill.additionalProtectedClose());
+
+        assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("11"), BigDecimal.ZERO));
+        assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
+            new BigDecimal("10"), new BigDecimal("4"), new BigDecimal("7")));
+        assertNull(StrategyPendingOrderFacts.calculateCloseFillQuantities(
+            null, BigDecimal.ZERO, BigDecimal.ZERO));
+    }
+\n    private Fixture fixture() throws Exception {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
         var service = (StrategyRuntimeService) constructor.newInstance(args);
