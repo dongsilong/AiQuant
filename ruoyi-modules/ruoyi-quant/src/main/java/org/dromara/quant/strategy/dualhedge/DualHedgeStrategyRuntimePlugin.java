@@ -413,12 +413,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             openReservationConsumer.consume(round.getId(), handle.context,
                 handle.credentialRuntimeVersion, prepared);
             if (retryGate != null) {
-                QuantStrategyHedgeRound current = roundService.findById(round.getId());
-                if (current == null || !"SIGNAL_READY".equals(current.getStatus())) {
-                    handle.signalReadyRetryGates.remove(round.getId());
-                } else {
-                    retryGate.failed(System.currentTimeMillis(), false);
-                }
+                // consume 正常返回意味着 SIGNAL_READY 已进入 OPENING，或已被安全终止。
+                handle.signalReadyRetryGates.remove(round.getId());
             }
         } catch (org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException ex) {
             if (retryGate != null) {
