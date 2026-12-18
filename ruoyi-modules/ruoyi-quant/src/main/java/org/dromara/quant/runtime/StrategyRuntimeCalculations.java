@@ -49,7 +49,7 @@ final class StrategyRuntimeCalculations {
             ? entryPrice.subtract(closePrice) : closePrice.subtract(entryPrice);
         return delta.multiply(quantity);
     }
-    
+
     static java.time.Instant klineOpenAt(java.time.Instant eventTime, String intervalCode) {
         if (eventTime == null || intervalCode == null || intervalCode.length() < 2) {
             return null;
