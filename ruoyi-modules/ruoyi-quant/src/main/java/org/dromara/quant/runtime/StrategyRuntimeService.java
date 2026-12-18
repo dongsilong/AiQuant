@@ -4685,12 +4685,8 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
                     ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
                 String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
                     ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
-                if (!StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
-                        expectedOpenOrderId, expectedOpenClientOrderId)
-                    || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
-                    || runtime.state.getDirection() == null
-                    || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                    || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
+                if (!StrategyPendingOrderFacts.isConfirmedOpenFill(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                        expectedOpenOrderId, expectedOpenClientOrderId, runtime.position.getPositionSide(), runtime.position.getQuantity())) {
                     updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     return true;
