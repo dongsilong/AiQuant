@@ -3429,15 +3429,9 @@ public class StrategyRuntimeService {
      * 三层止损并存；插件仍只负责自身信号，不访问交易所。
      */
     private List<ProtectionSignal> protectionSignals(ActiveRuntime runtime, StrategyContext context, Map<String, Object> params) {
-        List<ProtectionSignal> signals = new ArrayList<>(protectionPolicy(runtime.plugin).evaluateProtection(context, params));
-        if (protectionPolicy(runtime.plugin).supportsSymbolStopLossProtection(params) && runtime.state != null && runtime.state.getFrozenSymbolStopLossRatio() != null) {
-            signals.add(new ProtectionSignal("SYMBOL_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-protectionPolicy(runtime.plugin).protectionPrice(context.entryPrice(), context.direction(), runtime.state.getFrozenSymbolStopLossRatio().negate(), context.leverage(), params),
-"交易对绑定止损"));
-        }
-        return signals;
+        return StrategyRuntimeProtectionSignalCalculations.evaluate(runtime.plugin, context, params,
+            runtime.state == null ? null : runtime.state.getFrozenSymbolStopLossRatio());
     }
-
     /**
      * 本地按与 Binance 相同的规范化触发价格判断，方向和杠杆均来自开仓冻结事实。
      */
