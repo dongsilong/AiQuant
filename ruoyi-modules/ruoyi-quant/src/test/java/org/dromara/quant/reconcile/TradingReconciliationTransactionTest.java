@@ -552,6 +552,47 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void orderFillRecoveryUsesCurrentExchangeTimeWhenLocalUpdatedAtPrecedesExchangeCreateTime() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var testnet = credential();
+            testnet.setRunMode("TESTNET");
+            var order = new org.dromara.quant.order.domain.QuantOrder();
+            order.setId(101L);
+            order.setCredentialId(1L);
+            order.setSymbol("BTCUSDT");
+            order.setExchangeOrderId(1001L);
+            order.setClientOrderId("QOPEN_test");
+            order.setSide("BUY");
+            order.setOrderType("MARKET");
+            order.setStatus("FILLED");
+            order.setPositionSide("LONG");
+            order.setOriginalQuantity(BigDecimal.ONE);
+            order.setExecutedQuantity(BigDecimal.ONE);
+            order.setExchangeCreatedAt(java.time.LocalDateTime.now().minusSeconds(2));
+            order.setCreatedAt(java.time.LocalDateTime.now().minusSeconds(4));
+            order.setUpdatedAt(java.time.LocalDateTime.now().minusSeconds(5));
+            when(orders.selectOne(any())).thenReturn(order);
+            var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 2001L, 1001L, "BUY",
+                BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("0.01"), BigDecimal.ZERO,
+                order.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC).plusSeconds(1), "USDT", "LONG");
+            when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong()))
+                .thenReturn(List.of(fill));
+            when(trades.selectOne(any())).thenReturn(null);
+            when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+
+            assertEquals(1, reconciliation.reconcileOrderFills(testnet, "BTCUSDT", 1001L));
+
+            var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
+            verify(gateway).queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), range.capture(), anyLong());
+            assertTrue(range.getValue().to().isAfter(range.getValue().from()));
+            assertTrue(range.getValue().to().isAfter(order.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC)));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void historyWatermarkUsesExistingBinanceClockOffset() {
         stubCommonFacts();
         when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(-5_000L);
