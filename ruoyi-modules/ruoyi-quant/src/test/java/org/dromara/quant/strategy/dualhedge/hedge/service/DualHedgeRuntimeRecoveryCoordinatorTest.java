@@ -138,6 +138,24 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void dispatchesStopTriggeredCloseReservationInTheSameReconciliationCycle() {
+        QuantStrategyHedgeRound open = round("OPEN", "OPEN", "OPEN");
+        QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(open));
+        when(rounds.findById(11L)).thenReturn(open, closing);
+        when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of(), List.of());
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(false);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(true);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(closeReservations, times(2)).claimReservedCloses(7L);
+        verify(closeReservations, times(2)).dispatch(anyList());
+        verify(protection).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+    }
+
+    @Test
     void degradedRoundProtectsOnlyTheRemainingOpenLeg() {
         QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
