@@ -169,6 +169,38 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void doesNotRouteAnImmediateStopIntoAReplacementPositionCycle() {
+        var initialPosition = position(12L, "SHORT");
+        var refreshedPosition = position(12L, "SHORT");
+        refreshedPosition.setQuantity(new BigDecimal("0.7"));
+        var initialState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        initialState.setPositionId(12L);
+        initialState.setPositionCycleKey("short-cycle");
+        initialState.setPositionQty(BigDecimal.ONE);
+        var refreshedState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        refreshedState.setPositionId(12L);
+        refreshedState.setPositionCycleKey("replacement-cycle");
+        refreshedState.setPositionQty(new BigDecimal("0.7"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, initialPosition,
+                new BigDecimal("0.03"), initialState),
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, refreshedPosition,
+                new BigDecimal("0.03"), refreshedState));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, initialPosition, new BigDecimal("0.03"), true);
+
+        assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException.class,
+            () -> coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(hedgeCloseService, never()).beginLegClose(anyLong(), anyString(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyString());
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+    }
+
+    @Test
     void keepsOnlyTheManagedLegBlockedWhenItsHardStopCannotBeConfirmed() {
         var shortPosition = position(12L, "SHORT");
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
