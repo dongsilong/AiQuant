@@ -136,6 +136,39 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void routesImmediatelyTriggeredStopUsingRefreshedPositionQuantity() {
+        var initialPosition = position(12L, "SHORT");
+        var refreshedPosition = position(12L, "SHORT");
+        refreshedPosition.setQuantity(new BigDecimal("0.7"));
+        var initialState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        initialState.setPositionId(12L);
+        initialState.setPositionCycleKey("short-cycle");
+        initialState.setPositionQty(BigDecimal.ONE);
+        var refreshedState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        refreshedState.setPositionId(12L);
+        refreshedState.setPositionCycleKey("short-cycle");
+        refreshedState.setPositionQty(new BigDecimal("0.7"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, initialPosition,
+                new BigDecimal("0.03"), initialState),
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, refreshedPosition,
+                new BigDecimal("0.03"), refreshedState));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, initialPosition, new BigDecimal("0.03"), true);
+
+        assertFalse(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", new BigDecimal("0.7"),
+            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
+            "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
+        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+    }
+
+    @Test
     void keepsOnlyTheManagedLegBlockedWhenItsHardStopCannotBeConfirmed() {
         var shortPosition = position(12L, "SHORT");
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
