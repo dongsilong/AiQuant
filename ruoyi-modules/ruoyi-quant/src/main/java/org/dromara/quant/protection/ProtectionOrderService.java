@@ -1102,6 +1102,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             String failureSummary = ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.ExchangeRequestException
                 || ex instanceof org.dromara.quant.execution.LiveOrderDispatcher.DispatchBlockedException ? ex.getMessage() : ex.getClass().getSimpleName();
             String outcome = "NOT_SENT".equals(entity.getStatus()) ? "止盈止损未发送"
+                : "REJECTED".equals(entity.getStatus()) ? "止盈止损被交易所明确拒绝"
                 : ex instanceof ProtectionConfirmationPendingException ? "止盈止损提交回执已收到，等待交易所精确确认"
                 : "止盈止损提交或确认失败，结果待对账";
             log.warn("{}: accountId={}, positionId={}, symbol={}, protectionType={}, clientAlgoId={}, exchangeOrderId={}, quantity={}, triggerPrice={}, " +
