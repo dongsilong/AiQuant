@@ -127,6 +127,25 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void closedProtectionOnlyRecoveryIsDistinguishedFromUnresolvedLegacyState() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setStatus("CLOSED");
+        state.setPositionQty(java.math.BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+
+        assertEquals("PROTECTION_CLEANUP_RECOVERY_REQUIRED",
+            StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
+        assertTrue(StrategyRuntimeDecisionService.shouldRequestEntryRecoveryVerification(state, false));
+        assertFalse(StrategyRuntimeDecisionService.shouldRequestEntryRecoveryVerification(state, true));
+
+        state.setOtherRecoveryRequired(true);
+        assertEquals("RECOVERY_REQUIRED", StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
+    }
+
+    @Test
     void provesCloseWasNotExecutedOnlyWithCompleteNoTradeAndUnchangedPositionFacts() {
         Instant attempt = Instant.parse("2026-11-20T09:23:23Z");
         Instant from = attempt.minusSeconds(1);
