@@ -455,6 +455,25 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void rejectsDuplicateRowsForTheTargetLegEvenWhenOneRowIsNonZero() {
+        var round = round();
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var first = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("100"),
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null);
+        var duplicate = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), new BigDecimal("100"),
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 10, null, null);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of(first, duplicate)));
+
+        verify(stateService, never()).findByInstanceForUpdate(anyLong(), anyString());
+        verify(roundMapper, never()).reconcileFlatPositionLeg(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
     void rejectsAnUnlinkedOpenLegWhenTheSnapshotIsNotInHedgeMode() {
         var round = round();
         when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
