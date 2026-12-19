@@ -146,9 +146,11 @@ class StrategyPositionStateServiceTest {
     void flatSnapshotClosureSelectsOnlyTheRequestedLeg() {
         var shortState = state("OPEN", null, false, false);
         shortState.setLegKey("SHORT");
+        shortState.setPositionId(7L);
+        shortState.setPositionCycleKey("cycle-short");
         when(mapper.selectList(any())).thenReturn(List.of(shortState));
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
-        when(mapper.updateOtherRecoveryState(1L, true, true)).thenReturn(1);
+        when(mapper.updateProtectionRecoveryState(1L, true, false)).thenReturn(1);
 
         service.markClosedByPositionId(7L, "SHORT");
 
@@ -157,6 +159,8 @@ class StrategyPositionStateServiceTest {
         assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
         assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SHORT"));
         assertEquals("CLOSED", shortState.getStatus());
+        assertEquals(true, shortState.getProtectionRecoveryRequired());
+        assertEquals(false, shortState.getProtectionUnsafeRecovery());
     }
 
     @Test
@@ -304,39 +308,53 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
-    void flatSnapshotClosesCleanOpenStatesAcrossSingleAndHedgeLegs() {
+    void flatSnapshotClosesHedgeLegsWithOnlyProtectionRecoveryAndPreservesCleanupGate() {
         var cleanOpen = state("OPEN", null, false, false);
-        var longOpen = state("OPEN", null, false, false);
+        cleanOpen.setLegKey("SINGLE");
+        var longOpen = state("OPEN", null, true, false);
         longOpen.setId(2L);
         longOpen.setLegKey("LONG");
+        longOpen.setPositionCycleKey("cycle-long");
+        longOpen.setProtectionRecoveryRequired(true);
         var shortOpen = state("OPEN", null, false, false);
         shortOpen.setId(3L);
         shortOpen.setLegKey("SHORT");
+        shortOpen.setPositionCycleKey("cycle-short");
         var opening = state("OPEN_PENDING", "OPEN", false, false);
-        var recovery = state("OPEN", null, true, false);
+        var otherRecovery = state("OPEN", null, true, false);
+        otherRecovery.setId(4L);
+        otherRecovery.setLegKey("LONG");
+        otherRecovery.setPositionCycleKey("cycle-other");
         var cleanup = state("PROTECTION_CLEANUP", null, false, false);
-        for (var state : List.of(cleanOpen, longOpen, shortOpen, opening, recovery, cleanup)) {
+        for (var state : List.of(cleanOpen, longOpen, shortOpen, opening, otherRecovery, cleanup)) {
             state.setPositionId(7L);
         }
-        when(mapper.selectList(any())).thenReturn(List.of(cleanOpen, longOpen, shortOpen, opening, recovery, cleanup));
+        when(mapper.selectList(any())).thenReturn(List.of(cleanOpen, longOpen, shortOpen, opening, otherRecovery, cleanup));
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
-        when(mapper.updateOtherRecoveryState(anyLong(), eq(true), eq(true))).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(1L, true, true)).thenReturn(1);
+        when(mapper.updateProtectionRecoveryState(anyLong(), eq(true), eq(false))).thenReturn(1);
 
         service.markClosedByPositionId(7L);
 
         assertEquals("CLOSED", cleanOpen.getStatus());
-        assertEquals("CLOSED", longOpen.getStatus());
-        assertEquals("CLOSED", shortOpen.getStatus());
-        for (var closed : List.of(cleanOpen, longOpen, shortOpen)) {
+        assertEquals(true, cleanOpen.getRecoveryRequired());
+        assertEquals(true, cleanOpen.getUnsafeRecovery());
+        for (var closed : List.of(longOpen, shortOpen)) {
+            assertEquals("CLOSED", closed.getStatus());
             assertEquals(BigDecimal.ZERO, closed.getPositionQty());
-            assertEquals(true, closed.getRecoveryRequired(), "snapshot closure must wait for a durable close-candle fence");
-            assertEquals(true, closed.getUnsafeRecovery(), "entries must remain blocked until the close candle is fenced and protections are checked");
+            assertEquals(true, closed.getRecoveryRequired());
+            assertEquals(false, closed.getUnsafeRecovery());
+            assertEquals(true, closed.getProtectionRecoveryRequired());
+            assertEquals(false, closed.getProtectionUnsafeRecovery());
             verify(mapper).updateById(closed);
         }
         assertEquals("OPEN_PENDING", opening.getStatus());
         assertEquals("OPEN", opening.getPendingAction());
-        assertEquals("OPEN", recovery.getStatus());
+        assertEquals("OPEN", otherRecovery.getStatus());
         assertEquals("PROTECTION_CLEANUP", cleanup.getStatus());
+        verify(mapper).updateOtherRecoveryState(1L, true, true);
+        verify(mapper).updateProtectionRecoveryState(2L, true, false);
+        verify(mapper).updateProtectionRecoveryState(3L, true, false);
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectList(query.capture());
         assertFalse(query.getValue().getSqlSegment().contains("leg_key"),
