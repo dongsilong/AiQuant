@@ -34,4 +34,31 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
   AND position_qty >= #{remainingQuantity}
   AND #{remainingQuantity} >= 0
 ]]></update>
+    <update id="reconcileProtectionTriggeredClose" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
+    position_qty=#{remainingQuantity},
+    first_take_profit_executed_qty=#{firstTakeProfitExecutedQty},
+    first_take_profit_triggered=CASE WHEN #{firstTakeProfitTriggered} THEN '1' ELSE '0' END,
+    protection_recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE '0' END,
+    protection_unsafe_recovery='0',
+    other_recovery_required='0', other_unsafe_recovery='0',
+    recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE '0' END,
+    unsafe_recovery='0',
+    pending_action=NULL, pending_idempotency_key=NULL,
+    pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
+    pending_not_found_confirmations=0,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status=#{expectedStatus}
+  AND position_qty=#{expectedPositionQty}
+  AND pending_action <=> #{pendingAction}
+  AND pending_idempotency_key <=> #{pendingIdempotencyKey}
+  AND pending_client_order_id <=> #{pendingClientOrderId}
+  AND pending_order_id IS NULL
+  AND status IN ('OPEN','CLOSED','EXIT_PENDING')
+  AND #{remainingQuantity} >= 0
+  AND #{remainingQuantity} <= #{expectedPositionQty}
+]]></update>
 </mapper>
