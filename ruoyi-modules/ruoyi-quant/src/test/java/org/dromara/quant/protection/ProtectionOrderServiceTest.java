@@ -2839,6 +2839,29 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void triggeredProtectionSnapshotKeepsWorkingTypeWhenMergedWithChildOrder() {
+        QuantProtectionOrder local = order();
+        local.setWorkingType("MARK_PRICE");
+        Instant createdAt = Instant.now();
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "TRIGGERED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), createdAt,
+            BigDecimal.ZERO, true, false, 777L, new BigDecimal("98.5"), createdAt, createdAt, "MARK_PRICE");
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "CANCELED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ZERO, createdAt, null, "BOTH", true, createdAt, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(algo);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);
+
+        ExchangeGateway.ProtectionOrderSnapshot merged = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "readProtectionSnapshot",
+            new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"), local);
+
+        assertNotNull(merged);
+        assertEquals("FINISHED", merged.status());
+        assertEquals("MARK_PRICE", merged.workingType());
+        assertEquals(new BigDecimal("98.5"), merged.actualPrice());
+    }
+
+    @Test
     void hardStopRecoveryRejectsExchangeWorkingTypeThatDiffersFromPersistedIntent() {
         position.setProtectionCycleKey("cycle-a");
         position.setProtectionPolicyVersion(3);
