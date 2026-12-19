@@ -48,6 +48,17 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void cycleFillSummarySeparatesLocalCloseFillsFromProtectionChildren() throws java.io.IOException {
+        var sql = MapperXmlTestSupport.statement(
+            "mapper/quant/StrategyFillAllocationMapper.xml",
+            "org.dromara.quant.execution.mapper.StrategyFillAllocationMapper",
+            "summarizeHedgePositionCycleFills");
+        assertTrue(sql.contains("AS local_close_qty"));
+        assertTrue(sql.contains("q.idempotency_key LIKE 'PROTECTION_CHILD:%'"));
+        assertTrue(sql.contains("q.exchange_order_id=a.exchange_order_id"));
+    }
+
+    @Test
     void reconcilesAConfirmedFullProtectionCloseIntoThePositionLegAndRound() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
         QuantStrategyPositionState state = state("CLOSED", BigDecimal.ZERO, null, null);
