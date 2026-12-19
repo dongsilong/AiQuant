@@ -92,6 +92,9 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         state.setFirstTakeProfitTriggered(true);
         prepare(round, state, List.of(positionSnapshot("LONG", new BigDecimal("1.7"))),
             new BigDecimal("0.8"));
+        when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "LONG", "long-cycle"))
+            .thenReturn(java.util.Map.of("invalid_role_count", 0L,
+                "open_qty", new BigDecimal("3"), "close_qty", new BigDecimal("0.5")));
 
         service.reconcile(7L);
 
@@ -100,6 +103,28 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         verify(hedgeStates).reconcileProtectionTriggeredClose(
             7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2.5"), 3,
             null, null, null, new BigDecimal("1.7"));
+    }
+
+    @Test
+    void excludesPreviouslyConfirmedNonTakeProfitCloseFillsFromProtectionQuantity() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
+        QuantStrategyPositionState state = state("OPEN", new BigDecimal("2.3"), null, null);
+        state.setInitialPositionQty(new BigDecimal("3"));
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.5"));
+        state.setFirstTakeProfitTriggered(true);
+        prepare(round, state, List.of(positionSnapshot("LONG", new BigDecimal("1.3"))),
+            BigDecimal.ONE);
+        when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "LONG", "long-cycle"))
+            .thenReturn(java.util.Map.of("invalid_role_count", 0L,
+                "open_qty", new BigDecimal("3"), "close_qty", new BigDecimal("0.7")));
+
+        service.reconcile(7L);
+
+        verify(protections).confirmedFillSince(
+            eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), eq(BigDecimal.ONE));
+        verify(hedgeStates).reconcileProtectionTriggeredClose(
+            7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2.3"), 3,
+            null, null, null, new BigDecimal("1.3"));
     }
 
     @Test
@@ -115,6 +140,9 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
         when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(BigDecimal.ONE))).thenReturn(protectionFill(BigDecimal.ONE));
+        when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "SHORT", "short-cycle"))
+            .thenReturn(java.util.Map.of("invalid_role_count", 0L,
+                "open_qty", BigDecimal.ONE, "close_qty", BigDecimal.ZERO));
         QuantExecutionRecord reserved = new QuantExecutionRecord();
         reserved.setId(99L);
         reserved.setCredentialId(3L);
