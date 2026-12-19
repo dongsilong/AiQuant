@@ -194,6 +194,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (current == null) {
                 continue;
             }
+            String statusBeforeProtection = current.getStatus();
             boolean longProtected = ensureOpenLegProtection(current, "LONG");
             boolean shortProtected = ensureOpenLegProtection(current, "SHORT");
             // Protection coordination can atomically create a close reservation on -2021.
@@ -201,6 +202,14 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             current = roundService.findById(current.getId());
             if (current == null || !instanceId.equals(current.getInstanceId())) {
                 continue;
+            }
+            if (!"CLOSING".equals(statusBeforeProtection) && "CLOSING".equals(current.getStatus())) {
+                try {
+                    closeReservationConsumer.dispatch(closeReservationConsumer.claimReservedCloses(instanceId));
+                } catch (RuntimeException ex) {
+                    log.warn("止损触发平仓预留本周期派发失败，保留任务等待下一监督周期 instanceId={} roundId={}",
+                        instanceId, current.getId(), ex);
+                }
             }
             boolean bothLegsOpen = "OPEN".equals(current.getLongLegStatus())
                 && "OPEN".equals(current.getShortLegStatus());
