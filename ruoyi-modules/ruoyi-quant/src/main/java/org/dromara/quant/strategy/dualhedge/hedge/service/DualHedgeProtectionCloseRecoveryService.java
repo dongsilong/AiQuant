@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -137,7 +138,8 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
         List<ExchangeGateway.PositionSnapshot> matches = snapshots.stream()
-            .filter(item -> item != null && round.getSymbol().equalsIgnoreCase(item.symbol())
+            .filter(item -> item != null && item.symbol() != null && item.side() != null
+                && round.getSymbol().equalsIgnoreCase(item.symbol())
                 && legKey.equalsIgnoreCase(item.side()))
             .toList();
         if (matches.size() > 1 || matches.stream().anyMatch(item -> item.quantity() == null)) {
@@ -182,7 +184,8 @@ public class DualHedgeProtectionCloseRecoveryService {
 
         return new Candidate(round.getId(), round.getInstanceId(), round.getCredentialId(),
             round.getStrategyId(), round.getSymbol(), legKey, positionId, state.getPositionCycleKey(),
-            state.getVersion(), state.getStatus(), state.getPositionQty(), state.getPendingAction(),
+            state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
+            state.getPendingAction(),
             state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
             fill.orderIds());
     }
@@ -218,6 +221,19 @@ public class DualHedgeProtectionCloseRecoveryService {
             if (!matchesUnsentReservedClose(reservedClose, candidate)) {
                 return false;
             }
+        }
+
+        QuantPositionMapper positionMapper = this.positionMapper;
+        int positionUpdated = positionMapper.update(null, new LambdaUpdateWrapper<QuantPosition>()
+            .eq(QuantPosition::getId, candidate.positionId())
+            .eq(QuantPosition::getCredentialId, candidate.credentialId())
+            .eq(QuantPosition::getSymbol, candidate.symbol())
+            .eq(QuantPosition::getPositionSide, candidate.legKey())
+            .eq(QuantPosition::getQuantity, candidate.localPositionQty())
+            .set(QuantPosition::getQuantity, candidate.remainingQuantity())
+            .set(QuantPosition::getUpdatedAt, LocalDateTime.now(ZoneOffset.UTC)));
+        if (positionUpdated != 1) {
+            return false;
         }
 
         QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(
@@ -318,7 +334,7 @@ public class DualHedgeProtectionCloseRecoveryService {
     private record Candidate(Long roundId, Long instanceId, Long credentialId, Long strategyId,
                              String symbol, String legKey, Long positionId, String cycleKey,
                              Integer stateVersion, String stateStatus, BigDecimal statePositionQty,
-                             String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
+                             BigDecimal localPositionQty, String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
                              BigDecimal remainingQuantity, List<Long> protectionOrderIds) {
     }
 }
