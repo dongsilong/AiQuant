@@ -95,7 +95,7 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
-    void confirmedFillAcceptsHedgeModeChildWithoutReduceOnlyFlag() {
+    void confirmedFillAcceptsHedgeModeChildWithBinanceResponseFlags() {
         var protection = local();
         protection.setStatus("FINISHED");
         protection.setExecutedQuantity(BigDecimal.ONE);
@@ -109,8 +109,8 @@ class ProtectionOrderJournalServiceTest {
         child.setStatus("FILLED");
         child.setSide("SELL");
         child.setPositionSide("LONG");
-        child.setReduceOnly(false);
-        child.setClosePosition(false);
+        child.setReduceOnly(true);
+        child.setClosePosition(null);
         child.setOriginalQuantity(BigDecimal.ONE);
         child.setExecutedQuantity(BigDecimal.ONE);
         child.setAveragePrice(new BigDecimal("101.25"));
@@ -181,8 +181,8 @@ class ProtectionOrderJournalServiceTest {
         child.setIdempotencyKey("PROTECTION_CHILD:71:91");
         child.setStatus("CANCELED");
         child.setPositionSide("LONG");
-        child.setReduceOnly(false);
-        child.setClosePosition(false);
+        child.setReduceOnly(true);
+        child.setClosePosition(null);
         child.setOriginalQuantity(BigDecimal.ONE);
         child.setExecutedQuantity(new BigDecimal("0.4"));
         child.setAveragePrice(new BigDecimal("101.25"));
@@ -302,6 +302,46 @@ class ProtectionOrderJournalServiceTest {
         assertFalse(saved.getValue().getReduceOnly());
         assertFalse(saved.getValue().getClosePosition());
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
+    }
+
+    @Test
+    void bindsShortHedgeProtectionWhenBinanceReturnsReduceOnlyAndOmitsClosePosition() {
+        var parent = local();
+        parent.setPositionSide("SHORT");
+        parent.setOrderType("STOP_MARKET");
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "BUY", "SHORT",
+            "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE,
+            true, null, 91L, BigDecimal.TEN, Instant.now(), Instant.now());
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN,
+            "SHORT", true, Instant.now(), null);
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, parent, algo, child, BigDecimal.ZERO));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertTrue(saved.getValue().getReduceOnly());
+        assertFalse(saved.getValue().getClosePosition());
+        verify(intents).recordVerifiedProtectionChild(
+            1L, 2L, 3L, "BTCUSDT", "cycle-a", "SHORT", "BUY", 91L, "child-client");
+    }
+
+    @Test
+    void rejectsExplicitCloseAllProtectionForQuantityBasedHedgeLeg() {
+        var parent = local();
+        parent.setPositionSide("SHORT");
+        parent.setOrderType("STOP_MARKET");
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "BUY", "SHORT",
+            "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE,
+            true, true, 91L, BigDecimal.TEN, Instant.now(), Instant.now());
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN,
+            "SHORT", true, Instant.now(), false);
+
+        assertThrows(IllegalStateException.class,
+            () -> journal.bindChild(credential, parent, algo, child, BigDecimal.ZERO));
+        verifyNoInteractions(orders, intents);
     }
 
     @Test

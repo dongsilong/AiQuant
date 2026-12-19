@@ -88,7 +88,7 @@ public class ProtectionOrderJournalService {
                 || !terminalFill
                 || executedQuantity.compareTo(protection.getExecutedQuantity()) != 0
                 || child.getAveragePrice() == null || child.getAveragePrice().signum() <= 0
-                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
+                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
                 || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))) {
@@ -155,7 +155,7 @@ public class ProtectionOrderJournalService {
                 || !terminalFill
                 || executedQuantity.compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
-                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
+                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
                 || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || current.getPositionSide().equalsIgnoreCase(child.getPositionSide()))) {
@@ -167,11 +167,7 @@ public class ProtectionOrderJournalService {
     }
 
     private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
-        if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
-            return Boolean.TRUE.equals(reduceOnly);
-        }
-        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
-            && !Boolean.TRUE.equals(reduceOnly);
+        return ProtectionOrderService.matchesReduceOnly(exchangePositionSide, reduceOnly);
     }
 
     /** 发送之前随保护意图保存来源；不能证明历史周期的记录保持未归属。 */
@@ -247,9 +243,9 @@ public class ProtectionOrderJournalService {
             if (!("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) conflicts.add("positionSide");
             if (!Objects.equals(actual.positionSide(), child.positionSide())) conflicts.add("childPositionSide");
             if (!matchesReduceOnly(actual.positionSide(), actual.reduceOnly())) conflicts.add("algoReduceOnly");
-            if (!Boolean.FALSE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
+            if (Boolean.TRUE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
             if (!matchesReduceOnly(child.positionSide(), child.reduceOnly())) conflicts.add("childReduceOnly");
-            if (!Boolean.FALSE.equals(child.closePosition())) conflicts.add("childClosePosition");
+            if (Boolean.TRUE.equals(child.closePosition())) conflicts.add("childClosePosition");
         }
         if (conflicts.length() > 0) {
             throw new IllegalStateException("保护单实际子订单身份或减仓方向冲突，禁止分配成交；conflicts=" + conflicts
