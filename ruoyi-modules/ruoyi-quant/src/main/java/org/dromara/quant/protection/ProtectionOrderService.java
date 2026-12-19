@@ -1765,14 +1765,17 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         boolean matching = matchesProtectionIdentity(local, actual);
         if (!matching) {
-            log.error("Binance保护单参数与本地意图不一致 credentialId={} symbol={} algoId={} clientAlgoId={} "
-                    + "localType={} exchangeType={} localSide={} exchangeSide={} localPositionSide={} exchangePositionSide={} "
+            log.error("Binance保护单参数与本地意图不一致 credentialId={} symbol={} localAlgoId={} exchangeAlgoId={} "
+                    + "localClientAlgoId={} exchangeClientAlgoId={} localType={} exchangeType={} "
+                    + "localPositionSide={} exchangePositionSide={} expectedOrderSide={} exchangeOrderSide={} "
                     + "localQuantity={} exchangeQuantity={} localTriggerPrice={} exchangeTriggerPrice={} "
-                    + "exchangeReduceOnly={} exchangeClosePosition={}",
-                credentialId, local.getSymbol(), actual.algoId(), local.getClientOrderId(),
-                local.getOrderType(), actual.type(), local.getPositionSide(), actual.side(),
-                local.getPositionSide(), actual.positionSide(), local.getQuantity(), actual.quantity(),
-                local.getStopPrice(), actual.triggerPrice(), actual.reduceOnly(), actual.closePosition());
+                    + "exchangeStatus={} exchangeReduceOnly={} exchangeClosePosition={}",
+                credentialId, local.getSymbol(), local.getExchangeOrderId(), actual.algoId(),
+                local.getClientOrderId(), actual.clientAlgoId(), local.getOrderType(), actual.type(),
+                local.getPositionSide(), actual.positionSide(),
+                "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL", actual.side(),
+                local.getQuantity(), actual.quantity(), local.getStopPrice(), actual.triggerPrice(),
+                actual.status(), actual.reduceOnly(), actual.closePosition());
             throw new IllegalStateException("Binance 保护单字段与持久化意图不一致");
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
