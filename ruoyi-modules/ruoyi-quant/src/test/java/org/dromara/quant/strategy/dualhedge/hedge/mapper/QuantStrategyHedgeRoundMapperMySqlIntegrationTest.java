@@ -96,6 +96,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
             assertTrue(mapper.findUnfinishedByInstance(92001L)
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
+            assertEquals(OPEN_ROUND_ID, mapper.findActiveByScope(92001L, "xmlqueryhedgea").getId());
             assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
                 List.of(92001L, 92002L, 92003L, 92004L, 92005L, 92006L)));
             assertEquals(6L, mapper.countUnresolvedByStrategy(STRATEGY_ID));
