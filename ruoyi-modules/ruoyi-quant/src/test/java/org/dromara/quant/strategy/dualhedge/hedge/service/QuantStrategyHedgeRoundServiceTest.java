@@ -523,7 +523,7 @@ class QuantStrategyHedgeRoundServiceTest {
         var sql = MapperXmlTestSupport.statement("reconcileProtectionTriggeredLeg");
         assertTrue(sql.contains("long_position_id = #{positionId}"));
         assertTrue(sql.contains("short_position_id = #{positionId}"));
-        assertTrue(sql.contains("status IN ('OPEN', 'DEGRADED', 'CLOSING')"));
+        assertTrue(sql.contains("status IN ('OPENING', 'OPEN', 'DEGRADED', 'CLOSING')"));
         assertTrue(sql.contains("version = version + 1"));
 
         when(mapper.reconcileProtectionTriggeredLeg(eq(9L), eq("LONG"), eq(77L), eq("CLOSED"), eq(4), any()))
