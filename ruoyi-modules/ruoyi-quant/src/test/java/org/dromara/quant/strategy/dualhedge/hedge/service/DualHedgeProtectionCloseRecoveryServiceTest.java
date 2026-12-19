@@ -82,6 +82,25 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void matchesCumulativeProtectionFillsAfterEarlierFirstTakeProfitAndPreviousProtectionSync() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
+        QuantStrategyPositionState state = state("OPEN", new BigDecimal("2.5"), null, null);
+        state.setInitialPositionQty(new BigDecimal("3"));
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.5"));
+        state.setFirstTakeProfitTriggered(true);
+        prepare(round, state, List.of(positionSnapshot("LONG", new BigDecimal("1.7"))),
+            new BigDecimal("0.8"));
+
+        service.reconcile(7L);
+
+        verify(protections).confirmedFillSince(
+            eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), eq(new BigDecimal("0.8")));
+        verify(hedgeStates).reconcileProtectionTriggeredClose(
+            7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2.5"), 3,
+            null, null, null, new BigDecimal("1.7"));
+    }
+
+    @Test
     void doesNotOverrideAReservedCloseThatStillHasAnActiveClaim() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
         QuantStrategyPositionState state = state("EXIT_PENDING", BigDecimal.ONE, "CLOSE", "local-close");
