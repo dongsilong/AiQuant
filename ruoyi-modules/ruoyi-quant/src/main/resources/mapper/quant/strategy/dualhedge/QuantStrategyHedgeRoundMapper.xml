@@ -143,6 +143,28 @@ UPDATE quant_strategy_hedge_round
           AND status IN ('OPEN', 'CLOSING', 'DEGRADED')
           AND short_leg_status = 'OPEN' AND short_position_id = #{positionId}
 ]]></update>
+    <update id="reconcileProtectionTriggeredLeg"><![CDATA[
+UPDATE quant_strategy_hedge_round
+        SET long_leg_status = CASE WHEN #{legKey} = 'LONG' THEN #{legStatus} ELSE long_leg_status END,
+            short_leg_status = CASE WHEN #{legKey} = 'SHORT' THEN #{legStatus} ELSE short_leg_status END,
+            status = CASE
+                WHEN #{legKey} = 'LONG' AND #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN #{legKey} = 'SHORT' AND #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN (#{legKey} = 'LONG' AND short_leg_status = 'CLOSING')
+                  OR (#{legKey} = 'SHORT' AND long_leg_status = 'CLOSING') THEN 'CLOSING'
+                WHEN #{legKey} = 'LONG' AND #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legKey} = 'SHORT' AND #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
+                ELSE 'DEGRADED'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPEN', 'DEGRADED', 'CLOSING')
+          AND #{legStatus} IN ('OPEN', 'CLOSED')
+          AND (
+              (#{legKey} = 'LONG' AND long_leg_status IN ('OPEN', 'CLOSING') AND long_position_id = #{positionId})
+              OR (#{legKey} = 'SHORT' AND short_leg_status IN ('OPEN', 'CLOSING') AND short_position_id = #{positionId})
+          )
+]]></update>
     <update id="settleLongLegClose"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET long_leg_status = #{legStatus},
