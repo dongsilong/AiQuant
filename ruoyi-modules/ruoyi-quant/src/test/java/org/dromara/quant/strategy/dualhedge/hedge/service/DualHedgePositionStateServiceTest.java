@@ -124,7 +124,7 @@ class DualHedgePositionStateServiceTest {
             org.mockito.ArgumentMatchers.<String>eq("reserved-client"),
             org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("1.4")),
             org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("0.2")), eq(false),
-            org.mockito.ArgumentMatchers.<java.time.LocalDateTime>any()).thenReturn(1);
+            org.mockito.ArgumentMatchers.<java.time.LocalDateTime>any())).thenReturn(1);
 
         QuantStrategyPositionState recovered = service.reconcileProtectionTriggeredClose(
             7L, "SHORT", 93L, "short-cycle", "EXIT_PENDING", new BigDecimal("2"), 6,
