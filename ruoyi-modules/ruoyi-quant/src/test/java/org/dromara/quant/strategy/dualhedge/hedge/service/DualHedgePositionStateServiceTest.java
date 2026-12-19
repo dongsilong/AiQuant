@@ -134,6 +134,8 @@ class DualHedgePositionStateServiceTest {
         assertEquals(new BigDecimal("1.4"), recovered.getPositionQty());
         assertEquals(new BigDecimal("0.2"), recovered.getFirstTakeProfitExecutedQty());
         assertNull(recovered.getPendingAction());
+        assertTrue(recovered.getRecoveryRequired());
+        assertTrue(recovered.getProtectionRecoveryRequired());
         assertEquals(7, recovered.getVersion());
         verify(mapper).reconcileProtectionTriggeredClose(eq(13L), eq(7L), eq("SHORT"), eq(93L),
             eq("short-cycle"), eq(6), eq("EXIT_PENDING"),
