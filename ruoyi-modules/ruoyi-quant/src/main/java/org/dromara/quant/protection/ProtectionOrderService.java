@@ -1360,7 +1360,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             && ("FILLED".equalsIgnoreCase(childStatus) && childExecuted.compareTo(childOriginal) == 0
                 || Set.of("CANCELED", "EXPIRED").contains(Objects.toString(childStatus, "").toUpperCase()));
         if (child == null || !Objects.equals(actual.actualOrderId(), child.orderId())
-            || !Objects.equals(local.getClientOrderId(), child.clientOrderId())
+            || child.clientOrderId() == null || child.clientOrderId().isBlank()
             || !local.getSymbol().equalsIgnoreCase(child.symbol())
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())
             || child.side() == null || !child.side().equalsIgnoreCase(actual.side())
