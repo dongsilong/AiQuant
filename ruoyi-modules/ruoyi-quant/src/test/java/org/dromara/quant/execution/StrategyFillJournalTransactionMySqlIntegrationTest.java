@@ -51,7 +51,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     private static final long PROTECTION_CHILD_ORDER_ID = 998877665544332821L;
     private static final long PROTECTION_ID = 998877665544332822L;
     private static final String SYMBOL = "BTCUSDT";
-    private static final String POSITION_CYCLE_KEY = POSITION_CYCLE_KEY;
+    private static final String POSITION_CYCLE_KEY = "cycle-fill-transaction-rollback";
     private static final String CLIENT_ORDER_ID = "fill-tx-rollback-998877665544332812";
 
     private javax.sql.DataSource dataSource;
@@ -91,17 +91,15 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         allocations = session.getMapper(StrategyFillAllocationMapper.class);
         var intents = session.getMapper(StrategyOrderIntentMapper.class);
 
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?)",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1);
-        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
-        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID);
-        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id IN (?,?)",
             CREDENTIAL_ID, SYMBOL, LOCAL_CLOSE_ORDER_ID, PROTECTION_CHILD_ORDER_ID);
-        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?)",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
+        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
             CREDENTIAL_ID, SYMBOL, ORDER_ID);
         jdbc.update("""
@@ -141,13 +139,15 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?)",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1);
+        jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id IN (?,?)",
+            CREDENTIAL_ID, SYMBOL, LOCAL_CLOSE_ORDER_ID, PROTECTION_CHILD_ORDER_ID);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
         jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
-        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
             CREDENTIAL_ID, SYMBOL, ORDER_ID);
     }
