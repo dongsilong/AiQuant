@@ -804,6 +804,16 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if (reservedRecord != null) {
                     promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
+                if (testnetDispatchTicket) {
+                    if (runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()
+                        || computePreparationEpoch != null && runtimeLease.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId,
+                            symbol, credentialRuntimeVersion) != computePreparationEpoch.longValue()) {
+                        throw new IllegalStateException("TESTNET 票据持久化或预留升级后租约代次已变化，拒绝旧节点下单");
+                    }
+                    if (openCommand != null) {
+                        runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
+                    }
+                }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
                 exchangeResult = gateway.placeOrder(request);
@@ -1059,7 +1069,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                           ExchangeGateway.SymbolRule rule, BigDecimal notional) {
         boolean closing = "CLOSE".equalsIgnoreCase(operationType);
         var latestCredential = credentialMapper == null ? null : credentialMapper.selectById(credentialId);
-        var latestRisk = riskConfigMapper == null ? null : riskConfigMapper.selectOne(
+        var latestRisk = closing || riskConfigMapper == null ? null : riskConfigMapper.selectOne(
             new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<org.dromara.quant.risk.domain.QuantRiskConfig>()
                 .eq(org.dromara.quant.risk.domain.QuantRiskConfig::getCredentialId, credentialId));
         if (latestCredential == null || !"0".equals(latestCredential.getStatus()) || !"LIVE".equalsIgnoreCase(latestCredential.getRunMode())) {

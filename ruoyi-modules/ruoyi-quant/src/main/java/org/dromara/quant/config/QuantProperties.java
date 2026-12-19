@@ -147,7 +147,7 @@ public class QuantProperties {
     @Data
     public static class Runtime {
         /**
-         * 是否启用。
+         * 是否运行策略调度和本地持仓保护。关闭后停止公共和插件 Runtime。
          */
         private boolean enabled = false;
         /**

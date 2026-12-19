@@ -310,7 +310,9 @@ public class PaperTradingService {
         BigDecimal oldQty = position.getQuantity();
         BigDecimal releasedMargin = (position.getMargin() == null ? BigDecimal.ZERO : position.getMargin()).multiply(closeQty).divide(oldQty, 16, RoundingMode.HALF_UP);
         BigDecimal remain = oldQty.subtract(closeQty).max(BigDecimal.ZERO);
-        ensure(credentialId);
+        if (properties.getPaper().isEnabled()) {
+            ensure(credentialId);
+        }
         QuantPaperAccount lockedAccount = atomicMapper.lockAccount(credentialId);
         if (lockedAccount == null) {
             throw new IllegalStateException("PAPER 账户不存在");

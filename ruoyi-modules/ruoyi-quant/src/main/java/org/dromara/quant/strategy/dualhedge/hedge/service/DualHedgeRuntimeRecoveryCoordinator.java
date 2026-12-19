@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -441,7 +442,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                         && order.getExecutedQuantity().signum() > 0) {
                         int fillCount = executionCapability.reconcileOrderFillsForRuntime(
                             round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
-                        log.info("双向策略平仓前精确补齐订单成交事实 roundId={} legKey={} orderId={} exchangeFillCount={}",
+                        log.info("双向策略平仓订单成交补采完成，等待归属和结算核验 roundId={} legKey={} orderId={} exchangeFillCount={}",
                             round.getId(), legKey, execution.getExchangeOrderId(), fillCount);
                         exactOrderFillReconciled = true;
                     }

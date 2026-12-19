@@ -449,6 +449,10 @@ public class TradeDecisionLogRepository {
     private void aggregateFills(DecisionLogEvent e) {
         String parent = key(e.eventKey());
         var rows = mapper.selectFillTotals(parent);
+        // 订单状态可能早于成交明细，后续 FILL 事件会重新聚合。
+        if (rows != null && rows.isEmpty() && !"FILL".equals(e.recordType())) {
+            return;
+        }
         BigDecimal quantity = null;
         BigDecimal amount = null;
         Object lastFill = null;

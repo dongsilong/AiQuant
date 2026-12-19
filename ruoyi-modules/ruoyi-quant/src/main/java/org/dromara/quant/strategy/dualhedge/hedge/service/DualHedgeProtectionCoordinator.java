@@ -9,6 +9,7 @@ import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.ProtectionSignal;
+import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -137,8 +138,8 @@ public class DualHedgeProtectionCoordinator {
                         throw new IllegalStateException("止损触发后重新核验的持仓生命周期、身份或数量不一致，禁止创建紧急平仓意图");
                     }
                     String positionCycleKey = closeState.getPositionCycleKey();
-                    String idempotencyKey = "dualhedge-stop-trigger:" + closePosition.getId() + ":" + positionCycleKey;
-                    String clientOrderId = "QHST" + closePosition.getId();
+                    String idempotencyKey = DualHedgeStopCloseIntent.idempotencyKey(closePosition.getId(), positionCycleKey);
+                    String clientOrderId = DualHedgeStopCloseIntent.clientOrderId(closePosition.getId());
                     hedgeCloseService.beginLegClose(roundId, legKey, closePosition.getId(), positionCycleKey,
                         closeState.getPositionQty(), idempotencyKey, clientOrderId, "CLOSE");
                     String reason = "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";
@@ -148,6 +149,13 @@ public class DualHedgeProtectionCoordinator {
                         roundId, legKey, closePosition.getId(), clientOrderId, closeState.getPositionQty(), ex);
                     return false;
                 } catch (RuntimeException closeFailure) {
+                    var originalState = facts.state();
+                    if (originalState != null && hedgeCloseService.hasExistingFullClose(
+                        roundId, legKey, position.getId(), originalState.getPositionCycleKey())) {
+                        log.info("双向策略保护拒单前已有同周期全量平仓，等待原命令确认 roundId={} legKey={} positionId={}",
+                            roundId, legKey, position.getId());
+                        return false;
+                    }
                     log.error("双向策略止损触发后紧急平仓预留失败，原始保护单拒绝仍保持阻断 roundId={} legKey={} positionId={} symbol={} closeErrorType={} closeErrorMessage={}",
                         roundId, legKey, position.getId(), position.getSymbol(),
                         closeFailure.getClass().getSimpleName(), closeFailure.getMessage(), closeFailure);

@@ -107,8 +107,10 @@ class AccountBalanceCacheTest {
     void accountUpdateDuringQueryCannotPublishOldBalance() throws Exception {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
+        var requestEnteredAt = new java.util.concurrent.atomic.AtomicLong();
         when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
         when(gateway.queryAccountFresh(credential)).thenAnswer(call -> {
+            requestEnteredAt.set(System.nanoTime());
             started.countDown();
             assertTrue(release.await(2, TimeUnit.SECONDS));
             return account();
@@ -120,7 +122,11 @@ class AccountBalanceCacheTest {
         cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
         release.countDown();
         future.get(2, TimeUnit.SECONDS);
-        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
+        var accounts = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(cache, "accounts");
+        long retryAt = (Long) org.springframework.test.util.ReflectionTestUtils.getField(accounts.get(1L), "retryAt");
+        assertTrue(retryAt <= requestEnteredAt.get() + TimeUnit.MILLISECONDS.toNanos(1001),
+            "并发事件作废的响应不能在完成时重新开始限频窗口");
+        assertThrows(AccountBalanceCache.SnapshotUnavailableException.class, () -> cache.requireSnapshot(1L));
     }
 
     @Test

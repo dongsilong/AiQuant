@@ -4,6 +4,8 @@ import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.execution.mapper.LiveOrderDispatchMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -187,6 +189,45 @@ public class LiveOrderDispatcherTest {
         assertThrows(IllegalStateException.class, () -> f.other().beginConfiguration(1L, "BTCUSDT", "new-config", "CROSSED", 25));
         assertEquals("config-timeout", f.jdbc().queryForObject("SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'",
             String.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN", "CONFIG_SETTINGS"})
+    void unknownOpeningOrConfigurationBlocksRiskReducingDispatchUntilVerifiedRecovery(String occupyingOperation) throws Exception {
+        var f = fixture();
+        var holder = "OPEN".equals(occupyingOperation)
+            ? f.first().begin(1L, "BTCUSDT", "unknown-operation", "OPEN", "entry-client", null, null)
+            : f.first().beginConfiguration(1L, "BTCUSDT", "unknown-operation", "ISOLATED", 10);
+        f.first().unknown(holder);
+        f.jdbc().update("UPDATE quant_live_dispatch_guard SET updated_at=DATEADD('SECOND', -120, UTC_TIMESTAMP()) "
+            + "WHERE credential_id=1 AND symbol='BTCUSDT'");
+
+        for (String requestedOperation : java.util.List.of("CLOSE", "PROTECT_CREATE", "PROTECT_CANCEL")) {
+            var blocked = assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.other().begin(1L, "BTCUSDT", "attempt-" + requestedOperation, requestedOperation,
+                    "client-" + requestedOperation, null, null));
+            assertEquals(LiveOrderDispatcher.DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, blocked.reason());
+            assertNull(f.mapper().ticketStatus(1L, "attempt-" + requestedOperation));
+        }
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, holder.key()));
+        assertEquals(occupyingOperation, f.other().activeDispatch(1L, "BTCUSDT").operationType());
+        var occupiedSeconds = (Number) f.mapper().activeDispatch(1L, "BTCUSDT").entrySet().stream()
+            .filter(entry -> "occupiedSeconds".equalsIgnoreCase(entry.getKey()))
+            .findFirst().orElseThrow().getValue();
+        assertTrue(occupiedSeconds.longValue() >= 120L);
+
+        if ("OPEN".equals(occupyingOperation)) {
+            assertFalse(f.other().recoveredFromExchange(1L, "BTCUSDT", holder.key(), "other-client", 21L));
+            assertTrue(f.other().recoveredFromExchange(1L, "BTCUSDT", holder.key(), "entry-client", 21L));
+        } else {
+            assertFalse(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", holder.key(), "SETTINGS:ISOLATED:20", "ISOLATED", 20));
+            assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", holder.key(), "SETTINGS:ISOLATED:10", "ISOLATED", 10));
+        }
+        var close = f.other().begin(1L, "BTCUSDT", "verified-close", "CLOSE", "close-client", null, null);
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, close.key()));
+        f.other().notSent(close);
+        var protection = f.other().begin(1L, "BTCUSDT", "verified-protection", "PROTECT_CREATE", "algo-client", null, null);
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, protection.key()));
     }
 
     @Test

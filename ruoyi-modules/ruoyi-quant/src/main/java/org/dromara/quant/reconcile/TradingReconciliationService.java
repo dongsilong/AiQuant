@@ -301,10 +301,16 @@ public class TradingReconciliationService {
             : manualRange.startAt(historyEnd);
         Map<String, List<ExchangeGateway.OrderSnapshot>> ordersBySymbol = collectManualOrderHistory(
             exchangeCredential, credential.getId(), symbolFilter, historyStart, historyEnd, historyRange);
-        if (ordersBySymbol.isEmpty()) {
-            return new TradingDataSyncResult(0, 0, 0);
+        if (symbolFilter.isEmpty()) {
+            LocalDateTime fromTime = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
+            for (String symbol : tradeHistoryMapper.selectSymbolsWithMissingOrderFacts(credential.getId(), fromTime)) {
+                ordersBySymbol.putIfAbsent(normalizeTradingSymbol(symbol), List.of());
+            }
+        } else {
+            ordersBySymbol.putIfAbsent(symbolFilter, List.of());
         }
 
+        int symbolCount = 0;
         int orderCount = 0;
         int tradeCount = 0;
         for (Map.Entry<String, List<ExchangeGateway.OrderSnapshot>> entry : ordersBySymbol.entrySet()) {
@@ -314,59 +320,65 @@ public class TradingReconciliationService {
                 if (lease == null) {
                     throw new IllegalStateException("该交易对已有成交历史同步任务正在执行，请稍后重试");
                 }
-                long perOrderQueryEstimate = 0L;
-                for (ExchangeGateway.OrderSnapshot order : orders) {
-                    boolean mayHaveFills = order.executedQuantity() != null && order.executedQuantity().signum() > 0
-                        || "FILLED".equalsIgnoreCase(order.status()) || "PARTIALLY_FILLED".equalsIgnoreCase(order.status());
-                    if (!mayHaveFills) {
-                        continue;
-                    }
-                    Instant orderStart = order.createTime() == null || order.createTime().isBefore(historyStart)
-                        ? historyStart : order.createTime();
-                    Instant orderEnd = order.updateTime() == null || order.updateTime().isAfter(historyEnd)
-                        ? historyEnd : order.updateTime();
-                    if (orderStart.isAfter(orderEnd)) {
-                        throw new IllegalStateException("历史订单创建时间晚于更新时间，无法安全查询其成交");
-                    }
-                    perOrderQueryEstimate += Math.max(1L,
-                            (Duration.between(orderStart, orderEnd).toMillis() + Duration.ofDays(7).toMillis() - 1)
-                                / Duration.ofDays(7).toMillis());
-                }
-                long accountQueryEstimate = Math.max(1L,
-                    (Duration.between(historyStart, historyEnd).toMillis() + Duration.ofDays(6).toMillis() - 1)
-                        / Duration.ofDays(6).toMillis());
-                boolean useAccountWideTradeHistory = perOrderQueryEstimate > accountQueryEstimate;
-                List<ExchangeGateway.TradeSnapshot> trades = useAccountWideTradeHistory
-                    ? tradeCollector.collect(exchangeCredential, symbol, historyStart, historyEnd)
-                    : tradeCollector.collectByOrders(exchangeCredential, symbol, orders, historyStart, historyEnd);
-                log.info("手动历史成交获取完成 credentialId={} symbol={} orderCount={} tradeCount={} queryMode={} perOrderQueryEstimate={} accountQueryEstimate={}",
-                    credential.getId(), symbol, orders.size(), trades.size(),
-                    useAccountWideTradeHistory ? "ACCOUNT_TIME_WINDOW" : "PER_ORDER",
-                    perOrderQueryEstimate, accountQueryEstimate);
-
-                int acceptedTradeCount = transaction.execute(status -> {
-                    lease.assertOwnedForCommit();
-                    syncOrders(credential, orders);
-                    int accepted = syncTrades(credential, trades);
-                    if (useAccountWideTradeHistory) {
-                        LocalDateTime currentCursor = fillSyncCursors.selectLastCompleteTo(credential.getId(), symbol);
-                        LocalDateTime historyStartCursor = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
-                        LocalDateTime historyEndCursor = LocalDateTime.ofInstant(historyEnd, ZoneOffset.UTC);
-                        if (currentCursor == null || !currentCursor.isBefore(historyStartCursor) && !currentCursor.isAfter(historyEndCursor)) {
-                            fillSyncCursorService.advanceInterval(credential.getId(), symbol, historyStartCursor, historyEndCursor);
-                            log.info("手动完整成交历史同步推进周期成交游标 credentialId={} symbol={} previousCursor={} completedTo={}",
-                                credential.getId(), symbol, currentCursor, historyEndCursor);
+                if (!orders.isEmpty()) {
+                    long perOrderQueryEstimate = 0L;
+                    for (ExchangeGateway.OrderSnapshot order : orders) {
+                        boolean mayHaveFills = order.executedQuantity() != null && order.executedQuantity().signum() > 0
+                            || "FILLED".equalsIgnoreCase(order.status()) || "PARTIALLY_FILLED".equalsIgnoreCase(order.status());
+                        if (!mayHaveFills) {
+                            continue;
                         }
+                        Instant orderStart = order.createTime() == null || order.createTime().isBefore(historyStart)
+                            ? historyStart : order.createTime();
+                        Instant orderEnd = order.updateTime() == null || order.updateTime().isAfter(historyEnd)
+                            ? historyEnd : order.updateTime();
+                        if (orderStart.isAfter(orderEnd)) {
+                            throw new IllegalStateException("历史订单创建时间晚于更新时间，无法安全查询其成交");
+                        }
+                        perOrderQueryEstimate += Math.max(1L,
+                                (Duration.between(orderStart, orderEnd).toMillis() + Duration.ofDays(7).toMillis() - 1)
+                                    / Duration.ofDays(7).toMillis());
                     }
-                    if (tradeCycleProjectionService != null) {
-                        tradeCycleProjectionService.markDirty(credential.getId(), symbol);
-                    }
-                    return accepted;
-                });
+                    long accountQueryEstimate = Math.max(1L,
+                        (Duration.between(historyStart, historyEnd).toMillis() + Duration.ofDays(6).toMillis() - 1)
+                            / Duration.ofDays(6).toMillis());
+                    boolean useAccountWideTradeHistory = perOrderQueryEstimate > accountQueryEstimate;
+                    List<ExchangeGateway.TradeSnapshot> trades = useAccountWideTradeHistory
+                        ? tradeCollector.collect(exchangeCredential, symbol, historyStart, historyEnd)
+                        : tradeCollector.collectByOrders(exchangeCredential, symbol, orders, historyStart, historyEnd);
+                    log.info("手动历史成交获取完成 credentialId={} symbol={} orderCount={} tradeCount={} queryMode={} perOrderQueryEstimate={} accountQueryEstimate={}",
+                        credential.getId(), symbol, orders.size(), trades.size(),
+                        useAccountWideTradeHistory ? "ACCOUNT_TIME_WINDOW" : "PER_ORDER",
+                        perOrderQueryEstimate, accountQueryEstimate);
 
-                orderCount += orders.size();
-                tradeCount += acceptedTradeCount;
-                int recoveredOrders = backfillMissingOrderFacts(exchangeCredential, credential, symbol, historyStart);
+                    int acceptedTradeCount = transaction.execute(status -> {
+                        lease.assertOwnedForCommit();
+                        syncOrders(credential, orders);
+                        int accepted = syncTrades(credential, trades);
+                        if (useAccountWideTradeHistory) {
+                            LocalDateTime currentCursor = fillSyncCursors.selectLastCompleteTo(credential.getId(), symbol);
+                            LocalDateTime historyStartCursor = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
+                            LocalDateTime historyEndCursor = LocalDateTime.ofInstant(historyEnd, ZoneOffset.UTC);
+                            if (currentCursor == null || !currentCursor.isBefore(historyStartCursor) && !currentCursor.isAfter(historyEndCursor)) {
+                                fillSyncCursorService.advanceInterval(credential.getId(), symbol, historyStartCursor, historyEndCursor);
+                                log.info("手动完整成交历史同步推进周期成交游标 credentialId={} symbol={} previousCursor={} completedTo={}",
+                                    credential.getId(), symbol, currentCursor, historyEndCursor);
+                            }
+                        }
+                        if (tradeCycleProjectionService != null) {
+                            tradeCycleProjectionService.markDirty(credential.getId(), symbol);
+                        }
+                        return accepted;
+                    });
+
+                    orderCount += orders.size();
+                    tradeCount += acceptedTradeCount;
+                }
+                int recoveredOrders = backfillMissingOrderFacts(exchangeCredential, credential, symbol, historyStart, lease);
+                if (orders.isEmpty() && recoveredOrders == 0) {
+                    continue;
+                }
+                symbolCount++;
                 if (recoveredOrders > 0) {
                     orderCount += recoveredOrders;
                     log.info("历史成交缺失订单事实已补齐 credentialId={} symbol={} recoveredOrderCount={}",
@@ -389,6 +401,10 @@ public class TradingReconciliationService {
             }
         }
 
+        if (symbolCount == 0) {
+            return new TradingDataSyncResult(0, 0, 0);
+        }
+
         if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
             StrategyFillJournalService.RetryResult retryResult = transaction.execute(status -> {
                 StrategyFillJournalService.RetryResult result = fillJournal.retryPendingWithChanges(credential.getId());
@@ -405,8 +421,8 @@ public class TradingReconciliationService {
         }
 
         log.info("手动历史同步完成 credentialId={} symbolCount={} orderCount={} tradeCount={} historyRange={} historyStart={} historyEnd={} mode=ACCOUNT_ORDER_FIRST",
-            credential.getId(), ordersBySymbol.size(), orderCount, tradeCount, historyRange, historyStart, historyEnd);
-        return new TradingDataSyncResult(ordersBySymbol.size(), orderCount, tradeCount);
+            credential.getId(), symbolCount, orderCount, tradeCount, historyRange, historyStart, historyEnd);
+        return new TradingDataSyncResult(symbolCount, orderCount, tradeCount);
     }
 
     private Map<String, List<ExchangeGateway.OrderSnapshot>> collectManualOrderHistory(ExchangeGateway.Credential credential, Long credentialId,
@@ -445,7 +461,7 @@ public class TradingReconciliationService {
     }
 
     private int backfillMissingOrderFacts(ExchangeGateway.Credential exchangeCredential, QuantCredential credential, String symbol,
-                                          Instant historyStart) {
+                                          Instant historyStart, TradeHistoryCollectionLeaseService.Lease lease) {
         final int pageSize = 100;
         LocalDateTime fromTime = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
         long afterOrderId = 0L;
@@ -475,7 +491,10 @@ public class TradingReconciliationService {
                 recoveredOrders.add(order);
             }
             if (!recoveredOrders.isEmpty()) {
-                transaction.executeWithoutResult(status -> syncOrders(credential, recoveredOrders));
+                transaction.executeWithoutResult(status -> {
+                    lease.assertOwnedForCommit();
+                    syncOrders(credential, recoveredOrders);
+                });
                 recovered += recoveredOrders.size();
             }
             if (missingOrderIds.size() < pageSize) {

@@ -6,20 +6,28 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tag("dev")
-class LiveDispatchRecoveryGuardSqlTest {
+public class LiveDispatchRecoveryGuardSqlTest {
+    public static Timestamp utcTimestamp() {
+        return Timestamp.from(Instant.now());
+    }
+
     @Test
     void recoverOnlyWhenTicketStillOwnsActiveAccountSymbolSlot() throws Exception {
         var data = new DriverManagerDataSource("jdbc:h2:mem:live_recovery_guard_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var db = new JdbcTemplate(data); // Test fixture only; production uses MyBatis mapper.
+        db.execute("CREATE ALIAS UTC_TIMESTAMP FOR '" + getClass().getName() + ".utcTimestamp'");
         db.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
@@ -44,6 +52,7 @@ class LiveDispatchRecoveryGuardSqlTest {
         var factory = new SqlSessionFactoryBean();
         factory.setConfiguration(cfg);
         factory.setDataSource(data);
+        factory.setMapperLocations(new ClassPathResource("mapper/quant/LiveOrderDispatchMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(LiveOrderDispatchMapper.class);
 
         assertEquals(0, mapper.recoverVerified(11L, "BTCUSDT", "key1", "cid1", 123L));

@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 @Service
 class StrategyRuntimeProtectionService {
+    private static final long UNPROTECTED_EXIT_DELAY_MILLIS = 5_000L;
     private final QuantProperties properties;
     private final StrategyRuntimePositionSettlementService positionSettlementService;
     private final ExchangeGateway gateway;
@@ -729,15 +730,26 @@ class StrategyRuntimeProtectionService {
                 runtime.hardStopUnprotectedSince = System.currentTimeMillis();
             }
             // 5 秒窗口到期后仍在核验时按 1 秒间隔重试，避免 UNKNOWN 状态形成毫秒级调度循环。
-            delay = Math.max(1_000L, 5_000L - (System.currentTimeMillis() - runtime.hardStopUnprotectedSince));
+            delay = Math.max(1_000L, UNPROTECTED_EXIT_DELAY_MILLIS - (System.currentTimeMillis() - runtime.hardStopUnprotectedSince));
         }
         java.util.concurrent.CompletableFuture.delayedExecutor(delay, java.util.concurrent.TimeUnit.MILLISECONDS)
             .execute(() -> checkHardStopFailureExit(callbacks, runtime, position.getId(), position.getProtectionCycleKey(), state));
     }
 
+    static boolean shouldRecoverUnprotectedPartialOpen(ActiveRuntime runtime) {
+        return runtime.partialOpenProtectionVerified && runtime.position != null && runtime.state != null
+            && "OPEN".equals(runtime.state.getPendingAction())
+            && runtime.state.getPositionCycleKey() != null
+            && runtime.state.getPositionCycleKey().equals(runtime.position.getProtectionCycleKey())
+            && !runtime.hardStopConfirmed && !runtime.hardStopConfirmationPending && !runtime.protectionSyncing.get()
+            && runtime.hardStopUnprotectedSince > 0L
+            && System.currentTimeMillis() - runtime.hardStopUnprotectedSince >= UNPROTECTED_EXIT_DELAY_MILLIS;
+    }
+
     private void checkHardStopFailureExit(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, Long positionId, String cycleKey, QuantStrategyPositionState expectedState) {
         StrategyContext emergencyContext = null;
         boolean retryVerification = false;
+        boolean reconcilePartialOpen = false;
         synchronized (runtime) {
             if (runtime.closed || runtime.state != expectedState || runtime.position == null
                 || !Objects.equals(runtime.position.getId(), positionId)
@@ -746,8 +758,10 @@ class StrategyRuntimeProtectionService {
             }
             if (runtime.protectionSyncing.get() || runtime.hardStopConfirmationPending) {
                 retryVerification = true;
-            } else if (System.currentTimeMillis() - runtime.hardStopUnprotectedSince < 5_000L) {
+            } else if (System.currentTimeMillis() - runtime.hardStopUnprotectedSince < UNPROTECTED_EXIT_DELAY_MILLIS) {
                 retryVerification = true;
+            } else if (shouldRecoverUnprotectedPartialOpen(runtime)) {
+                reconcilePartialOpen = true;
             } else if (!runtime.hasPendingAction() && !runtime.exitCoordinating.get()) {
                 BigDecimal price = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis())
                     : runtime.position.getMarkPrice() != null ? runtime.position.getMarkPrice() : runtime.position.getEntryPrice();
@@ -763,6 +777,9 @@ class StrategyRuntimeProtectionService {
         if (retryVerification) {
             callbacks.reconcile(runtime);
             scheduleHardStopFailureExit(callbacks, runtime, runtime.position, expectedState);
+        } else if (reconcilePartialOpen) {
+            // 仍有开仓余量时由对账精确撤单，待订单终态及持仓确认后再走退出。
+            callbacks.reconcile(runtime);
         } else if (emergencyContext != null) {
             log.error("硬止损超过 5 秒仍未确认生效，对未保护持仓启动紧急市价平仓 instanceId={} credentialId={} symbol={} positionId={} cycle={}",
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), positionId, cycleKey);

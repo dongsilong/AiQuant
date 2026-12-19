@@ -2,6 +2,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Test;
@@ -17,7 +19,9 @@ class QuantStrategyHedgeCloseServiceTest {
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
     private final DualHedgePositionStateService stateService = mock(DualHedgePositionStateService.class);
     private final ExecutionRecordService executionRecordService = mock(ExecutionRecordService.class);
-    private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(roundMapper, stateService, executionRecordService);
+    private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(
+        roundMapper, stateService, executionRecordService, positions);
 
     {
         when(executionRecordService.tryCreateReservedHedgeClose(anyLong(), anyLong(), anyLong(), anyString(),
@@ -36,6 +40,46 @@ class QuantStrategyHedgeCloseServiceTest {
                 record.setExecutionStatus("RESERVED");
                 return record;
             });
+    }
+
+    @Test
+    void recognizesOnlyAnExistingFullCloseForTheSamePositionCycle() {
+        var closing = round();
+        closing.setStatus("CLOSING");
+        closing.setLongLegStatus("CLOSING");
+        var state = new QuantStrategyPositionState();
+        state.setInstanceId(closing.getInstanceId());
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(101L);
+        state.setPositionCycleKey("cycle-a");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("market-close");
+        state.setPendingClientOrderId("market-client");
+        var record = new QuantExecutionRecord();
+        record.setId(46L);
+        record.setCredentialId(closing.getCredentialId());
+        record.setStrategyId(closing.getStrategyId());
+        record.setStrategyInstanceId(closing.getInstanceId());
+        record.setSymbol(closing.getSymbol());
+        record.setPositionId(101L);
+        record.setPositionCycleKey("cycle-a");
+        record.setOperationType("CLOSE");
+        record.setIdempotencyKey("market-close");
+        record.setClientOrderId("market-client");
+        record.setExecutionStatus("RESERVED");
+        record.setTargetQuantity(BigDecimal.ONE);
+        when(roundMapper.selectById(1L)).thenReturn(closing);
+        when(positions.findByInstance(closing.getInstanceId(), "LONG")).thenReturn(state);
+        when(executionRecordService.find(closing.getCredentialId(), "market-close")).thenReturn(record);
+
+        assertTrue(service.hasExistingFullClose(1L, "LONG", 101L, "cycle-a"));
+        assertFalse(service.hasExistingFullClose(1L, "LONG", 101L, "old-cycle"));
+        record.setTargetQuantity(new BigDecimal("0.5"));
+        assertFalse(service.hasExistingFullClose(1L, "LONG", 101L, "cycle-a"));
+        verifyNoInteractions(stateService);
     }
 
     @Test

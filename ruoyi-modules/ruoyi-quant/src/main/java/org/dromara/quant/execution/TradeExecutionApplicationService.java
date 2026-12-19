@@ -142,9 +142,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         }
         String closeSide = position.quantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.side()) ? "BUY" : "SELL";
         String positionSide = normalizePositionSide(exchangeCredential, closeSide, position.side());
-        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credential.getId()));
         ExecutionResult result = executionPort.close(new ClosePositionCommand(credential.getId(), null, null, exchangeCredential, request.getSymbol(), closeSide, "MARKET", request.getQuantity(),
-            null, positionSide, request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, risk, true)));
+            null, positionSide, request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, null, true)));
         if (result.orderId() != null) {
             String direction = position.quantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.side()) ? "SHORT" : "LONG";
             try {
@@ -228,9 +227,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, positionSide);
-        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
-            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, null, true),
             credentialRuntimeVersion, null, null, paperClosePrice, paperPositionId, positionId, positionCycleKey));
     }
 
@@ -260,12 +258,10 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, direction);
-        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>()
-            .eq(QuantRiskConfig::getCredentialId, reservation.getCredentialId()));
         return executionPort.close(new ClosePositionCommand(credential.getId(), reservation.getStrategyId(),
             reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
             reservation.getTargetQuantity(), null, resolvedPositionSide, reservation.getIdempotencyKey(),
-            credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            credential.getRunMode(), symbolRule(symbolEntity), safety(credential, null, true),
             credentialRuntimeVersion, reservation.getId(), claimToken, paperClosePrice, null,
             reservation.getPositionId(), reservation.getPositionCycleKey()));
     }

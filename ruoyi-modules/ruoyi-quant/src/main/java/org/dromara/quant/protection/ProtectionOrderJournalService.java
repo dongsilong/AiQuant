@@ -321,7 +321,7 @@ public class ProtectionOrderJournalService {
         if ((order.getId() == null ? orders.insert(order) : orders.updateById(order)) != 1) {
             throw new IllegalStateException("保护单子订单未可靠入账");
         }
-        if ("LIVE".equalsIgnoreCase(credential.runMode())) {
+        if ("LIVE".equalsIgnoreCase(credential.runMode()) || "TESTNET".equalsIgnoreCase(credential.runMode())) {
             intents.recordVerifiedProtectionChild(local.getCredentialId(), local.getStrategyId(), local.getStrategyInstanceId(),
                 local.getSymbol(), local.getPositionCycleKey(), local.getPositionSide(), child.side(),
                 child.orderId(), child.clientOrderId());

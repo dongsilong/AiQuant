@@ -1,5 +1,6 @@
 package org.dromara.quant.execution;
 
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.mapper.LiveOrderDispatchMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -24,6 +25,7 @@ import java.util.Objects;
  * it cannot recall an HTTP request that has already left the process.
  */
 @Service
+@Slf4j
 public class LiveOrderDispatcher {
     private final LiveOrderDispatchMapper mapper;
     private final TransactionTemplate transaction;
@@ -78,9 +80,12 @@ public class LiveOrderDispatcher {
             return transaction.execute(status -> {
                 mapper.ensureGuard(credentialId, normalized);
                 if (mapper.claim(credentialId, normalized, key) != 1) {
-                    boolean occupied = mapper.activeDispatch(credentialId, normalized) != null;
-                    throw new DispatchBlockedException(occupied ? DispatchFailureReason.DISPATCH_SLOT_OCCUPIED : DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED,
-                        occupied ? "同账户交易对存在未完成交易所操作，配置未发送" : "LIVE 配置派发槽未能取得，配置未发送");
+                    var active = mapper.activeDispatch(credentialId, normalized);
+                    if (active != null) {
+                        logOccupiedDispatch(credentialId, normalized, "CONFIG_SETTINGS", active);
+                        throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, "同账户交易对存在未完成交易所操作，配置未发送");
+                    }
+                    throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "LIVE 配置派发槽未能取得，配置未发送");
                 }
                 java.util.Map<String, Object> intent = mapper.settingsIntent(credentialId, normalized);
                 if (intent == null || intent.isEmpty()) {
@@ -202,8 +207,9 @@ public class LiveOrderDispatcher {
                     : computeEpoch == null ? mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch)
                     : mapper.claimWithLeases(credentialId, normalized, key, instanceId, strategyId, epoch, computeEpoch);
                 if (claimed != 1) {
-                    boolean slotOccupied = mapper.activeDispatch(credentialId, normalized) != null;
-                    if (slotOccupied) {
+                    var active = mapper.activeDispatch(credentialId, normalized);
+                    if (active != null) {
+                        logOccupiedDispatch(credentialId, normalized, operation, active);
                         throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, "同账户交易对存在未完成交易所操作，订单未发送");
                     }
                     if (instanceId != null && (computeEpoch == null ? mapper.validStrategyLeaseCount(credentialId, normalized, instanceId, epoch) : mapper.validStrategyLeasesCount(credentialId, normalized, instanceId, strategyId, epoch, computeEpoch)) != 1L) {
@@ -248,6 +254,15 @@ public class LiveOrderDispatcher {
                     "LIVE 配置派发持久化失败，拒绝修改交易所", failure);
             }
             throw failure;
+        }
+    }
+
+    private static void logOccupiedDispatch(Long credentialId, String symbol, String requestedOperation,
+                                            java.util.Map<String, Object> active) {
+        if (log.isDebugEnabled()) {
+            log.debug("交易派发槽已占用 credentialId={} symbol={} requestedOperation={} occupyingOperation={} dispatchStatus={} occupiedSeconds={}",
+                credentialId, symbol, requestedOperation, stringValue(active, "operationType"),
+                stringValue(active, "dispatchStatus"), stringValue(active, "occupiedSeconds"));
         }
     }
 

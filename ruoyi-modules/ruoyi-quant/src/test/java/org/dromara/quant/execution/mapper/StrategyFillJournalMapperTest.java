@@ -120,6 +120,14 @@ class StrategyFillJournalMapperTest {
         assertEquals(1, mapper.updateStatus(1L, "WAITING_ORDER", "missing local order"));
         assertEquals(1, mapper.countUnresolved(2L));
         assertEquals("WAITING_ORDER", mapper.selectUnresolved(2L, "BTCUSDT", 10).getFirst().getAttributionStatus());
+        var starts = raw.getTradeTime();
+        assertEquals(0, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "LONG", starts, 7L));
+        assertEquals(0, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "SHORT", starts.plusSeconds(1), 7L));
+        assertEquals(1, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "SHORT", starts, 7L));
+        assertEquals(1, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "LONG", starts.plusSeconds(1), 4L));
+        jdbc.update("UPDATE quant_strategy_fill_journal SET position_side=NULL, trade_time=NULL WHERE id=1");
+        assertEquals(1, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "LONG", starts.plusSeconds(1), 7L));
+        jdbc.update("UPDATE quant_strategy_fill_journal SET position_side='SHORT', trade_time=? WHERE id=1", starts);
         assertEquals(1, jdbc.queryForObject("SELECT attempt_count FROM quant_strategy_fill_journal WHERE id=1", Integer.class));
         assertEquals(1, mapper.updateStatus(1L, "ATTRIBUTED", null));
         assertEquals(0, mapper.countUnresolved(2L));
@@ -136,5 +144,6 @@ class StrategyFillJournalMapperTest {
         assertEquals(1, mapper.updateStatus(1L, "CONFLICT", "conflict details refreshed"));
         assertEquals("conflict details refreshed", mapper.selectByKey(2L, "BTCUSDT", 3L).getStatusReason());
         assertEquals(1, mapper.countUnresolved(2L));
+        assertEquals(1, mapper.countUnresolvedForHedgeClose(2L, "BTCUSDT", "LONG", starts.plusSeconds(1), 7L));
     }
 }

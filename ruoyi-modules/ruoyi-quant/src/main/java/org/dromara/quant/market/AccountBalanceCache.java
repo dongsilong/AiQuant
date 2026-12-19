@@ -73,7 +73,7 @@ public class AccountBalanceCache {
     public SnapshotView requireSnapshotView(Long id) {
         Account account = accounts.get(id);
         if (account == null) {
-            throw new OpenCapacityService.CapacityBlockedException("账户余额缓存未初始化，等待账户私有数据流建立");
+            throw new SnapshotUnavailableException("账户余额缓存未初始化，等待账户私有数据流建立");
         }
         synchronized (account) {
             boolean healthy = account.healthy.getAsBoolean();
@@ -85,7 +85,13 @@ public class AccountBalanceCache {
                 : !healthy ? "账户私有数据流不健康"
                 : account.snapshot == null ? "账户余额快照缺失"
                 : "账户余额快照已过期";
-            throw new OpenCapacityService.CapacityBlockedException(reason + "，等待后台校准及新的行情");
+            throw new SnapshotUnavailableException(reason + "，等待后台校准及新的行情");
+        }
+    }
+
+    public static final class SnapshotUnavailableException extends OpenCapacityService.CapacityBlockedException {
+        public SnapshotUnavailableException(String reason) {
+            super(reason);
         }
     }
 
@@ -152,17 +158,21 @@ public class AccountBalanceCache {
                     if (balance == null || balance.availableBalance() == null || balance.availableBalance().signum() < 0) {
                         throw new IllegalStateException("可用余额响应无效");
                     }
+                    boolean accepted;
                     synchronized (account) {
-                        if (accounts.get(id) == account && account.connected && account.healthy.getAsBoolean() && revision == account.revision && System.nanoTime() - started < MAX_AGE) {
+                        accepted = accounts.get(id) == account && account.connected && account.healthy.getAsBoolean()
+                            && revision == account.revision && System.nanoTime() - started < MAX_AGE;
+                        if (accepted) {
                             long snapshotAt = System.nanoTime();
                             account.snapshot = new AccountBalanceSnapshot(id, balance.availableBalance(), balance.marginBalance(), covered, snapshotAt + MAX_AGE);
                             account.snapshotAt = snapshotAt;
                         }
                         account.failures = 0;
-                        account.retryAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1000 + Math.floorMod(id, 1000));
+                        // 按请求开始时间限频，已被流事件作废的慢响应结束后无需再等一轮冷却。
+                        account.retryAt = started + TimeUnit.MILLISECONDS.toNanos(1000 + Math.floorMod(id, 1000));
                     }
                     log.debug("账户余额后台校准 credentialId={} elapsedMillis={} snapshotAccepted={}", id, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
-                        revision == account.revision);
+                        accepted);
                 } catch (Exception ex) {
                     synchronized (account) {
                         if (!(ex instanceof org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException) || account.snapshot == null || !account.snapshot.fresh()) {

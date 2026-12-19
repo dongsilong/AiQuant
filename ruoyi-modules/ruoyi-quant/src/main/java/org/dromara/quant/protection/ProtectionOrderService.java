@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -109,6 +110,59 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         return protectionJournal.confirmedFillSince(credentialId, position.getId(), position.getProtectionCycleKey(),
             position.getSymbol(), position.getPositionSide(), previousUpdatedAt, expectedQuantity);
+    }
+
+    @Override
+    public ProtectionOrderJournalService.ConfirmedProtectionFill recoverConfirmedFillSince(
+        Long credentialId, QuantPosition position, LocalDateTime previousUpdatedAt, BigDecimal expectedQuantity) {
+        var verified = confirmedFillSince(credentialId, position, previousUpdatedAt, expectedQuantity);
+        if (verified != null || credentialId == null || position == null || position.getId() == null
+            || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
+            || previousUpdatedAt == null || expectedQuantity == null || expectedQuantity.signum() <= 0) {
+            return verified;
+        }
+        var candidates = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, position.getId())
+            .eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey())
+            .eq(QuantProtectionOrder::getSymbol, position.getSymbol())
+            .eq(QuantProtectionOrder::getPositionSide, position.getPositionSide())
+            .in(QuantProtectionOrder::getStatus, "WORKING", "NEW", "ACCEPTED", "TRIGGERING", "TRIGGERED", "UNKNOWN", "MISSING"));
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        var credential = executionApplicationService.requireExchangeCredential(credentialId);
+        for (var order : candidates) {
+            coordinated(credentialId, position, order.getProtectionType(), () -> {
+                var actual = gateway.queryProtectionOrder(credential, order.getExchangeOrderId(),
+                    order.getClientOrderId(), order.getSymbol(), order.getCreatedAtEpochMillis());
+                if (actual != null && "FINISHED".equalsIgnoreCase(actual.status())) {
+                    checkTargetLease();
+                    persistVerifiedTriggeredProtection(credentialId, order, credential, actual);
+                }
+                return null;
+            });
+        }
+        return confirmedFillSince(credentialId, position, previousUpdatedAt, expectedQuantity);
+    }
+
+    @Override
+    public boolean hasRejectedHardStop(Long credentialId, Long positionId, String cycleKey) {
+        var protections = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId)
+            .eq(QuantProtectionOrder::getPositionCycleKey, cycleKey));
+        boolean rejectedHardStop = false;
+        for (var protection : protections) {
+            if ("REJECTED".equals(protection.getStatus()) && protection.getExchangeOrderId() == null
+                && protection.getExecutedQuantity() != null && protection.getExecutedQuantity().signum() == 0) {
+                rejectedHardStop |= "HARD_STOP".equals(protection.getProtectionType());
+            } else if (UNRESOLVED_STATUSES.contains(protection.getStatus())
+                || Set.of("TRIGGERING", "TRIGGERED", "PARTIALLY_FILLED").contains(protection.getStatus())) {
+                return false;
+            }
+        }
+        return rejectedHardStop;
     }
 
     private LiveOrderDispatcher requireLiveDispatcher() {
@@ -1324,6 +1378,11 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential) {
         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
             local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
+        return persistVerifiedTriggeredProtection(credentialId, local, credential, actual);
+    }
+
+    private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
+                                                     ExchangeGateway.ProtectionOrderSnapshot actual) {
         if (actual == null || !"FINISHED".equalsIgnoreCase(actual.status()) || actual.algoId() == null || actual.algoId() <= 0
             || actual.actualOrderId() == null || actual.actualOrderId() <= 0
             || !Objects.equals(local.getClientOrderId(), actual.clientAlgoId())
@@ -1376,6 +1435,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || !matchesReduceOnly(child.positionSide(), child.reduceOnly()) || Boolean.TRUE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单未能证明身份一致且成交子单已终结");
         }
+        checkTargetLease();
         if (protectionJournal != null) {
             protectionJournal.bindChild(credential, local, actual, child, priorExecuted);
         }
@@ -1902,10 +1962,6 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return price;
         }
         return QuantityNormalizer.protectionPrice(price, rule(credentialId, position.getSymbol()), position.getPositionSide(), orderType);
-    }
-
-    private BigDecimal normalizePrice(Long credentialId, String symbol, BigDecimal price, boolean live) {
-        return price == null || !live ? price : QuantityNormalizer.price(price, rule(credentialId, symbol));
     }
 
     /**

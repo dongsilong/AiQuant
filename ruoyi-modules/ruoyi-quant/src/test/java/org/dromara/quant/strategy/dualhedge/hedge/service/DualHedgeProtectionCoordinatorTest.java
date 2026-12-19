@@ -136,6 +136,30 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void immediateStopRejectionDoesNotBlockAConcurrentFullCloseOfTheSameCycle() {
+        var longPosition = position(12L, "LONG");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionId(12L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(BigDecimal.ONE);
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG"))
+            .thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, longPosition,
+                new BigDecimal("0.03"), state))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "LONG", "CLOSING"));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        when(hedgeCloseService.hasExistingFullClose(1L, "LONG", 12L, "long-cycle")).thenReturn(true);
+
+        assertFalse(coordinator.ensureHardStop(1L, "LONG"));
+
+        verify(hedgeCloseService, never()).beginLegClose(anyLong(), anyString(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyString());
+        verifyNoInteractions(stateService, tradeNotifications);
+    }
+
+    @Test
     void routesImmediatelyTriggeredStopUsingRefreshedPositionQuantity() {
         var initialPosition = position(12L, "SHORT");
         var refreshedPosition = position(12L, "SHORT");

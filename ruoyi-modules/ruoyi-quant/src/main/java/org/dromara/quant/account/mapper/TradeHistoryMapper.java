@@ -15,5 +15,7 @@ public interface TradeHistoryMapper {
                                                 @Param("fromTime") LocalDateTime fromTime, @Param("afterOrderId") Long afterOrderId,
                                                 @Param("limit") int limit);
 
-    List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
+    List<String> selectSymbolsWithMissingOrderFacts(@Param("credentialId") Long credentialId,
+                                                   @Param("fromTime") LocalDateTime fromTime);
+
 }

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -76,8 +77,10 @@ public class DualHedgeRuntimeAdmissionFactsService {
         Classification classification;
         if (conflict) {
             classification = Classification.CONFLICT;
-        } else if (hasOpenPosition(longPosition) || hasOpenPosition(shortPosition)) {
-            // 已确认持仓必须继续进入保护管理；另一腿的 UNKNOWN/未完成事实仍阻止新开仓。
+        } else if (hasOpenPosition(longPosition) || hasOpenPosition(shortPosition)
+            || hasReservedStopClose(longPosition, "LONG", rounds, executions)
+            || hasReservedStopClose(shortPosition, "SHORT", rounds, executions)) {
+            // 已确认持仓和身份完整的紧急平仓预留需要持仓管理，才能在重启后继续处理。
             classification = Classification.POSITION_MANAGEMENT_REQUIRED;
         } else if (requiresRecovery(longPosition) || requiresRecovery(shortPosition)
             || !executions.isEmpty() || hasUnresolvedRound(rounds)) {
@@ -124,6 +127,26 @@ public class DualHedgeRuntimeAdmissionFactsService {
     private boolean hasOpenPosition(QuantStrategyPositionState state) {
         return state != null && "OPEN".equals(state.getStatus())
             && state.getPositionQty() != null && state.getPositionQty().signum() > 0;
+    }
+
+    private boolean hasReservedStopClose(QuantStrategyPositionState state, String legKey,
+                                          List<QuantStrategyHedgeRound> rounds, List<QuantExecutionRecord> executions) {
+        if (state == null || state.getPositionId() == null
+            || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())
+            || (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
+                && !DualHedgeStopCloseIntent.hasIdentity(state.getPositionId(), state.getPositionCycleKey(),
+                    state.getPendingIdempotencyKey(), state.getPendingClientOrderId()))) {
+            return false;
+        }
+        return rounds.stream().anyMatch(round -> "CLOSING".equals(round.getStatus())
+            && Objects.equals(round.getInstanceId(), state.getInstanceId())
+            && ("LONG".equals(legKey)
+                ? "CLOSING".equals(round.getLongLegStatus()) && state.getPositionId().equals(round.getLongPositionId())
+                : "CLOSING".equals(round.getShortLegStatus()) && state.getPositionId().equals(round.getShortPositionId()))
+            && executions.stream().anyMatch(record -> Objects.equals(round.getCredentialId(), record.getCredentialId())
+                && Objects.equals(round.getStrategyId(), record.getStrategyId())
+                && Objects.equals(round.getSymbol(), record.getSymbol())
+                && DualHedgeStopCloseIntent.matchesReservation(state, record)));
     }
 
     private boolean hasUnresolvedRound(List<QuantStrategyHedgeRound> rounds) {

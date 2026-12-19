@@ -184,7 +184,10 @@ public class TradingPreparationService {
             }
         }
         String detail;
+        boolean loadingExpectedSettings;
         synchronized (state) {
+            loadingExpectedSettings = state.loading != null && state.leverage == leverage
+                && state.marginMode.equals(normalizedMode);
             detail = "configured=" + state.configured
                 + ", loading=" + (state.loading != null)
                 + ", loadingStage=" + state.loadingStage
@@ -201,6 +204,9 @@ public class TradingPreparationService {
         }
         String ex = "交易设置未准备好或已变化，等待后台校准及新的行情: symbol=" + symbol + ", leverage=" + leverage
             + ", marginMode=" + normalizedMode + ", preparation={" + detail + "}";
+        if (loadingExpectedSettings) {
+            throw new org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot.PreparationInProgressException(ex);
+        }
         throw new OpenCapacityService.CapacityBlockedException(ex);
     }
 
@@ -219,6 +225,19 @@ public class TradingPreparationService {
             if (!prepared.equals(state.prepared) || System.nanoTime() >= prepared.expiresAtNanos()) {
                 throw new OpenCapacityService.CapacityBlockedException("交易准备令牌已失效或配置已变化，拒绝创建双腿入场轮次");
             }
+        }
+    }
+
+    private void requireBalanceAfterRefresh(Long id) {
+        try {
+            balances.requireSnapshot(id);
+        } catch (OpenCapacityService.CapacityBlockedException unavailable) {
+            // 后台准备共享同一账户的在途校准，完成后重新核实快照。
+            CompletableFuture<Void> balanceRefresh = balances.refresh(id);
+            if (balanceRefresh != null) {
+                balanceRefresh.join();
+            }
+            balances.requireSnapshot(id);
         }
     }
 
@@ -252,16 +271,7 @@ public class TradingPreparationService {
                         }
                         stage = "BALANCE_SNAPSHOT";
                         updateLoadingStage(state, stage);
-                        try {
-                            balances.requireSnapshot(state.id);
-                        } catch (OpenCapacityService.CapacityBlockedException unavailable) {
-                            // 首次快照可能正在由账户连接事件异步校准；等待同一账户的刷新任务，避免把准备失败推迟到下一轮行情。
-                            CompletableFuture<Void> balanceRefresh = balances.refresh(state.id);
-                            if (balanceRefresh != null) {
-                                balanceRefresh.join();
-                            }
-                            balances.requireSnapshot(state.id);
-                        }
+                        requireBalanceAfterRefresh(state.id);
                         stage = "POSITION_SNAPSHOT";
                         updateLoadingStage(state, stage);
                         var active = positions.requirePositions(state.id);
@@ -464,11 +474,11 @@ public class TradingPreparationService {
                                 throw new IllegalStateException("Binance 账户配置漂移或无法核实，拒绝续期交易准备令牌");
                             }
                         }
+                        stage = "FINAL_BALANCE_SNAPSHOT";
+                        updateLoadingStage(state, stage);
+                        requireBalanceAfterRefresh(state.id);
                         synchronized (state) {
                             if (states.get(key) == state && revision == state.revision) {
-                                stage = "FINAL_BALANCE_SNAPSHOT";
-                                updateLoadingStage(state, stage);
-                                balances.requireSnapshot(state.id);
                                 state.configured = true;
                                 state.liveFailures = null;
                                 state.checkedAt = System.nanoTime();

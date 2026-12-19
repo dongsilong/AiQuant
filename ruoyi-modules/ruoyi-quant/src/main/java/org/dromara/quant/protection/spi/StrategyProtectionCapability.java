@@ -67,6 +67,14 @@ public interface StrategyProtectionCapability {
         Long credentialId, QuantPosition position, LocalDateTime previousUpdatedAt, BigDecimal expectedQuantity
     );
 
+    /** 补查同一周期已提交保护单的终态事实，再核验精确子单成交。 */
+    org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill recoverConfirmedFillSince(
+        Long credentialId, QuantPosition position, LocalDateTime previousUpdatedAt, BigDecimal expectedQuantity
+    );
+
+    /** 同周期硬止损已被明确拒绝且没有交易所订单身份。 */
+    boolean hasRejectedHardStop(Long credentialId, Long positionId, String cycleKey);
+
     int confirmedStep(Long credentialId, QuantPosition position);
 
     int confirmedProtectionStep(Long credentialId, QuantPosition position, String protectionType);

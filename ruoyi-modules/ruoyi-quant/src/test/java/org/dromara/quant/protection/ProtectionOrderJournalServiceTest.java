@@ -323,10 +323,12 @@ class ProtectionOrderJournalServiceTest {
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
     }
 
-    @Test
-    void hedgeChildAlsoRecordsImmutableCloseRole() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"LIVE", "TESTNET"})
+    void hedgeChildAlsoRecordsImmutableCloseRole(String runMode) {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
-        assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L, "LONG", false), BigDecimal.ZERO));
+        var exchangeCredential = new ExchangeGateway.Credential("test", "test", "HMAC", runMode);
+        assertTrue(journal.bindChild(exchangeCredential, local(), actual("LONG"), child(91L, "LONG", false), BigDecimal.ZERO));
         var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
         verify(orders).insert(saved.capture());
         assertFalse(saved.getValue().getReduceOnly());

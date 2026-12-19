@@ -44,6 +44,9 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             execution, protections, positions, transactions);
 
     DualHedgeProtectionCloseRecoveryServiceTest() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new org.apache.ibatis.session.Configuration(), "hedge-protection-position"), QuantPosition.class);
         when(transactions.getTransaction(any(TransactionDefinition.class))).thenReturn(new SimpleTransactionStatus());
     }
 
@@ -109,7 +112,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
 
-        verify(protections).confirmedFillSince(
+        verify(protections).recoverConfirmedFillSince(
             eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), eq(new BigDecimal("0.8")));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
             7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2.5"), 3,
@@ -131,7 +134,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
 
-        verify(protections).confirmedFillSince(
+        verify(protections).recoverConfirmedFillSince(
             eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             argThat((BigDecimal quantity) -> quantity != null && quantity.compareTo(BigDecimal.ONE) == 0));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
@@ -150,7 +153,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
         when(positions.selectById(22L)).thenReturn(position(22L, "SHORT"));
         when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
-        when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(BigDecimal.ONE))).thenReturn(protectionFill(BigDecimal.ONE));
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "SHORT", "short-cycle"))
             .thenReturn(java.util.Map.of("invalid_role_count", 0L,
@@ -281,7 +284,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             new RuntimeCredentialSnapshot(3L, "TESTNET", "0", 1L));
         when(positions.selectById(11L)).thenReturn(position(11L, "LONG"));
         when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
-        when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(BigDecimal.ONE))).thenReturn(null);
 
         service.reconcile(7L);
@@ -309,7 +312,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(positions.update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class)))
             .thenReturn(1);
         when(execution.queryPositionsForRuntime(3L)).thenReturn(exchangePositions);
-        when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             argThat((BigDecimal quantity) -> quantity != null
                 && quantity.compareTo(confirmedProtectionQuantity) == 0)))
             .thenReturn(protectionFill(confirmedProtectionQuantity));

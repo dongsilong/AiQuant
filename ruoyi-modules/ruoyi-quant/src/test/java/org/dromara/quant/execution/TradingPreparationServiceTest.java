@@ -86,6 +86,37 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void finalPreparationWaitsForBalanceInvalidatedDuringRuleQuery() throws Exception {
+        ready();
+        var snapshot = new AccountBalanceSnapshot(1L, BigDecimal.TEN, Set.of(),
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+        var refresh = new java.util.concurrent.CompletableFuture<Void>();
+        var balanceInvalidated = new java.util.concurrent.atomic.AtomicBoolean();
+        when(balances.requireSnapshot(1L)).thenAnswer(call -> {
+            if (balanceInvalidated.get() && !refresh.isDone()) {
+                throw new AccountBalanceCache.SnapshotUnavailableException("账户余额快照缺失");
+            }
+            return snapshot;
+        });
+        when(balances.refresh(1L)).thenReturn(refresh);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10)).thenAnswer(call -> {
+                balanceInvalidated.set(true);
+                return new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10);
+            });
+
+        var preparation = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
+        verify(balances, timeout(1_000)).refresh(1L);
+        assertFalse(preparation.isDone());
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        refresh.complete(null);
+        preparation.get(2, TimeUnit.SECONDS);
+
+        assertNotNull(service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+    }
+
+    @Test
     void balanceSnapshotGateFailurePreservesItsActualReason() throws Exception {
         var reason = "账户私有数据流未连接，等待后台校准及新的行情";
         when(balances.requireSnapshot(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException(reason));
@@ -569,7 +600,7 @@ class TradingPreparationServiceTest {
         assertTrue(started.await(1, TimeUnit.SECONDS));
         assertTimeoutPreemptively(java.time.Duration.ofMillis(200), () -> assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> service.requireReady(1L,
             "BTCUSDT", 10, "ISOLATED")));
-        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+        var blocked = assertThrows(org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot.PreparationInProgressException.class,
             () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
         assertTrue(blocked.getMessage().contains("loadingStage=POSITION_MODE"));
         assertTrue(blocked.getMessage().contains("loadingElapsedMillis="));

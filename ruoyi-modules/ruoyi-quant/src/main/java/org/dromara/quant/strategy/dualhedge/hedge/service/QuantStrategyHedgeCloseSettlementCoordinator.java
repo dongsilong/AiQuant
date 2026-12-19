@@ -8,6 +8,7 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import java.time.ZoneId;
 import org.dromara.quant.execution.ExecutionRecordService;
@@ -51,15 +52,20 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
         }
         String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
         Long positionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
-        String idempotencyKey = "LONG".equals(legKey)
-            ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
-        String clientOrderId = "LONG".equals(legKey)
-            ? round.getLongClientOrderId() : round.getShortClientOrderId();
-        if (!"CLOSING".equals(legStatus) || positionId == null
-            || idempotencyKey == null || idempotencyKey.isBlank()
-            || clientOrderId == null || clientOrderId.isBlank()) {
+        if (!"CLOSING".equals(legStatus) || positionId == null) {
             return false;
         }
+
+        // 轮次两腿的幂等键属于开仓。先读取平仓意图，再按原顺序锁执行记录和持仓。
+        var pending = positionStateService.findByInstance(round.getInstanceId(), legKey);
+        if (pending == null || !positionId.equals(pending.getPositionId())
+            || !"EXIT_PENDING".equals(pending.getStatus())
+            || pending.getPendingIdempotencyKey() == null || pending.getPendingIdempotencyKey().isBlank()
+            || pending.getPendingClientOrderId() == null || pending.getPendingClientOrderId().isBlank()) {
+            return false;
+        }
+        String idempotencyKey = pending.getPendingIdempotencyKey();
+        String clientOrderId = pending.getPendingClientOrderId();
 
         QuantExecutionRecord execution = executionRecordService.findForUpdate(
             round.getCredentialId(), idempotencyKey);
@@ -77,7 +83,13 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             || !("CLOSE".equals(state.getPendingAction()) || "FIRST_TAKE_PROFIT".equals(state.getPendingAction()))
             || state.getPendingOrderId() != null || state.getPositionQty() == null
             || state.getPositionQty().signum() <= 0
-            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getRecoveryRequired())
+                && (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
+                    || execution.getTargetQuantity().compareTo(state.getPositionQty()) != 0)
             || execution.getTargetQuantity().compareTo(state.getPositionQty()) > 0) {
             return false;
         }

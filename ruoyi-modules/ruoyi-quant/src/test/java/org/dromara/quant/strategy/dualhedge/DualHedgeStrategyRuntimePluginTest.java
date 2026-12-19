@@ -72,6 +72,13 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator = mock(DualHedgeRuntimeRecoveryCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFactsService =
             mock(DualHedgeRuntimeAdmissionFactsService.class);
+        when(admissionFactsService.inspect(11L)).thenReturn(
+            new DualHedgeRuntimeAdmissionFactsService.Inspection(11L,
+                DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+                null, null, java.util.List.of(), java.util.List.of()),
+            new DualHedgeRuntimeAdmissionFactsService.Inspection(11L,
+                DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR,
+                null, null, java.util.List.of(), java.util.List.of()));
         MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
         AutoCloseable subscription = mock(AutoCloseable.class);
         DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
@@ -116,10 +123,13 @@ class DualHedgeStrategyRuntimePluginTest {
             any(), any(), any());
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
             new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+        verify(admissionFactsService, org.mockito.Mockito.times(2)).inspect(11L);
         verify(signalSession, org.mockito.Mockito.times(1)).start(eq(plugin), eq(context), eq(22L),
             eq("TESTNET"), eq("BTCUSDT"), any(), any(), any());
-        // 准入关闭时先尝试旧轮次清理租约；模拟首次申请失败后，准入恢复时开仓路径会再次申请。
-        verify(leaseService, org.mockito.Mockito.times(2))
+        // 清理未完成时继续只做旧轮次核验，事实清晰后开仓路径才再次申请租约。
+        verify(leaseService, org.mockito.Mockito.times(3))
             .acquireComputeLease(eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
         verify(executionService, org.mockito.Mockito.never()).prepareOpenForRuntime(
             eq(22L), eq("BTCUSDT"), eq(10), eq("ISOLATED"));

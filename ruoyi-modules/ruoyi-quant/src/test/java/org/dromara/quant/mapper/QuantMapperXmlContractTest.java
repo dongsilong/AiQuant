@@ -37,4 +37,17 @@ class QuantMapperXmlContractTest {
 
         assertTrue(parsedStatements > 0, "Quant Mapper XML statements must be registered");
     }
+
+    @Test
+    void terminatingUnsentCloseAfterProtectionFillChecksClaimExpiryInSql() throws Exception {
+        String resource = "mapper/quant/QuantExecutionRecordMapper.xml";
+        var configuration = new Configuration();
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        String statement = "org.dromara.quant.execution.mapper.QuantExecutionRecordMapper.failReservedManualCloseAfterProtectionFill";
+        String sql = configuration.getMappedStatement(statement).getBoundSql(java.util.Map.of()).getSql();
+        assertTrue(sql.contains("claim_until <= ?"));
+        assertFalse(sql.contains("&lt;"));
+    }
 }

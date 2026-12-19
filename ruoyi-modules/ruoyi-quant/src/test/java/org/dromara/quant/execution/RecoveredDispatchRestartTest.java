@@ -43,6 +43,9 @@ class RecoveredDispatchRestartTest {
     }
 
     private void prepare(QuantExecutionRecord x, ExchangeGateway.OrderSnapshot fact, boolean ledgerPersisted) {
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+            new org.apache.ibatis.session.Configuration(), "recovered-dispatch-test");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, QuantExecutionRecord.class);
         when(mapper.selectList(any())).thenReturn(List.of());
         when(mapper.strandedRecoveredDispatches()).thenReturn(List.of(x));
         var c = new QuantCredential();

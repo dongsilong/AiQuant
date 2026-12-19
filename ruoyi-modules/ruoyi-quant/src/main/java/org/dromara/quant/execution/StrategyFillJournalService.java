@@ -262,6 +262,20 @@ public class StrategyFillJournalService {
         return journal.countUnresolvedBySymbol(credentialId, symbol.trim().toUpperCase(Locale.ROOT));
     }
 
+    /** Count unresolved facts that could still affect the hedge leg being settled. */
+    public long countUnresolvedForHedgeClose(Long credentialId, String symbol, String legKey,
+                                             LocalDateTime cycleNotBefore, Long orderId) {
+        if (cycleNotBefore == null) {
+            return countUnresolved(credentialId, symbol);
+        }
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()
+            || !"LONG".equals(legKey) && !"SHORT".equals(legKey) || orderId == null || orderId <= 0) {
+            throw new IllegalArgumentException("统计双向平仓待归属成交缺少账户、交易对、腿或订单身份");
+        }
+        return journal.countUnresolvedForHedgeClose(credentialId, symbol.trim().toUpperCase(Locale.ROOT),
+            legKey, cycleNotBefore, orderId);
+    }
+
     private StrategyFillJournalRecord capture(ExchangeGateway.TradeSnapshot fill, Long credentialId) {
         if (fill == null || credentialId == null || credentialId <= 0 || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0) {
             throw new IllegalStateException("缺少账户、交易对或交易所成交 ID，无法持久化原始成交");

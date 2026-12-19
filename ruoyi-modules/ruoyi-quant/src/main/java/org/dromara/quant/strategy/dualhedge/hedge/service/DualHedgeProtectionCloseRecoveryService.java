@@ -202,12 +202,12 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
-        // 成交分配只包含策略本地 OPEN/CLOSE；保护子单单独记账，因此用周期总成交净额求保护成交累计量。
+        // local_close_qty 排除了保护子单，用周期总成交净额求保护成交累计量。
         BigDecimal expectedProtectionExecuted = openQuantity.subtract(localCloseQuantity).subtract(remainingQuantity);
         if (expectedProtectionExecuted.signum() <= 0 || state.getOpenedAt() == null) {
             return null;
         }
-        var fill = protectionService.confirmedFillSince(
+        var fill = protectionService.recoverConfirmedFillSince(
             round.getCredentialId(), position, state.getOpenedAt(), expectedProtectionExecuted);
         if (fill == null || fill.quantity() == null
             || fill.quantity().compareTo(expectedProtectionExecuted) != 0

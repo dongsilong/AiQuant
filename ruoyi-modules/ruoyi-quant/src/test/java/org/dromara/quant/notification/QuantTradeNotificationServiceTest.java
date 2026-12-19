@@ -755,7 +755,7 @@ class QuantTradeNotificationServiceTest {
         String payload = "{\"e\":\"ORDER_TRADE_UPDATE\",\"E\":" + eventMillis
             + ",\"T\":" + transactionMillis
             + ",\"o\":{\"s\":\"BTCUSDT\",\"i\":99,\"c\":\"close-99\","
-            + "\"x\":\"TRADE\",\"X\":\"FILLED\",\"z\":\"2\",\"T\":" + closeMillis + "}}";
+            + "\"ps\":\"LONG\",\"S\":\"SELL\",\"x\":\"TRADE\",\"X\":\"FILLED\",\"z\":\"2\",\"T\":" + closeMillis + "}}";
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             ((QuantNotification) invocation.getArgument(0)).setId(901L);
             return 1;
@@ -893,6 +893,26 @@ class QuantTradeNotificationServiceTest {
         verify(jdbc, timeout(3000)).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(931L), anyString(), eq("SENT"), any(), any(), any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"LONG, BUY", "SHORT, SELL"})
+    void hedgeOpeningEventDoesNotEnqueueCloseSnapshot(String positionSide, String side) {
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var jdbc = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), jdbc, gateway, mock(TaskExecutor.class));
+        var credential = new ExchangeGateway.Credential("test-key", "test-secret", "HMAC", "TESTNET");
+        var now = Instant.now();
+        String payload = """
+            {"o":{"s":"BTCUSDT","i":99,"c":"open-99","X":"FILLED","z":"2","T":%d,"ps":"%s","S":"%s"}}
+            """.formatted(now.toEpochMilli(), positionSide, side);
+
+        service.captureCloseSnapshotFromUserDataEvent(10L, credential,
+            new ExchangeGateway.UserDataEvent("ORDER_TRADE_UPDATE", now, payload));
+
+        verifyNoInteractions(mapper, gateway, jdbc);
     }
 
     @Test
@@ -1630,7 +1650,7 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
-    void confirmedExchangeOpenNotificationIsPersistedAsEventFactBeforeOutbox() throws Exception {
+    void confirmedExchangeNotificationsPersistExplicitEventFactsBeforeOutbox() throws Exception {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
                 "notification-exchange-event-test"), QuantNotification.class);
@@ -1650,22 +1670,28 @@ class QuantTradeNotificationServiceTest {
         credential.setRunMode("TESTNET");
         when(credentialMapper.selectById(10L)).thenReturn(credential);
 
-        var send = QuantTradeNotificationService.class.getDeclaredMethod("send", Long.class, String.class, String.class, String.class);
+        var send = QuantTradeNotificationService.class.getDeclaredMethod("sendTradeNotification", Long.class,
+            String.class, String.class, String.class, String.class, String.class, String.class);
         send.setAccessible(true);
-        Object result = send.invoke(service, 10L, "量化开仓通知 - BTCUSDT 做多", "已确认成交", "open-event-1");
-
-        assertEquals(true, result);
-        assertEquals(true, send.invoke(service, 10L, "量化平仓通知 - BTCUSDT 做多",
-            "平仓订单: 123, 456", "close-event-1"));
+        assertEquals(true, send.invoke(service, 10L, "open-event-1", "OPEN", "BTCUSDT", "short",
+            "已确认开仓", "已确认成交"));
+        assertEquals(true, send.invoke(service, 10L, "close-event-1", "CLOSE", "ETHUSDT", "LONG",
+            "已确认平仓", "平仓订单: 123, 456"));
+        assertEquals(true, send.invoke(service, 10L, "close-event-2", "CLOSE", "ETHUSDT", "LONG",
+            "已确认平仓", "平仓订单: 789"));
         var snapshots = ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
-        verify(eventRecorder, times(2)).record(snapshots.capture());
+        verify(eventRecorder, times(3)).record(snapshots.capture());
         assertEquals("OPEN", snapshots.getAllValues().get(0).eventType());
         assertEquals("EXCHANGE_ORDER", snapshots.getAllValues().get(0).eventSource());
         assertEquals("BTCUSDT", snapshots.getAllValues().get(0).symbol());
-        assertEquals("LONG", snapshots.getAllValues().get(0).direction());
+        assertEquals("SHORT", snapshots.getAllValues().get(0).direction());
         assertEquals("TESTNET", snapshots.getAllValues().get(0).runMode());
         assertEquals("CLOSE", snapshots.getAllValues().get(1).eventType());
         assertEquals("PROTECTION_ORDERS", snapshots.getAllValues().get(1).eventSource());
+        assertEquals("ETHUSDT", snapshots.getAllValues().get(1).symbol());
+        assertEquals("LONG", snapshots.getAllValues().get(1).direction());
+        assertEquals("CLOSE", snapshots.getAllValues().get(2).eventType());
+        assertEquals("EXCHANGE_ORDER", snapshots.getAllValues().get(2).eventSource());
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
 }

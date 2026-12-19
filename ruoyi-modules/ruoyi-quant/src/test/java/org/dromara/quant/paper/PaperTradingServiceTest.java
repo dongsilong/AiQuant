@@ -14,6 +14,8 @@ import org.dromara.quant.paper.mapper.QuantPaperAccountMapper;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 
@@ -95,9 +97,11 @@ class PaperTradingServiceTest {
         verify(atomic).refundMargin(91L, new BigDecimal("15"));
     }
 
-    @Test
-    void paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice(boolean paperEnabled) {
         var properties = paperEnabledProperties();
+        properties.getPaper().setEnabled(paperEnabled);
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
@@ -148,6 +152,10 @@ class PaperTradingServiceTest {
         verify(atomic, times(1)).settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO);
         verify(positions, times(1)).updateById(position);
         verify(executions, times(1)).updateById(record);
+        if (!paperEnabled) {
+            verifyNoInteractions(accounts);
+            assertThrows(IllegalStateException.class, () -> service.ensure(10L));
+        }
         var event = org.mockito.ArgumentCaptor.forClass(PaperTradeNotificationSnapshot.class);
         verify(recorder, times(2)).record(event.capture());
         assertEquals("CLOSE", event.getAllValues().getFirst().eventType());

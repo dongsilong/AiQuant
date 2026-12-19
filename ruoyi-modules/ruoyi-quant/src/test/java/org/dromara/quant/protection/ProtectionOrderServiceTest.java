@@ -272,7 +272,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void hedgeTriggeredProtectionPersistsExactChildWithoutReduceOnlyFlag() {
+    void hedgeRecoveryRefreshesWorkingProtectionAndPersistsExactTerminalChild() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
         local.setPositionCycleKey("cycle-a");
@@ -296,17 +296,26 @@ class ProtectionOrderServiceTest {
             "LONG", false, childCreatedAt, null);
         var journal = mock(ProtectionOrderJournalService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        position.setQuantity(BigDecimal.ZERO);
+        position.setProtectionCycleKey("cycle-a");
+        var openedAt = java.time.LocalDateTime.ofInstant(createdAt.minusSeconds(1), java.time.ZoneOffset.UTC);
+        var confirmed = new ProtectionOrderJournalService.ConfirmedProtectionFill(
+            BigDecimal.ONE, new BigDecimal("98.5"), triggerTime, List.of(777L));
+        when(mapper.selectList(any())).thenReturn(List.of(local), List.of());
+        when(journal.confirmedFillSince(1L, position.getId(), "cycle-a", "BTCUSDT", "LONG", openedAt, BigDecimal.ONE))
+            .thenReturn(null, confirmed);
         when(journal.priorProtectionExecutedAfter(eq(1L), eq(local), anyList(), eq(createdAt))).thenReturn(BigDecimal.ZERO);
         when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(actual);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);
 
-        Long algoId = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
-            "persistVerifiedTriggeredProtection", 1L, local, new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
+        var result = service.recoverConfirmedFillSince(1L, position, openedAt, BigDecimal.ONE);
 
-        assertEquals(55L, algoId);
+        assertEquals(confirmed, result);
         assertEquals("FINISHED", local.getStatus());
         assertEquals(BigDecimal.ONE, local.getExecutedQuantity());
         verify(journal).bindChild(any(), eq(local), eq(actual), eq(child), eq(BigDecimal.ZERO));
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(gateway, never()).placeProtectionOrder(any());
     }
 
     @Test

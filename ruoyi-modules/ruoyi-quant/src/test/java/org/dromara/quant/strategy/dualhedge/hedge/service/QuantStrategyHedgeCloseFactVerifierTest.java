@@ -15,6 +15,7 @@ import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRound
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class QuantStrategyHedgeCloseFactVerifierTest {
+    private static final LocalDateTime ENTRY_KLINE_OPEN = LocalDateTime.of(2026, 12, 10, 11, 30);
 
     private final QuantStrategyHedgeRoundMapper rounds = mock(QuantStrategyHedgeRoundMapper.class);
     private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
@@ -110,18 +112,17 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         assertEquals(new BigDecimal("2"), result.executedQuantity());
         assertEquals(new BigDecimal("8"), result.remainingQuantity());
         verify(fillSyncCursor, never()).isCompleteThrough(eq(10L), eq("BTCUSDT"), any());
-        verify(fillJournal).countUnresolved(10L, "BTCUSDT");
+        verify(fillJournal).countUnresolvedForHedgeClose(10L, "BTCUSDT", "LONG", ENTRY_KLINE_OPEN, 500L);
         verify(allocations).findAllocationsByOrder(10L, "BTCUSDT", 500L);
     }
 
     @Test
-    void blocksSettlementWhenAccountSymbolHasUnresolvedRawFills() {
+    void blocksSettlementWhenUnresolvedRawFillsCanAffectTheLegEvenAfterExactOrderSync() {
         stubBase("CONFIRMED", new BigDecimal("2"));
-        when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(1L);
+        when(fillJournal.countUnresolvedForHedgeClose(10L, "BTCUSDT", "LONG", ENTRY_KLINE_OPEN, 500L)).thenReturn(1L);
 
-        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
 
-        verify(fillJournal).countUnresolved(10L, "BTCUSDT");
         verifyNoInteractions(allocations);
     }
 
@@ -183,13 +184,41 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
     }
 
+    @Test
+    void settlesVerifiedStopCloseEvenWhileProtectionRecoveryIsPending() {
+        stubBase("RECOVERED", new BigDecimal("2"), true);
+
+        var result = verifier.verify(1L, "LONG");
+
+        assertEquals(new BigDecimal("2"), result.executedQuantity());
+        assertEquals(new BigDecimal("8"), result.remainingQuantity());
+        assertEquals("dualhedge-stop-trigger:101:cycle-a", result.pendingIdempotencyKey());
+    }
+
+    @Test
+    void protectionRecoveryDoesNotPermitAShortfallInStopCloseAttribution() {
+        stubBase("RECOVERED", BigDecimal.ONE, true);
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+        verify(allocations, never()).summarizeHedgePositionCycleFills(
+            anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
     private void stubBase(String executionStatus, BigDecimal allocatedQuantity) {
+        stubBase(executionStatus, allocatedQuantity, false);
+    }
+
+    private void stubBase(String executionStatus, BigDecimal allocatedQuantity, boolean stopClose) {
+        String key = stopClose ? "dualhedge-stop-trigger:101:cycle-a" : "close-key";
+        String client = stopClose ? "QHST101" : "client-close";
+        BigDecimal targetQuantity = stopClose ? BigDecimal.TEN : new BigDecimal("4");
         var round = new QuantStrategyHedgeRound();
         round.setId(1L);
         round.setCredentialId(10L);
         round.setStrategyId(20L);
         round.setInstanceId(30L);
         round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(ENTRY_KLINE_OPEN);
         round.setStatus("CLOSING");
         round.setVersion(12);
         round.setLongLegStatus("CLOSING");
@@ -205,10 +234,11 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         position.setPositionCycleKey("cycle-a");
         position.setStatus("EXIT_PENDING");
         position.setPendingAction("CLOSE");
-        position.setPendingIdempotencyKey("close-key");
-        position.setPendingClientOrderId("client-close");
+        position.setPendingIdempotencyKey(key);
+        position.setPendingClientOrderId(client);
         position.setPositionQty(new BigDecimal("10"));
-        position.setRecoveryRequired(false);
+        position.setRecoveryRequired(stopClose);
+        position.setProtectionRecoveryRequired(stopClose);
         position.setUnsafeRecovery(false);
         when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(position);
 
@@ -220,15 +250,14 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         execution.setOperationType("CLOSE");
         execution.setPositionId(101L);
         execution.setPositionCycleKey("cycle-a");
-        execution.setIdempotencyKey("close-key");
-        execution.setClientOrderId("client-close");
+        execution.setIdempotencyKey(key);
+        execution.setClientOrderId(client);
         execution.setExecutionStatus(executionStatus);
         execution.setExchangeOrderStatus("CANCELED");
         execution.setExchangeOrderId(500L);
-        execution.setTargetQuantity(new BigDecimal("4"));
-        when(executions.findForUpdate(10L, "close-key")).thenReturn(execution);
+        execution.setTargetQuantity(targetQuantity);
+        when(executions.findForUpdate(10L, key)).thenReturn(execution);
         when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(true);
-        when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(0L);
 
         var order = new QuantOrder();
         order.setCredentialId(10L);
@@ -236,13 +265,13 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         order.setExchangeOrderId(500L);
         order.setStrategyId(20L);
         order.setStrategyInstanceId(30L);
-        order.setClientOrderId("client-close");
+        order.setClientOrderId(client);
         order.setSide("SELL");
         order.setPositionSide("LONG");
         order.setReduceOnly(false);
         order.setClosePosition(false);
         order.setStatus("CANCELED");
-        order.setOriginalQuantity(new BigDecimal("4"));
+        order.setOriginalQuantity(targetQuantity);
         order.setExecutedQuantity(new BigDecimal("2"));
         order.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 10, 12, 0));
         when(orders.findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L)).thenReturn(order);
@@ -251,7 +280,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             "strategy_id", 20L, "strategy_instance_id", 30L,
             "position_side", "LONG", "fill_role", "CLOSE",
             "position_cycle_key", "cycle-a", "exchange_side", "SELL",
-            "client_order_id", "client-close"));
+            "client_order_id", client));
 
         when(allocations.findAllocationsByOrder(10L, "BTCUSDT", 500L)).thenReturn(List.of(Map.of(
             "strategy_id", 20L, "strategy_instance_id", 30L,

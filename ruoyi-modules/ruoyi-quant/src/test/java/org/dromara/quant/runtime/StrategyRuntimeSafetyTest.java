@@ -536,6 +536,29 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void disablingRuntimeStopsLocalProtectionForAnExistingPosition() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            assertNotNull(runtime.position);
+            var gateway = f.dependencies.get(ExchangeGateway.class);
+            var extensionCoordinator = f.dependencies.get(StrategyRuntimeExtensionCoordinator.class);
+            f.dependencies.get(QuantProperties.class).getRuntime().setEnabled(false);
+
+            f.service.supervise();
+            f.service.checkStaleMarketProtectionPrices();
+
+            assertTrue(runtime.closed);
+            assertEquals("OPEN", runtime.state.getStatus());
+            verify(extensionCoordinator).stopAll();
+            verify(gateway, never()).queryLastTradePrice(anyString(), anyString());
+            verify(f.plugin, never()).evaluateExit(any(), anyMap());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void publishesNewPositionPeakOnlyAfterStateSave() throws Exception {
         Fixture f = fixture();
         try {
@@ -4254,6 +4277,112 @@ class StrategyRuntimeSafetyTest {
             assertEquals(BigDecimal.ONE, state.getInitialPositionQty());
             assertEquals(new BigDecimal("110"), state.getHighestPriceSinceEntry());
             assertEquals(new BigDecimal("90"), state.getLowestPriceSinceEntry());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "TESTNET,CANCELED", "LIVE,CANCELED", "LIVE,STILL_ACTIVE", "TESTNET,CANCEL_UNKNOWN",
+        "LIVE,POSITION_MISMATCH", "LIVE,POSITION_MISMATCH_AFTER_CANCEL", "LIVE,PROTECTION_UNKNOWN"
+    })
+    void unprotectedPartialOpenRequiresExactCancellationBeforeEmergencyExit(String mode, String outcome) throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            runtime.credential.setRunMode(mode);
+            ReflectionTestUtils.setField(runtime, "plugin", mock(KlineSlopeRateStrategy.class));
+            var state = runtime.state;
+            state.setStatus("OPEN_PENDING");
+            state.setPendingAction("OPEN");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("open-client");
+            state.setPendingOrderTime(System.currentTimeMillis());
+            state.setDirection("LONG");
+            var quantity = new BigDecimal("0.5");
+            var reconciliation = configureFreshPosition(f, quantity);
+            runtime.position.setMarkPrice(new BigDecimal("100"));
+            runtime.position.setProtectionCycleKey(state.getPositionCycleKey());
+            runtime.partialOpenProtectionVerified = true;
+            runtime.hardStopUnprotectedSince = System.currentTimeMillis() - 6_000L;
+            runtime.hardStopConfirmationPending = "PROTECTION_UNKNOWN".equals(outcome);
+            var gateway = f.dependencies.get(ExchangeGateway.class);
+            var active = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open-client", "BUY", "MARKET", "PARTIALLY_FILLED",
+                new BigDecimal("100"), BigDecimal.ONE, quantity, Instant.now());
+            var terminalQuantity = new BigDecimal("0.75");
+            var terminal = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open-client", "BUY", "MARKET", "CANCELED",
+                new BigDecimal("100"), BigDecimal.ONE, terminalQuantity, Instant.now());
+            boolean confirmedCancellation = "CANCELED".equals(outcome);
+            boolean mismatchAfterCancel = "POSITION_MISMATCH_AFTER_CANCEL".equals(outcome);
+            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("open-client")))
+                .thenReturn(active, confirmedCancellation || mismatchAfterCancel ? terminal : active);
+
+            var position = runtime.position;
+            var snapshot = new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", quantity, new BigDecimal("100"),
+                new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null);
+            if (confirmedCancellation) {
+                when(reconciliation.refreshSymbolPosition(any(), any(), any())).thenReturn(List.of(snapshot)).thenAnswer(call -> {
+                    position.setQuantity(terminalQuantity);
+                    return List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", terminalQuantity,
+                        new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null));
+                });
+            } else if ("POSITION_MISMATCH".equals(outcome)) {
+                when(reconciliation.refreshSymbolPosition(any(), any(), any())).thenReturn(List.of(new ExchangeGateway.PositionSnapshot(
+                    "BTCUSDT", "SHORT", quantity, new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
+            }
+
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+            if ("CANCEL_UNKNOWN".equals(outcome)) {
+                when(execution.cancelByRuntime(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("撤单响应未知"));
+            }
+            doThrow(new IllegalStateException("硬止损明确被拒绝")).when(f.protection).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+            var callbacks = mock(StrategyRuntimeCallbacks.class);
+            when(callbacks.executor()).thenReturn(f.callbacks().executor());
+            var protection = f.dependencies.get(StrategyRuntimeProtectionService.class);
+            if (confirmedCancellation) {
+                ReflectionTestUtils.invokeMethod(protection, "checkHardStopFailureExit", callbacks, runtime,
+                    position.getId(), state.getPositionCycleKey(), state);
+                verify(callbacks).reconcile(runtime);
+                verify(callbacks, never()).exit(any(), any(), anyBoolean());
+            }
+
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class),
+                "reconcilePendingExecution", callbacks, runtime);
+
+            if (confirmedCancellation) {
+                var sequence = inOrder(gateway, execution, reconciliation);
+                sequence.verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("open-client"));
+                sequence.verify(reconciliation).refreshSymbolPosition(any(), any(), any());
+                sequence.verify(execution).cancelByRuntime(3L, "BTCUSDT", 55L, "open-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
+                sequence.verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(55L), eq("open-client"));
+                sequence.verify(reconciliation).refreshSymbolPosition(any(), any(), any());
+                assertEquals("OPEN", state.getStatus());
+                assertNull(state.getPendingAction());
+                assertEquals(terminalQuantity, state.getPositionQty());
+                var exitContext = org.mockito.ArgumentCaptor.forClass(StrategyContext.class);
+                verify(callbacks, timeout(12_000).atLeastOnce()).exit(eq(runtime), exitContext.capture(), eq(true));
+                when(f.protection.quiesceCycleProtections(eq(3L), any())).thenReturn(true);
+                when(f.protection.firstTakeProfitExecutedQuantity(eq(3L), any())).thenReturn(BigDecimal.ZERO);
+                when(execution.closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                    .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "NEW", 77L, "emergency-close"));
+
+                f.callbacks().exit(runtime, exitContext.getValue(), true);
+                f.callbacks().exit(runtime, exitContext.getValue(), true);
+                var exitTask = (java.util.concurrent.Future<?>) ReflectionTestUtils.getField(runtime, "exitTask");
+                assertNotNull(exitTask);
+                exitTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+
+                verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"),
+                    argThat(candidate -> candidate.compareTo(terminalQuantity) == 0), anyString(), any(), any(), eq(position.getId()));
+            } else {
+                boolean attempted = "STILL_ACTIVE".equals(outcome) || "CANCEL_UNKNOWN".equals(outcome) || mismatchAfterCancel;
+                verify(execution, times(attempted ? 1 : 0)).cancelByRuntime(3L, "BTCUSDT", 55L, "open-client", "STRATEGY:CANCEL:3:BTCUSDT:55");
+                assertEquals("OPEN", state.getPendingAction());
+                assertEquals(55L, state.getPendingOrderId());
+                verify(callbacks, never()).exit(any(), any(), anyBoolean());
+            }
         } finally {
             f.service.destroy();
         }

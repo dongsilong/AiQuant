@@ -54,6 +54,8 @@ class TradeDecisionRepositoryTest {
         }
         sqlSession = new SqlSessionFactoryBuilder().build(configuration).openSession(true);
         repository = new TradeDecisionLogRepository(sqlSession.getMapper(TradeDecisionLogMapper.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(repository, "quantProperties",
+            new org.dromara.quant.config.QuantProperties());
     }
 
     @AfterEach
@@ -287,12 +289,9 @@ class TradeDecisionRepositoryTest {
     }
 
     @Test
-    void aggregateQueryReturnsOneNullValuedRowWhenNoFillMatches() {
+    void aggregateQueryReturnsNoRowsWhenNoFillMatches() {
         var rows = sqlSession.getMapper(TradeDecisionLogMapper.class).selectFillTotals("missing-parent");
-        assertEquals(1, rows.size());
-        assertNull(rows.getFirst().get("qty"));
-        assertNull(rows.getFirst().get("amount"));
-        assertNull(rows.getFirst().get("last_fill"));
+        assertTrue(rows.isEmpty());
     }
 
     @Test
@@ -317,7 +316,7 @@ class TradeDecisionRepositoryTest {
         org.mockito.Mockito.verify(mapper).insertLog(org.mockito.ArgumentMatchers.anyMap());
         org.mockito.Mockito.verify(mapper).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
-            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.AdditionalMatchers.cmpEq(BigDecimal.TEN),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
             org.mockito.ArgumentMatchers.any(),
@@ -349,7 +348,7 @@ class TradeDecisionRepositoryTest {
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).selectFillTotals(org.mockito.ArgumentMatchers.anyString());
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(1)).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
-            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.AdditionalMatchers.cmpEq(BigDecimal.TEN),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
             org.mockito.ArgumentMatchers.any(),
@@ -380,7 +379,7 @@ class TradeDecisionRepositoryTest {
         assertDoesNotThrow(() -> repository.writeBatch(List.of(fill)));
         org.mockito.Mockito.verify(mapper).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
-            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.AdditionalMatchers.cmpEq(BigDecimal.TEN),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
             org.mockito.ArgumentMatchers.any(),

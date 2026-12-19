@@ -3,6 +3,8 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.springframework.stereotype.Service;
@@ -10,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 双向策略单腿平仓意图协调。持仓腿意图和轮次状态在同一事务内推进。
@@ -21,6 +25,32 @@ public class QuantStrategyHedgeCloseService {
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final DualHedgePositionStateService hedgePositionStateService;
     private final ExecutionRecordService executionRecordService;
+    private final StrategyPositionStateService positionStateService;
+
+    /** 保护单拒绝时，只认领同一腿、同一周期已存在的全平事实，不重发已有命令。 */
+    @Transactional(readOnly = true)
+    public boolean hasExistingFullClose(Long roundId, String legKey, Long positionId, String cycleKey) {
+        var round = roundMapper.selectById(roundId);
+        boolean longLeg = "LONG".equals(legKey);
+        if (round == null || positionId == null || cycleKey == null || !"CLOSING".equals(round.getStatus())
+            || !"CLOSING".equals(longLeg ? round.getLongLegStatus() : round.getShortLegStatus())
+            || !positionId.equals(longLeg ? round.getLongPositionId() : round.getShortPositionId())) {
+            return false;
+        }
+        var state = positionStateService.findByInstance(round.getInstanceId(), legKey);
+        if (state == null || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())
+            || !positionId.equals(state.getPositionId()) || !cycleKey.equals(state.getPositionCycleKey())
+            || state.getPendingIdempotencyKey() == null) {
+            return false;
+        }
+        var existing = executionRecordService.find(round.getCredentialId(), state.getPendingIdempotencyKey());
+        return DualHedgeStopCloseIntent.matchesFullClose(state, existing)
+            && Objects.equals(round.getCredentialId(), existing.getCredentialId())
+            && Objects.equals(round.getStrategyId(), existing.getStrategyId())
+            && Objects.equals(round.getSymbol(), existing.getSymbol())
+            && existing.getExecutionStatus() != null
+            && Set.of("RESERVED", "PENDING", "UNKNOWN", "CONFIRMED", "RECOVERED").contains(existing.getExecutionStatus());
+    }
 
     private void ensureExecutionReservation(QuantStrategyHedgeRound round, Long positionId,
                                             String positionCycleKey, BigDecimal targetQuantity,

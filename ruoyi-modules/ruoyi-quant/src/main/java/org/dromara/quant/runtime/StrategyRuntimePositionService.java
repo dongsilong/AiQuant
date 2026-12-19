@@ -17,9 +17,7 @@ import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.*;
 
 /** 读取与同步策略持仓事实，维护持仓周期状态。 */
@@ -91,25 +89,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             throw new IllegalStateException("同一凭证同一交易对存在多个非零持仓方向，当前运行时模型拒绝自动接管: " + symbol);
         }
         return localOpen.isEmpty() ? null : localOpen.get(0);
-    }
-
-    /**
-     * 创建或更新 PAPER 本地持仓。
-     */
-    private QuantPosition upsertPaperPosition(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, int leverage) {
-        QuantPosition position = new QuantPosition();
-        position.setCredentialId(runtime.credential.getId());
-        position.setSymbol(runtime.symbol.getSymbol());
-        position.setPositionSide(direction);
-        position.setQuantity(quantity);
-        position.setEntryPrice(entryPrice);
-        position.setMarkPrice(entryPrice);
-        position.setMargin(entryPrice.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP));
-        position.setLeverage(leverage);
-        position.setUnrealizedPnl(BigDecimal.ZERO);
-        position.setUpdatedAt(LocalDateTime.now());
-        positionMapper.insert(position);
-        return position;
     }
 
     /**

@@ -1,6 +1,7 @@
 package org.dromara.quant.execution.spi;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.risk.OpenCapacityService;
 
 /**
  * 公共交易准备结果的稳定快照。
@@ -13,4 +14,9 @@ public record RuntimeTradingPreparationSnapshot(
     ExchangeGateway.SymbolRule rule,
     long expiresAtNanos
 ) {
+    public static final class PreparationInProgressException extends OpenCapacityService.CapacityBlockedException {
+        public PreparationInProgressException(String message) {
+            super(message);
+        }
+    }
 }

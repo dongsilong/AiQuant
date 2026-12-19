@@ -211,6 +211,8 @@
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
+                                <testInclude>**/RecoveredDispatchRestartTest.java</testInclude>
+                                <testInclude>**/StrategyEntryGuardServiceTest.java</testInclude>
                                 <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
                                 <testInclude>**/ManualCloseReservationMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/StrategyManualCloseReservationServiceTest.java</testInclude>

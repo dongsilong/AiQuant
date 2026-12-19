@@ -11,6 +11,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.springframework.stereotype.Service;
@@ -67,17 +68,28 @@ public class QuantStrategyHedgeCloseFactVerifier {
         }
 
         QuantStrategyPositionState position = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
-        if (position == null || !Objects.equals(positionId, position.getPositionId())
-            || position.getPositionCycleKey() == null
-            || !"EXIT_PENDING".equals(position.getStatus())
+        if (position == null) {
+            throw conflict("找不到轮次对应的策略持仓腿");
+        }
+        if (!Objects.equals(positionId, position.getPositionId()) || position.getPositionCycleKey() == null) {
+            throw conflict("持仓腿身份或持仓周期不匹配：roundPositionId=" + positionId
+                + ", statePositionId=" + position.getPositionId());
+        }
+        boolean stopCloseRecovery = DualHedgeStopCloseIntent.isProtectionRecovery(position);
+        if (!"EXIT_PENDING".equals(position.getStatus())
             || position.getPendingAction() == null
             || !Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(position.getPendingAction())
             || position.getPendingIdempotencyKey() == null || position.getPendingIdempotencyKey().isBlank()
             || position.getPendingClientOrderId() == null || position.getPendingClientOrderId().isBlank()
             || position.getPositionQty() == null || position.getPositionQty().signum() <= 0
-            || Boolean.TRUE.equals(position.getRecoveryRequired())
-            || Boolean.TRUE.equals(position.getUnsafeRecovery())) {
-            throw conflict("持仓腿与待执行平仓意图不匹配或仍需恢复");
+            || Boolean.TRUE.equals(position.getRecoveryRequired()) && !stopCloseRecovery
+            || Boolean.TRUE.equals(position.getUnsafeRecovery())
+            || Boolean.TRUE.equals(position.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(position.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(position.getOtherRecoveryRequired())) {
+            throw conflict("持仓腿缺少可结算的平仓意图或仍需恢复：state=" + position.getStatus()
+                + ", action=" + position.getPendingAction() + ", quantity=" + position.getPositionQty()
+                + ", recoveryRequired=" + position.getRecoveryRequired() + ", unsafeRecovery=" + position.getUnsafeRecovery());
         }
 
         String idempotencyKey = position.getPendingIdempotencyKey();
@@ -117,6 +129,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || execution.getTargetQuantity() == null || execution.getTargetQuantity().signum() <= 0
             || order.getOriginalQuantity() == null || order.getOriginalQuantity().signum() <= 0
             || order.getOriginalQuantity().compareTo(execution.getTargetQuantity()) != 0
+            || stopCloseRecovery && execution.getTargetQuantity().compareTo(position.getPositionQty()) != 0
             || order.getOriginalQuantity().compareTo(position.getPositionQty()) > 0
             || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() < 0
             || order.getExecutedQuantity().compareTo(order.getOriginalQuantity()) > 0
@@ -141,8 +154,12 @@ public class QuantStrategyHedgeCloseFactVerifier {
             throw conflict("成交历史完整采集游标尚未覆盖平仓订单最后更新时间");
         }
 
-        if (fillJournal.countUnresolved(round.getCredentialId(), round.getSymbol()) > 0) {
-            throw conflict("账户交易对仍存在未完成归属核验的原始成交，不能证明当前持仓周期成交汇总完整");
+        // UTC K 线开盘早于信号和开仓成交，可作为保守的周期下界。
+        long unresolved = fillJournal.countUnresolvedForHedgeClose(round.getCredentialId(), round.getSymbol(),
+            legKey, round.getEntryKlineOpenTime(), exchangeOrderId);
+        if (unresolved > 0) {
+            throw conflict("仍有可能影响本腿持仓周期的待归属成交：symbol=" + round.getSymbol()
+                + ", legKey=" + legKey + ", orderId=" + exchangeOrderId + ", unresolved=" + unresolved);
         }
 
         List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(

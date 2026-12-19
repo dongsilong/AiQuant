@@ -116,12 +116,14 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var state = pendingState("LONG");
         when(rounds.findByIdForUpdate(7L)).thenReturn(round);
         when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+        when(positions.findByInstance(30L, "LONG")).thenReturn(state);
         when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
 
         assertTrue(coordinator.recoverDefinitelyFailed(7L, "LONG"));
 
         var order = inOrder(rounds, executions, positions, hedgePositions);
         order.verify(rounds).findByIdForUpdate(7L);
+        order.verify(positions).findByInstance(30L, "LONG");
         order.verify(executions).findForUpdate(3L, "close-key");
         order.verify(positions).findByInstanceForUpdate(30L, "LONG");
         order.verify(hedgePositions).settleConfirmedHedgeLegClose(
@@ -137,11 +139,13 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var execution = failedClose();
         execution.setExecutionStatus("UNKNOWN");
         when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(positions.findByInstance(30L, "LONG")).thenReturn(pendingState("LONG"));
         when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
 
         assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
 
-        verifyNoInteractions(positions);
+        verify(executions).findForUpdate(3L, "close-key");
+        verify(positions, never()).findByInstanceForUpdate(anyLong(), anyString());
         verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
     }
 
@@ -151,11 +155,13 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var execution = failedClose();
         execution.setExchangeOrderId(9001L);
         when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(positions.findByInstance(30L, "LONG")).thenReturn(pendingState("LONG"));
         when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
 
         assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
 
-        verifyNoInteractions(positions);
+        verify(executions).findForUpdate(3L, "close-key");
+        verify(positions, never()).findByInstanceForUpdate(anyLong(), anyString());
         verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
     }
 
@@ -166,6 +172,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var state = pendingState("LONG");
         state.setPositionCycleKey("different-cycle");
         when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(positions.findByInstance(30L, "LONG")).thenReturn(pendingState("LONG"));
         when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
         when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
 
@@ -200,10 +207,10 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         round.setShortLegStatus("SHORT".equals(legKey) ? "CLOSING" : "OPEN");
         round.setLongPositionId("LONG".equals(legKey) ? 101L : 102L);
         round.setShortPositionId("SHORT".equals(legKey) ? 101L : 102L);
-        round.setLongIdempotencyKey("LONG".equals(legKey) ? "close-key" : "short-key");
-        round.setShortIdempotencyKey("SHORT".equals(legKey) ? "close-key" : "long-key");
-        round.setLongClientOrderId("LONG".equals(legKey) ? "client-close" : "short-client");
-        round.setShortClientOrderId("SHORT".equals(legKey) ? "client-close" : "long-client");
+        round.setLongIdempotencyKey("long-open-key");
+        round.setShortIdempotencyKey("short-open-key");
+        round.setLongClientOrderId("long-open-client");
+        round.setShortClientOrderId("short-open-client");
         return round;
     }
 

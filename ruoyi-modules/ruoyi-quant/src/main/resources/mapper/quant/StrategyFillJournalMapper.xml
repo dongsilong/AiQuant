@@ -83,4 +83,11 @@ LIMIT #{limit}]]></select>
 WHERE credential_id=#{credentialId} AND attribution_status!='ATTRIBUTED']]></select>
     <select id="countUnresolvedBySymbol" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_fill_journal
 WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND attribution_status!='ATTRIBUTED']]></select>
+    <select id="countUnresolvedForHedgeClose" resultType="long" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_strategy_fill_journal
+WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND attribution_status!='ATTRIBUTED'
+  AND (attribution_status='CONFLICT' OR exchange_order_id=#{orderId}
+       OR position_side IS NULL OR UPPER(position_side) NOT IN ('LONG','SHORT') OR trade_time IS NULL
+       OR (UPPER(position_side)=#{legKey} AND trade_time>=#{cycleNotBefore}))
+]]></select>
 </mapper>

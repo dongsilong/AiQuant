@@ -714,13 +714,23 @@ class StrategyRuntimeExecutionRecoveryService {
             }
             boolean exchangeFlatSnapshot = StrategyPendingOrderFacts.isVerifiedFlatSnapshot(snapshots, runtime.symbol.getSymbol());
             String pendingAction = Objects.toString(expectedPending.pendingAction(), "");
-            if (order != null && StrategyPendingOrderFacts.isActiveOrder(order.status()) && !"OPEN".equalsIgnoreCase(pendingAction)
-                && exchangeFlatSnapshot && orderQueryFailure == null
+            boolean opening = "OPEN".equalsIgnoreCase(pendingAction);
+            boolean cancelPartialOpen = false;
+            if (opening && order != null && "PARTIALLY_FILLED".equalsIgnoreCase(order.status())) {
+                synchronized (runtime) {
+                    cancelPartialOpen = StrategyRuntimeProtectionService.shouldRecoverUnprotectedPartialOpen(runtime)
+                        && StrategyPendingOrderFacts.matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), expectedDirection, orderId, clientOrderId)
+                        && hasExactPartialOpenPosition(snapshots, order, expectedDirection);
+                }
+            }
+            if (order != null && StrategyPendingOrderFacts.isActiveOrder(order.status())
+                && (cancelPartialOpen || !opening && exchangeFlatSnapshot) && orderQueryFailure == null
                 && StrategyPendingOrderFacts.hasExactOrderIdentity(order, runtime.symbol.getSymbol(), orderId, clientOrderId)) {
                 boolean leaseAcquired;
                 synchronized (runtime) {
                     if (runtime.closed || runtime.state != expectedState
-                        || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))) {
+                        || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))
+                        || cancelPartialOpen && !StrategyRuntimeProtectionService.shouldRecoverUnprotectedPartialOpen(runtime)) {
                         runtime.reconcileRequested.set(true);
                         return true;
                     }
@@ -736,30 +746,33 @@ class StrategyRuntimeExecutionRecoveryService {
                         ExchangeGateway.OrderSnapshot terminalOrder = gateway.queryOrder(credential, runtime.symbol.getSymbol(),
                             order.orderId(), order.clientOrderId());
                         if (!StrategyPendingOrderFacts.hasExactOrderIdentity(terminalOrder, runtime.symbol.getSymbol(), order.orderId(), order.clientOrderId())
-                            || !StrategyPendingOrderFacts.isTerminalOrder(terminalOrder.status())) {
+                            || !StrategyPendingOrderFacts.isTerminalOrder(terminalOrder.status())
+                            || cancelPartialOpen && (terminalOrder.executedQuantity() == null
+                                || terminalOrder.executedQuantity().compareTo(order.executedQuantity()) < 0)) {
                             orderQueryFailure = "CANCEL_NOT_TERMINAL";
                         } else {
                             List<ExchangeGateway.PositionSnapshot> afterCancelSnapshots =
                                 reconciliationService.refreshSymbolPosition(runtime.credential, runtime.symbol.getSymbol(), credential);
-                            if (afterCancelSnapshots == null) {
+                            if (afterCancelSnapshots == null || cancelPartialOpen
+                                && !hasExactPartialOpenPosition(afterCancelSnapshots, terminalOrder, expectedDirection)) {
                                 orderQueryFailure = "CANCEL_POSITION_SNAPSHOT_UNKNOWN";
                             } else {
                                 order = terminalOrder;
                                 snapshots = afterCancelSnapshots;
                                 exchangeFlatSnapshot = StrategyPendingOrderFacts.isVerifiedFlatSnapshot(snapshots, runtime.symbol.getSymbol());
-                                log.info("交易所空仓时已撤销残留退出订单 instanceId={} credentialId={} symbol={} orderId={} finalStatus={} flatAfterCancel={}",
-                                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                                log.info("待确认订单撤销后已核实终态及持仓 instanceId={} credentialId={} symbol={} action={} orderId={} finalStatus={} flatAfterCancel={}",
+                                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingAction,
                                     terminalOrder.orderId(), terminalOrder.status(), exchangeFlatSnapshot);
                             }
                         }
                     } catch (RuntimeException ex) {
-                        orderQueryFailure = "cancelExitOrder " + ex.getClass().getSimpleName();
-                        log.warn("交易所已空仓但残留退出订单撤销未确认，保持策略开仓阻断 instanceId={} credentialId={} symbol={} orderId={} errorType={}",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), order.orderId(),
+                        orderQueryFailure = (cancelPartialOpen ? "cancelPartialOpenOrder " : "cancelExitOrder ") + ex.getClass().getSimpleName();
+                        log.warn("待确认订单撤销未得到完整核验，保留恢复门禁 instanceId={} credentialId={} symbol={} action={} orderId={} errorType={}",
+                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingAction, order.orderId(),
                             ex.getClass().getSimpleName());
                     }
                 } else {
-                    orderQueryFailure = "STRATEGY_LEASE_NOT_HELD_BEFORE_EXIT_CANCEL";
+                    orderQueryFailure = cancelPartialOpen ? "STRATEGY_LEASE_NOT_HELD_BEFORE_OPEN_CANCEL" : "STRATEGY_LEASE_NOT_HELD_BEFORE_EXIT_CANCEL";
                 }
             }
             boolean closedOpenProven = false;
@@ -1053,6 +1066,29 @@ class StrategyRuntimeExecutionRecoveryService {
                     timing.orderFound, timing.orderStatus, timing.queryFailure, closeNotExecutedProven, closeNotExecutedReason, timing.failure);
             }
         }
+    }
+
+    private boolean hasExactPartialOpenPosition(List<ExchangeGateway.PositionSnapshot> snapshots,
+                                                ExchangeGateway.OrderSnapshot order, String direction) {
+        if (snapshots == null || order.executedQuantity() == null || order.executedQuantity().signum() <= 0) {
+            return false;
+        }
+        boolean matched = false;
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null || snapshot.quantity() == null || !order.symbol().equalsIgnoreCase(snapshot.symbol())) {
+                return false;
+            }
+            if (snapshot.quantity().signum() == 0) {
+                continue;
+            }
+            String side = "BOTH".equalsIgnoreCase(snapshot.side())
+                ? snapshot.quantity().signum() > 0 ? "LONG" : "SHORT" : snapshot.side();
+            if (matched || !direction.equalsIgnoreCase(side) || snapshot.quantity().abs().compareTo(order.executedQuantity()) != 0) {
+                return false;
+            }
+            matched = true;
+        }
+        return matched;
     }
 
     /**

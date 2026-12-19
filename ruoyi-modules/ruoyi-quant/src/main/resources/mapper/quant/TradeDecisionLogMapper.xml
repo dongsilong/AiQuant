@@ -64,6 +64,7 @@
     <select id="selectFillTotals" resultType="java.util.HashMap" timeout="3">
         SELECT SUM(quantity) qty,SUM(quantity*price) amount,MAX(trade_time) last_fill
         FROM quant_trade_decision_log WHERE parent_key=#{parentKey} AND record_type='FILL'
+        GROUP BY parent_key
     </select>
 
     <select id="selectFillRows" resultType="java.util.HashMap" timeout="3">

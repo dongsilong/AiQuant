@@ -20,8 +20,12 @@ import org.dromara.quant.reconcile.mapper.StrategyFillSyncCursorMapper;
 import org.dromara.quant.reconcile.mapper.TradeLedgerRecoveryMapper;
 import org.dromara.quant.reconcile.mapper.FinancialEventSyncCursorMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -66,6 +70,11 @@ class TradingReconciliationTransactionTest {
     private final org.dromara.quant.execution.TradeCycleProjectionService tradeCycleProjection =
         mock(org.dromara.quant.execution.TradeCycleProjectionService.class);
 
+    @BeforeEach
+    void stubFillJournalRetry() {
+        when(fillJournal.retryPendingWithChanges(anyLong())).thenReturn(new StrategyFillJournalService.RetryResult(0, Set.of()));
+    }
+
     private TradingReconciliationService service() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:reconciliation_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var reconciliation = new TradingReconciliationService(gateway, new AccountPositionSnapshotQuery(gateway), accounts, positions, orders, trades, protection, finance,
@@ -73,7 +82,6 @@ class TradingReconciliationTransactionTest {
             new StrictBinanceIncomeCollector(gateway), fillJournal,
             fillCursors, fillCursorService, incomeCursors, incomeCursorService, tradeLedgerRecovery, historyLeases);
         when(historyLeases.acquire(anyLong(), anyString())).thenReturn(historyLease);
-        when(fillJournal.retryPendingWithChanges(anyLong())).thenReturn(new StrategyFillJournalService.RetryResult(0, Set.of()));
         var liveLease = mock(LiveUserStreamLeaseService.class);
         doAnswer(invocation -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive(), "LIVE lease row must be locked inside the position write transaction");
@@ -188,7 +196,7 @@ class TradingReconciliationTransactionTest {
 
             var cursor = org.mockito.ArgumentCaptor.forClass(java.time.LocalDateTime.class);
             verify(incomeCursorService).advance(eq(1L), cursor.capture());
-            assertEquals(java.time.LocalDateTime.ofInstant(range.getValue().to(), java.time.ZoneOffset.UTC), cursor.getValue());
+            assertEquals(range.getValue().to().toEpochMilli(), cursor.getValue().toInstant(java.time.ZoneOffset.UTC).toEpochMilli());
         } finally {
             reconciliation.shutdownPositionSnapshotRetries();
         }
@@ -802,20 +810,18 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
-    void historicalOrderSnapshotsAlsoRepairDecisionLogsWithoutTradeHistory() {
+    void historicalOrderSnapshotsPersistOrderFactsWithoutTradeHistory() {
         stubCommonFacts();
-        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 88L, "open-client", "BUY", "MARKET", "FILLED",
-            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("101"));
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 88L, "open-client", "BUY", "LIMIT", "NEW",
+            new BigDecimal("101"), BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(order));
-        var reconciliation = service();
-        var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "decisionLogs", logs);
-        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
-            new org.apache.ibatis.session.Configuration(), "history-log-test"), org.dromara.quant.order.domain.QuantOrder.class);
+        initializeManualSyncMapperMetadata();
 
-        reconciliation.reconcileCredential(credential(), 24);
+        service().reconcileCredential(credential(), 24);
 
-        verify(logs).order(1L, order);
+        verify(orders).insert(argThat((org.dromara.quant.order.domain.QuantOrder row) -> Long.valueOf(88L).equals(row.getExchangeOrderId())
+            && "open-client".equals(row.getClientOrderId()) && "NEW".equals(row.getStatus())));
+        verify(trades, never()).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
     @Test
@@ -1183,7 +1189,7 @@ class TradingReconciliationTransactionTest {
 
     private void initializeManualSyncMapperMetadata() {
         var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
-            new org.apache.ibatis.session.Configuration(), "manual-trading-sync-test");
+            new com.baomidou.mybatisplus.core.MybatisConfiguration(), "manual-trading-sync-test");
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, org.dromara.quant.order.domain.QuantOrder.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, org.dromara.quant.account.domain.QuantTrade.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, org.dromara.quant.position.domain.QuantPosition.class);
@@ -1284,21 +1290,24 @@ class TradingReconciliationTransactionTest {
         ExchangeGateway.OrderSnapshot ethOrder = new ExchangeGateway.OrderSnapshot("ETHUSDT", 601L, "client-601",
             "SELL", "MARKET", "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE,
             orderUpdatedAt, BigDecimal.TEN, "BOTH", false, orderUpdatedAt.minusSeconds(60));
-        when(gateway.queryOrderHistory(any(), eq(""), isNull(), anyLong())).thenReturn(List.of(btcOrder, ethOrder));
-        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of(btcOrder));
-        when(gateway.queryOrderHistory(any(), eq("ETHUSDT"), any(), anyLong())).thenReturn(List.of(ethOrder));
-        when(gateway.queryTradesByOrder(any(), anyString(), anyLong(), any(), anyLong())).thenReturn(List.of());
+        when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(btcOrder, ethOrder));
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(501L), any(), anyLong())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 901L, 501L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.ZERO, orderUpdatedAt.minusSeconds(30), "USDT")));
+        when(gateway.queryTradesByOrder(any(), eq("ETHUSDT"), eq(601L), any(), anyLong())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("ETHUSDT", 902L, 601L, "SELL", BigDecimal.ONE, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.ZERO, orderUpdatedAt.minusSeconds(30), "USDT")));
         when(orders.selectOne(any())).thenReturn(null);
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
 
         TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), null);
 
         assertEquals(2, result.symbolCount());
         assertEquals(2, result.orderCount());
-        assertEquals(0, result.tradeCount());
-        verify(gateway, times(1)).queryOrderHistory(any(), eq(""), isNull(), eq(1000L));
-        verify(gateway, atLeastOnce()).queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong());
-        verify(gateway, atLeastOnce()).queryOrderHistory(any(), eq("ETHUSDT"), any(), anyLong());
+        assertEquals(2, result.tradeCount());
+        verify(gateway, atLeast(13)).queryOrderHistory(any(), isNull(), any(), eq(1000L));
+        verify(gateway, never()).queryOrderHistory(any(), anyString(), any(), anyLong());
         verify(gateway).queryTradesByOrder(any(), eq("BTCUSDT"), eq(501L), any(), eq(1000L));
         verify(gateway).queryTradesByOrder(any(), eq("ETHUSDT"), eq(601L), any(), eq(1000L));
         verify(gateway, never()).queryTrades(any(), any(), any());
@@ -1308,14 +1317,17 @@ class TradingReconciliationTransactionTest {
 
     @Test
     void manualSyncQueriesNinetyDayOrdersBeforeQueryingTheirFills() {
+        initializeManualSyncMapperMetadata();
         Instant beforeSync = Instant.now();
         ExchangeGateway.OrderSnapshot order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 404L, "client-404",
             "BUY", "MARKET", "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE,
             Instant.now(), BigDecimal.TEN, "BOTH", false, beforeSync.minusSeconds(120));
         when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of(order));
-        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(404L), any(), anyLong()))
+            .thenReturn(List.of(manualSyncFill("BTCUSDT", 404L)));
         when(orders.selectOne(any())).thenReturn(null);
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
 
         service().syncTradingData(credential(), "BTCUSDT");
 
@@ -1461,28 +1473,58 @@ class TradingReconciliationTransactionTest {
         verify(trades).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
-    @Test
-    void backfillsExactOrderFactsForExistingFillsThatHaveNoCompleteOrderRecord() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "BTCUSDT")
+    void backfillsExactOrderFactsForExistingFillsWhenHistoryIsEmpty(String requestedSymbol) {
         initializeManualSyncMapperMetadata();
-        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
+        when(gateway.queryOrderHistory(any(), eq(requestedSymbol), any(), anyLong())).thenReturn(List.of());
+        when(tradeHistory.selectSymbolsWithMissingOrderFacts(eq(1L), any())).thenReturn(List.of("BTCUSDT"));
         when(tradeHistory.selectOrderIdsMissingOrderFacts(eq(1L), eq("BTCUSDT"), any(), eq(0L), eq(100)))
             .thenReturn(List.of(703L), List.of());
-        Instant created = Instant.parse("2026-10-16T23:58:00Z");
+        Instant created = Instant.now().minusSeconds(120);
         var exactOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 703L, "client-703", "SELL", "MARKET", "FILLED",
             BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, created.plusSeconds(60), BigDecimal.TEN, "SHORT", false, created);
-        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(703L), isNull())).thenReturn(exactOrder);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(703L), isNull())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return exactOrder;
+        });
         when(orders.selectOne(any())).thenReturn(null);
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return null;
+        }).when(historyLease).assertOwnedForCommit();
 
-        TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), "BTCUSDT");
+        TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), requestedSymbol);
 
         assertEquals(1, result.symbolCount());
         assertEquals(1, result.orderCount());
+        assertEquals(0, result.tradeCount());
         verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(703L), isNull());
+        verify(gateway, never()).queryTradesByOrder(any(), any(), any(), any(), anyLong());
+        verifyNoInteractions(fillCursorService);
+        verify(historyLease).assertOwnedForCommit();
+        verify(tradeCycleProjection).projectNow(1L, "BTCUSDT");
         var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.order.domain.QuantOrder.class);
         verify(orders).insert(inserted.capture());
         assertEquals("SHORT", inserted.getValue().getPositionSide());
         assertEquals(Boolean.FALSE, inserted.getValue().getReduceOnly());
+    }
+
+    @Test
+    void rejectsMismatchedExactOrderWhenBackfillingFromExistingFills() {
+        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
+        when(tradeHistory.selectOrderIdsMissingOrderFacts(eq(1L), eq("BTCUSDT"), any(), eq(0L), eq(100)))
+            .thenReturn(List.of(703L));
+        var differentOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 704L, "client-704", "BUY", "LIMIT", "NEW",
+            BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(703L), isNull())).thenReturn(differentOrder);
+
+        var failure = assertThrows(IllegalStateException.class, () -> service().syncTradingData(credential(), "BTCUSDT"));
+
+        assertTrue(failure.getMessage().contains("不匹配的订单 ID"));
+        verifyNoInteractions(orders, fillCursorService, tradeCycleProjection);
     }
 
     @Test
@@ -1655,8 +1697,8 @@ class TradingReconciliationTransactionTest {
             com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(trades, times(2)).selectOne(tradeQueries.capture());
         String duplicateKeyReadSql = tradeQueries.getAllValues().get(1).getSqlSegment().toUpperCase(java.util.Locale.ROOT);
-        assertTrue(duplicateKeyReadSql.contains("EXCHANGETRADEID"), duplicateKeyReadSql);
-        assertTrue(duplicateKeyReadSql.contains("CREDENTIALID"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.contains("EXCHANGE_TRADE_ID"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.contains("CREDENTIAL_ID"), duplicateKeyReadSql);
         assertTrue(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
         assertTrue(duplicateKeyReadSql.trim().endsWith("FOR UPDATE"), duplicateKeyReadSql);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
@@ -1676,6 +1718,7 @@ class TradingReconciliationTransactionTest {
         local.setQuantity(BigDecimal.ONE);
         local.setPrice(BigDecimal.TEN);
         local.setCommission(new BigDecimal("0.01"));
+        local.setCommissionAsset("USDT");
         local.setRealizedPnl(BigDecimal.ZERO);
         local.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
         local.setFundingFee(new BigDecimal("0.25"));
@@ -1709,7 +1752,9 @@ class TradingReconciliationTransactionTest {
 
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(service(), "syncTrades", credential(), List.of(fill));
 
-        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 601L, contains("conflicts with immutable Binance fill facts"));
+        var sequence = inOrder(fillJournal);
+        sequence.verify(fillJournal).attribute(fill, null, 1L);
+        sequence.verify(fillJournal).quarantineConflict(eq(1L), eq("BTCUSDT"), eq(601L), contains("conflictingFields=price"));
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
@@ -1781,6 +1826,7 @@ class TradingReconciliationTransactionTest {
         local.setQuantity(BigDecimal.ONE);
         local.setPrice(BigDecimal.TEN);
         local.setCommission(new BigDecimal("0.01"));
+        local.setCommissionAsset("USDT");
         local.setRealizedPnl(BigDecimal.ZERO);
         local.setTradeTime(java.time.LocalDateTime.of(2026, 10, 16, 11, 55, 33));
         when(trades.selectOne(any())).thenReturn(local);
@@ -1854,7 +1900,7 @@ class TradingReconciliationTransactionTest {
 
     @Test
     void manualSyncPersistsRetryDirtyMarkerInsideTransactionAndProjectsAfterCommit() {
-        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
+        stubManualSyncOpenOrder();
         when(fillJournal.retryPendingWithChanges(1L)).thenReturn(
             new StrategyFillJournalService.RetryResult(1, Set.of("BTCUSDT", "ETHUSDT")));
         doAnswer(invocation -> {
@@ -1879,9 +1925,7 @@ class TradingReconciliationTransactionTest {
 
     @Test
     void manualSyncProjectsTradeRecordsAfterSourceTransactionCommits() {
-        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
-        when(tradeHistory.selectOrderIdsMissingOrderFacts(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), anyLong(), eq(200)))
-            .thenReturn(List.of());
+        stubManualSyncOpenOrder();
         doAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive(),
                 "trade-cycle projection must run after order/fill source transaction commits");
@@ -1891,7 +1935,7 @@ class TradingReconciliationTransactionTest {
         TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), "BTCUSDT");
 
         assertEquals(1, result.symbolCount());
-        verify(tradeCycleProjection).markDirty(1L, "BTCUSDT");
+        verify(tradeCycleProjection, atLeastOnce()).markDirty(1L, "BTCUSDT");
         verify(tradeCycleProjection).projectNow(1L, "BTCUSDT");
 
         org.mockito.ArgumentCaptor<ExchangeGateway.TimeRange> ranges =
@@ -1903,6 +1947,14 @@ class TradingReconciliationTransactionTest {
             java.time.Duration.between(range.from(), range.to()).compareTo(java.time.Duration.ofDays(7)) < 0));
         assertTrue(java.time.Duration.between(queriedRanges.getFirst().from(),
             queriedRanges.getLast().to()).compareTo(java.time.Duration.ofDays(89)) > 0);
+    }
+
+    private void stubManualSyncOpenOrder() {
+        initializeManualSyncMapperMetadata();
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 501L, "client-501", "BUY", "LIMIT", "NEW",
+            BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, Instant.now());
+        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of(order));
+        when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
     }
 
 

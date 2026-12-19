@@ -466,7 +466,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         String subject = "量化开仓通知 - " + symbol + " " + cnDirection(direction);
         String content = "【量化开仓通知】\n" + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n" + "账户: " + safe(credential == null ? null :
             credential.getAccountName()) + "\n" + "交易对: " + symbol + "\n" + "方向: " + cnDirection(direction) + "\n" + "开仓数量: " + plain(quantity) + "\n" + "开仓价格: " + plain(price) + "\n" + "杠杆倍数: " + leverage + "倍\n" + "开仓比例: " + plain(openRatio) + "\n" + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
-        return send(credential == null ? null : credential.getId(), subject, content, eventKey);
+        return sendTradeNotification(credential == null ? null : credential.getId(), eventKey, "OPEN",
+            symbol, direction, subject, content);
     }
 
     private boolean sendOpenNotification(StrategyOpenNotification notification, Instant openTime) {
@@ -497,7 +498,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "首次止盈已完成: " + (Boolean.TRUE.equals(notification.firstTakeProfitTriggered()) ? "是" : "否") + "\n"
             + "首次止盈目标数量: " + plain(notification.firstTakeProfitTargetQuantity()) + "\n"
             + "触发原因: " + safe(notification.reason());
-        return send(execution.credentialId(), subject, content, execution.idempotencyKey());
+        return sendTradeNotification(execution.credentialId(), execution.idempotencyKey(), "OPEN",
+            execution.symbol(), execution.direction(), subject, content);
     }
 
     /**
@@ -888,7 +890,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
             + "时间: " + LocalDateTime.now();
-        return send(credential.getId(), subject, content, eventKey);
+        return sendTradeNotification(credential.getId(), eventKey, "CLOSE", symbol, direction, subject, content);
     }
 
     private Long resolveStrategyCloseOrderId(Long credentialId, Long strategyInstanceId, String positionCycleKey,
@@ -1148,7 +1150,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
             + "时间: " + LocalDateTime.now();
-        return send(credential.getId(), subject, content, eventKey);
+        return sendTradeNotification(credential.getId(), eventKey, "CLOSE", symbol, direction, subject, content);
     }
 
     private static boolean withinCloseSnapshotWindow(Instant closeTime) {
@@ -1218,6 +1220,12 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             throw new RuntimeException(e);
         }
         if (!(payload.get("o") instanceof Map<?, ?> order)) {
+            return;
+        }
+        String positionSide = Objects.toString(order.get("ps"), "");
+        String side = Objects.toString(order.get("S"), "");
+        if (("LONG".equalsIgnoreCase(positionSide) && "BUY".equalsIgnoreCase(side))
+            || ("SHORT".equalsIgnoreCase(positionSide) && "SELL".equalsIgnoreCase(side))) {
             return;
         }
         String symbol = Objects.toString(order.get("s"), "").trim().toUpperCase(java.util.Locale.ROOT);
@@ -1521,8 +1529,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             if (notificationMapper.insert(pending) != 1) {
                 return null;
             }
-            log.warn("平仓账户资金快照已进入独立重试队列 credentialId={} symbol={} orderId={} exchangeEventTime={}",
-                credentialId, symbol, orderId, exchangeEventTime);
+            log.debug("已保存平仓账户资金快照采集任务 credentialId={} symbol={} orderId={} orderTradeTime={}",
+                credentialId, symbol, orderId, closeEventTime);
             return pending;
         } catch (RuntimeException ex) {
             QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
@@ -2025,7 +2033,17 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "账户权益: " + amount2(marginBalance) + " " + asset + "\n"
             + "可用余额: " + amount2(availableBalance) + " " + asset + "\n"
             + "时间: " + LocalDateTime.now();
-        send(credential == null ? null : credential.getId(), subject, content, eventKey);
+        sendTradeNotification(credential == null ? null : credential.getId(), eventKey, "CLOSE",
+            symbol, direction, subject, content);
+    }
+
+    private boolean sendTradeNotification(Long credentialId, String eventKey, String eventType,
+                                          String symbol, String direction, String subject, String content) {
+        if (eventKey != null && !eventKey.isBlank() && notificationEventRecorder != null) {
+            return recordConfirmedTradeEvent(credentialId, eventKey, eventType, String.valueOf(symbol),
+                "SHORT".equalsIgnoreCase(direction) ? "SHORT" : "LONG", subject, content);
+        }
+        return send(credentialId, subject, content, eventKey);
     }
 
     /**
@@ -2036,11 +2054,6 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     }
 
     private boolean send(Long credentialId, String subject, String content, String eventKey) {
-        if (eventKey != null && !eventKey.isBlank()
-            && (subject != null && (subject.startsWith("量化开仓通知 - ") || subject.startsWith("量化平仓通知 - ")))
-            && notificationEventRecorder != null) {
-            return recordConfirmedTradeEvent(credentialId, subject, content, eventKey);
-        }
         boolean persisted = true;
         // 站内消息也走 Outbox，避免即时推送失败后仍被误标记为已发送。
         QuantNotification systemNotification = new QuantNotification();
@@ -2110,29 +2123,15 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         return persisted;
     }
 
-    private boolean recordConfirmedTradeEvent(Long credentialId, String subject, String content, String eventKey) {
+    private boolean recordConfirmedTradeEvent(Long credentialId, String eventKey, String eventType,
+                                              String symbol, String direction, String subject, String content) {
         QuantCredential credential = credentialId == null ? null : credentialMapper.selectById(credentialId);
         if (credential == null || credential.getRunMode() == null
             || !Set.of("TESTNET", "LIVE").contains(credential.getRunMode().toUpperCase(java.util.Locale.ROOT))) {
             log.error("交易所开平仓通知缺少有效凭证运行模式，事件事实未入队 credentialId={} eventKey={}", credentialId, eventKey);
             return false;
         }
-        boolean open = subject.startsWith("量化开仓通知 - ");
-        String prefix = open ? "量化开仓通知 - " : "量化平仓通知 - ";
-        String title = subject.substring(prefix.length());
-        int directionSeparator = title.lastIndexOf(' ');
-        if (directionSeparator <= 0) {
-            log.error("交易通知主题无法解析交易对和方向 credentialId={} eventKey={} subject={}", credentialId, eventKey, subject);
-            return false;
-        }
-        String symbol = title.substring(0, directionSeparator);
-        String directionText = title.substring(directionSeparator + 1);
-        String direction = "做空".equals(directionText) ? "SHORT" : "做多".equals(directionText) ? "LONG" : null;
-        if (direction == null) {
-            log.error("交易通知主题方向无效 credentialId={} eventKey={} subject={}", credentialId, eventKey, subject);
-            return false;
-        }
-        String eventSource = open ? "EXCHANGE_ORDER"
+        String eventSource = "OPEN".equals(eventType) ? "EXCHANGE_ORDER"
             : content != null && content.matches("(?s).*平仓订单: [^\\n,]+, [^\\n]+.*")
                 ? "PROTECTION_ORDERS" : "EXCHANGE_ORDER";
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -2140,7 +2139,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         payload.put("direction", direction);
         try {
             notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
-                credentialId, eventKey, open ? "OPEN" : "CLOSE", eventSource,
+                credentialId, eventKey, eventType, eventSource,
                 null, null, null, null, symbol, direction, credential.getRunMode(),
                 subject, content, payload));
             return true;

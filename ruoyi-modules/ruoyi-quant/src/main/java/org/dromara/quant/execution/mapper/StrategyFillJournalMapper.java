@@ -4,6 +4,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.dromara.quant.execution.StrategyFillJournalRecord;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /** 持久化不可变交易所成交事实及其策略归属处理状态。 */
@@ -29,4 +30,8 @@ public interface StrategyFillJournalMapper {
     long countUnresolved(@Param("credentialId") Long credentialId);
 
     long countUnresolvedBySymbol(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    long countUnresolvedForHedgeClose(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                     @Param("legKey") String legKey, @Param("cycleNotBefore") LocalDateTime cycleNotBefore,
+                                     @Param("orderId") Long orderId);
 }

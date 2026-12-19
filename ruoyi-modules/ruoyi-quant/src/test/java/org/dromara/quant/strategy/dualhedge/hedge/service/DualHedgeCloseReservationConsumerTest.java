@@ -5,6 +5,7 @@ import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -26,8 +27,9 @@ class DualHedgeCloseReservationConsumerTest {
     private final StrategyPositionStateService positionStates = mock(StrategyPositionStateService.class);
     private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
     private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
+    private final StrategyProtectionCapability protection = mock(StrategyProtectionCapability.class);
     private final DualHedgeCloseReservationConsumer consumer = new DualHedgeCloseReservationConsumer(
-        executions, rounds, positionStates, leases, execution);
+        executions, rounds, positionStates, leases, execution, protection);
 
     @Test
     void claimsOnlyTheExactClosingLegAndPositionCycle() {
@@ -88,6 +90,100 @@ class DualHedgeCloseReservationConsumerTest {
             record, "LONG", "claim-token", new BigDecimal("2.00"))));
 
         verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void confirmedStopTriggerReservationIsConsumedDespiteProtectionRecovery() {
+        var claimed = claimStopClose(false);
+        assertEquals(1, claimed.size());
+        stubShortExchangePosition();
+
+        consumer.dispatch(claimed);
+
+        verify(protection).hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT");
+        verify(execution).closeReservedByRuntime(claimed.getFirst().record(), "SHORT", claimed.getFirst().claimToken(), 4L, null);
+    }
+
+    @Test
+    void stopCloseCannotBeClaimedWhenOtherRecoveryIsPending() {
+        assertEquals(List.of(), claimStopClose(true));
+        verify(executions, never()).claimReservedManualClose(any(), anyString(), any(), any());
+    }
+
+    @Test
+    void claimedStopCloseIsNotSentWhileExchangeProtectionIsActive() {
+        var claimed = claimStopClose(false);
+        assertEquals(1, claimed.size());
+        stubShortExchangePosition();
+        when(protection.hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT")).thenReturn(true);
+
+        consumer.dispatch(claimed);
+
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void concurrentFullCloseRequiresDefinitiveRejectionBeforeDispatch() {
+        var claimed = claimStopClose(false, false);
+        assertEquals(1, claimed.size());
+        stubShortExchangePosition();
+
+        consumer.dispatch(claimed);
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+
+        when(protection.hasRejectedHardStop(8L, 502L, "cycle-short")).thenReturn(true);
+        consumer.dispatch(claimed);
+
+        verify(execution).closeReservedByRuntime(claimed.getFirst().record(), "SHORT", claimed.getFirst().claimToken(), 4L, null);
+    }
+
+    private List<DualHedgeCloseReservationConsumer.ClaimedClose> claimStopClose(boolean otherRecovery) {
+        return claimStopClose(otherRecovery, true);
+    }
+
+    private List<DualHedgeCloseReservationConsumer.ClaimedClose> claimStopClose(boolean otherRecovery, boolean generatedByStop) {
+        var round = round();
+        round.setLongLegStatus("CLOSED");
+        round.setShortLegStatus("CLOSING");
+        var record = reservation();
+        record.setPositionId(502L);
+        record.setPositionCycleKey("cycle-short");
+        record.setTargetQuantity(new BigDecimal("2.00"));
+        if (generatedByStop) {
+            record.setIdempotencyKey("dualhedge-stop-trigger:502:cycle-short");
+            record.setClientOrderId("QHST502");
+        }
+        var state = positionState();
+        state.setPositionId(502L);
+        state.setPositionCycleKey("cycle-short");
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey(record.getIdempotencyKey());
+        state.setPendingClientOrderId(record.getClientOrderId());
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setOtherRecoveryRequired(otherRecovery);
+        when(executions.findReservedManualCloses(eq(List.of(7L)), any(LocalDateTime.class), eq(100))).thenReturn(List.of(record));
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findByIdForUpdate(10L)).thenReturn(round);
+        when(executions.findForUpdate(8L, record.getIdempotencyKey())).thenReturn(record);
+        when(positionStates.findByInstanceForUpdate(7L, "SHORT")).thenReturn(state);
+        when(positionStates.findByInstance(7L, "SHORT")).thenReturn(state);
+        when(executions.claimReservedManualClose(eq(record), anyString(), any(LocalDateTime.class),
+            any(LocalDateTime.class))).thenAnswer(call -> {
+                record.setClaimToken(call.getArgument(1));
+                return true;
+            });
+        return consumer.claimReservedCloses(7L);
+    }
+
+    private void stubShortExchangePosition() {
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L));
+        when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("2.00"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
     }
 
     private static QuantStrategyHedgeRound round() {

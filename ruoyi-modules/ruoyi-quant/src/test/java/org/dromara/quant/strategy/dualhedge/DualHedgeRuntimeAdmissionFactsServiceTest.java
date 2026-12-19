@@ -105,6 +105,36 @@ class DualHedgeRuntimeAdmissionFactsServiceTest {
     }
 
     @Test
+    void bothPendingClosesBlockStartupUntilAConfirmedLegCanBeManaged() {
+        var longState = position("EXIT_PENDING", "1");
+        longState.setPositionId(41L);
+        longState.setPendingAction("CLOSE");
+        var shortState = position("EXIT_PENDING", "1");
+        shortState.setPositionId(42L);
+        shortState.setPendingAction("CLOSE");
+        var round = new QuantStrategyHedgeRound();
+        round.setStatus("CLOSING");
+        round.setLongLegStatus("CLOSING");
+        round.setLongPositionId(41L);
+        round.setShortLegStatus("CLOSING");
+        round.setShortPositionId(42L);
+        when(positions.findByInstance(33L, "LONG")).thenReturn(longState);
+        when(positions.findByInstance(33L, "SHORT")).thenReturn(shortState);
+        when(rounds.findUnfinishedByInstance(33L)).thenReturn(List.of(round));
+
+        var blocked = service.inspect(33L);
+        assertEquals(DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED, blocked.classification());
+        assertTrue(blocked.runtimeAdmission(true).isEmpty());
+
+        longState.setStatus("OPEN");
+        longState.setPendingAction(null);
+        round.setLongLegStatus("OPEN");
+        var admission = service.inspect(33L).runtimeAdmission(true).orElseThrow();
+        assertTrue(admission.allowPositionManagement());
+        assertFalse(admission.allowNewEntries());
+    }
+
+    @Test
     void closedPositionWithProtectionRecoveryStillRequiresRecovery() {
         QuantStrategyPositionState state = position("CLOSED", "0");
         state.setProtectionRecoveryRequired(true);
@@ -116,6 +146,60 @@ class DualHedgeRuntimeAdmissionFactsServiceTest {
 
         assertEquals(DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
             result.classification());
+    }
+
+    @Test
+    void exactReservedStopCloseCanResumeInManagementModeAfterRestart() {
+        var state = position("EXIT_PENDING", "2");
+        state.setInstanceId(33L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionId(42L);
+        state.setPositionCycleKey("cycle-short");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("dualhedge-stop-trigger:42:cycle-short");
+        state.setPendingClientOrderId("QHST42");
+        state.setProtectionRecoveryRequired(true);
+        state.setRecoveryRequired(true);
+        var round = new QuantStrategyHedgeRound();
+        round.setInstanceId(33L);
+        round.setCredentialId(3L);
+        round.setStrategyId(2L);
+        round.setSymbol("FRAXUSDT");
+        round.setStatus("CLOSING");
+        round.setLongLegStatus("CLOSED");
+        round.setShortLegStatus("CLOSING");
+        round.setShortPositionId(42L);
+        var execution = new QuantExecutionRecord();
+        execution.setId(51L);
+        execution.setStrategyInstanceId(33L);
+        execution.setStrategyId(2L);
+        execution.setCredentialId(3L);
+        execution.setSymbol("FRAXUSDT");
+        execution.setPositionId(42L);
+        execution.setPositionCycleKey("cycle-short");
+        execution.setOperationType("CLOSE");
+        execution.setExecutionStatus("RESERVED");
+        execution.setTargetQuantity(new BigDecimal("2"));
+        execution.setIdempotencyKey(state.getPendingIdempotencyKey());
+        execution.setClientOrderId(state.getPendingClientOrderId());
+        when(positions.findByInstance(33L, "SHORT")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(33L)).thenReturn(List.of(round));
+        when(executions.findUnresolvedByStrategyInstance(33L)).thenReturn(List.of(execution));
+
+        var admission = service.inspect(33L).runtimeAdmission(true).orElseThrow();
+        assertTrue(admission.allowPositionManagement());
+        assertFalse(admission.allowNewEntries());
+
+        execution.setExecutionStatus("UNKNOWN");
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+        execution.setExecutionStatus("RESERVED");
+        state.setOtherRecoveryRequired(true);
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+        state.setOtherRecoveryRequired(false);
+        state.setProtectionRecoveryRequired(false);
+        state.setRecoveryRequired(false);
+        assertFalse(service.inspect(33L).runtimeAdmission(true).orElseThrow().allowNewEntries());
     }
 
     @Test

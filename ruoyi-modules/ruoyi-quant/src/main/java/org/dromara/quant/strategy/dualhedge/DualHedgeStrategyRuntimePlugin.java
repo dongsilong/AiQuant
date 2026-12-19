@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
+import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
@@ -80,7 +81,17 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     @Override
     public Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed) {
-        return admissionFactsService.inspect(instanceId).runtimeAdmission(tradingAllowed);
+        var facts = admissionFactsService.inspect(instanceId);
+        var admission = facts.runtimeAdmission(tradingAllowed);
+        if (admission.isEmpty() && facts.classification() != DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR) {
+            var longPosition = facts.longPosition();
+            var shortPosition = facts.shortPosition();
+            log.warn("双向策略Runtime启动暂缓 instanceId={} classification={} tradingAllowed={} longState={} shortState={} unfinishedRounds={} unresolvedExecutions={}",
+                instanceId, facts.classification(), tradingAllowed,
+                longPosition == null ? null : longPosition.getStatus(), shortPosition == null ? null : shortPosition.getStatus(),
+                facts.unfinishedRounds().size(), facts.unresolvedExecutions().size());
+        }
+        return admission;
     }
 
     @Override
@@ -176,7 +187,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             handle.instance = instance;
             handle.strategy = strategy;
             handle.params = new LinkedHashMap<>(params == null ? Map.of() : params);
-            handle.allowNewEntries = admission.allowNewEntries();
+            if (!admission.allowNewEntries()) {
+                handle.managementOnlyAdmission = true;
+            } else if (handle.managementOnlyAdmission && admissionFactsService.inspect(instance.id()).mayStartSignalCalculation()) {
+                handle.managementOnlyAdmission = false;
+            }
+            handle.allowNewEntries = admission.allowNewEntries() && !handle.managementOnlyAdmission;
             try {
                 ensurePositionMonitor(handle);
             } catch (RuntimeException ex) {
@@ -192,7 +208,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 log.warn("双向策略行情遥测会话启动条件暂不可用 instanceId={}", instance.id(), ex);
                 return true;
             }
-            if (!admission.allowNewEntries()) {
+            if (!handle.allowNewEntries) {
                 try {
                     reconcileStaleOpenRounds(handle);
                 } catch (RuntimeException ex) {
@@ -527,6 +543,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             log.info("双向策略创建轮次时发现同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
             return;
+        } catch (AccountBalanceCache.SnapshotUnavailableException | RuntimeTradingPreparationSnapshot.PreparationInProgressException ex) {
+            log.debug("双向策略暂停创建开仓轮次，等待后台校准 instanceId={} symbol={} klineOpenTime={} reason={}",
+                handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getMessage());
+            return;
         } catch (RuntimeException ex) {
             log.warn("******* 双向策略实时信号暂未创建开仓轮次，保留最新有效快照等待交易准备恢复 instanceId={} symbol={} klineOpenTime={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex);
@@ -716,6 +736,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile Instant lastProcessedKline;
         private volatile DualHedgeSignalSession.EvaluatedSnapshot latestEvaluatedSnapshot;
         private volatile boolean allowNewEntries;
+        private boolean managementOnlyAdmission;
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
         private volatile boolean positionMonitorStarted;

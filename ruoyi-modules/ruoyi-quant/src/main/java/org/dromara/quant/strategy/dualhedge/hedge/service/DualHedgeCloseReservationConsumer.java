@@ -9,6 +9,8 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
+import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +40,7 @@ public class DualHedgeCloseReservationConsumer {
     private final StrategyPositionStateService positionStateService;
     private final StrategyRuntimeLeaseService leaseService;
     private final StrategyRuntimeExecutionCapability executionService;
+    private final StrategyProtectionCapability protectionService;
 
     /**
      * 在事务内锁定轮次、持仓腿和执行账本，再原子领取符合精确身份的 RESERVED。
@@ -72,14 +75,15 @@ public class DualHedgeCloseReservationConsumer {
                 continue;
             }
             QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, match.legKey());
-            if (!matchesPositionState(state, candidate, match.legKey())) {
+            if (!matchesPositionState(state, execution, match.legKey())) {
                 continue;
             }
 
             String claimToken = UUID.randomUUID().toString();
             LocalDateTime claimUntil = now.plusMinutes(2);
             if (executionRecordService.claimReservedManualClose(execution, claimToken, now, claimUntil)) {
-                claimed.add(new ClaimedClose(execution, match.legKey(), claimToken, state.getPositionQty()));
+                claimed.add(new ClaimedClose(execution, match.legKey(), claimToken, state.getPositionQty(),
+                    DualHedgeStopCloseIntent.isProtectionRecovery(state)));
             }
         }
         return List.copyOf(claimed);
@@ -106,6 +110,17 @@ public class DualHedgeCloseReservationConsumer {
                     record.getSymbol(), credential.credentialRuntimeVersion())) {
                     continue;
                 }
+                boolean stopClose = DualHedgeStopCloseIntent.hasIdentity(record.getPositionId(), record.getPositionCycleKey(),
+                    record.getIdempotencyKey(), record.getClientOrderId());
+                boolean protectionRecovery = stopClose || claimed.protectionRecovery();
+                if (protectionRecovery && ((!stopClose && !protectionService.hasRejectedHardStop(
+                    credential.credentialId(), record.getPositionId(), record.getPositionCycleKey()))
+                    || protectionService.hasActiveProtectionOrdersForPositionSide(
+                        credential.credentialId(), record.getSymbol(), claimed.legKey()))) {
+                    log.warn("双向策略止损平仓暂未证实保护已拒绝且无活动委托，保留平仓预留 instanceId={} legKey={} executionRecordId={}",
+                        record.getStrategyInstanceId(), claimed.legKey(), record.getId());
+                    continue;
+                }
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> positions =
                     executionService.queryPositionsForRuntime(credential.credentialId());
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> matches = positions.stream()
@@ -119,6 +134,21 @@ public class DualHedgeCloseReservationConsumer {
                     log.warn("双向策略平仓派发前交易所持仓与持仓腿状态不一致，保留预留命令 instanceId={} symbol={} legKey={} executionRecordId={}",
                         record.getStrategyInstanceId(), record.getSymbol(), claimed.legKey(), record.getId());
                     continue;
+                }
+                if (protectionRecovery) {
+                    var state = positionStateService.findByInstance(record.getStrategyInstanceId(), claimed.legKey());
+                    if (!matchesPositionState(state, record, claimed.legKey())
+                        || state.getPendingOrderId() != null || !"CLOSE".equals(state.getPendingAction())
+                        || record.getTargetQuantity().compareTo(state.getPositionQty()) != 0
+                        || executionRecordService.findUnresolvedByStrategyInstance(record.getStrategyInstanceId()).stream()
+                            .anyMatch(other -> !Objects.equals(record.getId(), other.getId())
+                                && "CLOSE".equals(other.getOperationType())
+                                && Objects.equals(record.getPositionId(), other.getPositionId())
+                                && Objects.equals(record.getPositionCycleKey(), other.getPositionCycleKey()))) {
+                        log.warn("双向策略止损平仓持仓事实已变化，保留平仓预留 instanceId={} legKey={} executionRecordId={}",
+                            record.getStrategyInstanceId(), claimed.legKey(), record.getId());
+                        continue;
+                    }
                 }
                 executionService.closeReservedByRuntime(record, claimed.legKey(), claimed.claimToken(),
                     credential.credentialRuntimeVersion(), null);
@@ -188,8 +218,12 @@ public class DualHedgeCloseReservationConsumer {
             && state.getPositionQty() != null && state.getPositionQty().signum() > 0
             && record.getTargetQuantity() != null && record.getTargetQuantity().signum() > 0
             && record.getTargetQuantity().compareTo(state.getPositionQty()) <= 0
-            && !Boolean.TRUE.equals(state.getRecoveryRequired())
-            && !Boolean.TRUE.equals(state.getUnsafeRecovery());
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && (!Boolean.TRUE.equals(state.getRecoveryRequired())
+                || DualHedgeStopCloseIntent.matchesReservation(state, record));
     }
 
     private static boolean matchesExecution(QuantExecutionRecord execution, QuantExecutionRecord candidate,
@@ -212,7 +246,10 @@ public class DualHedgeCloseReservationConsumer {
     }
 
     public record ClaimedClose(QuantExecutionRecord record, String legKey, String claimToken,
-                               BigDecimal positionQuantity) {
+                               BigDecimal positionQuantity, boolean protectionRecovery) {
+        public ClaimedClose(QuantExecutionRecord record, String legKey, String claimToken, BigDecimal positionQuantity) {
+            this(record, legKey, claimToken, positionQuantity, false);
+        }
     }
 
     private record RoundLeg(QuantStrategyHedgeRound round, String legKey) {

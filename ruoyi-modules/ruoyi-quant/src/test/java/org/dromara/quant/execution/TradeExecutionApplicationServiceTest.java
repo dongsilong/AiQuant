@@ -122,8 +122,8 @@ class TradeExecutionApplicationServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"LONG,SELL", "SHORT,BUY"})
-    void reservedHedgeCloseMapsDirectionToMatchingOrderSideAndPositionSide(String direction, String expectedSide) throws Exception {
+    @CsvSource({"LONG,SELL,true", "SHORT,BUY,true", "LONG,SELL,false", "SHORT,BUY,false"})
+    void hedgeCloseMapsDirectionWithoutReadingEntryRisk(String direction, String expectedSide, boolean reserved) throws Exception {
         var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
         Object[] arguments = Arrays.stream(constructor.getParameterTypes())
             .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
@@ -138,7 +138,7 @@ class TradeExecutionApplicationServiceTest {
 
         var credential = new QuantCredential();
         credential.setId(3L);
-        credential.setRunMode("TESTNET");
+        credential.setRunMode("LIVE");
         credential.setCredentialRuntimeVersion(7L);
         credential.setStatus("0");
         credential.setTradePermission(true);
@@ -152,7 +152,7 @@ class TradeExecutionApplicationServiceTest {
         symbol.setQuantityPrecision(3);
         symbol.setStatus("0");
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
-        when(riskMapper.selectOne(any())).thenReturn(new QuantRiskConfig());
+        when(riskMapper.selectOne(any())).thenThrow(new org.springframework.dao.DataRetrievalFailureException("risk table unavailable"));
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
         when(executionPort.close(any())).thenReturn(new ExecutionResult(true, "NEW", 123L, "manual-close-client"));
 
@@ -171,7 +171,12 @@ class TradeExecutionApplicationServiceTest {
         reservation.setExecutionStatus("RESERVED");
         reservation.setClaimToken("claim-token");
 
-        service.closeReservedByRuntime(reservation, direction, "claim-token", 7L);
+        if (reserved) {
+            service.closeReservedByRuntime(reservation, direction, "claim-token", 7L);
+        } else {
+            service.closeByRuntime(3L, 2L, 1L, "BTCUSDT", expectedSide, direction, reservation.getTargetQuantity(),
+                reservation.getIdempotencyKey(), 7L, null, null, reservation.getPositionId(), reservation.getPositionCycleKey());
+        }
 
         var captor = org.mockito.ArgumentCaptor.forClass(ClosePositionCommand.class);
         verify(executionPort).close(captor.capture());
@@ -180,11 +185,12 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(direction, command.positionSide());
         assertEquals(new BigDecimal("0.25"), command.quantity());
         assertEquals("hedge-manual-close", command.idempotencyKey());
-        assertEquals(91L, command.reservedExecutionRecordId());
-        assertEquals("claim-token", command.reservationClaimToken());
+        assertEquals(reserved ? 91L : null, command.reservedExecutionRecordId());
+        assertEquals(reserved ? "claim-token" : null, command.reservationClaimToken());
         assertEquals(7L, command.credentialRuntimeVersion());
         assertEquals(44L, command.positionId());
         assertEquals("hedge-cycle", command.positionCycleKey());
         verify(gateway).queryPositionMode(any());
+        verifyNoInteractions(riskMapper);
     }
 }

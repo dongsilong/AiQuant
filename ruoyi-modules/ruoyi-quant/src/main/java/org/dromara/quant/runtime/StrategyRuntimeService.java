@@ -524,7 +524,7 @@ public class StrategyRuntimeService {
                 Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectedAdmission =
                     ((StrategyRuntimeExtension) plugin).inspectRuntimeAdmission(instance.getId(), tradingAllowed);
                 if (inspectedAdmission.isEmpty()) {
-                    log.warn("策略扩展实例事实不满足Runtime启动准入，拒绝创建上下文 instanceId={} pluginCode={}",
+                    log.debug("策略扩展实例事实不满足Runtime启动准入，拒绝创建上下文 instanceId={} pluginCode={}",
                         instance.getId(), plugin.descriptor().code());
                     return false;
                 }
