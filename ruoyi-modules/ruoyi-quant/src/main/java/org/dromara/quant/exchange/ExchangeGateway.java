@@ -409,6 +409,7 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
      * @param closePosition 是否触发后平掉全部持仓
      * @param updateTime    交易所事实更新时间
      * @param triggerTime   Binance 条件单实际触发时间；缺失时保持为空
+     * @param workingType   条件单触发价格来源，例如 MARK_PRICE/CONTRACT_PRICE
      */
     record ProtectionOrderSnapshot(String symbol,
                                    @com.fasterxml.jackson.databind.annotation.JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long algoId,
