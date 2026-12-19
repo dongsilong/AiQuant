@@ -573,9 +573,15 @@ class TradingReconciliationTransactionTest {
             order.setCreatedAt(java.time.LocalDateTime.now().minusDays(3));
             order.setUpdatedAt(java.time.LocalDateTime.now().minusDays(2).minusSeconds(5));
             when(orders.selectOne(any())).thenReturn(order);
+            Instant exchangeCreatedAt = order.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC);
+            Instant exchangeUpdatedAt = exchangeCreatedAt.plusSeconds(2);
+            var exchangeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "QOPEN_test", "BUY", "MARKET",
+                "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, exchangeUpdatedAt,
+                new BigDecimal("100"), "LONG", false, exchangeCreatedAt, false);
+            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"))).thenReturn(exchangeOrder);
             var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 2001L, 1001L, "BUY",
                 BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("0.01"), BigDecimal.ZERO,
-                order.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC).plusSeconds(1), "USDT", "LONG");
+                exchangeCreatedAt.plusSeconds(1), "USDT", "LONG");
             when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong()))
                 .thenReturn(List.of(fill));
             when(trades.selectOne(any())).thenReturn(null);
