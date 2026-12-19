@@ -569,9 +569,9 @@ class TradingReconciliationTransactionTest {
             order.setPositionSide("LONG");
             order.setOriginalQuantity(BigDecimal.ONE);
             order.setExecutedQuantity(BigDecimal.ONE);
-            order.setExchangeCreatedAt(java.time.LocalDateTime.now().minusSeconds(2));
-            order.setCreatedAt(java.time.LocalDateTime.now().minusSeconds(4));
-            order.setUpdatedAt(java.time.LocalDateTime.now().minusSeconds(5));
+            order.setExchangeCreatedAt(java.time.LocalDateTime.now().minusDays(2));
+            order.setCreatedAt(java.time.LocalDateTime.now().minusDays(3));
+            order.setUpdatedAt(java.time.LocalDateTime.now().minusDays(2).minusSeconds(5));
             when(orders.selectOne(any())).thenReturn(order);
             var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 2001L, 1001L, "BUY",
                 BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("0.01"), BigDecimal.ZERO,
