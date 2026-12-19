@@ -397,6 +397,79 @@ class QuantStrategyHedgePositionLinkServiceTest {
         verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
     }
 
+    @Test
+    void reconcilesAnUnlinkedOpenLegAsClosedOnlyAfterFullAccountSnapshotAndExactOpenFillMatch() {
+        var round = round();
+        round.setVersion(4);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var pending = state("LONG", null, "cycle-long");
+        pending.setId(301L);
+        pending.setVersion(7);
+        pending.setStatus("OPEN_PENDING");
+        pending.setPositionId(null);
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey("open-long-key");
+        pending.setPendingClientOrderId("open-long-client");
+        pending.setPendingOrderId(201L);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(pending);
+        var openOrder = order("1.25");
+        openOrder.setClientOrderId("open-long-client");
+        openOrder.setExchangeOrderId(201L);
+        openOrder.setAveragePrice(new BigDecimal("100"));
+        when(orderMapper.selectOne(any())).thenReturn(openOrder);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        var flatPosition = position("LONG", 101L);
+        flatPosition.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectOne(any())).thenReturn(flatPosition);
+        when(roundMapper.reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
+            eq("open-long-key"), eq("open-long-client"), eq(4), any())).thenReturn(1);
+
+        assertTrue(service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of()));
+
+        assertEquals("CLOSED", pending.getStatus());
+        assertEquals(101L, pending.getPositionId());
+        assertEquals(BigDecimal.ZERO, pending.getPositionQty());
+        assertEquals(new BigDecimal("1.25"), pending.getInitialPositionQty());
+        assertNull(pending.getPendingAction());
+        assertNull(pending.getPendingIdempotencyKey());
+        verify(stateService).markClosedAwaitingProtectionCleanup(pending);
+        verify(roundMapper).reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
+            eq("open-long-key"), eq("open-long-client"), eq(4), any());
+    }
+
+    @Test
+    void keepsAnUnlinkedOpenLegWhenTheExchangeSnapshotStillShowsItsPosition() {
+        var round = round();
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var exchangePosition = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("100"),
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null);
+
+        assertFalse(service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of(exchangePosition)));
+
+        verify(stateService, never()).findByInstanceForUpdate(anyLong(), anyString());
+        verify(positionMapper, never()).selectOne(any());
+        verify(roundMapper, never()).reconcileFlatPositionLeg(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void rejectsAnUnlinkedOpenLegWhenTheSnapshotIsNotInHedgeMode() {
+        var round = round();
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var oneWayPosition = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "BOTH", BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("100"),
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of(oneWayPosition)));
+
+        verify(stateService, never()).findByInstanceForUpdate(anyLong(), anyString());
+        verify(roundMapper, never()).reconcileFlatPositionLeg(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyString(), anyInt(), any());
+    }
+
     private QuantPosition position(String side, Long id) {
         var position = new QuantPosition();
         position.setId(id);
