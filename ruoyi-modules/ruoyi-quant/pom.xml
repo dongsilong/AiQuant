@@ -280,6 +280,7 @@
                                 <testInclude>**/QuantStrategyHedgeRoundServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeProtectionCoordinatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeRuntimeRecoveryCoordinatorTest.java</testInclude>
+                                <testInclude>**/DualHedgeProtectionCloseRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/HedgeProtectionCleanupRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeProtectionPositionResolverTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeCloseServiceTest.java</testInclude>
