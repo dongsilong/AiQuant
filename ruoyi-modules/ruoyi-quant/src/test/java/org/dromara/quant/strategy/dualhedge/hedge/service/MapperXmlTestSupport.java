@@ -16,13 +16,17 @@ final class MapperXmlTestSupport {
     }
 
     static String statement(String id) throws IOException {
+        return statement("mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml", NAMESPACE, id);
+    }
+
+    static String statement(String resourcePath, String namespace, String id) throws IOException {
         var configuration = new Configuration();
-        var resource = new ClassPathResource("mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml");
+        var resource = new ClassPathResource(resourcePath);
         try (var input = resource.getInputStream()) {
             new XMLMapperBuilder(input, configuration, resource.toString(),
                 configuration.getSqlFragments()).parse();
         }
-        configuration.getMappedStatement(NAMESPACE + "." + id);
+        configuration.getMappedStatement(namespace + "." + id);
         String xml;
         try (var input = resource.getInputStream()) {
             xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
