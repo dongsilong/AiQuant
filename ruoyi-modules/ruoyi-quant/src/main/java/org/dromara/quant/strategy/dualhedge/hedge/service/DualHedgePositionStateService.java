@@ -250,6 +250,69 @@ public class DualHedgePositionStateService {
         return state;
     }
 
+    /**
+     * 将公共保护服务已核实的成交减仓量同步到双向持仓腿。
+     * EXIT_PENDING 仅允许调用方先终止仍为 RESERVED、且未被消费的本地平仓意图。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState reconcileProtectionTriggeredClose(Long instanceId, String legKey,
+            Long positionId, String cycleKey, String expectedStatus, BigDecimal expectedPositionQty,
+            Integer expectedVersion, String pendingAction, String pendingIdempotencyKey,
+            String pendingClientOrderId, BigDecimal remainingQuantity) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || !java.util.Set.of("OPEN", "CLOSED", "EXIT_PENDING").contains(expectedStatus)
+            || expectedPositionQty == null || expectedPositionQty.signum() < 0 || expectedVersion == null
+            || remainingQuantity == null || remainingQuantity.signum() < 0
+            || remainingQuantity.compareTo(expectedPositionQty) > 0) {
+            throw new IllegalArgumentException("保护成交后的双向持仓状态恢复参数无效");
+        }
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state == null || !positionId.equals(state.getPositionId())
+            || !cycleKey.equals(state.getPositionCycleKey())
+            || !expectedStatus.equals(state.getStatus())
+            || state.getVersion() == null || !expectedVersion.equals(state.getVersion())
+            || state.getPositionQty() == null || state.getPositionQty().compareTo(expectedPositionQty) != 0
+            || !java.util.Objects.equals(pendingAction, state.getPendingAction())
+            || !java.util.Objects.equals(pendingIdempotencyKey, state.getPendingIdempotencyKey())
+            || !java.util.Objects.equals(pendingClientOrderId, state.getPendingClientOrderId())
+            || state.getPendingOrderId() != null
+            || expectedStatus.equals("CLOSED") && expectedPositionQty.signum() != 0
+            || expectedStatus.equals("OPEN") && pendingAction != null
+            || expectedStatus.equals("EXIT_PENDING")
+                && (!(pendingAction != null && java.util.Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(pendingAction))
+                    || pendingIdempotencyKey == null || pendingClientOrderId == null)) {
+            throw new IllegalStateException("保护成交恢复与当前双向持仓周期或待执行身份不匹配");
+        }
+        BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
+            ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+        boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+            || state.getFirstTakeProfitTargetQty() != null
+                && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
+        if (mapper.reconcileProtectionTriggeredClose(state.getId(), instanceId, normalizedLegKey,
+            positionId, cycleKey, expectedVersion, expectedStatus, expectedPositionQty,
+            pendingAction, pendingIdempotencyKey, pendingClientOrderId, remainingQuantity,
+            firstTakeProfitExecuted, firstTakeProfitTriggered,
+            LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
+            throw new StrategyPositionStateService.StateConflictException(instanceId);
+        }
+        state.setStatus(remainingQuantity.signum() == 0 ? "CLOSED" : "OPEN");
+        state.setPositionQty(remainingQuantity);
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setRecoveryRequired(remainingQuantity.signum() == 0);
+        state.setUnsafeRecovery(false);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setProtectionRecoveryRequired(remainingQuantity.signum() == 0);
+        state.setProtectionUnsafeRecovery(false);
+        state.setVersion(expectedVersion + 1);
+        return state;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity) {
