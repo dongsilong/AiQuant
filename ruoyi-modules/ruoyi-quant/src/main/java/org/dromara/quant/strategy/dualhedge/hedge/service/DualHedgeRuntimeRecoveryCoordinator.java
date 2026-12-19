@@ -196,6 +196,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
             boolean longProtected = ensureOpenLegProtection(current, "LONG");
             boolean shortProtected = ensureOpenLegProtection(current, "SHORT");
+            // Protection coordination can atomically create a close reservation on -2021.
+            // Re-read the round before applying OPEN/DEGRADED transitions to avoid stale status writes.
+            current = roundService.findById(current.getId());
+            if (current == null || !instanceId.equals(current.getInstanceId())) {
+                continue;
+            }
             boolean bothLegsOpen = "OPEN".equals(current.getLongLegStatus())
                 && "OPEN".equals(current.getShortLegStatus());
             if (bothLegsOpen && current.getVersion() != null) {
