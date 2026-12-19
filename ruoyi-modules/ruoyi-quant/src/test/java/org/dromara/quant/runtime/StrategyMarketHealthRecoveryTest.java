@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -11,6 +12,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * strategy lease was temporarily fenced.
  */
 class StrategyMarketHealthRecoveryTest {
+
+    @Test
+    void closedProtectionOnlyRecoveryIsDistinguishedFromUnresolvedLegacyState() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setStatus("CLOSED");
+        state.setPositionQty(java.math.BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+
+        assertEquals("PROTECTION_CLEANUP_RECOVERY_REQUIRED",
+            StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
+        assertTrue(StrategyRuntimeDecisionService.shouldRequestEntryRecoveryVerification(state, false));
+        assertFalse(StrategyRuntimeDecisionService.shouldRequestEntryRecoveryVerification(state, true));
+
+        state.setOtherRecoveryRequired(true);
+        assertEquals("RECOVERY_REQUIRED", StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
+    }
 
     @Test
     void onlyExpiredTradeAndKlineEventsInvalidateDecisionSlope() {

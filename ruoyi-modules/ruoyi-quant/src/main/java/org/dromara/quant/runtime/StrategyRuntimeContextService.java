@@ -51,6 +51,8 @@ class StrategyRuntimeContextService {
             + "；historyReady=" + snapshot.historyReady()
             + "；streamReady=" + snapshot.streamReady()
             + "；maReady=" + (snapshot.ma5() != null && snapshot.ma7() != null && snapshot.closedKlines() >= 7)
+            + "；ma5=" + snapshot.ma5()
+            + "；ma7=" + snapshot.ma7()
             + "；streamEventReady=" + snapshot.ready()
             + "；closedKlines=" + snapshot.closedKlines() + "/7"
             + "；lastClosedKlineOpenTime=" + snapshot.lastClosedKlineOpenTime()

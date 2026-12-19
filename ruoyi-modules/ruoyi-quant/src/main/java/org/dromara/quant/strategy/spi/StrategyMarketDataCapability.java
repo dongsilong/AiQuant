@@ -29,6 +29,16 @@ public interface StrategyMarketDataCapability {
         return false;
     }
 
+    /**
+     * 返回插件附加行情过滤的明确拒绝原因；null 表示没有可识别的行情过滤拒绝。
+     * 仅用于决策诊断，不替代 evaluateEntry 的实际过滤。
+     */
+    default String entryMarketDataRejectionReason(Map<String, Object> params,
+                                                   StrategyMarketDataSnapshot marketData,
+                                                   EntrySignal.Direction candidateDirection) {
+        return null;
+    }
+
     Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
                                         StrategyMarketDataSnapshot marketData);
 }
