@@ -2059,8 +2059,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             var error = apiError(ex);
             Integer code = error == null ? null : errorCode(error);
             if (error != null && error.getCode() == 400 && code != null && Set.of(-4023, -4004, -4005, -1111, -4164, -4014, -2021).contains(code)) {
-                tradingRules.remove("TESTNET".equalsIgnoreCase(request.credential().runMode()) ? "TESTNET" : "LIVE");
-                throw new OrderRejectedException(code, "保护单参数被交易所明确拒绝");
+                if (code != -2021) {
+                    tradingRules.remove("TESTNET".equalsIgnoreCase(request.credential().runMode()) ? "TESTNET" : "LIVE");
+                }
+                String rejectionMessage = code == -2021
+                    ? "保护单触发条件已满足或越过，无法挂入"
+                    : "保护单参数被交易所明确拒绝";
+                throw new OrderRejectedException(code, rejectionMessage);
             }
             throw requestFailure("PLACE_PROTECTION_ORDER", ex);
         }
