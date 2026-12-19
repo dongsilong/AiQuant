@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -33,12 +34,13 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     private final StrategyPositionStateService states = mock(StrategyPositionStateService.class);
     private final DualHedgePositionStateService hedgeStates = mock(DualHedgePositionStateService.class);
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
+    private final StrategyFillAllocationMapper fillAllocations = mock(StrategyFillAllocationMapper.class);
     private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final StrategyProtectionCapability protections = mock(StrategyProtectionCapability.class);
     private final QuantPositionMapper positions = mock(QuantPositionMapper.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final DualHedgeProtectionCloseRecoveryService service =
-        new DualHedgeProtectionCloseRecoveryService(rounds, states, hedgeStates, executions,
+        new DualHedgeProtectionCloseRecoveryService(rounds, states, hedgeStates, executions, fillAllocations,
             execution, protections, positions, transactions);
 
     DualHedgeProtectionCloseRecoveryServiceTest() {
@@ -270,6 +272,10 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(confirmedProtectionQuantity))).thenReturn(protectionFill(confirmedProtectionQuantity));
         when(executions.findUnresolvedByStrategyInstance(7L)).thenReturn(List.of());
+        when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", legKey,
+            state.getPositionCycleKey())).thenReturn(java.util.Map.of(
+                "invalid_role_count", 0L, "open_qty", state.getInitialPositionQty(),
+                "close_qty", BigDecimal.ZERO));
         when(rounds.findByIdForUpdate(51L)).thenReturn(round);
     }
 
