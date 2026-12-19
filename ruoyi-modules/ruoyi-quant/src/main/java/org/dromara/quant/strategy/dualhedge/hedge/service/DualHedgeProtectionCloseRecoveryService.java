@@ -185,7 +185,7 @@ public class DualHedgeProtectionCloseRecoveryService {
             legKey, state.getPositionCycleKey());
         if (cycleFills == null || number(cycleFills.get("invalid_role_count")) != 0
             || !(cycleFills.get("open_qty") instanceof BigDecimal openQuantity)
-            || !(cycleFills.get("close_qty") instanceof BigDecimal localCloseQuantity)
+            || !(cycleFills.get("local_close_qty") instanceof BigDecimal localCloseQuantity)
             || openQuantity.compareTo(initialQuantity) != 0
             || localCloseQuantity.signum() < 0 || localCloseQuantity.compareTo(openQuantity) > 0) {
             return null;
