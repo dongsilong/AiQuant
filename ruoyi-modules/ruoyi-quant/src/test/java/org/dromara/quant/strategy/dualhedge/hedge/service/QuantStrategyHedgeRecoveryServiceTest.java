@@ -167,6 +167,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(DualHedgeProtectionCloseRecoveryService.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -197,6 +198,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(DualHedgeProtectionCloseRecoveryService.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -228,6 +230,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(DualHedgeProtectionCloseRecoveryService.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
@@ -249,6 +252,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
             executions, mock(StrategyPositionStateService.class), mock(QuantOrderMapper.class), rounds, recovery, closeSettlement, protection, mock(DualHedgeCloseReservationConsumer.class),
+            mock(DualHedgeProtectionCloseRecoveryService.class),
             mock(QuantStrategyHedgeOpeningCoordinator.class), admissionFacts);
         coordinator.setExecutionCapability(mock(StrategyRuntimeExecutionCapability.class));
 
