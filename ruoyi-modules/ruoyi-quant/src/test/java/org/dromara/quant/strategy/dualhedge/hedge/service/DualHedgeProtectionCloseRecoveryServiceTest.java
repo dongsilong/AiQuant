@@ -63,6 +63,10 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     void reconcilesPartialProtectionFillUsingCurrentExchangeRemainder() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
         QuantStrategyPositionState state = state("OPEN", new BigDecimal("2"), null, null);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionId(22L);
+        state.setPositionCycleKey("short-cycle");
         prepare(round, state, List.of(positionSnapshot("SHORT", new BigDecimal("1.4"))),
             new BigDecimal("0.6"));
 
@@ -145,7 +149,11 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(states.findByInstanceForUpdate(7L, legKey)).thenReturn(state);
         when(execution.requireRuntimeCredential(3L)).thenReturn(
             new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
-        when(positions.selectById(state.getPositionId())).thenReturn(position(state.getPositionId(), legKey));
+        QuantPosition localPosition = position(state.getPositionId(), legKey);
+        localPosition.setQuantity(state.getPositionQty());
+        when(positions.selectById(state.getPositionId())).thenReturn(localPosition);
+        when(positions.update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class)))
+            .thenReturn(1);
         when(execution.queryPositionsForRuntime(3L)).thenReturn(exchangePositions);
         when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(confirmedProtectionQuantity))).thenReturn(protectionFill(confirmedProtectionQuantity));
