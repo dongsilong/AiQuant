@@ -170,6 +170,34 @@ UPDATE quant_strategy_hedge_round
               OR (#{legKey} = 'SHORT' AND short_leg_status IN ('OPEN', 'CLOSING') AND short_position_id = #{positionId})
           )
 ]]></update>
+    <update id="reconcileFlatPositionLeg"><![CDATA[
+UPDATE quant_strategy_hedge_round
+        SET long_position_id = CASE WHEN #{legKey} = 'LONG' THEN #{positionId} ELSE long_position_id END,
+            short_position_id = CASE WHEN #{legKey} = 'SHORT' THEN #{positionId} ELSE short_position_id END,
+            long_leg_status = CASE WHEN #{legKey} = 'LONG' THEN 'CLOSED' ELSE long_leg_status END,
+            short_leg_status = CASE WHEN #{legKey} = 'SHORT' THEN 'CLOSED' ELSE short_leg_status END,
+            status = CASE
+                WHEN #{legKey} = 'LONG' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN #{legKey} = 'SHORT' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN #{legKey} = 'LONG' AND short_leg_status = 'CLOSING' THEN 'CLOSING'
+                WHEN #{legKey} = 'SHORT' AND long_leg_status = 'CLOSING' THEN 'CLOSING'
+                ELSE 'DEGRADED'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPENING', 'OPEN', 'DEGRADED', 'CLOSING')
+          AND (
+              (#{legKey} = 'LONG' AND long_leg_status IN ('ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'CLOSING')
+                AND long_order_id = #{orderId} AND long_idempotency_key = #{idempotencyKey}
+                AND long_client_order_id = #{clientOrderId}
+                AND (long_position_id IS NULL OR long_position_id = #{positionId}))
+              OR
+              (#{legKey} = 'SHORT' AND short_leg_status IN ('ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'CLOSING')
+                AND short_order_id = #{orderId} AND short_idempotency_key = #{idempotencyKey}
+                AND short_client_order_id = #{clientOrderId}
+                AND (short_position_id IS NULL OR short_position_id = #{positionId}))
+          )
+]]></update>
     <update id="settleLongLegClose"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET long_leg_status = #{legStatus},

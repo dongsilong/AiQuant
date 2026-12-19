@@ -323,6 +323,22 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    /** 账户快照证明空仓、原开仓成交分配身份匹配后，按轮次订单身份CAS关闭该腿。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void reconcileFlatPositionLeg(Long roundId, String legKey, Long positionId, Long orderId,
+            String idempotencyKey, String clientOrderId, Integer expectedVersion) {
+        if (roundId == null || positionId == null || positionId <= 0 || orderId == null || orderId <= 0
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank() || expectedVersion == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向策略空仓腿结算身份不完整");
+        }
+        if (mapper.reconcileFlatPositionLeg(roundId, legKey, positionId, orderId,
+            idempotencyKey, clientOrderId, expectedVersion, LocalDateTime.now()) != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void updateLegStatus(Long roundId, String legKey, String legStatus, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null || !LEG_STATUSES.contains(legStatus)

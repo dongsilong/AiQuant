@@ -98,6 +98,14 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
                                         @Param("expectedVersion") Integer expectedVersion,
                                         @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 账户快照及原始开仓身份已核实为空仓后，关联历史持仓ID并关闭指定腿。 */
+    int reconcileFlatPositionLeg(@Param("id") Long id, @Param("legKey") String legKey,
+                                 @Param("positionId") Long positionId, @Param("orderId") Long orderId,
+                                 @Param("idempotencyKey") String idempotencyKey,
+                                 @Param("clientOrderId") String clientOrderId,
+                                 @Param("expectedVersion") Integer expectedVersion,
+                                 @Param("updatedAt") LocalDateTime updatedAt);
+
     /** 仅在精确平仓执行和成交已核实后，推进 LONG 腿；剩余数量大于零时回到 OPEN。 */
     int settleLongLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
                            @Param("legStatus") String legStatus, @Param("expectedVersion") Integer expectedVersion,
