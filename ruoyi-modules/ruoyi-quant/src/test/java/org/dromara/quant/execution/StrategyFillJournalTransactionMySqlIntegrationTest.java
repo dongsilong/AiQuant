@@ -47,7 +47,11 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     private static final long ORDER_ID = 998877665544332812L;
     private static final long STRATEGY_ID = 998877665544332813L;
     private static final long INSTANCE_ID = 998877665544332814L;
+    private static final long LOCAL_CLOSE_ORDER_ID = 998877665544332820L;
+    private static final long PROTECTION_CHILD_ORDER_ID = 998877665544332821L;
+    private static final long PROTECTION_ID = 998877665544332822L;
     private static final String SYMBOL = "BTCUSDT";
+    private static final String POSITION_CYCLE_KEY = POSITION_CYCLE_KEY;
     private static final String CLIENT_ORDER_ID = "fill-tx-rollback-998877665544332812";
 
     private javax.sql.DataSource dataSource;
@@ -94,6 +98,10 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id IN (?,?)",
+            CREDENTIAL_ID, SYMBOL, LOCAL_CLOSE_ORDER_ID, PROTECTION_CHILD_ORDER_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
             CREDENTIAL_ID, SYMBOL, ORDER_ID);
         jdbc.update("""
@@ -110,7 +118,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             new BigDecimal("0.0100000000"), "USDT", BigDecimal.ZERO,
             LocalDateTime.of(2026, 12, 7, 10, 0, 0));
         intents.insert(CREDENTIAL_ID, SYMBOL, ORDER_ID, STRATEGY_ID, INSTANCE_ID,
-            "LONG", "OPEN", "cycle-fill-transaction-rollback", "BUY", CLIENT_ORDER_ID);
+            "LONG", "OPEN", POSITION_CYCLE_KEY, "BUY", CLIENT_ORDER_ID);
 
         order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
@@ -215,7 +223,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             SELECT fill_role FROM quant_strategy_fill_allocation
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
-        assertEquals("cycle-fill-transaction-rollback", jdbc.queryForObject("""
+        assertEquals(POSITION_CYCLE_KEY, jdbc.queryForObject("""
             SELECT position_cycle_key FROM quant_strategy_fill_allocation
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
@@ -229,6 +237,30 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             .eq(QuantTrade::getExchangeTradeId, TRADE_ID));
         assertEquals(STRATEGY_ID, persistedTrade.getStrategyId());
         assertEquals(INSTANCE_ID, persistedTrade.getStrategyInstanceId());
+    }
+
+    @Test
+    void summarizesLocalCloseSeparatelyFromProtectionChildFillOnMySql() {
+        insertCycleAllocation(TRADE_ID + 21, ORDER_ID, "BUY", "OPEN",
+            new BigDecimal("3.0000000000"), "cycle-open-order");
+        insertCycleAllocation(TRADE_ID + 22, LOCAL_CLOSE_ORDER_ID, "SELL", "CLOSE",
+            new BigDecimal("0.4000000000"), "cycle-local-close");
+        insertCycleAllocation(TRADE_ID + 23, PROTECTION_CHILD_ORDER_ID, "SELL", "CLOSE",
+            new BigDecimal("0.6000000000"), "cycle-protection-child");
+
+        insertCycleOrder(998877665544332823L, LOCAL_CLOSE_ORDER_ID, "cycle-local-close",
+            new BigDecimal("0.4000000000"));
+        insertCycleOrder(998877665544332824L, PROTECTION_CHILD_ORDER_ID,
+            "PROTECTION_CHILD:" + PROTECTION_ID + ":" + PROTECTION_CHILD_ORDER_ID,
+            new BigDecimal("0.6000000000"));
+
+        Map<String, Object> summary = allocations.summarizeHedgePositionCycleFills(
+            CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, "LONG", POSITION_CYCLE_KEY);
+
+        assertEquals(0L, ((Number) summary.get("invalid_role_count")).longValue());
+        assertEquals(0, ((BigDecimal) summary.get("open_qty")).compareTo(new BigDecimal("3.0000000000")));
+        assertEquals(0, ((BigDecimal) summary.get("close_qty")).compareTo(new BigDecimal("1.0000000000")));
+        assertEquals(0, ((BigDecimal) summary.get("local_close_qty")).compareTo(new BigDecimal("0.4000000000")));
     }
 
     @Test
@@ -302,6 +334,32 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             """, Integer.class, CREDENTIAL_ID, pendingSymbol, pendingTradeId));
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, pendingSymbol, pendingTradeId);
+    }
+
+    private void insertCycleAllocation(long tradeId, long orderId, String side, String role,
+                                       BigDecimal quantity, String orderKey) {
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation
+                (credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+                 side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+                 allocated_fee_asset,realized_pnl,trade_time)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, CREDENTIAL_ID, SYMBOL, tradeId, orderId, STRATEGY_ID, INSTANCE_ID,
+            side, "LONG", role, POSITION_CYCLE_KEY, quantity, new BigDecimal("100.0000000000"),
+            BigDecimal.ZERO, "USDT", BigDecimal.ZERO, LocalDateTime.of(2026, 12, 7, 10, 0, 0));
+    }
+
+    private void insertCycleOrder(long localId, long exchangeOrderId, String idempotencyKey,
+                                  BigDecimal quantity) {
+        jdbc.update("""
+            INSERT INTO quant_order
+                (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_order_id,client_order_id,
+                 side,order_type,status,position_side,original_quantity,executed_quantity,idempotency_key,
+                 created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+            """, localId, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, exchangeOrderId,
+            "cycle-child-" + exchangeOrderId, "SELL", "MARKET", "FILLED", "LONG",
+            quantity, quantity, idempotencyKey);
     }
 
     private void insertMainTrade() {
