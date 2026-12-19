@@ -562,7 +562,7 @@ class TradingReconciliationTransactionTest {
             order.setCredentialId(1L);
             order.setSymbol("BTCUSDT");
             order.setExchangeOrderId(1001L);
-            order.setClientOrderId("QOPEN_test");
+            order.setClientOrderId("EXCHANGE:1001");
             order.setSide("BUY");
             order.setOrderType("MARKET");
             order.setStatus("FILLED");
@@ -579,7 +579,7 @@ class TradingReconciliationTransactionTest {
             var exchangeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "QOPEN_test", "BUY", "MARKET",
                 "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, exchangeUpdatedAt,
                 new BigDecimal("100"), "LONG", false, exchangeCreatedAt, false);
-            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"))).thenReturn(exchangeOrder);
+            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(1001L), isNull())).thenReturn(exchangeOrder);
             var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 2001L, 1001L, "BUY",
                 BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("0.01"), BigDecimal.ZERO,
                 exchangeCreatedAt.plusSeconds(1), "USDT", "LONG");
@@ -590,9 +590,10 @@ class TradingReconciliationTransactionTest {
 
             assertEquals(1, reconciliation.reconcileOrderFills(testnet, "BTCUSDT", 1001L));
             assertEquals(BigDecimal.ONE, order.getExecutedQuantity());
+            assertEquals("QOPEN_test", order.getClientOrderId());
             verify(orders).mergeExchangeFactIfMonotonic(any());
 
-            verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"));
+            verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(1001L), isNull());
             var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
             verify(gateway).queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), range.capture(), anyLong());
             assertEquals(exchangeCreatedAt, range.getValue().from());
