@@ -398,6 +398,34 @@ class StrategyRuntimeDecisionService {
         return "MARKET_UNREADY";
     }
 
+    /** 当前状态是否仍有恢复来源；保护单独立恢复不等同于普通订单/持仓归属恢复。 */
+    static String entryRecoveryBlockCode(QuantStrategyPositionState state) {
+        if (state == null) {
+            return null;
+        }
+        boolean recoveryRequired = Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery());
+        if (!recoveryRequired) {
+            return null;
+        }
+        boolean protectionOnly = "CLOSED".equals(state.getStatus())
+            && state.getPositionQty() != null && state.getPositionQty().signum() == 0
+            && state.getPendingAction() == null
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && (Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+                || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+        return protectionOnly ? "PROTECTION_CLEANUP_RECOVERY_REQUIRED" : "RECOVERY_REQUIRED";
+    }
+
+    static boolean shouldRequestEntryRecoveryVerification(QuantStrategyPositionState state, boolean positionReconciling) {
+        return !positionReconciling && entryRecoveryBlockCode(state) != null;
+    }
+
     /**
      * 基于最新行情、持仓和策略状态执行一次决策。
      */
@@ -504,6 +532,9 @@ class StrategyRuntimeDecisionService {
         protectionStatusService.clearProtectionDegradedAfterConfirmedFlat(runtime);
         // 待确认交易或退出协调会暂停本轮开仓、退出和保护同步；实时斜率仍随有效行情更新。
         if (runtime.hasPendingAction() || runtime.exitCoordinating.get()) {
+            if (runtime.hasPendingAction() && !runtime.positionReconciling) {
+                callbacks.reconcile(runtime);
+            }
             logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复");
             long now = System.currentTimeMillis();
             if (now >= runtime.nextPendingActionWarnAt) {
@@ -530,7 +561,10 @@ class StrategyRuntimeDecisionService {
                 return;
             }
             if (!runtime.positionFactsReady) {
-                logEntryDecision(runtime, context, "POSITION_FACTS_UNVERIFIED", "账户持仓事实核验未完成，暂停开仓");
+                if (!runtime.positionReconciling) {
+                    callbacks.reconcile(runtime);
+                }
+                logEntryDecision(runtime, context, "POSITION_FACTS_UNVERIFIED", "账户持仓事实核验未完成，已请求重新核实账户持仓");
                 long now = System.currentTimeMillis();
                 if (now >= runtime.nextPositionReconcilingLogAt) {
                     runtime.nextPositionReconcilingLogAt = now + 30_000L;
@@ -559,19 +593,27 @@ class StrategyRuntimeDecisionService {
                 log.warn("开仓暂停：策略实例状态不是 RUNNING instanceId={} symbol={} status={}", runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.instance.getStatus());
                 return;
             }
-            if (runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-                logEntryDecision(runtime, context, "RECOVERY_REQUIRED", "遗留交易状态尚未恢复核实");
+            String recoveryBlockCode = entryRecoveryBlockCode(runtime.state);
+            if (recoveryBlockCode != null) {
+                String recoveryMessage = "PROTECTION_CLEANUP_RECOVERY_REQUIRED".equals(recoveryBlockCode)
+                    ? "持仓已确认关闭，旧周期保护单尚未完成交易所核验和清理"
+                    : "遗留订单或持仓状态尚未完成恢复核实";
+                logEntryDecision(runtime, context, recoveryBlockCode, recoveryMessage);
+                if (shouldRequestEntryRecoveryVerification(runtime.state, runtime.positionReconciling)) {
+                    callbacks.reconcile(runtime);
+                }
                 long now = System.currentTimeMillis();
                 if (now >= runtime.nextRecoveryRequiredLogAt) {
                     runtime.nextRecoveryRequiredLogAt = now + 30_000L;
-                    if (runtime.protectionCleanupPending && "CLOSED".equals(runtime.state.getStatus())) {
-                        log.warn("开仓暂停：交易所持仓已确认归零，但保护单清理尚未确认 instanceId={} credentialId={} symbol={} positionId={}",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId());
-                    } else {
-                        log.warn("开仓暂停：遗留交易状态尚未恢复核实 instanceId={} credentialId={} symbol={} recoveryRequired={} unsafeRecovery={} positionState={} positionQty={}",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.state.getRecoveryRequired(), runtime.state.getUnsafeRecovery(), runtime.state.getStatus(),
-                            runtime.state.getPositionQty());
-                    }
+                    log.warn("开仓暂停：交易状态恢复门禁仍未解除 instanceId={} credentialId={} symbol={} stateId={} stateVersion={} positionState={} positionId={} positionCycleKey={} positionQty={} pendingAction={} pendingOrderId={} pendingClientOrderId={} idempotencyKey={} recoveryRequired={} unsafeRecovery={} otherRecoveryRequired={} otherUnsafeRecovery={} protectionRecoveryRequired={} protectionUnsafeRecovery={} protectionCleanupPending={} protectionDegraded={} positionFactsReady={} reconcileBlockReason={}",
+                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.state.getId(), runtime.state.getVersion(),
+                        runtime.state.getStatus(), runtime.state.getPositionId(), runtime.state.getPositionCycleKey(), runtime.state.getPositionQty(),
+                        runtime.state.getPendingAction(), runtime.state.getPendingOrderId(), runtime.state.getPendingClientOrderId(),
+                        runtime.state.getPendingIdempotencyKey(), runtime.state.getRecoveryRequired(), runtime.state.getUnsafeRecovery(),
+                        runtime.state.getOtherRecoveryRequired(), runtime.state.getOtherUnsafeRecovery(),
+                        runtime.state.getProtectionRecoveryRequired(), runtime.state.getProtectionUnsafeRecovery(),
+                        runtime.protectionCleanupPending, runtime.protectionDegraded, runtime.positionFactsReady,
+                        runtime.positionReconciliationBlockReason);
                 }
                 return;
             }
@@ -694,9 +736,12 @@ class StrategyRuntimeDecisionService {
             logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
             return;
         }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            String reason = runtime.hasPendingAction() ? "PENDING_ACTION" : Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
-                ? "UNSAFE_RECOVERY" : "RECOVERY_REQUIRED";
+        String recoveryBlockCode = entryRecoveryBlockCode(runtime.state);
+        if (runtime.hasPendingAction() || recoveryBlockCode != null) {
+            if (!runtime.positionReconciling) {
+                callbacks.reconcile(runtime);
+            }
+            String reason = runtime.hasPendingAction() ? "PENDING_ACTION" : recoveryBlockCode;
             logEntryDecision(runtime, context, reason, "存在待确认交易或未完成的交易恢复，禁止新开仓");
             return;
         }
@@ -705,6 +750,9 @@ class StrategyRuntimeDecisionService {
             return;
         }
         if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
+            if (runtime.protectionCleanupPending && !runtime.positionReconciling) {
+                callbacks.reconcile(runtime);
+            }
             logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
             return;
         }
@@ -741,7 +789,21 @@ class StrategyRuntimeDecisionService {
         }
         if (signal.isEmpty()) {
             if (decisionSlope != null && decisionSlope.entryApproved() && StrategyRuntimeContextService.requiresEntryMarketData(runtime.plugin, runtime.params)) {
-                logEntryDecision(runtime, context, "ENTRY_SIGNAL_REJECTED", "策略入场条件已达到，但插件声明的市场数据过滤未通过；检查市场数据快照");
+                EntrySignal.Direction candidateDirection = decisionSlope.rawDegrees() > 0
+                    ? EntrySignal.Direction.LONG : EntrySignal.Direction.SHORT;
+                StrategyMarketDataCapability capability = StrategyMarketDataCapability.resolve(runtime.plugin);
+                String marketDataRejection = capability == null ? null
+                    : capability.entryMarketDataRejectionReason(runtime.params, marketData, candidateDirection);
+                if (marketDataRejection != null) {
+                    String expectedDirection = candidateDirection == EntrySignal.Direction.LONG ? "MA5>MA7" : "MA5<MA7";
+                    logEntryDecision(runtime, context, "ENTRY_MA_" + marketDataRejection,
+                        "斜率方向=" + candidateDirection + "；角度=" + decisionSlope.degrees()
+                            + "；MA5=" + marketData.ma5() + "；MA7=" + marketData.ma7()
+                            + "；要求=" + expectedDirection + "；过滤原因=" + marketDataRejection);
+                } else {
+                    logEntryDecision(runtime, context, "ENTRY_PLUGIN_FILTER_REJECTED",
+                        "斜率达到开仓阈值，但插件未产生开仓信号；请检查插件自身过滤条件和本次市场数据快照");
+                }
             }
             return;
         }

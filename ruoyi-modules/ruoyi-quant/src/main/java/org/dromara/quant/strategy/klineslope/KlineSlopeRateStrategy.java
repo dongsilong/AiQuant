@@ -430,6 +430,25 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
     }
 
     @Override
+    public String entryMarketDataRejectionReason(Map<String, Object> params, StrategyMarketDataSnapshot marketData,
+                                                 EntrySignal.Direction candidateDirection) {
+        if (!requiresEntryMarketData(params) || candidateDirection == null) {
+            return null;
+        }
+        StrategyMarketDataSnapshot snapshot = marketData == null ? StrategyMarketDataSnapshot.EMPTY : marketData;
+        if (!snapshot.ready(MARKET_DATA_REQUIREMENT)) {
+            return "SNAPSHOT_NOT_READY";
+        }
+        int comparison = snapshot.ma5().compareTo(snapshot.ma7());
+        if (comparison == 0) {
+            return "MA5_MA7_EQUAL";
+        }
+        boolean directionApproved = OneMinuteMovingAverage.directionApproved(
+            candidateDirection == EntrySignal.Direction.LONG, snapshot.ma5(), snapshot.ma7());
+        return directionApproved ? null : "MA5_MA7_DIRECTION_MISMATCH";
+    }
+
+    @Override
     public Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
                                                StrategyMarketDataSnapshot marketData) {
         StrategyMarketDataSnapshot snapshot = marketData == null ? StrategyMarketDataSnapshot.EMPTY : marketData;
