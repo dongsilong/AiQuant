@@ -40,6 +40,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final QuantStrategyHedgeCloseSettlementCoordinator closeSettlementCoordinator;
     private final DualHedgeProtectionCoordinator protectionCoordinator;
     private final DualHedgeCloseReservationConsumer closeReservationConsumer;
+    private final DualHedgeProtectionCloseRecoveryService protectionCloseRecoveryService;
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     @Autowired
@@ -56,6 +57,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     public DualHedgeRuntimeAdmissionFactsService.Inspection recoverBeforeAdmission(Long instanceId) {
         if (instanceId == null) {
             throw new IllegalArgumentException("双向策略恢复必须提供有效实例 ID");
+        }
+
+        try {
+            protectionCloseRecoveryService.reconcile(instanceId);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略启动准入前保护成交恢复暂不可用，保留原轮次阻断 instanceId={}", instanceId, ex);
         }
 
         List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
@@ -147,6 +154,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     public void reconcileManagedPositions(Long instanceId) {
         if (instanceId == null) {
             throw new IllegalArgumentException("双向策略持仓管理必须提供有效实例 ID");
+        }
+
+        try {
+            protectionCloseRecoveryService.reconcile(instanceId);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略保护成交恢复暂不可用，保留原保护和轮次状态 instanceId={}", instanceId, ex);
         }
 
         try {
