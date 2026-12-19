@@ -1174,11 +1174,14 @@ public class TradingReconciliationService {
             throw new IllegalStateException("本地订单缺少可验证的成交数量或完整生命周期时间");
         }
         Instant from = orderCreatedAt.toInstant(ZoneOffset.UTC);
-        Instant to = order.getUpdatedAt() == null
-            ? Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()))
-            : order.getUpdatedAt().toInstant(ZoneOffset.UTC);
-        if (from.isAfter(to) || Duration.between(from, to).compareTo(Duration.ofDays(180)) > 0) {
-            throw new IllegalStateException("订单生命周期超出安全成交补偿查询范围");
+        // The persisted row's updatedAt can precede exchangeCreatedAt when the local
+        // insert happens before Binance acknowledges the order. Query the exact order through
+        // current exchange time; the fixed 180-day bound still prevents unbounded history reads.
+        Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+        Duration lifecycle = Duration.between(from, to);
+        if (from.isAfter(to) || lifecycle.compareTo(Duration.ofDays(180)) > 0) {
+            throw new IllegalStateException("订单生命周期超出安全成交补偿查询范围 orderId=" + exchangeOrderId
+                + " rangeStart=" + from + " rangeEnd=" + to + " duration=" + lifecycle);
         }
         ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(),
             credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
