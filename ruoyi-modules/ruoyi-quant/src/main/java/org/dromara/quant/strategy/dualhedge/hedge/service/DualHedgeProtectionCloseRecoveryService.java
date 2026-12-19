@@ -73,19 +73,42 @@ public class DualHedgeProtectionCloseRecoveryService {
         if (instanceId == null) {
             return;
         }
-        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+        List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
+        QuantStrategyHedgeRound first = rounds.stream()
+            .filter(round -> round != null && round.getCredentialId() != null)
+            .findFirst().orElse(null);
+        if (first == null) {
+            return;
+        }
+        Long credentialId = first.getCredentialId();
+        if (rounds.stream().anyMatch(round -> round != null && round.getCredentialId() != null
+            && !credentialId.equals(round.getCredentialId()))) {
+            log.error("双向策略实例关联了多个交易凭证，拒绝保护成交恢复 instanceId={}", instanceId);
+            return;
+        }
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(credentialId);
+        if (credential == null || credential.runMode() == null
+            || !RUN_MODES.contains(credential.runMode().toUpperCase(java.util.Locale.ROOT))) {
+            return;
+        }
+        List<ExchangeGateway.PositionSnapshot> snapshots = executionService.queryPositionsForRuntime(credentialId);
+        if (snapshots == null) {
+            return;
+        }
+        for (QuantStrategyHedgeRound round : rounds) {
             if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())
-                || !ROUND_STATUSES.contains(round.getStatus())) {
+                || !credentialId.equals(round.getCredentialId()) || !ROUND_STATUSES.contains(round.getStatus())) {
                 continue;
             }
-            reconcileLeg(round, "LONG");
-            reconcileLeg(round, "SHORT");
+            reconcileLeg(round, "LONG", snapshots);
+            reconcileLeg(round, "SHORT", snapshots);
         }
     }
 
-    private void reconcileLeg(QuantStrategyHedgeRound round, String legKey) {
+    private void reconcileLeg(QuantStrategyHedgeRound round, String legKey,
+                              List<ExchangeGateway.PositionSnapshot> snapshots) {
         try {
-            Candidate candidate = inspect(round, legKey);
+            Candidate candidate = inspect(round, legKey, snapshots);
             if (candidate == null) {
                 return;
             }
@@ -101,18 +124,13 @@ public class DualHedgeProtectionCloseRecoveryService {
         }
     }
 
-    private Candidate inspect(QuantStrategyHedgeRound round, String legKey) {
+    private Candidate inspect(QuantStrategyHedgeRound round, String legKey,
+                              List<ExchangeGateway.PositionSnapshot> snapshots) {
         Long positionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
         String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (positionId == null || !LEG_STATUSES.contains(legStatus)
             || round.getCredentialId() == null || round.getStrategyId() == null
             || round.getInstanceId() == null || round.getSymbol() == null) {
-            return null;
-        }
-
-        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(round.getCredentialId());
-        if (credential == null || credential.runMode() == null
-            || !RUN_MODES.contains(credential.runMode().toUpperCase(java.util.Locale.ROOT))) {
             return null;
         }
 
@@ -134,16 +152,17 @@ public class DualHedgeProtectionCloseRecoveryService {
         }
         position.setProtectionCycleKey(state.getPositionCycleKey());
 
-        List<ExchangeGateway.PositionSnapshot> snapshots = executionService.queryPositionsForRuntime(round.getCredentialId());
-        if (snapshots == null) {
+        List<ExchangeGateway.PositionSnapshot> symbolPositions = snapshots.stream()
+            .filter(item -> item != null && round.getSymbol().equalsIgnoreCase(Objects.toString(item.symbol(), "")))
+            .toList();
+        if (symbolPositions.stream().anyMatch(item -> item.side() == null || item.quantity() == null
+            || !Set.of("LONG", "SHORT").contains(item.side().toUpperCase(java.util.Locale.ROOT)))) {
             return null;
         }
-        List<ExchangeGateway.PositionSnapshot> matches = snapshots.stream()
-            .filter(item -> item != null && item.symbol() != null && item.side() != null
-                && round.getSymbol().equalsIgnoreCase(item.symbol())
-                && legKey.equalsIgnoreCase(item.side()))
+        List<ExchangeGateway.PositionSnapshot> matches = symbolPositions.stream()
+            .filter(item -> legKey.equalsIgnoreCase(item.side()))
             .toList();
-        if (matches.size() > 1 || matches.stream().anyMatch(item -> item.quantity() == null)) {
+        if (matches.size() > 1) {
             return null;
         }
         BigDecimal remainingQuantity = matches.isEmpty()
