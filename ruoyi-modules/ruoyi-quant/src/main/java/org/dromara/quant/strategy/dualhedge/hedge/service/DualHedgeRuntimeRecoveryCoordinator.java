@@ -79,7 +79,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 current = latestRound(current);
             }
             if (longDecision.shouldRecover()) {
+                boolean mayChangeRound = mayChangeLegDuringRecovery(current, "LONG");
                 recoverLegIfConfirmed(current, "LONG");
+                if (mayChangeRound) {
+                    current = latestRound(current);
+                }
             }
             ConfirmedOpenLegRecoveryDecision shortDecision =
                 shouldRecoverConfirmedOpenLeg(current, "SHORT", positionSnapshot);
@@ -87,7 +91,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 current = latestRound(current);
             }
             if (shortDecision.shouldRecover()) {
+                boolean mayChangeRound = mayChangeLegDuringRecovery(current, "SHORT");
                 recoverLegIfConfirmed(current, "SHORT");
+                if (mayChangeRound) {
+                    current = latestRound(current);
+                }
             }
             settleCloseIfConfirmed(current, "LONG");
             settleCloseIfConfirmed(current, "SHORT");
@@ -198,11 +206,15 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 current = latestRound(current);
             }
             if (longDecision.shouldRecover()) {
+                boolean mayChangeRound = mayChangeLegDuringRecovery(current, "LONG");
                 try {
                     recoverLegIfConfirmed(current, "LONG");
                 } catch (RuntimeException ex) {
                     log.warn("双向策略 LONG 腿成交恢复尚未满足条件，保留原执行身份并继续管理另一腿 roundId={}",
                         current.getId(), ex);
+                }
+                if (mayChangeRound) {
+                    current = latestRound(current);
                 }
             }
             ConfirmedOpenLegRecoveryDecision shortDecision =
@@ -211,11 +223,15 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 current = latestRound(current);
             }
             if (shortDecision.shouldRecover()) {
+                boolean mayChangeRound = mayChangeLegDuringRecovery(current, "SHORT");
                 try {
                     recoverLegIfConfirmed(current, "SHORT");
                 } catch (RuntimeException ex) {
                     log.warn("双向策略 SHORT 腿成交恢复尚未满足条件，保留原执行身份并继续管理另一腿 roundId={}",
                         current.getId(), ex);
+                }
+                if (mayChangeRound) {
+                    current = latestRound(current);
                 }
             }
             settleCloseIfConfirmed(current, "LONG");
@@ -351,6 +367,19 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 round.getId(), legKey, ex);
             return new ConfirmedOpenLegRecoveryDecision(false, false);
         }
+    }
+
+    private boolean mayChangeLegDuringRecovery(QuantStrategyHedgeRound round, String legKey) {
+        if (round == null || round.getCredentialId() == null) {
+            return false;
+        }
+        boolean isLong = "LONG".equals(legKey);
+        String status = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long positionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        return RECOVERABLE_LEG_STATUSES.contains(status)
+            && !("OPEN".equals(status) && positionId != null)
+            && idempotencyKey != null && !idempotencyKey.isBlank();
     }
 
     private QuantStrategyHedgeRound latestRound(QuantStrategyHedgeRound fallback) {
