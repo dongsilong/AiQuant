@@ -132,6 +132,9 @@ public class DualHedgeProtectionCoordinator {
                         roundId, legKey, position.getId(), clientOrderId, ex);
                     return false;
                 } catch (RuntimeException closeFailure) {
+                    log.error("双向策略止损触发后紧急平仓预留失败，原始保护单拒绝仍保持阻断 roundId={} legKey={} positionId={} symbol={} quantity={} closeErrorType={} closeErrorMessage={}",
+                        roundId, legKey, position.getId(), position.getSymbol(), facts.state().getPositionQty(),
+                        closeFailure.getClass().getSimpleName(), closeFailure.getMessage(), closeFailure);
                     ex.addSuppressed(closeFailure);
                 }
             }
