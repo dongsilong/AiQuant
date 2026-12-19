@@ -1167,28 +1167,44 @@ public class TradingReconciliationService {
             .eq(QuantOrder::getCredentialId, credential.getId())
             .eq(QuantOrder::getSymbol, symbol)
             .eq(QuantOrder::getExchangeOrderId, exchangeOrderId));
-        LocalDateTime orderCreatedAt = order == null ? null
-            : order.getExchangeCreatedAt() == null ? order.getCreatedAt() : order.getExchangeCreatedAt();
-        if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0
-            || orderCreatedAt == null) {
-            throw new IllegalStateException("本地订单缺少可验证的成交数量或完整生命周期时间");
-        }
-        Instant from = orderCreatedAt.toInstant(ZoneOffset.UTC);
-        // The persisted row's updatedAt can precede exchangeCreatedAt when the local
-        // insert happens before Binance acknowledges the order. Query the exact order through
-        // current exchange time; the fixed 180-day bound still prevents unbounded history reads.
-        Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
-        Duration lifecycle = Duration.between(from, to);
-        if (from.isAfter(to) || lifecycle.compareTo(Duration.ofDays(180)) > 0) {
-            throw new IllegalStateException("订单生命周期超出安全成交补偿查询范围 orderId=" + exchangeOrderId
-                + " rangeStart=" + from + " rangeEnd=" + to + " duration=" + lifecycle);
+        if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
+            throw new IllegalStateException("本地订单缺少可验证的累计成交数量");
         }
         ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(),
             credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
-        ExchangeGateway.OrderSnapshot orderFact = new ExchangeGateway.OrderSnapshot(order.getSymbol(),
-            order.getExchangeOrderId(), order.getClientOrderId(), order.getSide(), order.getOrderType(), order.getStatus(),
-            order.getPrice(), order.getOriginalQuantity(), order.getExecutedQuantity(), to, order.getAveragePrice(),
-            order.getPositionSide(), order.getReduceOnly(), from, order.getClosePosition());
+        ExchangeGateway.OrderSnapshot exchangeOrder = gateway.queryOrder(exchangeCredential, symbol, exchangeOrderId,
+            order.getClientOrderId());
+        if (exchangeOrder == null || !exchangeOrderId.equals(exchangeOrder.orderId())
+            || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
+            || order.getClientOrderId() != null && !order.getClientOrderId().equals(exchangeOrder.clientOrderId())
+            || exchangeOrder.createTime() == null
+            || exchangeOrder.executedQuantity() == null
+            || exchangeOrder.executedQuantity().compareTo(order.getExecutedQuantity()) != 0) {
+            throw new IllegalStateException("Binance 精确订单事实与本地成交订单身份、创建时间或累计成交数量不一致，暂缓成交补偿 orderId="
+                + exchangeOrderId + " localClientOrderId=" + order.getClientOrderId()
+                + " exchangeClientOrderId=" + (exchangeOrder == null ? null : exchangeOrder.clientOrderId())
+                + " localExecutedQuantity=" + order.getExecutedQuantity()
+                + " exchangeExecutedQuantity=" + (exchangeOrder == null ? null : exchangeOrder.executedQuantity()));
+        }
+        Instant from = exchangeOrder.createTime();
+        Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+        Duration lifecycle = Duration.between(from, to);
+        if (from.isAfter(to) || lifecycle.compareTo(Duration.ofDays(90)) > 0) {
+            throw new IllegalStateException("订单生命周期超出 Binance 成交历史安全查询范围 orderId=" + exchangeOrderId
+                + " rangeStart=" + from + " rangeEnd=" + to + " duration=" + lifecycle);
+        }
+        Instant orderUpdatedAt = exchangeOrder.updateTime() == null ? to : exchangeOrder.updateTime();
+        if (orderUpdatedAt.isBefore(from)) {
+            throw new IllegalStateException("Binance 精确订单更新时间早于创建时间，无法安全补查成交 orderId=" + exchangeOrderId
+                + " createTime=" + from + " updateTime=" + orderUpdatedAt);
+        }
+        if (orderUpdatedAt.isAfter(to)) {
+            orderUpdatedAt = to;
+        }
+        ExchangeGateway.OrderSnapshot orderFact = new ExchangeGateway.OrderSnapshot(exchangeOrder.symbol(),
+            exchangeOrder.orderId(), exchangeOrder.clientOrderId(), exchangeOrder.side(), exchangeOrder.type(), exchangeOrder.status(),
+            exchangeOrder.price(), exchangeOrder.originalQuantity(), exchangeOrder.executedQuantity(), orderUpdatedAt,
+            exchangeOrder.averagePrice(), exchangeOrder.positionSide(), exchangeOrder.reduceOnly(), from, exchangeOrder.closePosition());
         List<ExchangeGateway.TradeSnapshot> fills = tradeCollector.collectByOrders(exchangeCredential, symbol,
             List.of(orderFact), from, to);
         BigDecimal total = BigDecimal.ZERO;
