@@ -3,8 +3,8 @@ spring:
     type: com.zaxxer.hikari.HikariDataSource
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://localhost:3306/coindb?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-    username: root
-    password: dsladmin
+    username: ${SNAILAI_DB_USERNAME}
+    password: ${SNAILAI_DB_PASSWORD}
     hikari:
       connection-timeout: 30000
       validation-timeout: 5000
@@ -24,5 +24,5 @@ spring.boot.admin.client:
     metadata:
       username: ${spring.boot.admin.client.username}
       userpassword: ${spring.boot.admin.client.password}
-  username: @monitor.username@
-  password: @monitor.password@
+  username: ${MONITOR_USERNAME}
+  password: ${MONITOR_PASSWORD}
