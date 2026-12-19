@@ -33,6 +33,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
     private static final long TRANSITION_ROUND_ID = 998877665544330024L;
     private static final long SIGNAL_ABORT_ROUND_ID = 998877665544330025L;
     private static final long PROTECTION_ROUND_ID = 998877665544330026L;
+    private static final long FLAT_RECOVERY_ROUND_ID = 998877665544330027L;
 
     private JdbcTemplate jdbc;
     private SqlSessionFactory sessionFactory;
@@ -44,8 +45,9 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_USER"),
             System.getenv("QUANT_MAPPER_INTEGRATION_MYSQL_PASSWORD"));
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?, ?, ?)",
-            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID, SIGNAL_ABORT_ROUND_ID, PROTECTION_ROUND_ID);
+        jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id IN (?, ?, ?, ?, ?, ?, ?)",
+            OPEN_ROUND_ID, RECOVERY_ROUND_ID, ABORT_ROUND_ID, TRANSITION_ROUND_ID, SIGNAL_ABORT_ROUND_ID,
+            PROTECTION_ROUND_ID, FLAT_RECOVERY_ROUND_ID);
 
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
@@ -137,6 +139,47 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             assertEquals("CLOSED", bothProtectedLegsClosed.getStatus());
             assertEquals("CLOSED", bothProtectedLegsClosed.getLongLegStatus());
             assertEquals("CLOSED", bothProtectedLegsClosed.getShortLegStatus());
+        }
+    }
+
+
+    @Test
+    void reconcilesFlatOpenLegsWithExactOrderIdentityAndRoundVersionAgainstMySql() {
+        insertRound(FLAT_RECOVERY_ROUND_ID, "xml-query-hedge-flat-recovery", 92007L, "XMLQUERYHEDGEH",
+            "DEGRADED", "OPEN", "OPEN",
+            "flat-long-key", "flat-short-key",
+            "flat-long-client", "flat-short-client", 801L, 802L);
+
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
+            LocalDateTime now = LocalDateTime.now();
+
+            assertEquals(0, mapper.reconcileFlatPositionLeg(FLAT_RECOVERY_ROUND_ID, "LONG", 901L,
+                999L, "flat-long-key", "flat-long-client", 0, now));
+            assertEquals("OPEN", mapper.selectById(FLAT_RECOVERY_ROUND_ID).getLongLegStatus());
+            assertEquals(0, mapper.selectById(FLAT_RECOVERY_ROUND_ID).getVersion());
+
+            assertEquals(1, mapper.reconcileFlatPositionLeg(FLAT_RECOVERY_ROUND_ID, "LONG", 901L,
+                801L, "flat-long-key", "flat-long-client", 0, now));
+            var oneLegClosed = mapper.selectById(FLAT_RECOVERY_ROUND_ID);
+            assertEquals(901L, oneLegClosed.getLongPositionId());
+            assertEquals("CLOSED", oneLegClosed.getLongLegStatus());
+            assertEquals("OPEN", oneLegClosed.getShortLegStatus());
+            assertEquals("DEGRADED", oneLegClosed.getStatus());
+            assertEquals(1, oneLegClosed.getVersion());
+
+            assertEquals(0, mapper.reconcileFlatPositionLeg(FLAT_RECOVERY_ROUND_ID, "SHORT", 902L,
+                802L, "flat-short-key", "flat-short-client", 0, now));
+            assertEquals("OPEN", mapper.selectById(FLAT_RECOVERY_ROUND_ID).getShortLegStatus());
+
+            assertEquals(1, mapper.reconcileFlatPositionLeg(FLAT_RECOVERY_ROUND_ID, "SHORT", 902L,
+                802L, "flat-short-key", "flat-short-client", 1, now));
+            var bothLegsClosed = mapper.selectById(FLAT_RECOVERY_ROUND_ID);
+            assertEquals(902L, bothLegsClosed.getShortPositionId());
+            assertEquals("CLOSED", bothLegsClosed.getLongLegStatus());
+            assertEquals("CLOSED", bothLegsClosed.getShortLegStatus());
+            assertEquals("CLOSED", bothLegsClosed.getStatus());
+            assertEquals(2, bothLegsClosed.getVersion());
         }
     }
 
