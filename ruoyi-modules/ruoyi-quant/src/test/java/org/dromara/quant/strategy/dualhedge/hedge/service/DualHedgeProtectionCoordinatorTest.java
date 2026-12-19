@@ -49,7 +49,7 @@ class DualHedgeProtectionCoordinatorTest {
     @Test
     void managesOnlyTheRemainingOpenLegOfADegradedRound() {
         var shortPosition = position(12L, "SHORT");
-        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
         when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
@@ -59,6 +59,22 @@ class DualHedgeProtectionCoordinatorTest {
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
         verify(stateService).updateProtectionRecoveryState(22L, false, false);
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+    @Test
+    void rebuildsProtectionWhileThePositionHasAProtectionRecoveryGate() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("LIVE"));
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
     }
 
     @Test
@@ -74,7 +90,7 @@ class DualHedgeProtectionCoordinatorTest {
         state.setInitialPositionQty(new BigDecimal("2"));
         state.setMaximumReturnRate(new BigDecimal("19.99"));
         state.setFirstTakeProfitTriggered(true);
-        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition,
                 new BigDecimal("0.04"), state));
         when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
@@ -97,7 +113,7 @@ class DualHedgeProtectionCoordinatorTest {
     @Test
     void keepsOnlyTheManagedLegBlockedWhenItsHardStopCannotBeConfirmed() {
         var shortPosition = position(12L, "SHORT");
-        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
         when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
@@ -113,7 +129,7 @@ class DualHedgeProtectionCoordinatorTest {
     @Test
     void rejectsPaperModeBeforeSubmittingSingleLegProtection() {
         var shortPosition = position(12L, "SHORT");
-        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("PAPER"));
 
