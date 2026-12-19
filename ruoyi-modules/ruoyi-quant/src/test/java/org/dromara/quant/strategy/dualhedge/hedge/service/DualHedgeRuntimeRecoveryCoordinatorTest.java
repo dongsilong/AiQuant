@@ -1,0 +1,452 @@
+package org.dromara.quant.strategy.dualhedge.hedge.service;
+
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.mockito.Mockito.*;
+
+class DualHedgeRuntimeRecoveryCoordinatorTest {
+
+    private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
+    private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
+    private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+    private final QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
+    private final QuantStrategyHedgePositionLinkService positionLink = mock(QuantStrategyHedgePositionLinkService.class);
+    private final QuantStrategyHedgeCloseSettlementCoordinator settlement =
+        mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
+    private final DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+    private final DualHedgeCloseReservationConsumer closeReservations =
+        mock(DualHedgeCloseReservationConsumer.class);
+    private final DualHedgeProtectionCloseRecoveryService protectionCloseRecovery =
+        mock(DualHedgeProtectionCloseRecoveryService.class);
+    private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
+    private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
+    private final StrategyRuntimeExecutionCapability executionCapability = mock(StrategyRuntimeExecutionCapability.class);
+    private final DualHedgeRuntimeRecoveryCoordinator coordinator =
+        new DualHedgeRuntimeRecoveryCoordinator(executions, positions, orders, rounds, recovery, positionLink, settlement, protection,
+            closeReservations, protectionCloseRecovery, opening, admission);
+
+    DualHedgeRuntimeRecoveryCoordinatorTest() {
+        coordinator.setExecutionCapability(executionCapability);
+    }
+
+    @Test
+    void startupClearsAnOrphanedOpenPendingOnlyWhenItsExactExecutionIsFailedUnsent() {
+        String key = "DHLd5249cee1eb9353fa3565178fa0ccb11";
+        var pending = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        pending.setLegKey("LONG");
+        pending.setDirection("LONG");
+        pending.setStatus("OPEN_PENDING");
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey(key);
+        pending.setPendingClientOrderId(key);
+        var closed = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        closed.setLegKey("LONG");
+        closed.setDirection("LONG");
+        closed.setStatus("CLOSED");
+        closed.setPositionQty(java.math.BigDecimal.ZERO);
+        var before = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            pending, null, List.of(), List.of());
+        var after = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR,
+            closed, null, List.of(), List.of());
+        var failed = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        failed.setId(21L);
+        failed.setCredentialId(8L);
+        failed.setStrategyId(9L);
+        failed.setStrategyInstanceId(7L);
+        failed.setSymbol("ENAUSDT");
+        failed.setOperationType("OPEN");
+        failed.setExecutionStatus("FAILED");
+        failed.setIdempotencyKey(key);
+        failed.setClientOrderId(key);
+        failed.setTargetQuantity(new java.math.BigDecimal("60981"));
+
+        when(admission.inspect(7L)).thenReturn(before, after);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of());
+        when(executions.findByStrategyInstanceAndIdempotencyKey(7L, key)).thenReturn(failed);
+        when(opening.clearFailedUnsentOpenPending(7L, "LONG", failed)).thenReturn(true);
+
+        var result = coordinator.recoverBeforeAdmission(7L);
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+            DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR, result.classification());
+        verify(opening).clearFailedUnsentOpenPending(7L, "LONG", failed);
+        verifyNoInteractions(protection, settlement, recovery, closeReservations);
+    }
+
+    @Test
+    void startupDoesNotClearAnOrphanedOpenPendingWhenExecutionIsUnknown() {
+        String key = "unknown-open-key";
+        var pending = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        pending.setLegKey("LONG");
+        pending.setDirection("LONG");
+        pending.setStatus("OPEN_PENDING");
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey(key);
+        pending.setPendingClientOrderId(key);
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            pending, null, List.of(), List.of());
+        var unknown = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        unknown.setStrategyInstanceId(7L);
+        unknown.setOperationType("OPEN");
+        unknown.setExecutionStatus("UNKNOWN");
+        unknown.setIdempotencyKey(key);
+        unknown.setClientOrderId(key);
+
+        when(admission.inspect(7L)).thenReturn(inspection, inspection);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of());
+        when(executions.findByStrategyInstanceAndIdempotencyKey(7L, key)).thenReturn(unknown);
+
+        var result = coordinator.recoverBeforeAdmission(7L);
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+            DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED, result.classification());
+        verifyNoInteractions(opening);
+    }
+
+    @Test
+    void exposesPersistedUnresolvedInstancesForRuntimeRestartDiscovery() {
+        when(rounds.findUnresolvedInstanceIds()).thenReturn(java.util.Set.of(7L, 8L));
+
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(7L, 8L),
+            coordinator.unresolvedInstanceIds());
+
+        verify(rounds).findUnresolvedInstanceIds();
+        verifyNoMoreInteractions(rounds);
+    }
+
+    @Test
+    void exposesUnresolvedRoundOwnershipByStrategyIdAfterInstanceDeletion() {
+        when(rounds.hasUnresolvedRoundsForStrategy(20L)).thenReturn(true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasUnresolvedRoundsForStrategy(20L));
+
+        verify(rounds).hasUnresolvedRoundsForStrategy(20L);
+        verifyNoMoreInteractions(rounds);
+    }
+
+    @Test
+    void dispatchesStopTriggeredCloseReservationInTheSameReconciliationCycle() {
+        QuantStrategyHedgeRound open = round("OPEN", "OPEN", "OPEN");
+        QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(open));
+        when(rounds.findById(11L)).thenReturn(open, closing);
+        when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of(), List.of());
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(false);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(true);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(closeReservations, times(2)).claimReservedCloses(7L);
+        verify(closeReservations, times(2)).dispatch(anyList());
+        verify(protection).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+    }
+
+    @Test
+    void degradedRoundProtectsOnlyTheRemainingOpenLeg() {
+        QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of());
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(closeReservations).claimReservedCloses(7L);
+        verify(closeReservations).dispatch(anyList());
+        verify(protection).ensureHardStop(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(11L, "LONG");
+        verifyNoInteractions(settlement, executions, recovery, admission);
+    }
+
+    @Test
+    void oneLegProtectionFailureDoesNotPreventTheOtherOpenLegFromBeingManaged() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(protection.ensureHardStop(11L, "LONG"))
+            .thenThrow(new IllegalStateException("LONG protection unavailable"));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(protection).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+    }
+
+    @Test
+    void roundBecomesOpenOnlyAfterBothOpenLegHardStopsAreConfirmed() {
+        QuantStrategyHedgeRound round = round("DEGRADED", "OPEN", "OPEN");
+        round.setVersion(4);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(true);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(true);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds).transition(11L, "DEGRADED", "OPEN", 4);
+    }
+
+    @Test
+    void openRoundIsDegradedWhenEitherLegHardStopIsNotConfirmed() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN");
+        round.setVersion(5);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(true);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(false);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds).transition(11L, "OPEN", "DEGRADED", 5);
+    }
+
+    @Test
+    void settlesClosingLegThenProtectsRemainingOpenLegFromFreshRoundState() {
+        QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
+        QuantStrategyHedgeRound settled = round("DEGRADED", "CLOSED", "OPEN");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing));
+        when(rounds.findById(11L)).thenReturn(settled);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(settlement).settle(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(11L, "LONG");
+    }
+
+    @Test
+    void reconcilesExactCloseOrderFillsBeforeSettlement() {
+        QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
+        closing.setCredentialId(9L);
+        closing.setSymbol("BTCUSDT");
+        QuantStrategyHedgeRound settled = round("DEGRADED", "CLOSED", "OPEN");
+        var position = new QuantStrategyPositionState();
+        position.setPendingIdempotencyKey("close-key");
+        var execution = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setOperationType("CLOSE");
+        execution.setExecutionStatus("CONFIRMED");
+        execution.setExchangeOrderStatus("FILLED");
+        execution.setExchangeOrderId(501L);
+        var order = new QuantOrder();
+        order.setExecutedQuantity(new java.math.BigDecimal("2"));
+
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing));
+        when(rounds.findById(11L)).thenReturn(settled);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(position);
+        when(executions.find(9L, "close-key")).thenReturn(execution);
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+        when(executionCapability.reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L))
+            .thenReturn(1);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L);
+        verify(settlement).settleAfterExactOrderFillReconciliation(11L, "LONG");
+    }
+
+    @Test
+    void periodicManagedReconciliationRecoversBothTerminalConfirmedOpenLegs() {
+        QuantStrategyHedgeRound round = round("OPENING", "ACCEPTED", "ACCEPTED");
+        round.setCredentialId(9L);
+        round.setLongIdempotencyKey("long-open-key");
+        round.setShortIdempotencyKey("short-open-key");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(anyLong(), anyString());
+    }
+
+    @Test
+    void oneLegRecoveryFailureDoesNotPreventTheOtherTerminalLegFromRecovering() {
+        QuantStrategyHedgeRound round = round("OPENING", "ACCEPTED", "ACCEPTED");
+        round.setCredentialId(9L);
+        round.setLongIdempotencyKey("long-open-key");
+        round.setShortIdempotencyKey("short-open-key");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+        doThrow(new IllegalStateException("LONG fill attribution pending"))
+            .when(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+    }
+
+    @Test
+    void startupReconcilesAnUnlinkedOpenLegOnlyAfterTheCompleteExchangeSnapshotProvesFlat() {
+        QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setCredentialId(9L);
+        openingRound.setStrategyId(4L);
+        openingRound.setSymbol("BTCUSDT");
+        openingRound.setVersion(3);
+        openingRound.setLongOrderId(201L);
+        QuantStrategyHedgeRound closedRound = round("DEGRADED", "CLOSED", "CLOSED");
+        closedRound.setCredentialId(9L);
+        closedRound.setStrategyId(4L);
+        closedRound.setSymbol("BTCUSDT");
+        closedRound.setVersion(4);
+        closedRound.setLongOrderId(201L);
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, List.of(openingRound), List.of());
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
+        when(rounds.findById(11L)).thenReturn(closedRound, closedRound);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
+        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of());
+        when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of())).thenReturn(true);
+        when(admission.inspect(7L)).thenReturn(inspection);
+
+        coordinator.recoverBeforeAdmission(7L);
+
+        verify(executionCapability).queryPositionsForRuntime(9L);
+        verify(positionLink).reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of());
+        verify(recovery, never()).recoverConfirmedOpenLeg(11L, "LONG");
+    }
+
+    @Test
+    void startupContinuesNormalOpenLegRecoveryWhenTheExchangeSnapshotShowsItIsStillOpen() {
+        QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setCredentialId(9L);
+        openingRound.setStrategyId(4L);
+        openingRound.setSymbol("BTCUSDT");
+        openingRound.setVersion(3);
+        openingRound.setLongOrderId(201L);
+        openingRound.setLongIdempotencyKey("long-open-key");
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, List.of(openingRound), List.of());
+        var openPosition = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", java.math.BigDecimal.ONE, new java.math.BigDecimal("100"),
+            new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+            java.math.BigDecimal.TEN, 10, null, null);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
+        when(rounds.findById(11L)).thenReturn(openingRound);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
+        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of(openPosition));
+        when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of(openPosition))).thenReturn(false);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(201L));
+        when(executionCapability.reconcileOrderFillsForRuntime(9L, "BTCUSDT", 201L)).thenReturn(2);
+        when(admission.inspect(7L)).thenReturn(inspection);
+
+        coordinator.recoverBeforeAdmission(7L);
+
+        verify(positionLink).reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of(openPosition));
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+    }
+
+    @Test
+    void startupKeepsAnUnlinkedOpenLegBlockedWhenTheFullExchangeSnapshotIsUnavailable() {
+        QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setCredentialId(9L);
+        openingRound.setStrategyId(4L);
+        openingRound.setSymbol("BTCUSDT");
+        openingRound.setVersion(3);
+        openingRound.setLongOrderId(201L);
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, List.of(openingRound), List.of());
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
+        when(rounds.findById(11L)).thenReturn(openingRound);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "TESTNET", "0", 1L));
+        when(executionCapability.queryPositionsForRuntime(9L))
+            .thenThrow(new IllegalStateException("position snapshot unavailable"));
+        when(admission.inspect(7L)).thenReturn(inspection);
+
+        coordinator.recoverBeforeAdmission(7L);
+
+        verify(executionCapability).queryPositionsForRuntime(9L);
+        verify(positionLink, never()).reconcileConfirmedFlatOpenPosition(anyLong(), anyString(), anyInt(), anyList());
+        verify(recovery, never()).recoverConfirmedOpenLeg(11L, "LONG");
+    }
+
+    @Test
+    void periodicPositionRecoveryAlsoReconcilesAnUnlinkedOpenLegAfterAFullFlatSnapshot() {
+        QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setCredentialId(9L);
+        openingRound.setStrategyId(4L);
+        openingRound.setSymbol("BTCUSDT");
+        openingRound.setVersion(6);
+        openingRound.setLongOrderId(201L);
+        QuantStrategyHedgeRound closedRound = round("CLOSED", "CLOSED", "CLOSED");
+        closedRound.setCredentialId(9L);
+        closedRound.setStrategyId(4L);
+        closedRound.setSymbol("BTCUSDT");
+        closedRound.setVersion(7);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
+        when(rounds.findById(11L)).thenReturn(closedRound, closedRound);
+        when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of());
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "TESTNET", "0", 1L));
+        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of());
+        when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 6, List.of())).thenReturn(true);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(positionLink).reconcileConfirmedFlatOpenPosition(11L, "LONG", 6, List.of());
+        verify(protection, never()).ensureHardStop(11L, "LONG");
+    }
+
+    private org.dromara.quant.execution.domain.QuantExecutionRecord recoveredExecution(Long orderId) {
+        org.dromara.quant.execution.domain.QuantExecutionRecord execution =
+            new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setExecutionStatus("RECOVERED");
+        execution.setExchangeOrderId(orderId);
+        execution.setExchangeOrderStatus("FILLED");
+        return execution;
+    }
+
+    @Test
+    void ignoresRoundReturnedForAnotherInstanceBeforeSettlingOrProtectingIt() {
+        QuantStrategyHedgeRound foreign = round("CLOSING", "CLOSING", "OPEN");
+        foreign.setInstanceId(99L);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(foreign));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds, never()).findById(anyLong());
+        verifyNoInteractions(protection, settlement, executions, recovery, admission);
+    }
+
+    @Test
+    void rejectsMissingInstanceIdBeforeReadingRounds() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> coordinator.reconcileManagedPositions(null));
+        verifyNoInteractions(rounds, protection, settlement);
+    }
+
+    private QuantStrategyHedgeRound round(String status, String longStatus, String shortStatus) {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(11L);
+        round.setInstanceId(7L);
+        round.setStatus(status);
+        round.setLongLegStatus(longStatus);
+        round.setShortLegStatus(shortStatus);
+        return round;
+    }
+}

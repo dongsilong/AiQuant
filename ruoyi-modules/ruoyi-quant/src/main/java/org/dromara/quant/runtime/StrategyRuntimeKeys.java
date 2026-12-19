@@ -1,0 +1,10 @@
+package org.dromara.quant.runtime;
+
+final class StrategyRuntimeKeys {
+    private StrategyRuntimeKeys() {
+    }
+
+    static String strategySymbolLock(Long strategySymbolId) {
+        return "quant:strategy-symbol-runtime:" + strategySymbolId;
+    }
+}

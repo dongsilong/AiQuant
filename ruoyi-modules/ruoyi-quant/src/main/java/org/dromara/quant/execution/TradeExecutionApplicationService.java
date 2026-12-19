@@ -7,8 +7,11 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
-import org.dromara.quant.decision.TradeDecisionLogService;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
+import org.dromara.quant.exchange.ExchangeCredentialFactory;
+import org.dromara.quant.exchange.ExchangeCredentialAccess;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -19,6 +22,8 @@ import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.risk.RiskDecisionService;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -29,7 +34,7 @@ import java.math.BigDecimal;
  */
 @RequiredArgsConstructor
 @Service
-public class TradeExecutionApplicationService {
+public class TradeExecutionApplicationService implements org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability, ExchangeCredentialAccess {
     /**
      * 交易凭证 Mapper。
      */
@@ -58,6 +63,7 @@ public class TradeExecutionApplicationService {
      * 交易所统一网关。
      */
     private final ExchangeGateway gateway;
+    private final AccountPositionSnapshotQuery accountPositionSnapshotQuery;
     /**
      * 持仓 Mapper。
      */
@@ -67,14 +73,16 @@ public class TradeExecutionApplicationService {
      */
     private final PaperTradingService paperTradingService;
     private final TradingPreparationService preparationService;
+    @Autowired(required = false)
+    private org.dromara.quant.reconcile.TradingReconciliationService tradingReconciliation;
     @Autowired
-    private TradeDecisionLogService decisionLogs;
+    private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     @Autowired
     private AccountPositionCache positionCache;
     @Autowired
     private OpenCapacityService openCapacityService;
     @Autowired
-    private org.dromara.quant.notification.QuantTradeNotificationService notificationService;
+    private org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notificationService;
 
     /**
      * 由用户手工发起统一平仓执行。
@@ -88,7 +96,7 @@ public class TradeExecutionApplicationService {
         } catch (RuntimeException ex) {
             String logStatus =
                 ex instanceof org.dromara.common.core.exception.ServiceException || ex instanceof IllegalArgumentException || ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException || ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException ? "FAILED" : "UNKNOWN";
-            recordManualClose(request, credential, logStatus, org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, null, false);
+            recordManualClose(request, credential, logStatus, org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), null, null, false);
             throw ex;
         }
     }
@@ -107,17 +115,22 @@ public class TradeExecutionApplicationService {
                 throw new ServiceException("平仓数量超过当前 PAPER 持仓");
             }
             String closeSide = "SHORT".equalsIgnoreCase(position.getPositionSide()) ? "BUY" : "SELL";
+            BigDecimal closePrice = position.getMarkPrice();
+            if (closePrice == null || closePrice.signum() <= 0) {
+                throw new ServiceException("PAPER 持仓缺少有效标记价格，等待行情恢复后再平仓");
+            }
             ExecutionResult result = executionPort.close(new ClosePositionCommand(credential.getId(), null, null, exchangeCredential, request.getSymbol(), closeSide, "MARKET",
-                request.getQuantity(), null, position.getPositionSide(), request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, null, true)));
-            BigDecimal closePrice = position.getMarkPrice() == null ? position.getEntryPrice() : position.getMarkPrice();
+                request.getQuantity(), null, position.getPositionSide(), request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, null, true),
+                null, null, null, closePrice, position.getId()));
             PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
                 credential.getId(), request.getIdempotencyKey(), position.getId(), request.getQuantity(), closePrice);
             var paperAccount = paperTradingService.find(credential.getId());
             String direction = position.getQuantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.getPositionSide()) ? "SHORT" : "LONG";
-            notificationService.notifyClosePaper(null, credential, request.getSymbol(), direction, request.getQuantity(),
-                position.getEntryPrice(), closePrice, settlement.realizedPnl(), symbol.getQuoteAsset(),
+            notificationService.notifyClosePaper(null, credential.getId(), request.getSymbol(), direction, settlement.closedQuantity(),
+                position.getEntryPrice(), settlement.fillPrice(), settlement.realizedPnl(), symbol.getQuoteAsset(),
                 paperAccount == null ? null : paperAccount.getBalance(), paperAccount == null ? null : paperAccount.getAvailableBalance(),
-                paperAccount == null ? null : paperAccount.getUnrealizedPnl(), "MANUAL", "手动平仓");
+                paperAccount == null ? null : paperAccount.getUnrealizedPnl(), null, null, java.time.Instant.now(), null,
+                "MANUAL", "手动平仓", request.getIdempotencyKey());
             recordManualClose(request, credential, "FILLED", "手动平仓", position.getPositionSide(), closePrice, true);
             return result;
         }
@@ -135,8 +148,9 @@ public class TradeExecutionApplicationService {
         if (result.orderId() != null) {
             String direction = position.quantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.side()) ? "SHORT" : "LONG";
             try {
-                notificationService.notifyCloseByOrder(null, credential, request.getSymbol(), direction, request.getQuantity(),
-                    position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), "MANUAL", "手动平仓");
+                notificationService.notifyCloseByOrder(null, credential.getId(), request.getSymbol(), direction, request.getQuantity(),
+                    position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), null, null, null, "MANUAL", "手动平仓",
+                    request.getIdempotencyKey());
             } catch (RuntimeException ex) {
                 // 平仓事实已提交，通知查询失败不得把成功的交易伪装成执行失败。
                 org.slf4j.LoggerFactory.getLogger(TradeExecutionApplicationService.class)
@@ -166,17 +180,170 @@ public class TradeExecutionApplicationService {
     }
 
     /**
+     * 由策略 Runtime 撤销已经确认身份的待处理订单。
+     */
+    @Override
+    public ExecutionResult cancelByRuntime(Long credentialId, String symbol, Long orderId, String clientOrderId, String idempotencyKey) {
+        QuantCredential credential = requireCredential(credentialId);
+        return executionPort.cancel(new CancelOrderCommand(credential.getId(), toCredential(credential), symbol, orderId, clientOrderId,
+            idempotencyKey, credential.getRunMode()));
+    }
+
+    /**
      * 由策略 Runtime 发起统一平仓执行。
      */
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                           String idempotencyKey) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, idempotencyKey, null);
+    }
+
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, idempotencyKey,
+            credentialRuntimeVersion, null);
+    }
+
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            idempotencyKey, credentialRuntimeVersion, paperClosePrice, null);
+    }
+
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            idempotencyKey, credentialRuntimeVersion, paperClosePrice, paperPositionId, null, null);
+    }
+
+    /** 双腿策略平仓必须显式携带本地持仓ID和持仓周期键，禁止按交易对或时间推断归属。 */
+    @Override
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
+                                          Long positionId, String positionCycleKey) {
+        if ((positionId == null) != (positionCycleKey == null)
+            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank() || positionCycleKey.length() > 36)) {
+            throw new IllegalArgumentException("策略平仓持仓身份必须同时包含有效持仓ID和周期键");
+        }
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, positionSide);
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
-            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true)));
+            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            credentialRuntimeVersion, null, null, paperClosePrice, paperPositionId, positionId, positionCycleKey));
+    }
+
+    /**
+     * 由 ActiveRuntime 消费已原子领取的策略人工平仓预留命令。
+     */
+    public ExecutionResult closeReservedByRuntime(QuantExecutionRecord reservation, String direction, String claimToken,
+                                                  Long credentialRuntimeVersion) {
+        return closeReservedByRuntime(reservation, direction, claimToken, credentialRuntimeVersion, null);
+    }
+
+    @Override
+    public ExecutionResult closeReservedByRuntime(QuantExecutionRecord reservation, String direction, String claimToken,
+                                                  Long credentialRuntimeVersion, BigDecimal paperClosePrice) {
+        if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
+            || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
+            || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
+            || reservation.getIdempotencyKey() == null || reservation.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(reservation.getClaimToken())
+            || !("LONG".equalsIgnoreCase(direction) || "SHORT".equalsIgnoreCase(direction))) {
+            throw new IllegalArgumentException("策略人工平仓预留上下文不完整或方向无效");
+        }
+        QuantCredential credential = requireCredential(reservation.getCredentialId());
+        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol());
+        ExchangeGateway.Credential exchangeCredential = toCredential(credential);
+        String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
+        String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, direction);
+        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>()
+            .eq(QuantRiskConfig::getCredentialId, reservation.getCredentialId()));
+        return executionPort.close(new ClosePositionCommand(credential.getId(), reservation.getStrategyId(),
+            reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
+            reservation.getTargetQuantity(), null, resolvedPositionSide, reservation.getIdempotencyKey(),
+            credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            credentialRuntimeVersion, reservation.getId(), claimToken, paperClosePrice, null,
+            reservation.getPositionId(), reservation.getPositionCycleKey()));
+    }
+
+    /**
+     * 消费双向策略在轮次事务中领取的 OPEN RESERVED。price 使用轮次确认的共同参考价格。
+     */
+    public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                 BigDecimal price, int leverage, String marginMode,
+                                                 Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime) {
+        return openReservedByRuntime(reservation, positionSide, claimToken, price, leverage, marginMode,
+            credentialRuntimeVersion, computeEpoch, eventTime, null);
+    }
+
+    @Override
+    public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                 BigDecimal price, int leverage, String marginMode,
+                                                 Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime,
+                                                 OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        return openReservedByRuntime(reservation, positionSide, claimToken, null, price, leverage, marginMode,
+            credentialRuntimeVersion, computeEpoch, eventTime, executionRuleSnapshot);
+    }
+
+    @Override
+    public ExecutionResult openPreapprovedHedgeLegByRuntime(QuantExecutionRecord reservation, String positionSide,
+                                                             String claimToken, String siblingIdempotencyKey,
+                                                             BigDecimal price, int leverage, String marginMode,
+                                                             Long credentialRuntimeVersion, Long computeEpoch,
+                                                             java.time.Instant eventTime,
+                                                             OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        if (siblingIdempotencyKey == null || siblingIdempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("双向开仓缺少另一条腿的幂等身份");
+        }
+        return openReservedByRuntime(reservation, positionSide, claimToken, siblingIdempotencyKey, price, leverage,
+            marginMode, credentialRuntimeVersion, computeEpoch, eventTime, executionRuleSnapshot);
+    }
+
+    @Override
+    public int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId) {
+        if (tradingReconciliation == null) {
+            throw new IllegalStateException("成交事实补偿服务尚未就绪");
+        }
+        return tradingReconciliation.reconcileOrderFills(requireCredential(credentialId), symbol, exchangeOrderId);
+    }
+
+    private ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                  String siblingIdempotencyKey, BigDecimal price, int leverage, String marginMode,
+                                                  Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime,
+                                                  OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
+            || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
+            || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
+            || reservation.getTargetQuantity().signum() <= 0 || reservation.getIdempotencyKey() == null
+            || reservation.getClientOrderId() == null || reservation.getClientOrderId().isBlank()
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(reservation.getClaimToken())
+            || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
+            || price == null || price.signum() <= 0 || leverage <= 0 || marginMode == null || marginMode.isBlank()
+            || computeEpoch == null || computeEpoch <= 0) {
+            throw new IllegalArgumentException("双向 OPEN 预留上下文不完整或方向、价格、COMPUTE epoch 无效");
+        }
+        QuantCredential credential = requireCredential(reservation.getCredentialId());
+        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol());
+        ExchangeGateway.Credential exchangeCredential = toCredential(credential);
+        String side = "LONG".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
+        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>()
+            .eq(QuantRiskConfig::getCredentialId, reservation.getCredentialId()));
+        OpenPositionCommand command = new OpenPositionCommand(credential.getId(), reservation.getStrategyId(),
+            reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
+            reservation.getTargetQuantity(), null, positionSide.toUpperCase(java.util.Locale.ROOT),
+            reservation.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbolEntity),
+            leverage, marginMode, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
+            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())),
+            eventTime, credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
+        return siblingIdempotencyKey == null
+            ? executionPort.openReserved(command, reservation, claimToken)
+            : executionPort.openPreapprovedHedgeLeg(command, reservation, claimToken, siblingIdempotencyKey);
     }
 
     /**
@@ -192,6 +359,25 @@ public class TradeExecutionApplicationService {
      */
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage, marginMode, idempotencyKey,
+            eventTime, null);
+    }
+
+    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
+                                         Long credentialRuntimeVersion) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage,
+            marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, null);
+    }
+
+    /** 独立策略开仓必须携带实例持有的原始 COMPUTE epoch，不能在派发时重新获取代次。 */
+    @Override
+    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
+                                         Long credentialRuntimeVersion, Long computeEpoch) {
+        if (computeEpoch != null && (computeEpoch <= 0 || strategyId == null || strategyInstanceId == null)) {
+            throw new IllegalArgumentException("独立策略开仓必须提供有效策略实例和 COMPUTE epoch");
+        }
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
@@ -205,12 +391,13 @@ public class TradeExecutionApplicationService {
         String resolvedPositionSide = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? normalizePositionSide(exchangeCredential, side, positionSide) : positionSide;
         return executionPort.open(new OpenPositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
             resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
-            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime));
+            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, computeEpoch));
     }
 
     /**
      * 只读取可信缓存，在覆盖旧 CLOSED 状态之前清理已确认关闭的开仓预留。
      */
+    @Override
     public void releaseClosedOpenReservationsForRuntime(Long credentialId, Long instanceId, String symbol, String runMode) {
         var positions = "PAPER".equalsIgnoreCase(runMode) ? java.util.List.<ExchangeGateway.PositionSnapshot>of() : positionCache.requirePositions(credentialId);
         openCapacityService.releaseClosedForInstance(credentialId, instanceId, symbol, positions);
@@ -219,6 +406,7 @@ public class TradeExecutionApplicationService {
     /**
      * 只读重试准入校验，复用可信缓存及容量规则，不产生交易请求或账本记录。
      */
+    @Override
     public void requireOpenCapacityForRuntime(Long credentialId, Long strategyId, Long instanceId, String symbol, String side, BigDecimal quantity, BigDecimal price,
                                               int leverage, String marginMode, String runMode, org.dromara.quant.market.AccountBalanceSnapshot balance) {
         var positions = "PAPER".equalsIgnoreCase(runMode) ? null : positionCache.requirePositions(credentialId);
@@ -244,6 +432,75 @@ public class TradeExecutionApplicationService {
         preparationService.request(credentialId, toCredential(credential), symbol, leverage, marginMode, safety(credential, risk, true));
     }
 
+    @Override
+    public RuntimeTradingPreparationSnapshot requireReadyForRuntime(
+        Long credentialId, String symbol, int leverage, String marginMode) {
+        TradingPreparationService.Prepared prepared =
+            preparationService.requireReady(credentialId, symbol, leverage, marginMode);
+        return new RuntimeTradingPreparationSnapshot(
+            prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos());
+    }
+
+    @Override
+    public void requireCurrentPreparationForRuntime(
+        Long credentialId, String symbol, RuntimeTradingPreparationSnapshot prepared) {
+        if (prepared == null) {
+            throw new IllegalArgumentException("交易准备快照不能为空");
+        }
+        preparationService.requireCurrent(credentialId, symbol,
+            new TradingPreparationService.Prepared(
+                prepared.positionMode(), prepared.rule(), prepared.expiresAtNanos()));
+    }
+
+    @Override
+    public void retainPreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner) {
+        preparationService.retain(credentialId, symbol, runtimeOwner);
+    }
+
+    @Override
+    public void releasePreparationForRuntime(Long credentialId, String symbol, Object runtimeOwner) {
+        preparationService.release(credentialId, symbol, runtimeOwner);
+    }
+
+    @Override
+    public OpenPositionCommand buildOpenReservedCommand(
+        Long credentialId, Long strategyId, Long instanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey,
+        ExchangeGateway.SymbolRule symbolRule, Long credentialRuntimeVersion,
+        Long computeEpoch, java.time.Instant eventTime,
+        OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
+        if (credentialId == null || strategyId == null || instanceId == null
+            || symbol == null || symbol.isBlank()
+            || !("BUY".equalsIgnoreCase(side) || "SELL".equalsIgnoreCase(side))
+            || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
+            || quantity == null || quantity.signum() <= 0 || price == null || price.signum() <= 0
+            || leverage <= 0 || marginMode == null || marginMode.isBlank()
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || symbolRule == null || computeEpoch == null || computeEpoch <= 0) {
+            throw new IllegalArgumentException("策略开仓预留命令上下文不完整");
+        }
+        QuantCredential credential = requireCredential(credentialId);
+        // 该命令仅用于双腿容量预留，不派发交易所请求，不向策略侧暴露凭证密钥。
+        return new OpenPositionCommand(credential.getId(), strategyId, instanceId, null,
+            symbol, side, "MARKET", quantity, price, positionSide, idempotencyKey, credential.getRunMode(),
+            symbolRule, leverage, marginMode, null, quantity.multiply(price), null, eventTime,
+            credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
+    }
+
+    @Override
+    public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId) {
+        QuantCredential credential = requireCredential(credentialId);
+        return accountPositionSnapshotQuery.query(credential.getId(), toCredential(credential));
+    }
+
+    @Override
+    public RuntimeCredentialSnapshot requireRuntimeCredential(Long credentialId) {
+        QuantCredential credential = requireCredential(credentialId);
+        return new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(),
+            credential.getStatus(), credential.getCredentialRuntimeVersion());
+    }
+
     /**
      * 构建当前交易请求的 ExecutionSafetyContext。
      */
@@ -256,6 +513,11 @@ public class TradeExecutionApplicationService {
     /**
      * 读取必需数据，不满足条件时抛出异常。
      */
+    @Override
+    public ExchangeGateway.Credential requireExchangeCredential(Long credentialId) {
+        return toCredential(requireCredential(credentialId));
+    }
+
     public QuantCredential requireCredential(Long credentialId) {
         QuantCredential credential = credentialMapper.selectById(credentialId);
         if (credential == null) {
@@ -306,7 +568,7 @@ public class TradeExecutionApplicationService {
      * 把数据库凭证实体转换为 ExchangeGateway 内部凭证模型。
      */
     public ExchangeGateway.Credential toCredential(QuantCredential credential) {
-        return new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+        return ExchangeCredentialFactory.from(credential);
     }
 
     /**

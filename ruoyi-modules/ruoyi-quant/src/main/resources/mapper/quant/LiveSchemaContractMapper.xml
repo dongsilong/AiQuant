@@ -3,30 +3,119 @@
 <mapper namespace="org.dromara.quant.config.LiveSchemaContractMapper">
     <select id="innodbTables" resultType="java.lang.String" timeout="3"><![CDATA[SELECT table_name FROM information_schema.tables
 WHERE table_schema=DATABASE() AND engine='InnoDB']]></select>
-    <select id="uniqueContracts" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')) AS contract_key
+    <select id="uniqueContracts" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),'|',SUM(sub_part IS NOT NULL)) AS contract_key
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND non_unique=0
 GROUP BY table_name,index_name]]></select>
-    <select id="leaseEpochColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name)
+    <select id="leaseEpochColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
 FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
-  AND column_name='lease_epoch' AND data_type='bigint' AND is_nullable='NO']]></select>
-    <select id="entryGuardColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name)
+  AND column_name='lease_epoch' AND data_type='bigint' AND is_nullable='NO' AND column_default=1]]></select>
+    <select id="entryGuardColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
 FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_entry_guard'
-  AND column_name='guard_type' AND data_type='varchar' AND is_nullable='NO']]></select>
-    <select id="protectionOwnerColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
-WHERE table_schema=DATABASE() AND table_name='quant_protection_order'
-  AND column_name IN ('strategy_id','strategy_instance_id') AND data_type='bigint']]></select>
+  AND column_name='guard_type' AND data_type='varchar' AND character_maximum_length=16
+  AND is_nullable='NO' AND column_default='ENTRY']]></select>
+    <select id="protectionOwnerColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_protection_order'
+  AND column_name IN ('strategy_id','strategy_instance_id') AND data_type='bigint'
+  AND is_nullable='YES' AND column_default IS NULL]]></select>
     <select id="positionReturnRateColumns" resultType="java.lang.String" timeout="3">
-        <![CDATA[SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='maximum_return_rate' AND data_type='decimal']]></select>
+        <![CDATA[SELECT CONCAT(column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
+  AND column_name='maximum_return_rate' AND data_type='decimal' AND numeric_precision=32 AND numeric_scale=16
+  AND is_nullable='YES' AND column_default IS NULL]]></select>
     <select id="orderBalanceSnapshotColumns" resultType="java.lang.String" timeout="3">
-        <![CDATA[SELECT column_name FROM information_schema.columns
-WHERE table_schema=DATABASE() AND table_name='quant_order'
-  AND column_name IN ('leverage_snapshot','price_tick_size_snapshot','post_fill_wallet_balance','post_fill_balance_at','post_fill_balance_requested_at')]]></select>
+        <![CDATA[SELECT CONCAT(column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND (
+  (column_name='leverage_snapshot' AND data_type='int' AND is_nullable='YES' AND column_default IS NULL)
+  OR (column_name IN ('price_tick_size_snapshot','post_fill_wallet_balance') AND data_type='decimal' AND numeric_precision=20 AND numeric_scale=8 AND is_nullable='YES' AND column_default IS NULL)
+  OR (column_name IN ('post_fill_balance_at','post_fill_balance_requested_at') AND data_type='datetime' AND datetime_precision=0 AND is_nullable='YES' AND column_default IS NULL)
+)]]></select>
     <select id="positionCycleKeyColumns" resultType="java.lang.String" timeout="3">
-        <![CDATA[SELECT CONCAT(table_name,'|',column_name) FROM information_schema.columns
-WHERE table_schema=DATABASE() AND data_type='varchar' AND character_maximum_length=36
+        <![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns WHERE table_schema=DATABASE() AND data_type='varchar' AND character_maximum_length=36
+  AND is_nullable='YES' AND column_default IS NULL
   AND ((table_name='quant_strategy_pre_dispatch_intent' AND column_name='position_cycle_key')
     OR (table_name='quant_strategy_order_intent' AND column_name='position_cycle_key'))]]></select>
+    <select id="financialEventTradeIdColumns" resultType="java.lang.String" timeout="3">
+        <![CDATA[SELECT CONCAT(table_name,'|',column_name) FROM information_schema.columns
+WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
+  AND column_name='exchange_trade_id' AND data_type='bigint' AND is_nullable='YES'
+  AND column_type NOT LIKE '%unsigned%' AND column_default IS NULL]]></select>
+    <select id="financialEventTradeIdIndexes" resultType="java.lang.String" timeout="3">
+        <![CDATA[SELECT CONCAT(table_name,'|',MAX(non_unique),'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
+  AND index_name='idx_quant_financial_event_trade'
+GROUP BY table_name,index_name]]></select>
+    <select id="tradeCycleGenerationColumns" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_trade_cycle_scope' AND column_name IN (
+      'active_projection_generation','next_projection_generation','build_generation',
+      'build_dirty_version','build_token','build_lease_until'
+    ))
+    OR (table_name='quant_trade_cycle' AND column_name='projection_generation')
+    OR (table_name='quant_trade_cycle_fill' AND column_name='projection_generation')
+  )
+]]></select>
+    <select id="tradeCycleGenerationIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_trade_cycle' AND index_name IN (
+      'uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status'
+    ))
+    OR (table_name='quant_trade_cycle_fill' AND index_name IN (
+      'uk_quant_trade_cycle_fill_generation','idx_quant_trade_cycle_fill_generation_cycle'
+    ))
+  )
+GROUP BY table_name,index_name,non_unique
+]]></select>
+    <select id="coreDependencyColumns" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',
+              COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_risk_config' AND column_name IN ('credential_id','max_open_positions'))
+    OR (table_name='quant_strategy_symbol' AND column_name IN ('strategy_id','symbol_id'))
+    OR (table_name='quant_symbol' AND column_name IN (
+      'symbol','price_tick_size','quantity_step','market_quantity_step','min_notional'
+    ))
+    OR (table_name='quant_trade_history_collection_lease' AND column_name IN (
+      'credential_id','symbol','owner_token','lease_epoch','lease_until'
+    ))
+    OR (table_name='quant_trade_ledger_recovery' AND column_name IN (
+      'credential_id','status','lease_until','updated_at'
+    ))
+    OR (table_name='quant_live_user_stream_lease' AND column_name IN (
+      'credential_id','owner_token','lease_epoch','lease_until'
+    ))
+  )
+]]></select>
+    <select id="coreDependencyIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE()
+  AND (
+    table_name='quant_risk_config'
+    OR table_name='quant_strategy_symbol'
+    OR table_name='quant_symbol'
+    OR table_name='quant_trade_history_collection_lease'
+    OR table_name='quant_trade_ledger_recovery'
+    OR table_name='quant_live_user_stream_lease'
+  )
+GROUP BY table_name,index_name,non_unique
+]]></select>
 </mapper>

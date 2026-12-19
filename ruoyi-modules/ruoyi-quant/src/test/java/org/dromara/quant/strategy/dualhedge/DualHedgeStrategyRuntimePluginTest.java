@@ -1,0 +1,306 @@
+package org.dromara.quant.strategy.dualhedge;
+
+import org.dromara.quant.execution.LiveOrderDispatcher;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
+import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.StrategyPluginRegistry;
+import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitor;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
+import org.dromara.quant.strategy.dualhedge.hedge.service.HedgeProtectionCleanupRecoveryService;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
+import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
+import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.stereotype.Service;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class DualHedgeStrategyRuntimePluginTest {
+
+    @Test
+    void signalReadyRetryGateSeparatesCapacityWaitFromTransientBackoff() {
+        DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate capacityGate =
+            new DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate();
+        assertTrue(capacityGate.due(1000L));
+        capacityGate.failed(1000L, true);
+        assertFalse(capacityGate.due(5999L));
+        assertTrue(capacityGate.due(6000L));
+
+        DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate transientGate =
+            new DualHedgeStrategyRuntimePlugin.SignalReadyRetryGate();
+        transientGate.failed(1000L, false);
+        assertFalse(transientGate.due(1999L));
+        assertTrue(transientGate.due(2000L));
+        transientGate.failed(2000L, false);
+        assertFalse(transientGate.due(3999L));
+        assertTrue(transientGate.due(4000L));
+    }
+
+    @Test
+    void productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses() throws Exception {
+        StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+        StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
+        QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
+        QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
+        DualHedgeSignalSession signalSession = mock(DualHedgeSignalSession.class);
+        DualHedgeEntryRoundFactory entryRoundFactory = mock(DualHedgeEntryRoundFactory.class);
+        DualHedgeOpenReservationConsumer openReservationConsumer = mock(DualHedgeOpenReservationConsumer.class);
+        QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
+        DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator = mock(DualHedgeRuntimeRecoveryCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFactsService =
+            mock(DualHedgeRuntimeAdmissionFactsService.class);
+        MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
+        AutoCloseable subscription = mock(AutoCloseable.class);
+        DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
+
+        when(exitMonitor.hasOpenPositions(11L)).thenReturn(true);
+        when(marketStreamHub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
+            .thenReturn(subscription);
+
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
+        when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
+
+        StrategyRuntimeDefinitionSnapshot strategy = new StrategyRuntimeDefinitionSnapshot(22L,
+            "dual_hedge_slope", 10, "ISOLATED");
+        StrategyRuntimeInstanceSnapshot instance = new StrategyRuntimeInstanceSnapshot(11L, 22L, 33L, 22L);
+
+        QuantStrategySymbol binding = mock(QuantStrategySymbol.class);
+        when(binding.getStrategyId()).thenReturn(22L);
+        when(binding.getSymbolId()).thenReturn(44L);
+        when(binding.getStatus()).thenReturn("0");
+        when(binding.getIntervalCode()).thenReturn("15m");
+        when(binding.getLeverage()).thenReturn(10);
+        when(binding.getMarginMode()).thenReturn("ISOLATED");
+        when(strategySymbolMapper.selectById(33L)).thenReturn(binding);
+        QuantSymbol symbol = mock(QuantSymbol.class);
+        when(symbol.getSymbol()).thenReturn("BTCUSDT");
+        when(symbol.getStatus()).thenReturn("0");
+        when(symbol.getExchangeStatus()).thenReturn("TRADING");
+        when(symbolMapper.selectById(44L)).thenReturn(symbol);
+
+        DualHedgePositionMonitorSession positionMonitorSession =
+            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
+        DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
+            leaseService, executionService, strategySymbolMapper, symbolMapper,
+            signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
+            roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
+
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(false, true), context));
+
+        verify(signalSession).start(eq(plugin), eq(context), eq(22L), eq("TESTNET"), eq("BTCUSDT"),
+            any(), any(), any());
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true), context));
+        verify(signalSession, org.mockito.Mockito.times(1)).start(eq(plugin), eq(context), eq(22L),
+            eq("TESTNET"), eq("BTCUSDT"), any(), any(), any());
+        // 准入关闭时先尝试旧轮次清理租约；模拟首次申请失败后，准入恢复时开仓路径会再次申请。
+        verify(leaseService, org.mockito.Mockito.times(2))
+            .acquireComputeLease(eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
+        verify(executionService, org.mockito.Mockito.never()).prepareOpenForRuntime(
+            eq(22L), eq("BTCUSDT"), eq(10), eq("ISOLATED"));
+        verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
+        plugin.stopInstance(11L);
+        verify(subscription, org.mockito.Mockito.never()).close();
+
+        context.close();
+
+        verify(subscription).close();
+        verify(signalSession).stop(context);
+    }
+
+    @Test
+    void latestApprovedSignalIsReevaluatedAfterBalancePreparationRecovers() {
+        StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+        StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
+        QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
+        QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
+        DualHedgeSignalSession signalSession = mock(DualHedgeSignalSession.class);
+        DualHedgeEntryRoundFactory entryRoundFactory = mock(DualHedgeEntryRoundFactory.class);
+        DualHedgeOpenReservationConsumer openReservationConsumer = mock(DualHedgeOpenReservationConsumer.class);
+        QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
+        DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator = mock(DualHedgeRuntimeRecoveryCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFactsService =
+            mock(DualHedgeRuntimeAdmissionFactsService.class);
+        MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
+        DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
+        StrategyRuntimeLeaseService.ComputeLease computeLease =
+            mock(StrategyRuntimeLeaseService.ComputeLease.class);
+        var round = mock(org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound.class);
+        when(round.getId()).thenReturn(88L);
+
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
+        when(executionService.requireRuntimeCredential(22L)).thenReturn(credential);
+        when(leaseService.acquireComputeLease(11L, 22L, 22L, "BTCUSDT", 1L)).thenReturn(computeLease);
+        when(computeLease.isValid()).thenReturn(true);
+        when(computeLease.epoch()).thenReturn(7L);
+
+        StrategyRuntimeDefinitionSnapshot strategy = new StrategyRuntimeDefinitionSnapshot(22L,
+            "dual_hedge_slope", 10, "ISOLATED");
+        StrategyRuntimeInstanceSnapshot instance = new StrategyRuntimeInstanceSnapshot(11L, 22L, 33L, 22L);
+
+        QuantStrategySymbol binding = new QuantStrategySymbol();
+        binding.setStrategyId(22L);
+        binding.setSymbolId(44L);
+        binding.setIntervalCode("15m");
+        binding.setStatus("0");
+        binding.setLeverage(10);
+        binding.setMarginMode("ISOLATED");
+        when(strategySymbolMapper.selectById(33L)).thenReturn(binding);
+        QuantSymbol symbol = mock(QuantSymbol.class);
+        when(symbol.getSymbol()).thenReturn("BTCUSDT");
+        when(symbol.getStatus()).thenReturn("0");
+        when(symbol.getExchangeStatus()).thenReturn("TRADING");
+        when(symbolMapper.selectById(44L)).thenReturn(symbol);
+
+        var rule = new org.dromara.quant.exchange.ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ONE,
+            java.math.BigDecimal.TEN, java.math.BigDecimal.TEN, java.math.BigDecimal.ONE, "TRADING");
+        var prepared = new org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot(
+            new org.dromara.quant.exchange.ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+        when(executionService.requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED"))
+            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"))
+            .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"))
+            .thenReturn(prepared);
+        when(roundService.findUnfinishedByInstance(11L)).thenReturn(java.util.List.of());
+        when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+            .thenReturn(round);
+        when(round.getStatus()).thenReturn("SIGNAL_READY");
+        when(roundService.abortSignalReady(88L)).thenReturn(true);
+
+        DualHedgePositionMonitorSession positionMonitorSession =
+            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
+        DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
+            leaseService, executionService, strategySymbolMapper, symbolMapper,
+            signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
+            roundService, recoveryCoordinator, mock(HedgeProtectionCleanupRecoveryService.class), admissionFactsService);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
+        org.mockito.Mockito.doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException(
+            "双向策略同交易对已有持仓", false, true))
+            .when(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
+
+        var admission = new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true);
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
+
+        var evaluatedAt = java.time.Instant.now();
+        var klineOpenTime = evaluatedAt.minusSeconds(60);
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT", "15m", klineOpenTime,
+            new java.math.BigDecimal("100"), new java.math.BigDecimal("101"),
+            evaluatedAt, evaluatedAt, false, false);
+        var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(klineOpenTime,
+            new java.math.BigDecimal("101"), new java.math.BigDecimal("100"),
+            new java.math.BigDecimal("1"), new java.math.BigDecimal("45"),
+            new java.math.BigDecimal("45"), true);
+        var evaluated = new DualHedgeSignalSession.EvaluatedSnapshot(snapshot, evaluation);
+        var callback = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        var health = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        verify(signalSession).start(eq(plugin), eq(context), eq(22L), eq("TESTNET"), eq("BTCUSDT"),
+            any(), callback.capture(), health.capture());
+        ((java.util.function.Consumer<Boolean>) health.getValue()).accept(true);
+        ((java.util.function.Consumer<DualHedgeSignalSession.EvaluatedSnapshot>) callback.getValue()).accept(evaluated);
+
+        verify(entryRoundFactory, org.mockito.Mockito.never()).create(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.anyLong(), any());
+
+        assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
+        verify(entryRoundFactory).create(any(), any(), any(), eq(prepared), eq(evaluated),
+            org.mockito.ArgumentMatchers.eq(7L), any());
+        verify(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
+        verify(roundService).abortSignalReady(88L);
+
+        var activeRound = mock(org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound.class);
+        when(activeRound.getId()).thenReturn(99L);
+        when(activeRound.getStatus()).thenReturn("OPEN");
+        when(roundService.findActiveByScope(11L, "BTCUSDT")).thenReturn(activeRound);
+        var nextReceivedAt = java.time.Instant.now();
+        var nextKlineOpenTime = nextReceivedAt.minusSeconds(5);
+        var nextSnapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT", "15m",
+            nextKlineOpenTime, new java.math.BigDecimal("101"), new java.math.BigDecimal("102"),
+            nextReceivedAt, nextReceivedAt, false, false);
+        var nextEvaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(nextKlineOpenTime,
+            new java.math.BigDecimal("102"), new java.math.BigDecimal("101"),
+            new java.math.BigDecimal("1"), new java.math.BigDecimal("45"),
+            new java.math.BigDecimal("45"), true);
+        callback.getValue().accept(new DualHedgeSignalSession.EvaluatedSnapshot(nextSnapshot, nextEvaluation));
+
+        verify(roundService, org.mockito.Mockito.times(2)).findActiveByScope(11L, "BTCUSDT");
+        verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.anyLong(), any());
+
+        context.close();
+    }
+
+    @Test
+    void springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
+        try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
+            applicationContext.registerBean(StrategyRuntimeLeaseService.class,
+                () -> mock(StrategyRuntimeLeaseService.class));
+            applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",
+                mock(StrategyRuntimeExecutionCapability.class));
+            applicationContext.getBeanFactory().registerSingleton("liveOrderDispatcher",
+                mock(LiveOrderDispatcher.class));
+            applicationContext.registerBean(QuantStrategySymbolMapper.class,
+                () -> mock(QuantStrategySymbolMapper.class));
+            applicationContext.registerBean(QuantSymbolMapper.class,
+                () -> mock(QuantSymbolMapper.class));
+            applicationContext.registerBean(DualHedgeSignalSession.class,
+                () -> mock(DualHedgeSignalSession.class));
+            applicationContext.registerBean(DualHedgePositionMonitorSession.class,
+                () -> mock(DualHedgePositionMonitorSession.class));
+            applicationContext.registerBean(MarketStreamHub.class,
+                () -> mock(MarketStreamHub.class));
+            applicationContext.registerBean(DualHedgePositionExitMonitor.class,
+                () -> mock(DualHedgePositionExitMonitor.class));
+            applicationContext.registerBean(DualHedgeEntryRoundFactory.class,
+                () -> mock(DualHedgeEntryRoundFactory.class));
+            applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,
+                () -> mock(DualHedgeOpenReservationConsumer.class));
+            applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
+                () -> mock(QuantStrategyHedgeRoundService.class));
+            applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
+                () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
+            applicationContext.registerBean(HedgeProtectionCleanupRecoveryService.class,
+                () -> mock(HedgeProtectionCleanupRecoveryService.class));
+            applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,
+                () -> mock(DualHedgeRuntimeAdmissionFactsService.class));
+            applicationContext.registerBean(StrategyPluginRegistry.class);
+            assertTrue(DualHedgeStrategyRuntimePlugin.class.isAnnotationPresent(Service.class));
+            ClassPathBeanDefinitionScanner scanner = new ClassPathBeanDefinitionScanner(applicationContext, false);
+            scanner.addIncludeFilter(new AssignableTypeFilter(DualHedgeStrategyRuntimePlugin.class));
+            scanner.scan("org.dromara.quant.strategy.dualhedge");
+            applicationContext.refresh();
+
+            DualHedgeStrategyRuntimePlugin plugin =
+                applicationContext.getBean(DualHedgeStrategyRuntimePlugin.class);
+            StrategyPluginRegistry registry = applicationContext.getBean(StrategyPluginRegistry.class);
+            assertSame(plugin, registry.require(DualHedgeSlopeSignalEvaluator.CODE));
+            assertTrue(registry.runtimeExtensions().contains(plugin));
+        }
+    }
+
+}

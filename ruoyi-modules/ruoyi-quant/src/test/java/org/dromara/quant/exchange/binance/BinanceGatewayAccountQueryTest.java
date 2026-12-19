@@ -220,4 +220,107 @@ class BinanceGatewayAccountQueryTest {
         }
     }
 
+
+    @Test
+    void queriesTradingSettingsForUnicodeSymbolAndEncodesItInSignedRequest() throws IOException {
+        AtomicReference<String> rawQuery = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String body;
+            if (path.endsWith("/time")) {
+                body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+            } else {
+                rawQuery.set(exchange.getRequestURI().getRawQuery());
+                body = "[{\"symbol\":\"牛来USDT\",\"leverage\":\"5\",\"isolated\":true}]";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("test-key", "test-secret", "HMAC", "LIVE");
+
+            var settings = gateway.querySymbolTradingSettings(credential, "牛来USDT");
+
+            assertEquals("牛来USDT", settings.symbol());
+            assertEquals("ISOLATED", settings.marginMode());
+            assertEquals(5, settings.leverage());
+            assertTrue(rawQuery.get().contains("%E7%89%9B%E6%9D%A5USDT"), rawQuery.get());
+            assertTrue(java.net.URLDecoder.decode(rawQuery.get(), StandardCharsets.UTF_8).contains("symbol=牛来USDT"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+
+    @Test
+    void freshAccountSnapshotDoesNotJoinEarlierSharedAccountQuery() throws Exception {
+        var accountCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var firstAccountEntered = new java.util.concurrent.CountDownLatch(1);
+        var secondAccountEntered = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirstAccount = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(executor);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String body;
+            if (path.endsWith("/time")) {
+                body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+            } else if (path.endsWith("/account")) {
+                int count = accountCalls.incrementAndGet();
+                if (count == 1) {
+                    firstAccountEntered.countDown();
+                    try {
+                        releaseFirstAccount.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(ex);
+                    }
+                } else if (count == 2) {
+                    secondAccountEntered.countDown();
+                }
+                body = "{\"totalWalletBalance\":\"100\",\"availableBalance\":\"90\","
+                    + "\"totalMarginBalance\":\"100\",\"totalUnrealizedProfit\":\"0\"}";
+            } else {
+                body = "{}";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE");
+
+            var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccount(credential));
+            assertTrue(firstAccountEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            var fresh = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccountFresh(credential));
+            assertTrue(secondAccountEntered.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "fresh balance query must start independently while an earlier shared query is pending");
+
+            var position = java.util.concurrent.CompletableFuture.supplyAsync(() -> gateway.queryAccountForPosition(credential));
+            releaseFirstAccount.countDown();
+
+            assertTrue(first.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
+            assertTrue(fresh.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
+            assertTrue(position.get(5, java.util.concurrent.TimeUnit.SECONDS) != null);
+            assertEquals(3, accountCalls.get(), "普通查询、余额新鲜查询和持仓核验必须分别保留各自的请求边界");
+        } finally {
+            releaseFirstAccount.countDown();
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
 }

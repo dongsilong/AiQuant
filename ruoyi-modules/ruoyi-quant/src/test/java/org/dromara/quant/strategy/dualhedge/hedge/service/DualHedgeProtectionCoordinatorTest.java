@@ -1,0 +1,498 @@
+package org.dromara.quant.strategy.dualhedge.hedge.service;
+
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class DualHedgeProtectionCoordinatorTest {
+
+    private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
+    private final StrategyProtectionCapability protectionService = mock(StrategyProtectionCapability.class);
+    private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
+    private final StrategyTradeNotificationCapability tradeNotifications = mock(StrategyTradeNotificationCapability.class);
+    private final QuantStrategyHedgeCloseService hedgeCloseService = mock(QuantStrategyHedgeCloseService.class);
+    private final DualHedgeProtectionCoordinator coordinator =
+        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService, tradeNotifications, hedgeCloseService);
+
+    @Test
+    void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.ensureBothHardStops(1L, true);
+
+        assertTrue(result.ready());
+        assertTrue(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verifyNoInteractions(stateService);
+    }
+
+
+    @Test
+    void managesOnlyTheRemainingOpenLegOfADegradedRound() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+    @Test
+    void rebuildsProtectionWhileThePositionHasAProtectionRecoveryGate() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("LIVE"));
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+    }
+
+    @Test
+    void synchronizesAndConfirmsTheDualHedgeOwnedTrailingStepAfterExchangeConfirmation() {
+        var shortPosition = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setId(22L);
+        state.setPositionId(12L);
+        state.setPositionCycleKey("short-cycle");
+        state.setDirection("SHORT");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setFrozenLeverage(5);
+        state.setInitialPositionQty(new BigDecimal("2"));
+        state.setMaximumReturnRate(new BigDecimal("19.99"));
+        state.setFirstTakeProfitTriggered(true);
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition,
+                new BigDecimal("0.04"), state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(protectionService.confirmedProtectionStep(3L, shortPosition, "DUAL_HEDGE_STEP_SL")).thenReturn(2);
+        when(stateService.confirmHedgeProtectionStep(state, 2, new BigDecimal("98.039215686275"))).thenReturn(1);
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
+
+        var signalCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(protectionService).syncStrategyProtections(eq(3L), eq(shortPosition), eq(new BigDecimal("2")),
+            signalCaptor.capture(), eq(true));
+        assertEquals("DUAL_HEDGE_STEP_SL", ((org.dromara.quant.strategy.ProtectionSignal)
+            signalCaptor.getValue().getFirst()).type());
+        assertEquals(new BigDecimal("98.039215686275"),
+            ((org.dromara.quant.strategy.ProtectionSignal) signalCaptor.getValue().getFirst()).triggerPrice());
+        verify(stateService).confirmHedgeProtectionStep(state, 2, new BigDecimal("98.039215686275"));
+    }
+
+    @Test
+    void routesAnImmediatelyTriggeredHardStopIntoTheUnifiedMarketCloseFlow() {
+        var shortPosition = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionId(12L);
+        state.setPositionCycleKey("short-cycle");
+        state.setPositionQty(BigDecimal.ONE);
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition,
+                new BigDecimal("0.03"), state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.03"), true);
+
+        assertFalse(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", BigDecimal.ONE,
+            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
+            "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
+    }
+
+    @Test
+    void routesImmediatelyTriggeredStopUsingRefreshedPositionQuantity() {
+        var initialPosition = position(12L, "SHORT");
+        var refreshedPosition = position(12L, "SHORT");
+        refreshedPosition.setQuantity(new BigDecimal("0.7"));
+        var initialState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        initialState.setPositionId(12L);
+        initialState.setPositionCycleKey("short-cycle");
+        initialState.setPositionQty(BigDecimal.ONE);
+        var refreshedState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        refreshedState.setPositionId(12L);
+        refreshedState.setPositionCycleKey("short-cycle");
+        refreshedState.setPositionQty(new BigDecimal("0.7"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, initialPosition,
+                new BigDecimal("0.03"), initialState),
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, refreshedPosition,
+                new BigDecimal("0.03"), refreshedState));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, initialPosition, new BigDecimal("0.03"), true);
+
+        assertFalse(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", new BigDecimal("0.7"),
+            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
+            "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
+        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+    }
+
+    @Test
+    void doesNotRouteAnImmediateStopIntoAReplacementPositionCycle() {
+        var initialPosition = position(12L, "SHORT");
+        var refreshedPosition = position(12L, "SHORT");
+        refreshedPosition.setQuantity(new BigDecimal("0.7"));
+        var initialState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        initialState.setPositionId(12L);
+        initialState.setPositionCycleKey("short-cycle");
+        initialState.setPositionQty(BigDecimal.ONE);
+        var refreshedState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        refreshedState.setPositionId(12L);
+        refreshedState.setPositionCycleKey("replacement-cycle");
+        refreshedState.setPositionQty(new BigDecimal("0.7"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, initialPosition,
+                new BigDecimal("0.03"), initialState),
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, refreshedPosition,
+                new BigDecimal("0.03"), refreshedState));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, initialPosition, new BigDecimal("0.03"), true);
+
+        assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException.class,
+            () -> coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
+        verify(hedgeCloseService, never()).beginLegClose(anyLong(), anyString(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyString());
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+    }
+
+    @Test
+    void keepsOnlyTheManagedLegBlockedWhenItsHardStopCannotBeConfirmed() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT", "双向策略 SHORT 腿硬止损尚未确认，持仓保持保护阻断");
+        verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+
+    @Test
+    void rejectsPaperModeBeforeSubmittingSingleLegProtection() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("PAPER"));
+
+        assertThrows(IllegalArgumentException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verifyNoInteractions(tradeNotifications);
+    }
+
+    @Test
+    void keepsRoundBlockedWhenLongProtectionIsNotConfirmed() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureBothHardStops(1L, true));
+
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 11L, 1L, "LONG", "BTCUSDT", "双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
+        verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
+    }
+
+    @Test
+    void keepsRoundBlockedWhenShortProtectionIsNotConfirmed() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureBothHardStops(1L, true));
+
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+    }
+
+    @Test
+    void recoveryOnlyConfirmsExistingOrdersAndClearsFlagsAfterExchangeConfirmation() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertTrue(result.ready());
+        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
+    void recoveryKeepsOnlyUnconfirmedLegBlockedAndNeverResubmits() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(false);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertTrue(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
+    void recoveryKeepsOnlyLongLegBlockedWhenShortProtectionIsConfirmed() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("LIVE"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(false);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
+    void recoveryContinuesWithShortWhenLongRecoveryStatePersistenceFails() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
+        doThrow(new IllegalStateException("LONG保护状态持久化失败"))
+            .when(stateService).updateProtectionRecoveryState(21L, false, false);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+    }
+
+    @Test
+    void recoveryContinuesWithShortWhenLongPositionResolutionFails() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "LONG", "identity conflict"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
+    }
+
+    @Test
+    void recoveryContinuesWithLongWhenShortPositionResolutionFails() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "identity conflict"));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertTrue(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
+    }
+
+    @Test
+    void keepsLongLegRecoveryBlockedWhenShortPositionResolutionFails() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(resolver.requireProtectionPosition(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "identity conflict"));
+
+        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> coordinator.ensureBothHardStops(1L, true));
+
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+    }
+
+    @Test
+    void rejectsPaperModeAndMissingRoundBeforeResolvingPositions() {
+        assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(1L, false));
+        assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(null, true));
+        verifyNoInteractions(resolver, protectionService, stateService);
+    }
+
+
+    @Test
+    void paperRecoveryNeverQueriesOrCancelsExchangeProtectionOrders() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "not open"));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("PAPER"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
+        verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+    }
+
+
+    @Test
+    void paperRecoveryBlocksBothConfirmedLegsWithoutExchangeProtectionCalls() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("PAPER"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(executionService, times(2)).requireRuntimeCredential(3L);
+        verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
+        verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+    }
+
+
+    @Test
+    void recoveryNotifiesWhenPositionFactsCannotBeResolvedButRoundIdentityIsKnown() {
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(
+                1L, "LONG", 3L, 11L, "BTCUSDT", "position state identity conflict"));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "not open"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(tradeNotifications).notifyProtectionFailure(
+            3L, 11L, 1L, "LONG", "BTCUSDT",
+            "双向策略保护持仓身份校验失败: roundId=1, legKey=LONG, reason=position state identity conflict");
+        verifyNoMoreInteractions(tradeNotifications);
+    }
+
+    private RuntimeCredentialSnapshot credential(String runMode) {
+        return new RuntimeCredentialSnapshot(3L, runMode, "0", 1L);
+    }
+
+    private QuantPosition position(Long id, String side) {
+        var position = new QuantPosition();
+        position.setId(id);
+        position.setCredentialId(3L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide(side);
+        position.setQuantity(BigDecimal.ONE);
+        position.setEntryPrice(new BigDecimal("60000"));
+        position.setProtectionCycleKey(side.toLowerCase() + "-cycle");
+        return position;
+    }
+}

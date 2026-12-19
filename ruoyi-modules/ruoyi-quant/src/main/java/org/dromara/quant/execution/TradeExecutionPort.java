@@ -15,6 +15,16 @@ public interface TradeExecutionPort {
     ExecutionResult close(ClosePositionCommand command);
 
     /**
+     * 消费已经由策略事务领取的 OPEN RESERVED 记录；不得创建新的 PENDING 幂等记录。
+     */
+    ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation, String claimToken);
+
+    /** 消费双向策略同一事务共同预留容量的单腿命令。 */
+    ExecutionResult openPreapprovedHedgeLeg(OpenPositionCommand command,
+        org.dromara.quant.execution.domain.QuantExecutionRecord reservation, String claimToken,
+        String siblingIdempotencyKey);
+
+    /**
      * 执行撤单流程。
      */
     ExecutionResult cancel(CancelOrderCommand command);

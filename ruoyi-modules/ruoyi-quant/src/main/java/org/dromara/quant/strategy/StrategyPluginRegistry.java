@@ -1,9 +1,11 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -33,6 +35,21 @@ public class StrategyPluginRegistry {
             throw new IllegalArgumentException("未注册策略插件: " + code);
         }
         return plugin;
+    }
+
+    /** 查找已注册插件；查询型调用不因未知插件编码中断公共接口。 */
+    public Optional<StrategyPlugin> find(String code) {
+        return Optional.ofNullable(code == null ? null : plugins.get(code));
+    }
+
+    /**
+     * 返回声明独立运行时生命周期的策略插件。
+     */
+    public List<StrategyRuntimeExtension> runtimeExtensions() {
+        return plugins.values().stream()
+            .filter(StrategyRuntimeExtension.class::isInstance)
+            .map(StrategyRuntimeExtension.class::cast)
+            .toList();
     }
 
     /**

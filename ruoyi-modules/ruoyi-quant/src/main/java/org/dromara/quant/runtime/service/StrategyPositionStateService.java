@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,39 +36,182 @@ public class StrategyPositionStateService {
      * FIXED: 不再在 finally 中移除锁对象，避免 A、B、C 三线程并发时互相穿越临界区。
      * 实例数量有限，长期持有锁对象的代价可以接受。
      */
-    private final Map<Long, Object> locks = new ConcurrentHashMap<>();
+    private final Map<PositionStateKey, Object> locks = new ConcurrentHashMap<>();
+
+    private record PositionStateKey(Long instanceId, String legKey) {
+    }
+
+    private static String normalizeLegKey(String legKey) {
+        String value = legKey == null ? "SINGLE" : legKey;
+        if (!"SINGLE".equals(value) && !"LONG".equals(value) && !"SHORT".equals(value)) {
+            throw new IllegalArgumentException("不支持的持仓腿身份: " + value);
+        }
+        return value;
+    }
 
     /**
      * 查询策略实例对应的运行状态。
      */
     public QuantStrategyPositionState findByInstance(Long instanceId) {
+        return findByInstance(instanceId, "SINGLE");
+    }
+
+    /** 按实例和明确的持仓腿查询运行状态。 */
+    public QuantStrategyPositionState findByInstance(Long instanceId, String legKey) {
         if (instanceId == null) {
             return null;
         }
-        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>().eq(QuantStrategyPositionState::getInstanceId, instanceId));
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey));
+    }
+
+    /** 在当前事务中锁定明确的实例持仓腿，供跨表身份绑定使用。 */
+    public QuantStrategyPositionState findByInstanceForUpdate(Long instanceId, String legKey) {
+        if (instanceId == null) {
+            return null;
+        }
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
+            .last("FOR UPDATE"));
     }
 
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
     @Transactional(rollbackFor = Exception.class)
     public int updateMaximumReturnRate(Long instanceId, Long positionId, String cycleKey, BigDecimal rate) {
+        return updateMaximumReturnRate(instanceId, "SINGLE", positionId, cycleKey, rate);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int updateMaximumReturnRate(Long instanceId, String legKey, Long positionId, String cycleKey, BigDecimal rate) {
         if (instanceId == null || positionId == null || cycleKey == null || rate == null) {
             return 0;
         }
-        return mapper.updateMaximumReturnRate(instanceId, positionId, cycleKey, rate);
+        return mapper.updateMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey), positionId, cycleKey, rate);
+    }
+
+    public int updateHedgeLadderState(QuantStrategyPositionState state, BigDecimal markPrice,
+                                      BigDecimal maximumReturnRate, int highestStep) {
+        if (state == null || state.getId() == null || state.getPositionId() == null
+            || state.getPositionCycleKey() == null || markPrice == null || maximumReturnRate == null) {
+            return 0;
+        }
+        return mapper.updateHedgeLadderState(state.getId(), state.getPositionId(), state.getPositionCycleKey(),
+            markPrice, maximumReturnRate, highestStep);
+    }
+
+    public int confirmHedgeProtectionStep(QuantStrategyPositionState state, int step, BigDecimal triggerPrice) {
+        if (state == null || state.getId() == null || state.getPositionId() == null
+            || state.getPositionCycleKey() == null || step < 0 || triggerPrice == null) {
+            return 0;
+        }
+        return mapper.confirmHedgeProtectionStep(state.getId(), state.getPositionId(), state.getPositionCycleKey(),
+            step, triggerPrice);
+    }
+
+    /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateOtherRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
+        if (stateId != null && mapper.updateOtherRecoveryState(stateId, recoveryRequired, unsafeRecovery) != 1) {
+            throw new IllegalStateException("更新非保护恢复来源失败，持仓状态可能已不存在: stateId=" + stateId);
+        }
+    }
+
+    /** 更新保护单恢复来源，不得清除订单或持仓归属恢复门禁。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateProtectionRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
+        if (stateId != null && mapper.updateProtectionRecoveryState(stateId, recoveryRequired, unsafeRecovery) != 1) {
+            throw new IllegalStateException("更新保护恢复来源失败，持仓状态可能已不存在: stateId=" + stateId);
+        }
+    }
+
+    /**
+     * 仅当已关闭周期的持仓身份和更新时间均未变化时，清除保护恢复来源。
+     */
+    public boolean clearProtectionRecoveryStateIfUnchanged(QuantStrategyPositionState state) {
+        return state != null && state.getId() != null && state.getPositionId() != null
+            && state.getPositionCycleKey() != null && state.getUpdatedAt() != null
+            && mapper.clearProtectionRecoveryStateIfUnchanged(state.getId(), state.getPositionId(),
+                state.getPositionCycleKey(), state.getUpdatedAt()) == 1;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void resetClosedMaximumReturnRate(Long instanceId) {
+        resetClosedMaximumReturnRate(instanceId, "SINGLE");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void resetClosedMaximumReturnRate(Long instanceId, String legKey) {
         if (instanceId != null) {
-            mapper.resetClosedMaximumReturnRate(instanceId);
+            mapper.resetClosedMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey));
         }
+    }
+
+    /**
+     * 返回已关闭但保护单清理尚未完成的周期，供独立恢复任务处理。
+     */
+    public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending() {
+        return findClosedProtectionCleanupPending("SINGLE");
+    }
+
+    public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending(String legKey) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
+            .eq(QuantStrategyPositionState::getStatus, "CLOSED")
+            .eq(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
+            .isNotNull(QuantStrategyPositionState::getPositionId)
+            .isNotNull(QuantStrategyPositionState::getPositionCycleKey)
+            .isNull(QuantStrategyPositionState::getPendingAction)
+            .and(query -> query.eq(QuantStrategyPositionState::getProtectionRecoveryRequired, true)
+                .or().eq(QuantStrategyPositionState::getProtectionUnsafeRecovery, true)));
     }
 
     /**
      * 返回仍需监管的持仓或待确认执行，支持应用重启恢复。
      */
     public java.util.List<QuantStrategyPositionState> findUnclosed() {
-        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>().ne(QuantStrategyPositionState::getStatus, "CLOSED").and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO).or().isNotNull(QuantStrategyPositionState::getPendingAction).or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+        return findUnclosed("SINGLE");
+    }
+
+    public java.util.List<QuantStrategyPositionState> findUnclosed(String legKey) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED")
+            .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
+                .or().isNotNull(QuantStrategyPositionState::getPendingAction)
+                .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+    }
+
+    /** Find one bounded page of pending open-notification facts for restart recovery. */
+    public java.util.List<QuantStrategyPositionState> findPendingOpenNotifications() {
+        return findPendingOpenNotificationsAfter(null);
+    }
+
+    /** Keyset pagination prevents permanently failing early rows from starving later notification facts. */
+    public java.util.List<QuantStrategyPositionState> findPendingOpenNotificationsAfter(Long afterId) {
+        LambdaQueryWrapper<QuantStrategyPositionState> query = new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .isNotNull(QuantStrategyPositionState::getOpenNotificationSnapshot);
+        if (afterId != null) {
+            query.gt(QuantStrategyPositionState::getId, afterId);
+        }
+        return mapper.selectList(query
+            .orderByAsc(QuantStrategyPositionState::getId)
+            .last("LIMIT 50"));
+    }
+
+    /** Clear only the snapshot that was successfully converted to a durable notification fact. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean clearOpenNotificationSnapshot(QuantStrategyPositionState state, String snapshot) {
+        return state != null && state.getId() != null && state.getPositionId() != null
+            && state.getPositionCycleKey() != null && snapshot != null
+            && mapper.clearOpenNotificationSnapshot(state.getId(), state.getPositionId(),
+                state.getPositionCycleKey(), snapshot) == 1;
     }
 
     /**
@@ -79,7 +223,9 @@ public class StrategyPositionStateService {
             return;
         }
         // FIXED: 锁对象仅创建不删除，防止多线程下锁被替换后并发穿越。
-        Object lock = locks.computeIfAbsent(state.getInstanceId(), ignored -> new Object());
+        state.setLegKey(normalizeLegKey(state.getLegKey()));
+        PositionStateKey key = new PositionStateKey(state.getInstanceId(), state.getLegKey());
+        Object lock = locks.computeIfAbsent(key, ignored -> new Object());
         synchronized (lock) {
             // updated_at 在数据库中是 NOT NULL 且没有默认值，插入和更新都由服务统一维护。
             state.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
@@ -104,8 +250,20 @@ public class StrategyPositionStateService {
             if (state.getUnsafeRecovery() == null) {
                 state.setUnsafeRecovery(false);
             }
+            if (state.getOtherRecoveryRequired() == null) {
+                state.setOtherRecoveryRequired(false);
+            }
+            if (state.getOtherUnsafeRecovery() == null) {
+                state.setOtherUnsafeRecovery(false);
+            }
+            if (state.getProtectionRecoveryRequired() == null) {
+                state.setProtectionRecoveryRequired(false);
+            }
+            if (state.getProtectionUnsafeRecovery() == null) {
+                state.setProtectionUnsafeRecovery(false);
+            }
             if (state.getId() == null) {
-                QuantStrategyPositionState existing = findByInstance(state.getInstanceId());
+                QuantStrategyPositionState existing = findByInstance(state.getInstanceId(), state.getLegKey());
                 if (existing == null) {
                     mapper.insert(state);
                 } else {
@@ -137,6 +295,36 @@ public class StrategyPositionStateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void markClosed(QuantStrategyPositionState state) {
+        markClosed(state, true);
+    }
+
+    /**
+     * 平仓/开仓失败事实已确认时，只清除普通恢复来源，保留独立的保护恢复门禁。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedClearingOtherRecovery(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        markClosed(state, false);
+        if (state.getId() != null) {
+            updateOtherRecoveryState(state.getId(), false, false);
+        }
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setRecoveryRequired(Boolean.TRUE.equals(state.getProtectionRecoveryRequired()));
+        state.setUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+    }
+
+    /**
+     * 标记持仓已关闭，但保留已有恢复标记，供保护单清理尚未完成的路径使用。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedPreservingRecovery(QuantStrategyPositionState state) {
+        markClosed(state, false);
+    }
+
+    private void markClosed(QuantStrategyPositionState state, boolean clearRecovery) {
         if (state == null) {
             return;
         }
@@ -147,9 +335,19 @@ public class StrategyPositionStateService {
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
         state.setPendingIdempotencyKey(null);
-        state.setRecoveryRequired(false);
-        state.setUnsafeRecovery(false);
+        if (clearRecovery) {
+            state.setRecoveryRequired(false);
+            state.setUnsafeRecovery(false);
+        }
         save(state);
+        if (clearRecovery && state.getId() != null) {
+            updateOtherRecoveryState(state.getId(), false, false);
+            updateProtectionRecoveryState(state.getId(), false, false);
+            state.setOtherRecoveryRequired(false);
+            state.setOtherUnsafeRecovery(false);
+            state.setProtectionRecoveryRequired(false);
+            state.setProtectionUnsafeRecovery(false);
+        }
     }
 
     /**
@@ -162,9 +360,44 @@ public class StrategyPositionStateService {
         }
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
+        state.setOtherRecoveryRequired(true);
+        state.setOtherUnsafeRecovery(true);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         save(state);
+        updateOtherRecoveryState(state.getId(), true, true);
+    }
+
+    /**
+     * 双向腿快照确认空仓后保留保护单清理责任，不创建普通策略的平仓K线封锁恢复源。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedAwaitingProtectionCleanup(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        if (!("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+            || state.getPositionId() == null || state.getPositionId() <= 0
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            throw new IllegalStateException("双向持仓空仓收敛缺少明确周期身份或仍有非保护恢复风险");
+        }
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setProtectionRecoveryRequired(true);
+        state.setProtectionUnsafeRecovery(false);
+        save(state);
+        updateProtectionRecoveryState(state.getId(), true, false);
     }
 
     /**
@@ -172,15 +405,42 @@ public class StrategyPositionStateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void markClosedByPositionId(Long positionId) {
+        markClosedByPositionId(positionId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedByPositionId(Long positionId, String legKey) {
         if (positionId == null) {
             return;
         }
-        mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>().eq(QuantStrategyPositionState::getPositionId, positionId).ne(QuantStrategyPositionState::getStatus
-            , "CLOSED")).stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
+        var query = new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getPositionId, positionId)
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED");
+        if (legKey != null) {
+            query.eq(QuantStrategyPositionState::getLegKey, normalizeLegKey(legKey));
+        }
+        mapper.selectList(query).stream()
+            .filter(this::isClosableFromFlatPositionSnapshot)
+            .forEach(state -> {
+                if ("SINGLE".equals(state.getLegKey())) {
+                    markClosedAwaitingCandleFence(state);
+                } else {
+                    markClosedAwaitingProtectionCleanup(state);
+                }
+            });
     }
 
     private boolean isClosableFromFlatPositionSnapshot(QuantStrategyPositionState state) {
-        return "OPEN".equals(state.getStatus()) && state.getPendingAction() == null && !Boolean.TRUE.equals(state.getRecoveryRequired())
-            && !Boolean.TRUE.equals(state.getUnsafeRecovery());
+        return state != null && "OPEN".equals(state.getStatus()) && state.getPendingAction() == null
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && (!Boolean.TRUE.equals(state.getRecoveryRequired())
+                || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            && (("SINGLE".equals(state.getLegKey()))
+                || (("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+                    && state.getPositionId() != null && state.getPositionId() > 0
+                    && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()));
     }
 }

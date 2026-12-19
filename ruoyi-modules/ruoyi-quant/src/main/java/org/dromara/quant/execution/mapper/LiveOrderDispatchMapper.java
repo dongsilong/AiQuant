@@ -21,6 +21,18 @@ public interface LiveOrderDispatchMapper {
 
     long matchingSettingsIntent(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("marginMode") String marginMode, @Param("leverage") int leverage);
 
+    java.util.Map<String, Object> settingsIntent(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    long conflictingStrategySettings(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                     @Param("marginMode") String marginMode, @Param("leverage") int leverage);
+
+    int migrateSettingsIntent(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
+                              @Param("previousMarginMode") String previousMarginMode, @Param("previousLeverage") int previousLeverage,
+                              @Param("marginMode") String marginMode, @Param("leverage") int leverage);
+
+    int recoverSettingsIntent(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
+                              @Param("clientOrderId") String clientOrderId, @Param("marginMode") String marginMode, @Param("leverage") int leverage);
+
     int claim(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key);
 
     /**
@@ -31,6 +43,17 @@ public interface LiveOrderDispatchMapper {
 
     int claimWithLease(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("instanceId") Long instanceId,
                        @Param("epoch") Long epoch);
+
+    long validStrategyLeaseCount(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                 @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
+
+    int claimWithLeases(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
+                        @Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,
+                        @Param("tradeEpoch") Long tradeEpoch, @Param("computeEpoch") Long computeEpoch);
+
+    long validStrategyLeasesCount(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                  @Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,
+                                  @Param("tradeEpoch") Long tradeEpoch, @Param("computeEpoch") Long computeEpoch);
 
     int insertTicket(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("operation") String operation, @Param(
         "clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
@@ -61,11 +84,31 @@ public interface LiveOrderDispatchMapper {
     int recoverConfiguration(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
                              @Param("clientOrderId") String clientOrderId, @Param("marginMode") String marginMode, @Param("leverage") int leverage);
 
+    /** Close a stale protection-create ticket only after its cycle is verified flat and idle. */
+    int supersedeProtectionCreate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
+                                  @Param("clientOrderId") String clientOrderId);
+
     int notSent(@Param("credentialId") Long credentialId, @Param("key") String key);
 
     int unknown(@Param("credentialId") Long credentialId, @Param("key") String key);
 
     int release(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key);
+
+    int markNotExecuted(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                        @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId);
+
+    String notExecutedTicketStatus(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                   @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId);
+
+    int markCloseNotExecuted(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("key") String key, @Param("clientOrderId") String clientOrderId,
+                             @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+                             @Param("legKey") String legKey, @Param("positionCycleKey") String positionCycleKey);
+
+    String closeNotExecutedTicketStatus(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                        @Param("key") String key, @Param("clientOrderId") String clientOrderId,
+                                        @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+                                        @Param("legKey") String legKey, @Param("positionCycleKey") String positionCycleKey);
 
     int recoverVerified(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param(
         "orderId") Long orderId);
@@ -79,6 +122,12 @@ public interface LiveOrderDispatchMapper {
                                   @Param("operation") String operation);
 
     java.util.Map<String, Object> activeDispatch(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    int inactiveGuardCount(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    java.util.Map<String, Object> lockGuardState(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    int ticketCount(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key);
 
     java.util.List<java.util.Map<String, Object>> activeProtectionCancels(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 

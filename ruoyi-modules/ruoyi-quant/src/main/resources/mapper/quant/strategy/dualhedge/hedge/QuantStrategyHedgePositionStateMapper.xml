@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper">
+    <update id="reserveHedgeLegClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='EXIT_PENDING', pending_action=#{pendingAction},
+    pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
+    pending_order_id=NULL, pending_order_time=UNIX_TIMESTAMP(#{now}) * 1000,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status='OPEN' AND position_qty >= #{targetQuantity}
+  AND pending_action IS NULL
+  AND (recovery_required='0' OR protection_recovery_required='1')
+  AND other_recovery_required='0' AND other_unsafe_recovery='0'
+  AND unsafe_recovery='0' AND protection_unsafe_recovery='0']]></update>
+    <update id="settleConfirmedHedgeLegClose" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
+    position_qty=#{remainingQuantity},
+    first_take_profit_executed_qty=#{firstTakeProfitExecutedQty},
+    first_take_profit_triggered=CASE WHEN #{firstTakeProfitTriggered} THEN '1' ELSE '0' END,
+    protection_recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE protection_recovery_required END,
+    recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE recovery_required END,
+    unsafe_recovery=CASE WHEN #{remainingQuantity}=0
+        THEN CASE WHEN other_unsafe_recovery='1' OR protection_unsafe_recovery='1' THEN '1' ELSE '0' END
+        ELSE unsafe_recovery END,
+    pending_action=NULL, pending_idempotency_key=NULL,
+    pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status='EXIT_PENDING'
+  AND pending_action=#{pendingAction}
+  AND pending_idempotency_key=#{idempotencyKey}
+  AND pending_client_order_id=#{clientOrderId}
+  AND position_qty >= #{remainingQuantity}
+  AND #{remainingQuantity} >= 0
+]]></update>
+    <update id="reconcileProtectionTriggeredClose" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
+    position_qty=#{remainingQuantity},
+    first_take_profit_executed_qty=#{firstTakeProfitExecutedQty},
+    first_take_profit_triggered=CASE WHEN #{firstTakeProfitTriggered} THEN '1' ELSE '0' END,
+    protection_recovery_required='1',
+    recovery_required='1',
+    pending_action=NULL, pending_idempotency_key=NULL,
+    pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
+    pending_not_found_confirmations=0,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status=#{expectedStatus}
+  AND position_qty=#{expectedPositionQty}
+  AND pending_action <=> #{pendingAction}
+  AND pending_idempotency_key <=> #{pendingIdempotencyKey}
+  AND pending_client_order_id <=> #{pendingClientOrderId}
+  AND pending_order_id IS NULL
+  AND status IN ('OPEN','CLOSED','EXIT_PENDING')
+  AND other_recovery_required='0'
+  AND other_unsafe_recovery='0'
+  AND unsafe_recovery='0'
+  AND protection_unsafe_recovery='0'
+  AND (recovery_required='0' OR protection_recovery_required='1')
+  AND #{remainingQuantity} >= 0
+  AND #{remainingQuantity} <= #{expectedPositionQty}
+]]></update>
+</mapper>

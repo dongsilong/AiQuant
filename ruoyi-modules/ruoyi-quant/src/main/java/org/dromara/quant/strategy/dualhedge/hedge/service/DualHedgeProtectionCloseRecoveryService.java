@@ -1,0 +1,385 @@
+package org.dromara.quant.strategy.dualhedge.hedge.service;
+
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 将 Binance 保护 Algo 的已核实子订单成交同步回双向策略持仓腿和轮次。
+ *
+ * <p>仅采用公共保护账本能够证明的成交，并与账户当前剩余数量交叉验证；
+ * 不会将空仓快照本身当作成交证明，也不会覆盖 PENDING/UNKNOWN 的本地平仓执行。</p>
+ */
+@Slf4j
+@Service
+public class DualHedgeProtectionCloseRecoveryService {
+
+    private static final Set<String> RUN_MODES = Set.of("LIVE", "TESTNET");
+    private static final Set<String> ROUND_STATUSES = Set.of("OPENING", "OPEN", "DEGRADED", "CLOSING");
+    private static final Set<String> LEG_STATUSES = Set.of("OPEN", "CLOSING");
+
+    private final QuantStrategyHedgeRoundService roundService;
+    private final StrategyPositionStateService positionStateService;
+    private final DualHedgePositionStateService hedgePositionStateService;
+    private final ExecutionRecordService executionRecordService;
+    private final StrategyFillAllocationMapper fillAllocationMapper;
+    private final StrategyRuntimeExecutionCapability executionService;
+    private final StrategyProtectionCapability protectionService;
+    private final QuantPositionMapper positionMapper;
+    private final TransactionTemplate transaction;
+
+    public DualHedgeProtectionCloseRecoveryService(
+            QuantStrategyHedgeRoundService roundService,
+            StrategyPositionStateService positionStateService,
+            DualHedgePositionStateService hedgePositionStateService,
+            ExecutionRecordService executionRecordService,
+            StrategyFillAllocationMapper fillAllocationMapper,
+            StrategyRuntimeExecutionCapability executionService,
+            StrategyProtectionCapability protectionService,
+            QuantPositionMapper positionMapper,
+            PlatformTransactionManager transactionManager) {
+        this.roundService = roundService;
+        this.positionStateService = positionStateService;
+        this.hedgePositionStateService = hedgePositionStateService;
+        this.executionRecordService = executionRecordService;
+        this.fillAllocationMapper = fillAllocationMapper;
+        this.executionService = executionService;
+        this.protectionService = protectionService;
+        this.positionMapper = positionMapper;
+        this.transaction = new TransactionTemplate(transactionManager);
+    }
+
+    /**
+     * 在本地 CLOSE RESERVED 被领取前，优先收敛已经由保护 Algo 完成的减仓事实。
+     */
+    public void reconcile(Long instanceId) {
+        if (instanceId == null) {
+            return;
+        }
+        List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
+        QuantStrategyHedgeRound first = rounds.stream()
+            .filter(round -> round != null && round.getCredentialId() != null)
+            .findFirst().orElse(null);
+        if (first == null) {
+            return;
+        }
+        Long credentialId = first.getCredentialId();
+        if (rounds.stream().anyMatch(round -> round != null && round.getCredentialId() != null
+            && !credentialId.equals(round.getCredentialId()))) {
+            log.error("双向策略实例关联了多个交易凭证，拒绝保护成交恢复 instanceId={}", instanceId);
+            return;
+        }
+        RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(credentialId);
+        if (credential == null || credential.runMode() == null
+            || !RUN_MODES.contains(credential.runMode().toUpperCase(java.util.Locale.ROOT))) {
+            return;
+        }
+        List<ExchangeGateway.PositionSnapshot> snapshots = executionService.queryPositionsForRuntime(credentialId);
+        if (snapshots == null) {
+            return;
+        }
+        for (QuantStrategyHedgeRound round : rounds) {
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())
+                || !credentialId.equals(round.getCredentialId()) || !ROUND_STATUSES.contains(round.getStatus())) {
+                continue;
+            }
+            reconcileLeg(round, "LONG", snapshots);
+            reconcileLeg(round, "SHORT", snapshots);
+        }
+    }
+
+    private void reconcileLeg(QuantStrategyHedgeRound round, String legKey,
+                              List<ExchangeGateway.PositionSnapshot> snapshots) {
+        try {
+            Candidate candidate = inspect(round, legKey, snapshots);
+            if (candidate == null) {
+                return;
+            }
+            Boolean settled = transaction.execute(status -> apply(candidate));
+            if (Boolean.TRUE.equals(settled)) {
+                log.warn("双向策略已按保护子订单成交事实恢复持仓腿 instanceId={} roundId={} symbol={} legKey={} remainingQuantity={} protectionOrderIds={}",
+                    candidate.instanceId(), candidate.roundId(), candidate.symbol(), legKey,
+                    candidate.remainingQuantity(), candidate.protectionOrderIds());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("双向策略保护成交尚未满足安全恢复条件，保留原持仓及轮次状态 roundId={} legKey={}",
+                round.getId(), legKey, ex);
+        }
+    }
+
+    private Candidate inspect(QuantStrategyHedgeRound round, String legKey,
+                              List<ExchangeGateway.PositionSnapshot> snapshots) {
+        Long positionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (positionId == null || !LEG_STATUSES.contains(legStatus)
+            || round.getCredentialId() == null || round.getStrategyId() == null
+            || round.getInstanceId() == null || round.getSymbol() == null) {
+            return null;
+        }
+
+        QuantStrategyPositionState state = positionStateService.findByInstance(round.getInstanceId(), legKey);
+        if (!validState(state, round, legKey, positionId)) {
+            return null;
+        }
+        if ("CLOSED".equals(state.getStatus()) && "CLOSED".equals(legStatus)) {
+            return null;
+        }
+
+        QuantPosition position = positionMapper.selectById(positionId);
+        if (position == null || !Objects.equals(positionId, position.getId())
+            || !Objects.equals(round.getCredentialId(), position.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(Objects.toString(position.getSymbol(), ""))
+            || !legKey.equalsIgnoreCase(Objects.toString(position.getPositionSide(), ""))
+            || position.getQuantity() == null || position.getQuantity().signum() < 0) {
+            return null;
+        }
+        position.setProtectionCycleKey(state.getPositionCycleKey());
+
+        List<ExchangeGateway.PositionSnapshot> symbolPositions = snapshots.stream()
+            .filter(item -> item != null && round.getSymbol().equalsIgnoreCase(Objects.toString(item.symbol(), "")))
+            .toList();
+        if (symbolPositions.stream().anyMatch(item -> item.side() == null || item.quantity() == null
+            || !Set.of("LONG", "SHORT").contains(item.side().toUpperCase(java.util.Locale.ROOT)))) {
+            return null;
+        }
+        List<ExchangeGateway.PositionSnapshot> matches = symbolPositions.stream()
+            .filter(item -> legKey.equalsIgnoreCase(item.side()))
+            .toList();
+        if (matches.size() > 1) {
+            return null;
+        }
+        BigDecimal remainingQuantity = matches.isEmpty()
+            ? BigDecimal.ZERO : matches.getFirst().quantity().abs();
+
+        BigDecimal initialQuantity = state.getInitialPositionQty();
+        BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
+            ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+        if (initialQuantity == null || initialQuantity.signum() <= 0
+            || firstTakeProfitExecuted.signum() < 0 || firstTakeProfitExecuted.compareTo(initialQuantity) > 0
+            || remainingQuantity.compareTo(initialQuantity.subtract(firstTakeProfitExecuted)) > 0) {
+            return null;
+        }
+        var cycleFills = fillAllocationMapper.summarizeHedgePositionCycleFills(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            legKey, state.getPositionCycleKey());
+        if (cycleFills == null || number(cycleFills.get("invalid_role_count")) != 0
+            || !(cycleFills.get("open_qty") instanceof BigDecimal openQuantity)
+            || !(cycleFills.get("local_close_qty") instanceof BigDecimal localCloseQuantity)
+            || openQuantity.compareTo(initialQuantity) != 0
+            || localCloseQuantity.signum() < 0 || localCloseQuantity.compareTo(openQuantity) > 0) {
+            return null;
+        }
+        if ("CLOSED".equals(state.getStatus()) && remainingQuantity.signum() != 0) {
+            return null;
+        }
+        if (!"CLOSED".equals(state.getStatus())
+            && remainingQuantity.compareTo(state.getPositionQty()) > 0) {
+            return null;
+        }
+        if (("OPEN".equals(state.getStatus()) || "EXIT_PENDING".equals(state.getStatus()))
+            && remainingQuantity.compareTo(state.getPositionQty()) == 0) {
+            return null;
+        }
+
+        // 成交分配只包含策略本地 OPEN/CLOSE；保护子单单独记账，因此用周期总成交净额求保护成交累计量。
+        BigDecimal expectedProtectionExecuted = openQuantity.subtract(localCloseQuantity).subtract(remainingQuantity);
+        if (expectedProtectionExecuted.signum() <= 0 || state.getOpenedAt() == null) {
+            return null;
+        }
+        var fill = protectionService.confirmedFillSince(
+            round.getCredentialId(), position, state.getOpenedAt(), expectedProtectionExecuted);
+        if (fill == null || fill.quantity() == null
+            || fill.quantity().compareTo(expectedProtectionExecuted) != 0
+            || fill.averagePrice() == null || fill.averagePrice().signum() <= 0
+            || fill.eventTime() == null || fill.orderIds() == null || fill.orderIds().isEmpty()) {
+            return null;
+        }
+
+        return new Candidate(round.getId(), round.getInstanceId(), round.getCredentialId(),
+            round.getStrategyId(), round.getSymbol(), legKey, positionId, state.getPositionCycleKey(),
+            state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
+            state.getPendingAction(),
+            state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
+            fill.orderIds());
+    }
+
+    private boolean apply(Candidate candidate) {
+        QuantStrategyHedgeRound round = roundService.findByIdForUpdate(candidate.roundId());
+        if (round == null || !candidate.instanceId().equals(round.getInstanceId())
+            || !candidate.credentialId().equals(round.getCredentialId())
+            || !candidate.strategyId().equals(round.getStrategyId())
+            || !candidate.symbol().equalsIgnoreCase(Objects.toString(round.getSymbol(), ""))
+            || !ROUND_STATUSES.contains(round.getStatus())) {
+            return false;
+        }
+        String roundLegStatus = "LONG".equals(candidate.legKey())
+            ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long roundPositionId = "LONG".equals(candidate.legKey())
+            ? round.getLongPositionId() : round.getShortPositionId();
+        if (!LEG_STATUSES.contains(roundLegStatus) || !candidate.positionId().equals(roundPositionId)) {
+            return false;
+        }
+
+        // 保持 round -> execution -> quant_position -> strategy_position_state 的行锁顺序。
+        QuantStrategyPositionState beforeLock = positionStateService.findByInstance(
+            candidate.instanceId(), candidate.legKey());
+        if (!matchesCandidateState(beforeLock, candidate)) {
+            return false;
+        }
+
+        QuantExecutionRecord reservedClose = null;
+        if ("EXIT_PENDING".equals(candidate.stateStatus())) {
+            reservedClose = executionRecordService.findForUpdate(
+                candidate.credentialId(), candidate.pendingIdempotencyKey());
+            if (!matchesUnsentReservedClose(reservedClose, candidate)) {
+                return false;
+            }
+        }
+
+        List<QuantExecutionRecord> unresolved = executionRecordService.findUnresolvedByStrategyInstance(
+            candidate.instanceId());
+        for (QuantExecutionRecord execution : unresolved) {
+            if (!samePositionCycleClose(execution, candidate)) {
+                continue;
+            }
+            if (reservedClose == null || !Objects.equals(reservedClose.getId(), execution.getId())) {
+                return false;
+            }
+        }
+
+        // 与账户持仓同步保持 quant_position -> strategy_position_state 的行锁顺序。
+        int positionUpdated = positionMapper.update(null, new LambdaUpdateWrapper<QuantPosition>()
+            .eq(QuantPosition::getId, candidate.positionId())
+            .eq(QuantPosition::getCredentialId, candidate.credentialId())
+            .eq(QuantPosition::getSymbol, candidate.symbol())
+            .eq(QuantPosition::getPositionSide, candidate.legKey())
+            .eq(QuantPosition::getQuantity, candidate.localPositionQty())
+            .set(QuantPosition::getQuantity, candidate.remainingQuantity())
+            .set(QuantPosition::getUpdatedAt, LocalDateTime.now(ZoneOffset.UTC)));
+        if (positionUpdated != 1) {
+            return false;
+        }
+
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(
+            candidate.instanceId(), candidate.legKey());
+        if (!matchesCandidateState(state, candidate)) {
+            throw new IllegalStateException("保护成交恢复时策略持仓状态已并发变化，回滚本地持仓数量更新");
+        }
+
+        if (reservedClose != null && !executionRecordService.failReservedManualCloseAfterProtectionFill(
+            reservedClose, "保护子订单已确认成交，尚未派发的本地平仓预留已终止")) {
+            throw new IllegalStateException("保护成交恢复无法原子终止未派发的本地平仓预留");
+        }
+
+        hedgePositionStateService.reconcileProtectionTriggeredClose(
+            candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
+            state.getStatus(), state.getPositionQty(), state.getVersion(), state.getPendingAction(),
+            state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), candidate.remainingQuantity());
+        roundService.reconcileProtectionTriggeredLeg(
+            candidate.roundId(), candidate.legKey(), candidate.positionId(),
+            candidate.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN", round.getVersion());
+        return true;
+    }
+
+    private static long number(Object value) {
+        return value instanceof Number number ? number.longValue() : -1L;
+    }
+
+    private static boolean validState(QuantStrategyPositionState state, QuantStrategyHedgeRound round,
+                                      String legKey, Long positionId) {
+        return state != null && state.getId() != null && state.getVersion() != null
+            && Objects.equals(round.getInstanceId(), state.getInstanceId())
+            && Objects.equals(positionId, state.getPositionId())
+            && Objects.equals(legKey, state.getLegKey())
+            && Objects.equals(legKey, state.getDirection())
+            && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()
+            && state.getInitialPositionQty() != null && state.getInitialPositionQty().signum() > 0
+            && state.getOpenedAt() != null
+            && state.getPositionQty() != null && state.getPositionQty().signum() >= 0
+            && Set.of("OPEN", "CLOSED", "EXIT_PENDING").contains(state.getStatus())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && (!Boolean.TRUE.equals(state.getRecoveryRequired())
+                || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            && ("CLOSED".equals(state.getStatus())
+                ? state.getPositionQty().signum() == 0 && state.getPendingAction() == null
+                    && state.getPendingIdempotencyKey() == null && state.getPendingClientOrderId() == null
+                    && state.getPendingOrderId() == null
+                : "EXIT_PENDING".equals(state.getStatus())
+                    ? state.getPendingAction() != null
+                        && Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(state.getPendingAction())
+                        && state.getPendingIdempotencyKey() != null && !state.getPendingIdempotencyKey().isBlank()
+                        && state.getPendingClientOrderId() != null && !state.getPendingClientOrderId().isBlank()
+                        && state.getPendingOrderId() == null
+                    : state.getPositionQty().signum() > 0 && state.getPendingAction() == null
+                        && state.getPendingIdempotencyKey() == null && state.getPendingClientOrderId() == null
+                        && state.getPendingOrderId() == null);
+    }
+
+    private static boolean matchesCandidateState(QuantStrategyPositionState state, Candidate candidate) {
+        return state != null && Objects.equals(candidate.instanceId(), state.getInstanceId())
+            && Objects.equals(candidate.positionId(), state.getPositionId())
+            && Objects.equals(candidate.cycleKey(), state.getPositionCycleKey())
+            && Objects.equals(candidate.stateVersion(), state.getVersion())
+            && Objects.equals(candidate.stateStatus(), state.getStatus())
+            && Objects.equals(candidate.statePositionQty(), state.getPositionQty())
+            && Objects.equals(candidate.pendingAction(), state.getPendingAction())
+            && Objects.equals(candidate.pendingIdempotencyKey(), state.getPendingIdempotencyKey())
+            && Objects.equals(candidate.pendingClientOrderId(), state.getPendingClientOrderId());
+    }
+
+    private static boolean matchesUnsentReservedClose(QuantExecutionRecord execution, Candidate candidate) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        return execution != null && Objects.equals(candidate.credentialId(), execution.getCredentialId())
+            && Objects.equals(candidate.strategyId(), execution.getStrategyId())
+            && Objects.equals(candidate.instanceId(), execution.getStrategyInstanceId())
+            && Objects.equals(candidate.symbol(), execution.getSymbol())
+            && Objects.equals(candidate.positionId(), execution.getPositionId())
+            && Objects.equals(candidate.cycleKey(), execution.getPositionCycleKey())
+            && Objects.equals(candidate.pendingIdempotencyKey(), execution.getIdempotencyKey())
+            && Objects.equals(candidate.pendingClientOrderId(), execution.getClientOrderId())
+            && "CLOSE".equalsIgnoreCase(execution.getOperationType())
+            && "RESERVED".equalsIgnoreCase(execution.getExecutionStatus())
+            && execution.getTargetQuantity() != null && execution.getTargetQuantity().signum() > 0
+            && execution.getExchangeOrderId() == null
+            && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
+            && (execution.getClaimToken() == null
+                || execution.getClaimUntil() != null && !execution.getClaimUntil().isAfter(now));
+    }
+
+    private static boolean samePositionCycleClose(QuantExecutionRecord execution, Candidate candidate) {
+        return "CLOSE".equalsIgnoreCase(Objects.toString(execution.getOperationType(), ""))
+            && Objects.equals(candidate.positionId(), execution.getPositionId())
+            && Objects.equals(candidate.cycleKey(), execution.getPositionCycleKey());
+    }
+
+    private record Candidate(Long roundId, Long instanceId, Long credentialId, Long strategyId,
+                             String symbol, String legKey, Long positionId, String cycleKey,
+                             Integer stateVersion, String stateStatus, BigDecimal statePositionQty,
+                             BigDecimal localPositionQty, String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
+                             BigDecimal remainingQuantity, List<Long> protectionOrderIds) {
+    }
+}

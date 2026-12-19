@@ -10,6 +10,9 @@ import org.dromara.quant.paper.mapper.PaperAtomicMapper;
 import org.dromara.quant.paper.mapper.QuantPaperAccountMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.notification.PaperTradeNotificationContext;
+import org.dromara.quant.notification.PaperTradeNotificationSnapshot;
+import org.dromara.quant.notification.QuantNotificationEventRecorder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +49,8 @@ public class PaperTradingService {
      * 用于执行需要数据库原子语义的 SQL 操作。
      */
     private final PaperAtomicMapper atomicMapper;
+    /** 在 PAPER 交易结算事务内持久化不可丢失的通知事件事实。 */
+    private final QuantNotificationEventRecorder notificationEventRecorder;
 
     /**
      * 返回正数值；非法时使用默认值。
@@ -124,15 +129,25 @@ public class PaperTradingService {
      * LIVE/TESTNET 订单不得调用此方法；仅当订单明确未发送时由策略协调层调用。
      */
     @Transactional
-    public void refundReservedMargin(Long credentialId, BigDecimal margin) {
-        if (margin == null || margin.signum() <= 0) {
-            return;
+    public boolean refundFailedOpenMargin(Long credentialId, String idempotencyKey, BigDecimal margin) {
+        QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
+        if (!"FAILED".equalsIgnoreCase(record.getExecutionStatus()) || Boolean.TRUE.equals(record.getPaperSettled())) {
+            return false;
         }
-        ensure(credentialId);
-        QuantPaperAccount account = atomicMapper.lockAccount(credentialId);
-        if (account == null || atomicMapper.refundMargin(account.getId(), margin) != 1) {
-            throw new IllegalStateException("PAPER 预留保证金退款失败");
+        BigDecimal refund = margin == null || margin.signum() <= 0 ? BigDecimal.ZERO : margin;
+        if (refund.signum() > 0) {
+            ensure(credentialId);
+            QuantPaperAccount account = atomicMapper.lockAccount(credentialId);
+            if (account == null || atomicMapper.refundMargin(account.getId(), refund) != 1) {
+                throw new IllegalStateException("PAPER 预留保证金退款失败");
+            }
         }
+        record.setPaperSettled(true);
+        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 失败退款状态持久化失败");
+        }
+        return true;
     }
 
     /**
@@ -158,9 +173,12 @@ public class PaperTradingService {
         record.setRecoveryAttempts((record.getRecoveryAttempts() == null ? 0 : record.getRecoveryAttempts()) + 1);
         record.setLastRecoveryAt(LocalDateTime.now(ZoneOffset.UTC));
         record.setExecutionStatus("FAILED");
+        record.setPaperSettled(true);
         record.setErrorMessage(message == null ? "PAPER 执行未确认" : message);
         record.setUpdatedAt(record.getLastRecoveryAt());
-        executionRecordMapper.updateById(record);
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 开仓失败状态持久化失败");
+        }
         return true;
     }
 
@@ -169,10 +187,25 @@ public class PaperTradingService {
      */
     @Transactional
     public QuantPosition recordOpenFill(Long credentialId, String idempotencyKey, String symbol, String direction, BigDecimal quantity, BigDecimal entryPrice, int leverage) {
+        return recordOpenFill(credentialId, idempotencyKey, symbol, direction, quantity, entryPrice, leverage, null);
+    }
+
+    @Transactional
+    public QuantPosition recordOpenFill(Long credentialId, String idempotencyKey, String symbol, String direction,
+                                        BigDecimal quantity, BigDecimal entryPrice, int leverage,
+                                        PaperTradeNotificationContext notificationContext) {
         QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
+        if ("FAILED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 开仓执行已失败，禁止创建成交持仓");
+        }
+        if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 开仓执行尚未确认，禁止结算成交");
+        }
         // 重放相同成交事件时只返回既有结果，不重复生成持仓或扣减保证金。
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
-            return positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol, symbol).eq(QuantPosition::getPositionSide, direction));
+            QuantPosition position = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol, symbol).eq(QuantPosition::getPositionSide, direction));
+            recordOpenNotification(record, idempotencyKey, notificationContext);
+            return position;
         }
         QuantPosition position = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol,
             symbol).eq(QuantPosition::getPositionSide, direction));
@@ -191,11 +224,21 @@ public class PaperTradingService {
             position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
             positionMapper.insert(position);
         }
+        LocalDateTime settledAt = LocalDateTime.now(ZoneOffset.UTC);
+        record.setPositionId(position.getId());
+        record.setPaperOpenQuantity(quantity);
+        record.setPaperOpenPrice(entryPrice);
+        record.setPaperOpenDirection(direction);
+        record.setPaperOpenLeverage(Math.max(1, leverage));
+        record.setPaperOpenTime(settledAt);
         record.setPaperSettled(true);
         record.setExecutionStatus("CONFIRMED");
         record.setExchangeOrderStatus("FILLED");
-        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        executionRecordMapper.updateById(record);
+        record.setUpdatedAt(settledAt);
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 开仓事实持久化失败");
+        }
+        recordOpenNotification(record, idempotencyKey, notificationContext);
         return position;
     }
 
@@ -204,11 +247,45 @@ public class PaperTradingService {
      */
     @Transactional
     public PaperCloseSettlement settlePaperExecution(Long credentialId, String idempotencyKey, Long positionId, BigDecimal quantity, BigDecimal fillPrice) {
+        return settlePaperExecution(credentialId, idempotencyKey, positionId, quantity, fillPrice, null);
+    }
+
+    @Transactional
+    public PaperCloseSettlement settlePaperExecution(Long credentialId, String idempotencyKey, Long positionId,
+                                                       BigDecimal quantity, BigDecimal fillPrice,
+                                                       PaperTradeNotificationContext notificationContext) {
         QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
-        // 幂等保护：已结算的平仓不得再次释放保证金或累计已实现盈亏。
+        if (!"CLOSE".equalsIgnoreCase(record.getOperationType())) {
+            throw new IllegalStateException("PAPER 平仓结算的执行记录类型必须为 CLOSE");
+        }
+        if ("FAILED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 平仓执行已失败，禁止结算平仓");
+        }
+        if (positionId == null || quantity == null || quantity.signum() <= 0
+            || record.getTargetQuantity() == null || record.getTargetQuantity().compareTo(quantity) != 0
+            || record.getPositionId() != null && !record.getPositionId().equals(positionId)
+            || record.getPositionId() == null && record.getStrategyInstanceId() == null) {
+            throw new IllegalStateException("PAPER 平仓请求与持久化持仓上下文不匹配，禁止结算");
+        }
+        if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 平仓执行尚未确认，禁止结算平仓");
+        }
+        // 成交价格必须来自执行确认时的持久化事实，调用方不得用后续行情覆盖。
+        if (!Boolean.TRUE.equals(record.getPaperSettled())) {
+            BigDecimal confirmedPrice = record.getPaperClosePrice();
+            if (confirmedPrice == null || confirmedPrice.signum() <= 0
+                || fillPrice == null || confirmedPrice.compareTo(fillPrice) != 0) {
+                throw new IllegalStateException("PAPER 平仓结算价格与已确认成交事实不一致");
+            }
+            fillPrice = confirmedPrice;
+        }
+        // 幂等重放必须返回首次结算的原始事实，不能用当前行情或剩余持仓重新估算。
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
             QuantPosition current = positionId == null ? null : positionMapper.selectById(positionId);
-            return new PaperCloseSettlement(current, BigDecimal.ZERO, BigDecimal.ZERO);
+            recordCloseNotification(record, idempotencyKey, notificationContext);
+            return new PaperCloseSettlement(current, BigDecimal.ZERO, record.getPaperRealizedPnl(),
+                record.getPaperClosedQuantity(), record.getPaperClosePrice(),
+                record.getPaperCloseTime() == null ? null : record.getPaperCloseTime().toInstant(ZoneOffset.UTC));
         }
         if (positionId == null || quantity == null || quantity.signum() <= 0 || fillPrice == null || fillPrice.signum() <= 0) {
             throw new IllegalArgumentException("PAPER 平仓参数无效");
@@ -220,7 +297,10 @@ public class PaperTradingService {
         if (position == null || position.getQuantity() == null || position.getQuantity().signum() <= 0) {
             throw new IllegalStateException("PAPER 持仓不存在");
         }
-        BigDecimal closeQty = quantity.min(position.getQuantity());
+        if (quantity.compareTo(position.getQuantity()) > 0) {
+            throw new IllegalStateException("PAPER 平仓数量超过当前持仓数量，禁止按较小数量确认成交");
+        }
+        BigDecimal closeQty = quantity;
         BigDecimal oldUnrealizedPnl = position.getUnrealizedPnl() == null ? BigDecimal.ZERO : position.getUnrealizedPnl();
         BigDecimal delta = fillPrice.subtract(position.getEntryPrice());
         if ("SHORT".equalsIgnoreCase(position.getPositionSide())) {
@@ -243,18 +323,75 @@ public class PaperTradingService {
             position.setMarkPrice(fillPrice);
             position.setUnrealizedPnl(BigDecimal.ZERO);
             position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-            positionMapper.updateById(position);
+            if (positionMapper.updateById(position) != 1) {
+                throw new IllegalStateException("PAPER 持仓平仓数量更新失败");
+            }
         }
         if (atomicMapper.settleClose(lockedAccount.getId(), realized, releasedMargin, oldUnrealizedPnl) != 1) {
             throw new IllegalStateException("PAPER 平仓资金结算失败");
         }
+        LocalDateTime settledAt = LocalDateTime.now(ZoneOffset.UTC);
+        record.setPaperClosedQuantity(closeQty);
+        record.setPaperClosePrice(fillPrice);
+        record.setPaperRealizedPnl(realized);
+        record.setPaperCloseTime(settledAt);
         record.setPaperSettled(true);
         record.setExecutionStatus("CONFIRMED");
         record.setExchangeOrderStatus("FILLED");
-        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        executionRecordMapper.updateById(record);
+        record.setUpdatedAt(settledAt);
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 平仓事实持久化失败");
+        }
         QuantPosition current = remain.signum() == 0 ? null : positionMapper.selectById(positionId);
-        return new PaperCloseSettlement(current, releasedMargin, realized);
+        recordCloseNotification(record, idempotencyKey, notificationContext);
+        return new PaperCloseSettlement(current, releasedMargin, realized, closeQty, fillPrice, settledAt.toInstant(ZoneOffset.UTC));
+    }
+
+    private void recordOpenNotification(QuantExecutionRecord record, String idempotencyKey,
+                                        PaperTradeNotificationContext context) {
+        if (context == null) {
+            return;
+        }
+        if (record.getPaperOpenQuantity() == null || record.getPaperOpenPrice() == null || record.getPaperOpenTime() == null) {
+            throw new IllegalStateException("PAPER 开仓通知缺少已持久化的成交事实");
+        }
+        String quantity = record.getPaperOpenQuantity().toPlainString();
+        String price = record.getPaperOpenPrice().toPlainString();
+        String leverage = String.valueOf(record.getPaperOpenLeverage());
+        String settledAt = record.getPaperOpenTime().toInstant(ZoneOffset.UTC).toString();
+        String subject = "量化开仓通知 - " + context.symbol() + " " + context.direction();
+        String content = "【PAPER 开仓通知】\n交易对: " + context.symbol() + "\n方向: " + context.direction()
+            + "\n开仓数量: " + quantity + "\n开仓价格: " + price + "\n杠杆倍数: " + leverage
+            + "\n开仓时间: " + settledAt + "\n持仓 ID: " + record.getPositionId();
+        notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
+            record.getCredentialId(), "PAPER:OPEN:" + idempotencyKey, "OPEN", "PAPER_SETTLEMENT",
+            context.strategyId(), context.strategyInstanceId(), record.getPositionId(), context.positionCycleKey(),
+            context.symbol(), context.direction(), context.runMode(), subject, content,
+            java.util.Map.of("quantity", quantity, "price", price, "leverage", leverage, "settledAt", settledAt)));
+    }
+
+    private void recordCloseNotification(QuantExecutionRecord record, String idempotencyKey,
+                                         PaperTradeNotificationContext context) {
+        if (context == null) {
+            return;
+        }
+        if (record.getPaperClosedQuantity() == null || record.getPaperClosePrice() == null
+            || record.getPaperRealizedPnl() == null) {
+            throw new IllegalStateException("PAPER 平仓通知缺少已持久化的成交事实");
+        }
+        String quantity = record.getPaperClosedQuantity().toPlainString();
+        String price = record.getPaperClosePrice().toPlainString();
+        String realizedPnl = record.getPaperRealizedPnl().toPlainString();
+        String settledAt = record.getPaperCloseTime() == null ? "" : record.getPaperCloseTime().toInstant(ZoneOffset.UTC).toString();
+        String subject = "量化平仓通知 - " + context.symbol() + " " + context.direction();
+        String content = "【PAPER 平仓通知】\n交易对: " + context.symbol() + "\n方向: " + context.direction()
+            + "\n平仓数量: " + quantity + "\n平仓价格: " + price + "\n已实现盈亏: " + realizedPnl
+            + "\n平仓时间: " + (settledAt.isEmpty() ? "待核实" : settledAt) + "\n持仓 ID: " + record.getPositionId();
+        notificationEventRecorder.record(new PaperTradeNotificationSnapshot(
+            record.getCredentialId(), "PAPER:CLOSE:" + idempotencyKey, "CLOSE", "PAPER_SETTLEMENT",
+            context.strategyId(), context.strategyInstanceId(), record.getPositionId(), context.positionCycleKey(),
+            context.symbol(), context.direction(), context.runMode(), subject, content,
+            java.util.Map.of("closedQuantity", quantity, "fillPrice", price, "realizedPnl", realizedPnl, "settledAt", settledAt)));
     }
 
     /**
@@ -328,6 +465,7 @@ public class PaperTradingService {
      * @param releasedMargin PAPER 平仓释放的保证金
      * @param realizedPnl    已实现盈亏
      */
-    public record PaperCloseSettlement(QuantPosition position, BigDecimal releasedMargin, BigDecimal realizedPnl) {
+    public record PaperCloseSettlement(QuantPosition position, BigDecimal releasedMargin, BigDecimal realizedPnl,
+                                       BigDecimal closedQuantity, BigDecimal fillPrice, java.time.Instant settledAt) {
     }
 }

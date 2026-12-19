@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Durable attribution of a proven exchange-accepted strategy order.
@@ -75,6 +76,132 @@ public class StrategyOrderIntentService {
                 throw new IllegalStateException("Conflicting immutable strategy order identity", replay);
             }
         }
+    }
+
+    /**
+     * 从精确恢复的本地订单补齐不可变策略订单意图和本地订单归属。
+     *
+     * <p>只允许使用相同 clientOrderId 对应的预派发意图或已有不可变订单意图，
+     * 不会根据方向或账户聚合持仓推断策略归属。
+     */
+    public boolean promoteRecoveredOrder(long credentialId, org.dromara.quant.order.domain.QuantOrder order) {
+        if (credentialId <= 0 || order == null || order.getId() == null || order.getExchangeOrderId() == null
+            || order.getExchangeOrderId() <= 0 || order.getSymbol() == null || order.getSymbol().isBlank()
+            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
+            || order.getSide() == null || order.getSide().isBlank()) {
+            return false;
+        }
+        String symbol = order.getSymbol().trim().toUpperCase(Locale.ROOT);
+        String side = order.getSide().trim().toUpperCase(Locale.ROOT);
+        Map<String, Object> pre = mapper.pendingByClient(credentialId, symbol, order.getClientOrderId());
+        Map<String, Object> intent = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+        if (pre == null && intent == null) {
+            try {
+                mapper.promoteRecoveredHedgeOpen(order.getId(), credentialId, symbol,
+                    order.getExchangeOrderId(), order.getClientOrderId());
+            } catch (DuplicateKeyException replay) {
+                // A concurrent recovery may have inserted the same immutable round-derived intent.
+            }
+            intent = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+            if (intent == null) {
+                return false;
+            }
+        }
+        if (pre != null && (!equalsId(pre.get("credential_id"), credentialId)
+            || !symbol.equalsIgnoreCase(String.valueOf(pre.get("symbol")))
+            || !order.getClientOrderId().equals(pre.get("client_order_id")))) {
+            throw new IllegalStateException("恢复订单与预派发意图的账户、交易对或客户端订单号冲突");
+        }
+
+        String role = text(pre == null ? intent.get("fill_role") : pre.get("operation_type"));
+        String positionSide = text(pre == null ? intent.get("position_side") : pre.get("position_side"));
+        String exchangeSide = text(pre == null ? intent.get("exchange_side") : pre.get("exchange_side"));
+        Object cycleValue = pre == null ? intent.get("position_cycle_key") : pre.get("position_cycle_key");
+        Object keyValue = pre == null ? null : pre.get("idempotency_key");
+        Long strategyId = numericId(pre == null ? intent.get("strategy_id") : pre.get("strategy_id"));
+        Long instanceId = numericId(pre == null ? intent.get("strategy_instance_id") : pre.get("strategy_instance_id"));
+        if (!("OPEN".equals(role) || "CLOSE".equals(role))
+            || !("LONG".equals(positionSide) || "SHORT".equals(positionSide))
+            || !side.equals(exchangeSide)
+            || !(cycleValue instanceof String cycleKey) || cycleKey.isBlank()
+            || strategyId == null || instanceId == null
+            || order.getStrategyId() != null && !strategyId.equals(order.getStrategyId())
+            || order.getStrategyInstanceId() != null && !instanceId.equals(order.getStrategyInstanceId())
+            || order.getPositionSide() != null && !("BOTH".equalsIgnoreCase(order.getPositionSide())
+                || positionSide.equalsIgnoreCase(order.getPositionSide()))
+            || order.getReduceOnly() != null && order.getReduceOnly() != "CLOSE".equals(role)
+            || !expectedExchangeSide(positionSide, role).equals(side)) {
+            throw new IllegalStateException("恢复订单与不可变策略意图的策略、方向、角色或持仓周期冲突");
+        }
+
+        if (intent == null) {
+            if (!(keyValue instanceof String key) || key.isBlank()) {
+                return false;
+            }
+            try {
+                mapper.promote(credentialId, symbol, key, order.getClientOrderId(), order.getExchangeOrderId());
+            } catch (DuplicateKeyException replay) {
+                // Another recovery worker may have promoted the same exact intent.
+            }
+            intent = mapper.find(credentialId, symbol, order.getExchangeOrderId());
+            if (intent == null) {
+                return false;
+            }
+        }
+
+        String intentRole = text(intent.get("fill_role"));
+        String intentPositionSide = text(intent.get("position_side"));
+        if (!equalsId(intent.get("strategy_id"), strategyId)
+            || !equalsId(intent.get("strategy_instance_id"), instanceId)
+            || !Objects.equals(intentRole, role)
+            || !Objects.equals(intentPositionSide, positionSide)
+            || !Objects.equals(text(intent.get("exchange_side")), side)
+            || !Objects.equals(stringValue(intent.get("client_order_id")), order.getClientOrderId())
+            || !Objects.equals(stringValue(intent.get("position_cycle_key")), cycleKey)) {
+            throw new IllegalStateException("恢复订单的不可变策略订单意图与预派发来源冲突");
+        }
+
+        boolean reduceOnly = "CLOSE".equals(role);
+        int bound = mapper.bindRecoveredOrder(order.getId(), credentialId, symbol, order.getExchangeOrderId(),
+            order.getClientOrderId(), strategyId, instanceId, positionSide, reduceOnly);
+        if (bound != 1 && mapper.countExactRecoveredBinding(order.getId(), credentialId, symbol,
+            order.getExchangeOrderId(), order.getClientOrderId(), strategyId, instanceId,
+            positionSide, reduceOnly) != 1) {
+            throw new IllegalStateException("精确恢复订单无法绑定到不可变策略实例身份");
+        }
+        order.setStrategyId(strategyId);
+        order.setStrategyInstanceId(instanceId);
+        if (order.getPositionSide() == null) {
+            order.setPositionSide(positionSide);
+        }
+        order.setReduceOnly(reduceOnly);
+        return true;
+    }
+
+    private static Long numericId(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof CharSequence text) {
+            try {
+                return Long.valueOf(text.toString());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String expectedExchangeSide(String positionSide, String role) {
+        return (("LONG".equals(positionSide)) == "OPEN".equals(role)) ? "BUY" : "SELL";
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : value.toString().trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? null : value.toString();
     }
 
     /**

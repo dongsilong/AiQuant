@@ -29,6 +29,13 @@ public interface ExchangeMarketPort {
         return null;
     }
 
+    /**
+     * 获取保护单专用交易规则；网关可将缓存未命中的读取提升到保护校验优先级。
+     */
+    default ExchangeGateway.SymbolRule queryTradingRuleForProtection(ExchangeGateway.Credential credential, String symbol) {
+        return queryTradingRule(credential, symbol);
+    }
+
     List<ExchangeGateway.Kline> queryKlines(String symbol, String interval, int limit);
 
     /**
@@ -157,6 +164,12 @@ public interface ExchangeMarketPort {
     /**
      * 交易环境明确拒绝该标的；重建连接不能修复，应等待标的或环境配置变更。
      */
+    class UnsupportedTradingSymbolException extends IllegalArgumentException {
+        public UnsupportedTradingSymbolException(String runMode, String symbol) {
+            super("交易环境中不存在有效交易规则: mode=" + runMode + ", symbol=" + symbol);
+        }
+    }
+
     class UnsupportedMarketSymbolException extends IllegalStateException {
         public UnsupportedMarketSymbolException(String runMode, String symbol) {
             super("交易环境不支持该行情交易对: mode=" + runMode + ", symbol=" + symbol);

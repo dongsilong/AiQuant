@@ -8,9 +8,17 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.dromara.quant.runtime.StrategyRuntimeService;
+import org.dromara.common.core.exception.ServiceException;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 策略实例的生成与生命周期管理。
@@ -30,10 +38,12 @@ public class StrategyInstanceService {
      * 策略实例 Mapper。
      */
     private final QuantStrategyInstanceMapper instanceMapper;
+    private final StrategyRuntimeService runtimeService;
 
     /**
      * 根据绑定关系生成或补齐运行实例。
      */
+    @Transactional(rollbackFor = Exception.class)
     public void provision(Long strategyId) {
         List<QuantStrategyAccount> accounts =
             accountMapper.selectList(new LambdaQueryWrapper<QuantStrategyAccount>().eq(QuantStrategyAccount::getStrategyId, strategyId).eq(QuantStrategyAccount::getStatus, "0"));
@@ -67,8 +77,22 @@ public class StrategyInstanceService {
                 instance.setStatus("STOPPED");
                 instance.setLastError("策略交易对或账户绑定已失效");
                 instanceMapper.updateById(instance);
+                afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
             }
         }
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     private String bindingKey(Long strategySymbolId, Long credentialId) {
@@ -76,13 +100,86 @@ public class StrategyInstanceService {
     }
 
     /**
+     * 删除策略定义前拒绝仍有未平仓持仓、待确认执行或扩展恢复事实的实例。
+     */
+    public void assertNoOpenPositionFacts(Long strategyId, String pluginCode) {
+        List<QuantStrategyInstance> instances = instanceMapper.selectList(
+            new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
+        Set<Long> instanceIds = instances.stream().map(QuantStrategyInstance::getId)
+            .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        // 先同步关闭新信号入口，再检查持仓/执行事实，避免检查与删除之间产生新的开仓。
+        for (Long instanceId : instanceIds) {
+            runtimeService.invalidateInstance(instanceId);
+        }
+        if (runtimeService.hasUnresolvedPositionFacts(instanceIds, pluginCode, strategyId)) {
+            throw new ServiceException("策略仍存在未平仓持仓或未决执行/恢复事实，禁止删除；请先完成平仓和恢复");
+        }
+    }
+
+    /**
+     * 启动单个策略实例。策略整体启用状态由上层服务校验。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void startInstance(Long strategyId, Long instanceId) {
+        QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
+        if (instance == null || !strategyId.equals(instance.getStrategyId())) {
+            throw new org.dromara.common.core.exception.ServiceException("策略实例不存在或不属于当前策略");
+        }
+        if (!"RUNNING".equals(instance.getStatus())) {
+            instance.setStatus("RUNNING");
+            if (instanceMapper.updateById(instance) != 1) {
+                throw new org.dromara.common.core.exception.ServiceException("启动策略实例失败");
+            }
+        }
+    }
+
+    /**
+     * 删除策略前先独立提交所有实例的停止状态，确保其他节点立即拒绝新开仓。
+     * 即使后续因持仓或恢复事实拒绝删除，实例也必须保持 STOPPED。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void stopForDeletion(Long strategyId) {
+        List<QuantStrategyInstance> instances = instanceMapper.selectList(
+            new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
+        for (QuantStrategyInstance instance : instances) {
+            if (!"STOPPED".equals(instance.getStatus())) {
+                instance.setStatus("STOPPED");
+                if (instanceMapper.updateById(instance) != 1) {
+                    throw new ServiceException("删除策略前停止实例失败");
+                }
+            }
+            afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
+        }
+    }
+
+    /**
+     * 停止单个策略实例，不影响同一策略下的其他实例。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void stopInstance(Long strategyId, Long instanceId) {
+        QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
+        if (instance == null || !strategyId.equals(instance.getStrategyId())) {
+            throw new org.dromara.common.core.exception.ServiceException("策略实例不存在或不属于当前策略");
+        }
+        if (!"STOPPED".equals(instance.getStatus())) {
+            instance.setStatus("STOPPED");
+            if (instanceMapper.updateById(instance) != 1) {
+                throw new org.dromara.common.core.exception.ServiceException("停止策略实例失败");
+            }
+        }
+        afterCommit(() -> runtimeService.invalidateInstance(instanceId));
+    }
+
+    /**
      * 停止组件或订阅并释放资源。
      */
+    @Transactional(rollbackFor = Exception.class)
     public void stop(Long strategyId) {
         List<QuantStrategyInstance> instances = instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
         for (QuantStrategyInstance instance : instances) {
             instance.setStatus("STOPPED");
             instanceMapper.updateById(instance);
+            afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
         }
     }
 }

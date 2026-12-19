@@ -17,4 +17,16 @@ public interface QuantProtectionOrderMapper extends BaseMapperPlus<QuantProtecti
 
     int bindCycleOwner(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey,
                        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId);
+
+    /** 按精确持仓周期追溯尚未绑定来源的历史保护单，不使用交易对猜测归属。 */
+    long countUnresolvedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,
+                                                  @Param("statuses") List<String> statuses);
+
+    /** 阻断凭证下无法通过完整持仓周期追溯归属的活动历史保护单。 */
+    long countUnattributedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,
+                                                     @Param("statuses") List<String> statuses);
+
+    /** 策略实例记录缺失时，按策略绑定账户识别未归属或悬空实例的活动历史保护单。 */
+    long countUnattributedLegacyOrdersForStrategy(@Param("strategyId") Long strategyId,
+                                                   @Param("statuses") List<String> statuses);
 }

@@ -10,6 +10,11 @@ import java.math.BigDecimal;
 @Data
 public class QuantProperties {
     /**
+     * 量化接口时间展示时区，默认北京时间。
+     */
+    private String timeZone = "Asia/Shanghai";
+
+    /**
      * Binance 连接配置。
      */
     private Binance binance = new Binance();
@@ -133,7 +138,7 @@ public class QuantProperties {
         /**
          * 是否启用。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
     }
 
     /**
@@ -144,7 +149,7 @@ public class QuantProperties {
         /**
          * 是否启用。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
         /**
          * 运行监督调度周期，单位秒。
          */
@@ -165,9 +170,9 @@ public class QuantProperties {
     @Data
     public static class Paper {
         /**
-         * PAPER 默认值用于兼容开发配置；生产配置必须显式设置为 false。
+         * 默认关闭；仅在明确授权的非生产环境中显式开启。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
         /**
          * PAPER 模式初始余额。
          */
@@ -195,6 +200,10 @@ public class QuantProperties {
          * 每个订阅的最大排队事件数，溢出时显式断线并补偿。
          */
         private int queueCapacity = 2048;
+        /**
+         * 全局行情恢复REST只读请求并发数；所有交易对和周期共享，避免启动恢复完全串行。
+         */
+        private int recoveryReadConcurrency = 3;
         /**
          * Binance事件产生至策略决策允许的最大年龄（毫秒）。
          */
