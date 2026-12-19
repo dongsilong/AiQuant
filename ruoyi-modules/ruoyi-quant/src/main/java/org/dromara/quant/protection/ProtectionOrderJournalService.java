@@ -154,7 +154,8 @@ public class ProtectionOrderJournalService {
                 || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(algoCreatedAt)
                 || !terminalFill
                 || executedQuantity.compareTo(candidate.getExecutedQuantity()) != 0
-                || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
+                || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()
+                || child.getClientOrderId() == null || child.getClientOrderId().isBlank()
                 || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
