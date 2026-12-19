@@ -1249,6 +1249,21 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void triggeredAlgoWithChildOrderIdDifferentFromActualOrderIdRemainsBlocked() {
+        var fixture = triggeredRecoveryFixture("exchange-generated-child-id", "FILLED", "300685");
+        var wrongChild = new ExchangeGateway.OrderSnapshot("JCTUSDT", 271997587L, "exchange-generated-child-id",
+            "BUY", "MARKET", "FILLED", BigDecimal.ZERO, new BigDecimal("300685"),
+            new BigDecimal("300685"), Instant.now(), new BigDecimal("0.0052680"),
+            "SHORT", false, Instant.now(), false);
+        when(gateway.queryOrder(any(), eq("JCTUSDT"), eq(271997586L), isNull())).thenReturn(wrongChild);
+
+        assertFalse(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+
+        verify(mapper, never()).updateById(fixture.local());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void reducedAlgoQuantityWithoutPriorProtectionFillEvidenceRemainsBlocked() {
         var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "300685");
         when(mapper.selectList(any())).thenReturn(List.of());
