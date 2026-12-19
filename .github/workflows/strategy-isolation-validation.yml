@@ -2101,6 +2101,11 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
           grep -q 'name="rebuildsProtectionWhileThePositionHasAProtectionRecoveryGate"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillJournalTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="summarizesLocalCloseSeparatelyFromProtectionChildFillOnMySql"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillJournalTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillJournalTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillJournalTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillJournalTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           grep -q 'name="cycleFillSummarySeparatesLocalCloseFillsFromProtectionChildren"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           grep -q 'name="reconcilesAConfirmedFullProtectionCloseIntoThePositionLegAndRound"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
