@@ -98,6 +98,68 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void reconcilesProtectionTriggeredPartialCloseOnlyWithExactPendingIdentityAndVersion() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(13L);
+        state.setInstanceId(7L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionId(93L);
+        state.setPositionCycleKey("short-cycle");
+        state.setStatus("EXIT_PENDING");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setVersion(6);
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("reserved-close");
+        state.setPendingClientOrderId("reserved-client");
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.2"));
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        when(commonStateService.findByInstanceForUpdate(7L, "SHORT")).thenReturn(state);
+        when(mapper.reconcileProtectionTriggeredClose(eq(13L), eq(7L), eq("SHORT"), eq(93L),
+            eq("short-cycle"), eq(6), eq("EXIT_PENDING"), eq(new BigDecimal("2")),
+            eq("CLOSE"), eq("reserved-close"), eq("reserved-client"),
+            eq(new BigDecimal("1.4")), eq(new BigDecimal("0.2")), eq(false), any())).thenReturn(1);
+
+        QuantStrategyPositionState recovered = service.reconcileProtectionTriggeredClose(
+            7L, "SHORT", 93L, "short-cycle", "EXIT_PENDING", new BigDecimal("2"), 6,
+            "CLOSE", "reserved-close", "reserved-client", new BigDecimal("1.4"));
+
+        assertEquals("OPEN", recovered.getStatus());
+        assertEquals(new BigDecimal("1.4"), recovered.getPositionQty());
+        assertEquals(new BigDecimal("0.2"), recovered.getFirstTakeProfitExecutedQty());
+        assertNull(recovered.getPendingAction());
+        assertEquals(7, recovered.getVersion());
+        verify(mapper).reconcileProtectionTriggeredClose(eq(13L), eq(7L), eq("SHORT"), eq(93L),
+            eq("short-cycle"), eq(6), eq("EXIT_PENDING"), eq(new BigDecimal("2")),
+            eq("CLOSE"), eq("reserved-close"), eq("reserved-client"),
+            eq(new BigDecimal("1.4")), eq(new BigDecimal("0.2")), eq(false), any());
+    }
+
+    @Test
+    void rejectsProtectionTriggeredCloseWhenThePositionStateVersionChanged() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(14L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(94L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setVersion(8);
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(StrategyPositionStateService.StateConflictException.class,
+            () -> service.reconcileProtectionTriggeredClose(
+                7L, "LONG", 94L, "long-cycle", "OPEN", BigDecimal.ONE, 7,
+                null, null, null, BigDecimal.ZERO));
+
+        verify(mapper, never()).reconcileProtectionTriggeredClose(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyInt(), anyString(),
+            any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
     void failedUnsentOpenClearsOnlyExactPendingHedgeLeg() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setInstanceId(7L);
