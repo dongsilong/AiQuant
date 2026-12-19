@@ -2051,7 +2051,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         return new ExchangeGateway.ProtectionOrderSnapshot(actual.symbol(), actual.algoId(), actual.clientAlgoId(), "FINISHED", actual.side(), actual.positionSide(),
             actual.type(), actual.quantity(), actual.triggerPrice(), actual.updateTime(), child.executedQuantity(), actual.reduceOnly(), actual.closePosition(),
-            actual.actualOrderId(), child.averagePrice(), actual.createTime(), actual.triggerTime());
+            actual.actualOrderId(), child.averagePrice(), actual.createTime(), actual.triggerTime(), actual.workingType());
     }
 
     /**
