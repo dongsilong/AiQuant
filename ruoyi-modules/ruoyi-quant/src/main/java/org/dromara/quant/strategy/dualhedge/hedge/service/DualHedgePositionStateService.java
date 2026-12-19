@@ -298,6 +298,8 @@ public class DualHedgePositionStateService {
         }
         state.setStatus(remainingQuantity.signum() == 0 ? "CLOSED" : "OPEN");
         state.setPositionQty(remainingQuantity);
+        state.setFirstTakeProfitExecutedQty(firstTakeProfitExecuted);
+        state.setFirstTakeProfitTriggered(firstTakeProfitTriggered);
         state.setPendingAction(null);
         state.setPendingIdempotencyKey(null);
         state.setPendingClientOrderId(null);
