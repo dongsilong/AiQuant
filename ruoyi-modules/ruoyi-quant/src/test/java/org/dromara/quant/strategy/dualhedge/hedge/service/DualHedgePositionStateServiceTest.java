@@ -210,6 +210,10 @@ class DualHedgePositionStateServiceTest {
         assertTrue(sql.contains("pending_idempotency_key <=> #{pendingIdempotencyKey}"));
         assertTrue(sql.contains("pending_order_id IS NULL"));
         assertTrue(sql.contains("status IN ('OPEN','CLOSED','EXIT_PENDING')"));
+        assertTrue(sql.contains("other_recovery_required='0'"));
+        assertTrue(sql.contains("other_unsafe_recovery='0'"));
+        assertTrue(sql.contains("protection_recovery_required='1'"));
+        assertTrue(sql.contains("recovery_required='1'"));
         assertTrue(sql.contains("AND other_recovery_required='0'"));
         assertTrue(sql.contains("AND other_unsafe_recovery='0'"));
         assertTrue(sql.contains("AND unsafe_recovery='0'"));
