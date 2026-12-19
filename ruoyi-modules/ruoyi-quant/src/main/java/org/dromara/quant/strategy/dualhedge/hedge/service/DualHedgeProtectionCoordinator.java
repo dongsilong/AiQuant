@@ -92,7 +92,7 @@ public class DualHedgeProtectionCoordinator {
         }
 
         DualHedgeProtectionPositionResolver.ProtectionPosition facts =
-            positionResolver.requireProtectionPosition(roundId, legKey);
+            positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
         QuantPosition position = facts.position();
         boolean exchangeProtectionApplicable = false;
         try {
