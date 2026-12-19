@@ -147,6 +147,32 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void rejectsProtectionTriggeredCloseWhenAnotherRecoverySourceIsActive() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(15L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(95L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setVersion(8);
+        state.setRecoveryRequired(true);
+        state.setOtherRecoveryRequired(true);
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.reconcileProtectionTriggeredClose(
+                7L, "LONG", 95L, "long-cycle", "OPEN", BigDecimal.ONE, 8,
+                null, null, null, BigDecimal.ZERO));
+
+        verify(mapper, never()).reconcileProtectionTriggeredClose(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyInt(), anyString(),
+            any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
     void rejectsProtectionTriggeredCloseWhenThePositionStateVersionChanged() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(14L);
@@ -182,6 +208,11 @@ class DualHedgePositionStateServiceTest {
         assertTrue(sql.contains("pending_idempotency_key <=> #{pendingIdempotencyKey}"));
         assertTrue(sql.contains("pending_order_id IS NULL"));
         assertTrue(sql.contains("status IN ('OPEN','CLOSED','EXIT_PENDING')"));
+        assertTrue(sql.contains("AND other_recovery_required='0'"));
+        assertTrue(sql.contains("AND other_unsafe_recovery='0'"));
+        assertTrue(sql.contains("AND unsafe_recovery='0'"));
+        assertTrue(sql.contains("AND protection_unsafe_recovery='0'"));
+        assertFalse(sql.contains("other_recovery_required='0',"));
     }
 
     @Test
