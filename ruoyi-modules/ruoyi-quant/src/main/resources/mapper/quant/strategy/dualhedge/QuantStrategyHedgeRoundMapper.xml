@@ -33,6 +33,11 @@ SELECT * FROM quant_strategy_hedge_round
         ORDER BY id
         FOR UPDATE
 ]]></select>
+    <select id="findActiveByScope" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
+SELECT * FROM quant_strategy_hedge_round
+        WHERE active_scope_key = CONCAT(#{instanceId}, ':', UPPER(#{symbol}))
+        LIMIT 1
+]]></select>
     <select id="findUnfinishedByInstance" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
 SELECT * FROM quant_strategy_hedge_round
         WHERE instance_id = #{instanceId}
