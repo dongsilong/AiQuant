@@ -227,7 +227,7 @@ public class DualHedgeProtectionCloseRecoveryService {
             return false;
         }
 
-        // 保持与 CLOSE RESERVED 消费者相同的 round -> execution -> position-state 锁顺序。
+        // 保持 round -> execution -> quant_position -> strategy_position_state 的行锁顺序。
         QuantStrategyPositionState beforeLock = positionStateService.findByInstance(
             candidate.instanceId(), candidate.legKey());
         if (!matchesCandidateState(beforeLock, candidate)) {
