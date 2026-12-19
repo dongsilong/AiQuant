@@ -6,6 +6,7 @@ on:
       - refactor/strategy-isolation-kline-20261205
     paths:
       - "pom.xml"
+      - "ruoyi-common/ruoyi-common-json/**"
       - "ruoyi-modules/ruoyi-quant/**"
       - "ruoyi-admin/src/main/resources/application-*.yml"
       - "script/sql/quant/**"
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - "pom.xml"
+      - "ruoyi-common/ruoyi-common-json/**"
       - "ruoyi-modules/ruoyi-quant/**"
       - "ruoyi-admin/src/main/resources/application-*.yml"
       - "script/sql/quant/**"
@@ -52,6 +54,23 @@ jobs:
 
       - name: Verify Maven wrapper
         run: bash ./mvnw --version
+
+      - name: Run Jackson serialization regression tests
+        run: |
+          bash ./mvnw -B -pl ruoyi-common/ruoyi-common-json -am \
+            -Dmaven.test.skip=false -DskipTests=false \
+            -Dtest=JacksonConfigTest -Dsurefire.failIfNoSpecifiedTests=false test
+          python3 - <<'PYTHON'
+          import xml.etree.ElementTree as ET
+
+          report = "ruoyi-common/ruoyi-common-json/target/surefire-reports/TEST-org.dromara.common.json.config.JacksonConfigTest.xml"
+          suite = ET.parse(report).getroot()
+          name = "shouldSerializeNumbersWithoutJavaScriptPrecisionLoss"
+          case = suite.find(f"./testcase[@name='{name}']")
+          if case is None or len(case.findall("skipped") + case.findall("failure") + case.findall("error")):
+              raise SystemExit(f"Missing or unsuccessful JacksonConfigTest.{name} in Surefire report")
+          print(f"Verified JacksonConfigTest.{name} in Surefire report")
+          PYTHON
 
       - name: Validate LIVE user stream lease migration on MySQL 8.4
         env:
