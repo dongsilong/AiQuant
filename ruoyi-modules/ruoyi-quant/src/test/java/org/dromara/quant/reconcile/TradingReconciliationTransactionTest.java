@@ -552,7 +552,7 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
-    void orderFillRecoveryUsesCurrentExchangeTimeWhenLocalUpdatedAtPrecedesExchangeCreateTime() {
+    void orderFillRecoveryUsesBinanceOrderTimeInsteadOfStaleLocalLifecycleTimestamp() {
         TradingReconciliationService reconciliation = service();
         try {
             var testnet = credential();
@@ -569,11 +569,11 @@ class TradingReconciliationTransactionTest {
             order.setPositionSide("LONG");
             order.setOriginalQuantity(BigDecimal.ONE);
             order.setExecutedQuantity(BigDecimal.ONE);
-            order.setExchangeCreatedAt(java.time.LocalDateTime.now().minusDays(2));
-            order.setCreatedAt(java.time.LocalDateTime.now().minusDays(3));
-            order.setUpdatedAt(java.time.LocalDateTime.now().minusDays(2).minusSeconds(5));
+            order.setExchangeCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(200));
+            order.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(201));
+            order.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(200).minusSeconds(5));
             when(orders.selectOne(any())).thenReturn(order);
-            Instant exchangeCreatedAt = order.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC);
+            Instant exchangeCreatedAt = Instant.now().minus(java.time.Duration.ofDays(2));
             Instant exchangeUpdatedAt = exchangeCreatedAt.plusSeconds(2);
             var exchangeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "QOPEN_test", "BUY", "MARKET",
                 "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, exchangeUpdatedAt,
@@ -589,8 +589,10 @@ class TradingReconciliationTransactionTest {
 
             assertEquals(1, reconciliation.reconcileOrderFills(testnet, "BTCUSDT", 1001L));
 
+            verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"));
             var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
             verify(gateway).queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), range.capture(), anyLong());
+            assertEquals(exchangeCreatedAt, range.getValue().from());
             assertTrue(range.getValue().to().isAfter(range.getValue().from()));
             assertTrue(range.getValue().to().isAfter(order.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC)));
         } finally {
