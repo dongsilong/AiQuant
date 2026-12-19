@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -116,9 +117,14 @@ class DualHedgePositionStateServiceTest {
         state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
         when(commonStateService.findByInstanceForUpdate(7L, "SHORT")).thenReturn(state);
         when(mapper.reconcileProtectionTriggeredClose(eq(13L), eq(7L), eq("SHORT"), eq(93L),
-            eq("short-cycle"), eq(6), eq("EXIT_PENDING"), eq(new BigDecimal("2")),
-            eq("CLOSE"), eq("reserved-close"), eq("reserved-client"),
-            eq(new BigDecimal("1.4")), eq(new BigDecimal("0.2")), eq(false), any())).thenReturn(1);
+            eq("short-cycle"), eq(6), eq("EXIT_PENDING"),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("2")),
+            org.mockito.ArgumentMatchers.<String>eq("CLOSE"),
+            org.mockito.ArgumentMatchers.<String>eq("reserved-close"),
+            org.mockito.ArgumentMatchers.<String>eq("reserved-client"),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("1.4")),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("0.2")), eq(false),
+            org.mockito.ArgumentMatchers.<java.time.LocalDateTime>any()).thenReturn(1);
 
         QuantStrategyPositionState recovered = service.reconcileProtectionTriggeredClose(
             7L, "SHORT", 93L, "short-cycle", "EXIT_PENDING", new BigDecimal("2"), 6,
@@ -130,9 +136,14 @@ class DualHedgePositionStateServiceTest {
         assertNull(recovered.getPendingAction());
         assertEquals(7, recovered.getVersion());
         verify(mapper).reconcileProtectionTriggeredClose(eq(13L), eq(7L), eq("SHORT"), eq(93L),
-            eq("short-cycle"), eq(6), eq("EXIT_PENDING"), eq(new BigDecimal("2")),
-            eq("CLOSE"), eq("reserved-close"), eq("reserved-client"),
-            eq(new BigDecimal("1.4")), eq(new BigDecimal("0.2")), eq(false), any());
+            eq("short-cycle"), eq(6), eq("EXIT_PENDING"),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("2")),
+            org.mockito.ArgumentMatchers.<String>eq("CLOSE"),
+            org.mockito.ArgumentMatchers.<String>eq("reserved-close"),
+            org.mockito.ArgumentMatchers.<String>eq("reserved-client"),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("1.4")),
+            org.mockito.ArgumentMatchers.<BigDecimal>eq(new BigDecimal("0.2")), eq(false),
+            org.mockito.ArgumentMatchers.<java.time.LocalDateTime>any());
     }
 
     @Test
