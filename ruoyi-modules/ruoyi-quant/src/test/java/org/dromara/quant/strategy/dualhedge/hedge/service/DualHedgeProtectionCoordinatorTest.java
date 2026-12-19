@@ -21,8 +21,9 @@ class DualHedgeProtectionCoordinatorTest {
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
     private final StrategyTradeNotificationCapability tradeNotifications = mock(StrategyTradeNotificationCapability.class);
+    private final QuantStrategyHedgeCloseService hedgeCloseService = mock(QuantStrategyHedgeCloseService.class);
     private final DualHedgeProtectionCoordinator coordinator =
-        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService, tradeNotifications);
+        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService, tradeNotifications, hedgeCloseService);
 
     @Test
     void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
@@ -108,6 +109,30 @@ class DualHedgeProtectionCoordinatorTest {
         assertEquals(new BigDecimal("98.039215686275"),
             ((org.dromara.quant.strategy.ProtectionSignal) signalCaptor.getValue().getFirst()).triggerPrice());
         verify(stateService).confirmHedgeProtectionStep(state, 2, new BigDecimal("98.039215686275"));
+    }
+
+    @Test
+    void routesAnImmediatelyTriggeredHardStopIntoTheUnifiedMarketCloseFlow() {
+        var shortPosition = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionId(12L);
+        state.setPositionCycleKey("short-cycle");
+        state.setPositionQty(BigDecimal.ONE);
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition,
+                new BigDecimal("0.03"), state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        doThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021,
+            "Order would immediately trigger."))
+            .when(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.03"), true);
+
+        assertFalse(coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", BigDecimal.ONE,
+            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+        verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
+            "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
     }
 
     @Test
