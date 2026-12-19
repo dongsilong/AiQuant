@@ -419,6 +419,12 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(orderMapper.selectOne(any())).thenReturn(openOrder);
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
             .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(allocationMapper.summarizeHedgePositionCycleFills(
+            3L, 10L, 2L, "BTCUSDT", "LONG", "cycle-long"))
+            .thenReturn(Map.of("invalid_role_count", 0L,
+                "open_qty", new BigDecimal("1.25"),
+                "close_qty", new BigDecimal("1.25"),
+                "local_close_qty", new BigDecimal("1.25")));
         var flatPosition = position("LONG", 101L);
         flatPosition.setQuantity(BigDecimal.ZERO);
         when(positionMapper.selectOne(any())).thenReturn(flatPosition);
@@ -436,6 +442,45 @@ class QuantStrategyHedgePositionLinkServiceTest {
         verify(stateService).markClosedAwaitingProtectionCleanup(pending);
         verify(roundMapper).reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
             eq("open-long-key"), eq("open-long-client"), eq(4), any());
+    }
+
+    @Test
+    void doesNotCloseAnUnlinkedOpenLegUntilItsEntireCloseQuantityIsAttributed() {
+        var round = round();
+        round.setVersion(4);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var pending = state("LONG", null, "cycle-long");
+        pending.setId(301L);
+        pending.setVersion(7);
+        pending.setStatus("OPEN_PENDING");
+        pending.setPositionId(null);
+        pending.setPendingAction("OPEN");
+        pending.setPendingIdempotencyKey("open-long-key");
+        pending.setPendingClientOrderId("open-long-client");
+        pending.setPendingOrderId(201L);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(pending);
+        var openOrder = order("1.25");
+        openOrder.setClientOrderId("open-long-client");
+        openOrder.setExchangeOrderId(201L);
+        when(orderMapper.selectOne(any())).thenReturn(openOrder);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(allocationMapper.summarizeHedgePositionCycleFills(
+            3L, 10L, 2L, "BTCUSDT", "LONG", "cycle-long"))
+            .thenReturn(Map.of("invalid_role_count", 0L,
+                "open_qty", new BigDecimal("1.25"),
+                "close_qty", new BigDecimal("0.75"),
+                "local_close_qty", new BigDecimal("0.75")));
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of()));
+
+        assertEquals("OPEN_PENDING", pending.getStatus());
+        assertNull(pending.getPositionId());
+        verify(positionMapper, never()).selectOne(any());
+        verify(stateService, never()).markClosedAwaitingProtectionCleanup(any());
+        verify(roundMapper, never()).reconcileFlatPositionLeg(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyString(), anyInt(), any());
     }
 
     @Test
