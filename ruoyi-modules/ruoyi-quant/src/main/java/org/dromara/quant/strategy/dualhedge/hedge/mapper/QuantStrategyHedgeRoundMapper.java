@@ -26,6 +26,9 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     java.util.List<QuantStrategyHedgeRound> findByExecutionIdentityForUpdate(
         @Param("credentialId") Long credentialId, @Param("idempotencyKey") String idempotencyKey);
 
+    /** 查询指定实例、交易对尚未结束的唯一轮次；匹配数据库活动范围唯一键。 */
+    QuantStrategyHedgeRound findActiveByScope(@Param("instanceId") Long instanceId, @Param("symbol") String symbol);
+
     /** 查询指定实例尚未结束的轮次；只读，不推进轮次或订单状态。 */
     java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(@Param("instanceId") Long instanceId);
 
