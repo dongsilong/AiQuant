@@ -99,9 +99,9 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?)",
             CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
-        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
             CREDENTIAL_ID, SYMBOL, ORDER_ID);
+        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("""
             INSERT INTO quant_credential (id,user_id,account_name,run_mode)
             VALUES (?,?,?,'LIVE')
@@ -141,7 +141,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     void tearDown() {
         jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id IN (?,?)",
             CREDENTIAL_ID, SYMBOL, LOCAL_CLOSE_ORDER_ID, PROTECTION_CHILD_ORDER_ID);
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?)",
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?,?,?,?)",
             CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1, TRADE_ID + 21, TRADE_ID + 22, TRADE_ID + 23);
         jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
