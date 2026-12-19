@@ -308,8 +308,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
         String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
         Long linkedPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        if ("OPEN".equals(legStatus) && linkedPositionId != null) {
+            reconcileClosedLinkedLeg(round, legKey, linkedPositionId);
+            return;
+        }
         if (!RECOVERABLE_LEG_STATUSES.contains(legStatus)
-            || "OPEN".equals(legStatus) && linkedPositionId != null
             || idempotencyKey == null || idempotencyKey.isBlank()) {
             return;
         }
@@ -331,6 +334,54 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
             return;
         }
+        try {
+            List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> snapshots =
+                executionCapability.queryPositionsForRuntime(round.getCredentialId());
+            if (recoveryService.recoverConfirmedOpenLegAfterFlatSnapshot(round.getId(), legKey, snapshots)) {
+                log.info("双向策略按账户空仓快照收敛未关联的已结束开仓周期 roundId={} legKey={} orderId={}",
+                    round.getId(), legKey, execution.getExchangeOrderId());
+                return;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("双向策略账户持仓快照暂不可用，保持开仓腿恢复阻断 roundId={} legKey={} orderId={}",
+                round.getId(), legKey, execution.getExchangeOrderId(), ex);
+            return;
+        }
         recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);
+    }
+
+    private void reconcileClosedLinkedLeg(QuantStrategyHedgeRound round, String legKey, Long positionId) {
+        QuantStrategyPositionState state = positionStateService.findByInstance(round.getInstanceId(), legKey);
+        if (state == null || !Objects.equals(positionId, state.getPositionId())
+            || !"CLOSED".equals(state.getStatus()) || state.getPositionQty() == null
+            || state.getPositionQty().signum() != 0 || state.getPendingAction() != null
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || !Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            return;
+        }
+        QuantStrategyHedgeRound current = roundService.findById(round.getId());
+        if (current == null || !Objects.equals(current.getInstanceId(), round.getInstanceId())) {
+            return;
+        }
+        Long orderId = "LONG".equals(legKey) ? current.getLongOrderId() : current.getShortOrderId();
+        String currentIdempotencyKey = "LONG".equals(legKey)
+            ? current.getLongIdempotencyKey() : current.getShortIdempotencyKey();
+        String clientOrderId = "LONG".equals(legKey)
+            ? current.getLongClientOrderId() : current.getShortClientOrderId();
+        if (current.getVersion() == null || orderId == null
+            || currentIdempotencyKey == null || clientOrderId == null) {
+            return;
+        }
+        try {
+            roundService.reconcileFlatPositionLeg(current.getId(), legKey, positionId, orderId,
+                currentIdempotencyKey, clientOrderId, current.getVersion());
+        } catch (RuntimeException ex) {
+            log.warn("双向策略已关闭持仓腿尚未同步轮次状态，等待下一次恢复 roundId={} legKey={} positionId={}",
+                current.getId(), legKey, positionId, ex);
+        }
     }
 }

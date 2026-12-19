@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ConfirmedOpenPosition;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -47,15 +48,27 @@ public class QuantStrategyHedgeRecoveryService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void recoverConfirmedOpenLeg(Long roundId, String legKey) {
+        QuantStrategyHedgeRound round = prepareConfirmedOpenLeg(roundId, legKey);
+        ConfirmedOpenPosition confirmedOpen = positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
+        notifyConfirmedOpen(round, confirmedOpen, legKey);
+    }
+
+    /** 只有完整账户快照证明该方向已空仓时，才收敛未关联的OPEN_PENDING历史周期。 */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean recoverConfirmedOpenLegAfterFlatSnapshot(Long roundId, String legKey,
+            List<ExchangeGateway.PositionSnapshot> snapshots) {
+        QuantStrategyHedgeRound round = prepareConfirmedOpenLeg(roundId, legKey);
+        return positionLinkService.reconcileConfirmedFlatOpenPosition(roundId, legKey, round.getVersion(), snapshots);
+    }
+
+    private QuantStrategyHedgeRound prepareConfirmedOpenLeg(Long roundId, String legKey) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向开仓恢复缺少有效轮次或持仓腿");
         }
-
         QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
         if (round == null || round.getVersion() == null) {
             throw new RecoveryConflictException(roundId, legKey, "轮次不存在或缺少版本");
         }
-
         QuantExecutionRecord execution = executionLinkService.attachConfirmedOrder(roundId, legKey, round.getVersion());
         if (execution == null || !"RECOVERED".equalsIgnoreCase(execution.getExecutionStatus())
             || execution.getExchangeOrderId() == null
@@ -63,7 +76,6 @@ public class QuantStrategyHedgeRecoveryService {
                 ? "" : execution.getExchangeOrderStatus().toUpperCase(java.util.Locale.ROOT))) {
             throw new RecoveryConflictException(roundId, legKey, "执行记录不是精确恢复的终结开仓订单");
         }
-
         round = roundMapper.selectById(roundId);
         if (round == null || round.getVersion() == null) {
             throw new RecoveryConflictException(roundId, legKey, "订单关联后无法重新读取轮次");
@@ -73,7 +85,6 @@ public class QuantStrategyHedgeRecoveryService {
         if (!Objects.equals(linkedOrderId, execution.getExchangeOrderId())) {
             throw new RecoveryConflictException(roundId, legKey, "轮次订单ID与恢复执行记录不一致");
         }
-
         if (!"OPEN".equals(legStatus)) {
             int updated;
             if ("UNKNOWN".equals(legStatus)) {
@@ -89,19 +100,16 @@ public class QuantStrategyHedgeRecoveryService {
             } else {
                 throw new RecoveryConflictException(roundId, legKey, "当前持仓腿状态不允许恢复为 OPEN: " + legStatus);
             }
-
             round = roundMapper.selectById(roundId);
             if (round == null || round.getVersion() == null) {
                 throw new RecoveryConflictException(roundId, legKey, "持仓腿状态推进后无法重新读取轮次");
             }
         }
-
         String confirmedLegStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!"OPEN".equals(confirmedLegStatus)) {
             throw new RecoveryConflictException(roundId, legKey, "持仓腿未进入 OPEN 状态");
         }
-        ConfirmedOpenPosition confirmedOpen = positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
-        notifyConfirmedOpen(round, confirmedOpen, legKey);
+        return round;
     }
     private void notifyConfirmedOpen(QuantStrategyHedgeRound round, ConfirmedOpenPosition execution, String legKey) {
         if (execution == null) {
