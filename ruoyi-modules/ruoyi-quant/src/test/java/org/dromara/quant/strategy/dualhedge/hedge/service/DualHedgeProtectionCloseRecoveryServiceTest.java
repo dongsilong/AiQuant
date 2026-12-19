@@ -18,6 +18,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -223,7 +224,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
     private static ProtectionOrderJournalService.ConfirmedProtectionFill protectionFill(BigDecimal quantity) {
         return new ProtectionOrderJournalService.ConfirmedProtectionFill(
-            quantity, new BigDecimal("99"), LocalDateTime.now(ZoneOffset.UTC),
+            quantity, new BigDecimal("99"), Instant.now(),
             List.of(901L, 902L));
     }
 }
