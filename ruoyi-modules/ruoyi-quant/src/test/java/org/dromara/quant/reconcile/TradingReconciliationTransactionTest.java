@@ -657,6 +657,33 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void missingWorkingTypeInAccountSnapshotDoesNotEraseKnownExternalProtectionPriceSource() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            when(positions.selectList(any())).thenReturn(List.of());
+            var local = new org.dromara.quant.protection.domain.QuantProtectionOrder();
+            local.setId(72L);
+            local.setCredentialId(1L);
+            local.setExchangeOrderId(82L);
+            local.setClientOrderId("QHARD_external");
+            local.setSymbol("BTCUSDT");
+            local.setProtectionType("EXCHANGE_CONDITIONAL");
+            local.setWorkingType("MARK_PRICE");
+            when(protection.selectOne(any())).thenReturn(local);
+            var snapshot = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 82L, "QHARD_external", "NEW",
+                "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now());
+
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                reconciliation, "syncProtectionOrders", credential(), "BTCUSDT", List.of(), List.of(snapshot));
+
+            assertEquals("MARK_PRICE", local.getWorkingType());
+            verify(protection).updateById(local);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void staleOpenProtectionSnapshotCannotOverwriteFrozenIntentOrTerminalState() {
         var local = new org.dromara.quant.protection.domain.QuantProtectionOrder();
         local.setId(71L);
