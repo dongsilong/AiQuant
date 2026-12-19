@@ -72,17 +72,24 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
                 continue;
             }
-            QuantStrategyHedgeRound current = latestRound(round);
-            if (shouldRecoverConfirmedOpenLeg(current, "LONG", positionSnapshot)) {
+            QuantStrategyHedgeRound current = round;
+            ConfirmedOpenLegRecoveryDecision longDecision =
+                shouldRecoverConfirmedOpenLeg(current, "LONG", positionSnapshot);
+            if (longDecision.roundChanged()) {
+                current = latestRound(current);
+            }
+            if (longDecision.shouldRecover()) {
                 recoverLegIfConfirmed(current, "LONG");
             }
-            current = latestRound(current);
-            if (shouldRecoverConfirmedOpenLeg(current, "SHORT", positionSnapshot)) {
+            ConfirmedOpenLegRecoveryDecision shortDecision =
+                shouldRecoverConfirmedOpenLeg(current, "SHORT", positionSnapshot);
+            if (shortDecision.roundChanged()) {
+                current = latestRound(current);
+            }
+            if (shortDecision.shouldRecover()) {
                 recoverLegIfConfirmed(current, "SHORT");
             }
-            current = latestRound(current);
             settleCloseIfConfirmed(current, "LONG");
-            current = latestRound(current);
             settleCloseIfConfirmed(current, "SHORT");
         }
 
@@ -184,8 +191,13 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
                 continue;
             }
-            QuantStrategyHedgeRound current = latestRound(round);
-            if (shouldRecoverConfirmedOpenLeg(current, "LONG", positionSnapshot)) {
+            QuantStrategyHedgeRound current = round;
+            ConfirmedOpenLegRecoveryDecision longDecision =
+                shouldRecoverConfirmedOpenLeg(current, "LONG", positionSnapshot);
+            if (longDecision.roundChanged()) {
+                current = latestRound(current);
+            }
+            if (longDecision.shouldRecover()) {
                 try {
                     recoverLegIfConfirmed(current, "LONG");
                 } catch (RuntimeException ex) {
@@ -193,8 +205,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                         current.getId(), ex);
                 }
             }
-            current = latestRound(current);
-            if (shouldRecoverConfirmedOpenLeg(current, "SHORT", positionSnapshot)) {
+            ConfirmedOpenLegRecoveryDecision shortDecision =
+                shouldRecoverConfirmedOpenLeg(current, "SHORT", positionSnapshot);
+            if (shortDecision.roundChanged()) {
+                current = latestRound(current);
+            }
+            if (shortDecision.shouldRecover()) {
                 try {
                     recoverLegIfConfirmed(current, "SHORT");
                 } catch (RuntimeException ex) {
@@ -202,9 +218,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                         current.getId(), ex);
                 }
             }
-            current = latestRound(current);
             settleCloseIfConfirmed(current, "LONG");
-            current = latestRound(current);
             settleCloseIfConfirmed(current, "SHORT");
 
             current = roundService.findById(round.getId());
@@ -303,23 +317,26 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
     }
 
+    private record ConfirmedOpenLegRecoveryDecision(boolean shouldRecover, boolean roundChanged) {
+    }
+
     /**
      * 对 LIVE/TESTNET 未关联 OPEN 腿，必须先用完整账户快照证明其仍有仓或已空仓收敛；
      * 快照缺失/身份冲突时跳过普通持仓关联，不能退回使用可能过期的本地持仓行。
      */
-    private boolean shouldRecoverConfirmedOpenLeg(QuantStrategyHedgeRound round, String legKey,
+    private ConfirmedOpenLegRecoveryDecision shouldRecoverConfirmedOpenLeg(QuantStrategyHedgeRound round, String legKey,
             UnlinkedOpenLegSnapshotContext context) {
         if (round == null || round.getVersion() == null
             || !("LONG".equals(legKey) ? "OPEN".equals(round.getLongLegStatus())
                 && round.getLongPositionId() == null
                 : "OPEN".equals(round.getShortLegStatus()) && round.getShortPositionId() == null)) {
-            return true;
+            return new ConfirmedOpenLegRecoveryDecision(true, false);
         }
         if (!context.exchangeSnapshotRequired()) {
-            return true;
+            return new ConfirmedOpenLegRecoveryDecision(true, false);
         }
         if (context.snapshots() == null) {
-            return false;
+            return new ConfirmedOpenLegRecoveryDecision(false, false);
         }
         try {
             boolean flatRecovered = positionLinkService.reconcileConfirmedFlatOpenPosition(
@@ -328,11 +345,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 log.info("双向策略未关联开仓腿已按完整账户空仓快照恢复为CLOSED roundId={} legKey={}",
                     round.getId(), legKey);
             }
-            return !flatRecovered;
+            return new ConfirmedOpenLegRecoveryDecision(!flatRecovered, flatRecovered);
         } catch (RuntimeException ex) {
             log.warn("双向策略未关联开仓腿空仓恢复未能通过订单、成交分配及持仓身份核验，保留原恢复门禁 roundId={} legKey={}",
                 round.getId(), legKey, ex);
-            return false;
+            return new ConfirmedOpenLegRecoveryDecision(false, false);
         }
     }
 
