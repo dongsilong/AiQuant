@@ -2808,23 +2808,26 @@ class ProtectionOrderServiceTest {
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(QuantProtectionOrder local, Long id, String status, BigDecimal filled) {
         String side = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
+        String workingType = local.getWorkingType() == null ? "CONTRACT_PRICE" : local.getWorkingType();
         return new ExchangeGateway.ProtectionOrderSnapshot(local.getSymbol(), id, local.getClientOrderId(), status, side, "BOTH",
-            local.getOrderType(), local.getQuantity(), local.getStopPrice(), Instant.now(), filled, true, false);
+            local.getOrderType(), local.getQuantity(), local.getStopPrice(), Instant.now(), filled, true, false,
+            null, null, null, null, workingType);
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled) {
         return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, new BigDecimal("99"), Instant.now(), filled,
-            true, false);
+            true, false, null, null, null, null, "CONTRACT_PRICE");
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled, BigDecimal triggerPrice) {
         return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, triggerPrice, Instant.now(), filled,
-            true, false);
+            true, false, null, null, null, null, "CONTRACT_PRICE");
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, ExchangeGateway.ProtectionOrderRequest request, String clientOrderId, String status, BigDecimal filled) {
         return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), id, clientOrderId, status, request.side(), request.positionSide(),
-            request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false);
+            request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false,
+            null, null, null, null, request.workingType());
     }
 
     @Test
