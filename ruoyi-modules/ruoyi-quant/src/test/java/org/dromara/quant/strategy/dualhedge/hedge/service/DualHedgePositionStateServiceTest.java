@@ -161,7 +161,10 @@ class DualHedgePositionStateServiceTest {
 
     @Test
     void protectionTriggeredStateSqlUsesPendingIdentityAndVersionCas() throws java.io.IOException {
-        var sql = MapperXmlTestSupport.statement("reconcileProtectionTriggeredClose");
+        var sql = MapperXmlTestSupport.statement(
+            "mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml",
+            "org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper",
+            "reconcileProtectionTriggeredClose");
         assertTrue(sql.contains("version=#{version}"));
         assertTrue(sql.contains("position_qty=#{expectedPositionQty}"));
         assertTrue(sql.contains("pending_action <=> #{pendingAction}"));
