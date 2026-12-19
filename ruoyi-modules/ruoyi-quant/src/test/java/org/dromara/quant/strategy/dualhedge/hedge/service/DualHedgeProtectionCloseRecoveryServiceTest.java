@@ -209,6 +209,27 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void doesNotClearAnotherRecoverySourceWhenProtectionFillIsOtherwiseProvable() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
+        QuantStrategyPositionState state = state("OPEN", BigDecimal.ONE, null, null);
+        state.setOtherRecoveryRequired(true);
+        state.setRecoveryRequired(true);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(states.findByInstance(7L, "LONG")).thenReturn(state);
+        when(execution.requireRuntimeCredential(3L)).thenReturn(
+            new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
+
+        service.reconcile(7L);
+
+        verifyNoInteractions(protections);
+        verify(positions, never()).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        verify(hedgeStates, never()).reconcileProtectionTriggeredClose(
+            anyLong(), anyString(), anyLong(), anyString(), anyString(), any(), anyInt(),
+            any(), any(), any(), any());
+        verify(rounds, never()).reconcileProtectionTriggeredLeg(anyLong(), anyString(), anyLong(), anyString(), anyInt());
+    }
+
+    @Test
     void keepsTheRoundUnchangedWhenProtectionChildFillCannotBeProven() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
         QuantStrategyPositionState state = state("CLOSED", BigDecimal.ZERO, null, null);
