@@ -342,7 +342,8 @@ public class DualHedgeProtectionCloseRecoveryService {
             && execution.getTargetQuantity() != null && execution.getTargetQuantity().signum() > 0
             && execution.getExchangeOrderId() == null
             && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
-            && (execution.getClaimUntil() == null || !execution.getClaimUntil().isAfter(now));
+            && (execution.getClaimToken() == null
+                || execution.getClaimUntil() != null && !execution.getClaimUntil().isAfter(now));
     }
 
     private static boolean samePositionCycleClose(QuantExecutionRecord execution, Candidate candidate) {
