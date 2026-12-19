@@ -1770,7 +1770,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                     + "localQuantity={} exchangeQuantity={} localTriggerPrice={} exchangeTriggerPrice={} "
                     + "exchangeReduceOnly={} exchangeClosePosition={}",
                 credentialId, local.getSymbol(), actual.algoId(), local.getClientOrderId(),
-                local.getOrderType(), actual.type(), expectedProtectionSide(local.getPositionSide()), actual.side(),
+                local.getOrderType(), actual.type(), local.getPositionSide(), actual.side(),
                 local.getPositionSide(), actual.positionSide(), local.getQuantity(), actual.quantity(),
                 local.getStopPrice(), actual.triggerPrice(), actual.reduceOnly(), actual.closePosition());
             throw new IllegalStateException("Binance 保护单字段与持久化意图不一致");
