@@ -163,15 +163,23 @@ WHERE credential_id=#{credentialId}
 ]]></select>
     <select id="summarizeHedgePositionCycleFills" resultType="map" timeout="3"><![CDATA[
 SELECT COUNT(*) AS fill_count,
-       COALESCE(SUM(CASE WHEN fill_role='OPEN' THEN allocated_qty ELSE 0 END),0) AS open_qty,
-       COALESCE(SUM(CASE WHEN fill_role='CLOSE' THEN allocated_qty ELSE 0 END),0) AS close_qty,
-       COALESCE(SUM(CASE WHEN fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE') THEN 1 ELSE 0 END),0) AS invalid_role_count
-FROM quant_strategy_fill_allocation
-WHERE credential_id=#{credentialId}
-  AND strategy_id=#{strategyId}
-  AND strategy_instance_id=#{instanceId}
-  AND symbol=#{symbol}
-  AND position_side=#{positionSide}
-  AND position_cycle_key=#{positionCycleKey}
+       COALESCE(SUM(CASE WHEN a.fill_role='OPEN' THEN a.allocated_qty ELSE 0 END),0) AS open_qty,
+       COALESCE(SUM(CASE WHEN a.fill_role='CLOSE' THEN a.allocated_qty ELSE 0 END),0) AS close_qty,
+       COALESCE(SUM(CASE WHEN a.fill_role='CLOSE' AND NOT EXISTS (
+           SELECT 1
+           FROM quant_order q
+           WHERE q.credential_id=a.credential_id
+             AND q.symbol=a.symbol
+             AND q.exchange_order_id=a.exchange_order_id
+             AND q.idempotency_key LIKE 'PROTECTION_CHILD:%'
+       ) THEN a.allocated_qty ELSE 0 END),0) AS local_close_qty,
+       COALESCE(SUM(CASE WHEN a.fill_role IS NULL OR a.fill_role NOT IN ('OPEN','CLOSE') THEN 1 ELSE 0 END),0) AS invalid_role_count
+FROM quant_strategy_fill_allocation a
+WHERE a.credential_id=#{credentialId}
+  AND a.strategy_id=#{strategyId}
+  AND a.strategy_instance_id=#{instanceId}
+  AND a.symbol=#{symbol}
+  AND a.position_side=#{positionSide}
+  AND a.position_cycle_key=#{positionCycleKey}
 ]]></select>
 </mapper>
