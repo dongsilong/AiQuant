@@ -121,12 +121,20 @@ public class DualHedgeProtectionCoordinator {
                     DualHedgeProtectionPositionResolver.ProtectionPosition closeFacts =
                         positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
                     QuantPosition closePosition = closeFacts.position();
+                    var originalState = facts.state();
                     var closeState = closeFacts.state();
-                    if (closeState == null || closeState.getPositionCycleKey() == null || closeState.getPositionCycleKey().isBlank()
+                    if (originalState == null || originalState.getPositionId() == null
+                        || !position.getId().equals(originalState.getPositionId())
+                        || originalState.getPositionCycleKey() == null || originalState.getPositionCycleKey().isBlank()
+                        || closeState == null || closeState.getPositionId() == null
+                        || !position.getId().equals(closeState.getPositionId())
+                        || closePosition.getId() == null || !position.getId().equals(closePosition.getId())
+                        || closeState.getPositionCycleKey() == null || closeState.getPositionCycleKey().isBlank()
+                        || !originalState.getPositionCycleKey().equals(closeState.getPositionCycleKey())
                         || closeState.getPositionQty() == null || closeState.getPositionQty().signum() <= 0
                         || closePosition.getQuantity() == null
                         || closeState.getPositionQty().compareTo(closePosition.getQuantity()) != 0) {
-                        throw new IllegalStateException("止损触发后重新核验的持仓身份或数量不一致，禁止创建紧急平仓意图");
+                        throw new IllegalStateException("止损触发后重新核验的持仓生命周期、身份或数量不一致，禁止创建紧急平仓意图");
                     }
                     String positionCycleKey = closeState.getPositionCycleKey();
                     String idempotencyKey = "dualhedge-stop-trigger:" + closePosition.getId() + ":" + positionCycleKey;
