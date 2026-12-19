@@ -55,6 +55,11 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
   AND pending_client_order_id <=> #{pendingClientOrderId}
   AND pending_order_id IS NULL
   AND status IN ('OPEN','CLOSED','EXIT_PENDING')
+  AND other_recovery_required='0'
+  AND other_unsafe_recovery='0'
+  AND unsafe_recovery='0'
+  AND protection_unsafe_recovery='0'
+  AND (recovery_required='0' OR protection_recovery_required='1')
   AND #{remainingQuantity} >= 0
   AND #{remainingQuantity} <= #{expectedPositionQty}
 ]]></update>
