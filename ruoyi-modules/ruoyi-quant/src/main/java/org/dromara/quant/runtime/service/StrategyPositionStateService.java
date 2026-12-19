@@ -369,6 +369,38 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 双向腿快照确认空仓后保留保护单清理责任，不创建普通策略的平仓K线封锁恢复源。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedAwaitingProtectionCleanup(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        if (!("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+            || state.getPositionId() == null || state.getPositionId() <= 0
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            throw new IllegalStateException("双向持仓空仓收敛缺少明确周期身份或仍有非保护恢复风险");
+        }
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setProtectionRecoveryRequired(true);
+        state.setProtectionUnsafeRecovery(false);
+        save(state);
+        updateProtectionRecoveryState(state.getId(), true, false);
+    }
+
+    /**
      * 快照确认空仓后先归零关联策略状态，但保留恢复位等待运行时封锁平仓 K 线并清理保护单。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -389,11 +421,26 @@ public class StrategyPositionStateService {
         }
         mapper.selectList(query).stream()
             .filter(this::isClosableFromFlatPositionSnapshot)
-            .forEach(this::markClosedAwaitingCandleFence);
+            .forEach(state -> {
+                if ("SINGLE".equals(state.getLegKey())) {
+                    markClosedAwaitingCandleFence(state);
+                } else {
+                    markClosedAwaitingProtectionCleanup(state);
+                }
+            });
     }
 
     private boolean isClosableFromFlatPositionSnapshot(QuantStrategyPositionState state) {
-        return "OPEN".equals(state.getStatus()) && state.getPendingAction() == null && !Boolean.TRUE.equals(state.getRecoveryRequired())
-            && !Boolean.TRUE.equals(state.getUnsafeRecovery());
+        return state != null && "OPEN".equals(state.getStatus()) && state.getPendingAction() == null
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && (!Boolean.TRUE.equals(state.getRecoveryRequired())
+                || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            && (("SINGLE".equals(state.getLegKey()))
+                || (("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+                    && state.getPositionId() != null && state.getPositionId() > 0
+                    && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()));
     }
 }
