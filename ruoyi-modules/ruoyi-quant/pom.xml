@@ -277,6 +277,7 @@
                                 <testInclude>**/StepProtectionPersistenceTest.java</testInclude>
                                 <testInclude>**/UnifiedProtectionPolicyTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
+                                <testInclude>**/ProtectionOrderServiceReduceOnlyTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeRoundServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeProtectionCoordinatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeRuntimeRecoveryCoordinatorTest.java</testInclude>
