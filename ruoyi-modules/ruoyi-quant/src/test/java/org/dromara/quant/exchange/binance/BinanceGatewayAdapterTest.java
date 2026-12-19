@@ -344,6 +344,22 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void nullableAlgoBooleanFieldsRemainUnknownWhenBinanceOmitsThem() {
+        var response = new QueryAllAlgoOrdersResponseInner();
+
+        assertNull(org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            BinanceGatewayAdapter.class, "nullableBoolean", response, "getReduceOnly"));
+        assertNull(org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            BinanceGatewayAdapter.class, "nullableBoolean", response, "getClosePosition"));
+
+        response.reduceOnly(false).closePosition(false);
+        assertEquals(Boolean.FALSE, org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            BinanceGatewayAdapter.class, "nullableBoolean", response, "getReduceOnly"));
+        assertEquals(Boolean.FALSE, org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            BinanceGatewayAdapter.class, "nullableBoolean", response, "getClosePosition"));
+    }
+
+    @Test
     void mapsOnlyExactRecentAlgoHistoryRecordAndConfirmsUntriggeredTerminalAsZeroFill() {
         QueryAllAlgoOrdersResponseInner other = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(11L).clientAlgoId("OTHER")
             .algoStatus("CANCELED").updateTime(1_760_760_000_000L);
