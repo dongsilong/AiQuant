@@ -510,7 +510,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             if (activeRound != null) {
                 handle.lastProcessedKline = klineOpenTime;
                 handle.latestEvaluatedSnapshot = null;
-                log.debug("双向策略同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
+                log.info("双向策略同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
                     handle.instance.id(), snapshot.symbol(), klineOpenTime, activeRound.getId(), activeRound.getStatus());
                 return;
             }
@@ -524,7 +524,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         } catch (QuantStrategyHedgeRoundService.ActiveRoundExistsException ex) {
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
-            log.debug("双向策略创建轮次时发现同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
+            log.info("双向策略创建轮次时发现同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
             return;
         } catch (RuntimeException ex) {
