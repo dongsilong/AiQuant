@@ -128,7 +128,8 @@ public class DualHedgeProtectionCloseRecoveryService {
         if (position == null || !Objects.equals(positionId, position.getId())
             || !Objects.equals(round.getCredentialId(), position.getCredentialId())
             || !round.getSymbol().equalsIgnoreCase(Objects.toString(position.getSymbol(), ""))
-            || !legKey.equalsIgnoreCase(Objects.toString(position.getPositionSide(), ""))) {
+            || !legKey.equalsIgnoreCase(Objects.toString(position.getPositionSide(), ""))
+            || position.getQuantity() == null || position.getQuantity().signum() < 0) {
             return null;
         }
         position.setProtectionCycleKey(state.getPositionCycleKey());
@@ -223,7 +224,18 @@ public class DualHedgeProtectionCloseRecoveryService {
             }
         }
 
-        QuantPositionMapper positionMapper = this.positionMapper;
+        List<QuantExecutionRecord> unresolved = executionRecordService.findUnresolvedByStrategyInstance(
+            candidate.instanceId());
+        for (QuantExecutionRecord execution : unresolved) {
+            if (!samePositionCycleClose(execution, candidate)) {
+                continue;
+            }
+            if (reservedClose == null || !Objects.equals(reservedClose.getId(), execution.getId())) {
+                return false;
+            }
+        }
+
+        // 与账户持仓同步保持 quant_position -> strategy_position_state 的行锁顺序。
         int positionUpdated = positionMapper.update(null, new LambdaUpdateWrapper<QuantPosition>()
             .eq(QuantPosition::getId, candidate.positionId())
             .eq(QuantPosition::getCredentialId, candidate.credentialId())
@@ -239,23 +251,12 @@ public class DualHedgeProtectionCloseRecoveryService {
         QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(
             candidate.instanceId(), candidate.legKey());
         if (!matchesCandidateState(state, candidate)) {
-            return false;
-        }
-
-        List<QuantExecutionRecord> unresolved = executionRecordService.findUnresolvedByStrategyInstance(
-            candidate.instanceId());
-        for (QuantExecutionRecord execution : unresolved) {
-            if (!samePositionCycleClose(execution, candidate)) {
-                continue;
-            }
-            if (reservedClose == null || !Objects.equals(reservedClose.getId(), execution.getId())) {
-                return false;
-            }
+            throw new IllegalStateException("保护成交恢复时策略持仓状态已并发变化，回滚本地持仓数量更新");
         }
 
         if (reservedClose != null && !executionRecordService.failReservedManualCloseAfterProtectionFill(
             reservedClose, "保护子订单已确认成交，尚未派发的本地平仓预留已终止")) {
-            return false;
+            throw new IllegalStateException("保护成交恢复无法原子终止未派发的本地平仓预留");
         }
 
         hedgePositionStateService.reconcileProtectionTriggeredClose(
