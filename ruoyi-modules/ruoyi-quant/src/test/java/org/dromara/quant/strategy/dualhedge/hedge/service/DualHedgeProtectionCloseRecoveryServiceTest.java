@@ -176,6 +176,39 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void doesNotTerminateReservationWhenClaimTokenHasNoLeaseDeadline() {
+        QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
+        QuantStrategyPositionState state = state("EXIT_PENDING", BigDecimal.ONE, "CLOSE", "local-close");
+        state.setPendingClientOrderId("local-client");
+        prepare(round, state, List.of(), BigDecimal.ONE);
+
+        QuantExecutionRecord reserved = new QuantExecutionRecord();
+        reserved.setId(99L);
+        reserved.setCredentialId(3L);
+        reserved.setStrategyId(4L);
+        reserved.setStrategyInstanceId(7L);
+        reserved.setSymbol("BTCUSDT");
+        reserved.setPositionId(22L);
+        reserved.setPositionCycleKey("short-cycle");
+        reserved.setTargetQuantity(BigDecimal.ONE);
+        reserved.setIdempotencyKey("local-close");
+        reserved.setClientOrderId("local-client");
+        reserved.setOperationType("CLOSE");
+        reserved.setExecutionStatus("RESERVED");
+        reserved.setClaimToken("claim-without-deadline");
+        reserved.setClaimUntil(null);
+        when(executions.findForUpdate(3L, "local-close")).thenReturn(reserved);
+
+        service.reconcile(7L);
+
+        verify(executions).findForUpdate(3L, "local-close");
+        verify(executions, never()).failReservedManualCloseAfterProtectionFill(any(), anyString());
+        verify(hedgeStates, never()).reconcileProtectionTriggeredClose(
+            anyLong(), anyString(), anyLong(), anyString(), anyString(), any(), anyInt(),
+            any(), any(), any(), any());
+    }
+
+    @Test
     void keepsTheRoundUnchangedWhenProtectionChildFillCannotBeProven() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
         QuantStrategyPositionState state = state("CLOSED", BigDecimal.ZERO, null, null);
