@@ -361,7 +361,8 @@ public class ExecutionRecordService {
             || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
             || record.getExchangeOrderId() != null
             || record.getExchangeOrderStatus() != null && !record.getExchangeOrderStatus().isBlank()
-            || record.getClaimUntil() != null && record.getClaimUntil().isAfter(now)) {
+            || record.getClaimToken() != null
+                && (record.getClaimUntil() == null || record.getClaimUntil().isAfter(now))) {
             return false;
         }
         String reason = message == null || message.isBlank()
