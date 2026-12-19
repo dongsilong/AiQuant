@@ -506,6 +506,14 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 : prepared;
             executionService.requireCurrentPreparationForRuntime(handle.instance.credentialId(), handle.symbol, currentPreparation);
             long computeEpoch = handle.context.requireCurrentComputeEpoch();
+            var activeRound = roundService.findActiveByScope(handle.instance.id(), snapshot.symbol());
+            if (activeRound != null) {
+                handle.lastProcessedKline = klineOpenTime;
+                handle.latestEvaluatedSnapshot = null;
+                log.debug("双向策略同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
+                    handle.instance.id(), snapshot.symbol(), klineOpenTime, activeRound.getId(), activeRound.getStatus());
+                return;
+            }
             round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
                 currentPreparation, evaluated, computeEpoch, handle.params);
             handle.lastProcessedKline = klineOpenTime;
@@ -513,6 +521,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             log.info("******  双向策略实时开仓 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
                 handle.instance.id(), snapshot.symbol(), evaluated.evaluation().currentPrice(),
                 evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
+        } catch (QuantStrategyHedgeRoundService.ActiveRoundExistsException ex) {
+            handle.lastProcessedKline = klineOpenTime;
+            handle.latestEvaluatedSnapshot = null;
+            log.debug("双向策略创建轮次时发现同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
+                handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
+            return;
         } catch (RuntimeException ex) {
             log.warn("******* 双向策略实时信号暂未创建开仓轮次，保留最新有效快照等待交易准备恢复 instanceId={} symbol={} klineOpenTime={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex);
