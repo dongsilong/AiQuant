@@ -118,24 +118,14 @@ class StrategyRuntimeSafetyTest {
     @Test
     void closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery() {
         var state = new QuantStrategyPositionState();
-        state.setRecoveryRequired(true);
-        state.setUnsafeRecovery(true);
-        assertFalse(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(state));
-
-        state.setProtectionUnsafeRecovery(true);
-        assertTrue(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(state));
-    }
-
-    @Test
-    void closedProtectionOnlyRecoveryIsDistinguishedFromUnresolvedLegacyState() {
-        QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setStatus("CLOSED");
-        state.setPositionQty(java.math.BigDecimal.ZERO);
+        state.setPositionQty(BigDecimal.ZERO);
         state.setRecoveryRequired(true);
         state.setProtectionRecoveryRequired(true);
         state.setOtherRecoveryRequired(false);
         state.setOtherUnsafeRecovery(false);
 
+        assertTrue(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(state));
         assertEquals("PROTECTION_CLEANUP_RECOVERY_REQUIRED",
             StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
         assertTrue(StrategyRuntimeDecisionService.shouldRequestEntryRecoveryVerification(state, false));
@@ -143,6 +133,13 @@ class StrategyRuntimeSafetyTest {
 
         state.setOtherRecoveryRequired(true);
         assertEquals("RECOVERY_REQUIRED", StrategyRuntimeDecisionService.entryRecoveryBlockCode(state));
+
+        var ordinaryRecovery = new QuantStrategyPositionState();
+        ordinaryRecovery.setRecoveryRequired(true);
+        ordinaryRecovery.setUnsafeRecovery(true);
+        assertFalse(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(ordinaryRecovery));
+        ordinaryRecovery.setProtectionUnsafeRecovery(true);
+        assertTrue(StrategyClosedProtectionCleanupRecoveryService.hasProtectionRecoverySource(ordinaryRecovery));
     }
 
     @Test
