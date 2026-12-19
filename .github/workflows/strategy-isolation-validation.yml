@@ -1985,6 +1985,7 @@ jobs:
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.notification.QuantTradeNotificationQueryMapperMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
           grep -q 'name="executesHedgeRoundQueriesAndLegStateCasStatementsAgainstMySql"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
+          grep -q 'name="reconcilesFlatOpenLegsWithExactOrderIdentityAndRoundVersionAgainstMySql"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapperMySqlIntegrationTest.xml &&
