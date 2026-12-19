@@ -278,6 +278,8 @@ public class ProtectionOrderJournalService {
         if (local.getStrategyId() == null || local.getStrategyId() <= 0 || local.getStrategyInstanceId() == null || local.getStrategyInstanceId() <= 0) {
             throw new IllegalStateException("保护单来源不完整，禁止分配成交");
         }
+        String protectionChildKey = "PROTECTION_CHILD:" + local.getId() + ":" + child.orderId();
+        String exchangePlaceholderKey = "EXCHANGE_ORDER:" + local.getSymbol() + ":" + child.orderId();
         QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, local.getCredentialId())
             .eq(QuantOrder::getSymbol, local.getSymbol()).eq(QuantOrder::getExchangeOrderId, child.orderId()).last("FOR UPDATE"));
         if (order == null) {
@@ -286,14 +288,17 @@ public class ProtectionOrderJournalService {
             order.setSymbol(local.getSymbol());
             order.setExchangeOrderId(child.orderId());
             order.setClientOrderId(child.clientOrderId());
-            order.setIdempotencyKey("PROTECTION_CHILD:" + local.getId() + ":" + child.orderId());
             order.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         } else if (!Objects.equals(order.getClientOrderId(), child.clientOrderId())
             || order.getStrategyId() != null && !order.getStrategyId().equals(local.getStrategyId())
             || order.getStrategyInstanceId() != null && !order.getStrategyInstanceId().equals(local.getStrategyInstanceId())
-            || order.getPositionSide() != null && !order.getPositionSide().equalsIgnoreCase(actual.positionSide())) {
-            throw new IllegalStateException("保护子订单已有冲突的策略归属，禁止覆盖");
+            || order.getPositionSide() != null && !order.getPositionSide().equalsIgnoreCase(actual.positionSide())
+            || order.getIdempotencyKey() != null && !order.getIdempotencyKey().equals(protectionChildKey)
+                && !order.getIdempotencyKey().equals(exchangePlaceholderKey)) {
+            throw new IllegalStateException("保护子订单已有冲突的策略归属或订单来源，禁止覆盖");
         }
+        // 交易所订单同步可能先创建 EXCHANGE_ORDER 占位键；精确 Algo/子单身份确认后升级为不可变保护子单来源。
+        order.setIdempotencyKey(protectionChildKey);
         order.setStrategyId(local.getStrategyId());
         order.setStrategyInstanceId(local.getStrategyInstanceId());
         order.setPositionSide(actual.positionSide());
