@@ -310,6 +310,7 @@ public class QuantStrategyHedgePositionLinkService {
             throw new IllegalStateException("无法取得完整账户持仓快照，拒绝推断策略腿已平仓");
         }
         int matchingRows = 0;
+        boolean matchingLegHasQuantity = false;
         for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
             if (snapshot == null || snapshot.symbol() == null || snapshot.symbol().isBlank()) {
                 throw new IllegalStateException("账户持仓快照包含缺少交易对身份的记录");
@@ -326,15 +327,13 @@ public class QuantStrategyHedgePositionLinkService {
             }
             if (legKey.equals(side)) {
                 matchingRows++;
-                if (snapshot.quantity().signum() != 0) {
-                    return false;
-                }
+                matchingLegHasQuantity |= snapshot.quantity().signum() != 0;
             }
         }
         if (matchingRows > 1) {
             throw new IllegalStateException("目标持仓方向在账户快照中重复出现，拒绝推断空仓");
         }
-        return true;
+        return !matchingLegHasQuantity;
     }
 
     private ConfirmedOpenPosition confirmedOpenExecution(QuantStrategyHedgeRound round, String legKey,
