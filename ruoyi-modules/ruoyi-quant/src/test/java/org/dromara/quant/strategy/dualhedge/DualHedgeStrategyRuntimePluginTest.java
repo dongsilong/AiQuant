@@ -248,7 +248,7 @@ class DualHedgeStrategyRuntimePluginTest {
             new java.math.BigDecimal("45"), true);
         callback.getValue().accept(new DualHedgeSignalSession.EvaluatedSnapshot(nextSnapshot, nextEvaluation));
 
-        verify(roundService).findActiveByScope(11L, "BTCUSDT");
+        verify(roundService, org.mockito.Mockito.times(2)).findActiveByScope(11L, "BTCUSDT");
         verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
 
