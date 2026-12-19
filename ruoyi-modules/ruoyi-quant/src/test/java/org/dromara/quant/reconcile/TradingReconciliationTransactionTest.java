@@ -568,11 +568,12 @@ class TradingReconciliationTransactionTest {
             order.setStatus("FILLED");
             order.setPositionSide("LONG");
             order.setOriginalQuantity(BigDecimal.ONE);
-            order.setExecutedQuantity(BigDecimal.ONE);
+            order.setExecutedQuantity(new BigDecimal("0.7"));
             order.setExchangeCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(200));
             order.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(201));
             order.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(200).minusSeconds(5));
             when(orders.selectOne(any())).thenReturn(order);
+            when(orders.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
             Instant exchangeCreatedAt = Instant.now().minus(java.time.Duration.ofDays(2));
             Instant exchangeUpdatedAt = exchangeCreatedAt.plusSeconds(2);
             var exchangeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "QOPEN_test", "BUY", "MARKET",
@@ -588,6 +589,8 @@ class TradingReconciliationTransactionTest {
             when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
 
             assertEquals(1, reconciliation.reconcileOrderFills(testnet, "BTCUSDT", 1001L));
+            assertEquals(BigDecimal.ONE, order.getExecutedQuantity());
+            verify(orders).mergeExchangeFactIfMonotonic(any());
 
             verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"));
             var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
