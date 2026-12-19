@@ -173,11 +173,11 @@ class ProtectionOrderJournalServiceTest {
         var previous = local();
         previous.setStatus("FINISHED");
         previous.setExecutedQuantity(new BigDecimal("0.4"));
-        previous.setClientOrderId("child-client");
+        previous.setClientOrderId("previous-algo-client");
 
         var child = new QuantOrder();
         child.setExchangeOrderId(91L);
-        child.setClientOrderId("child-client");
+        child.setClientOrderId("exchange-generated-child-id");
         child.setIdempotencyKey("PROTECTION_CHILD:71:91");
         child.setStatus("CANCELED");
         child.setPositionSide("LONG");
@@ -196,6 +196,36 @@ class ProtectionOrderJournalServiceTest {
         assertEquals(0, executed.compareTo(new BigDecimal("0.4")));
     }
 
+    @Test
+    void priorProtectionExecutedAfterRejectsChildWithoutExactParentOrderIdentityKey() {
+        var current = local();
+        current.setId(72L);
+        current.setClientOrderId("current-algo");
+        var previous = local();
+        previous.setStatus("FINISHED");
+        previous.setExecutedQuantity(new BigDecimal("0.4"));
+        previous.setClientOrderId("previous-algo-client");
+
+        var child = new QuantOrder();
+        child.setExchangeOrderId(91L);
+        child.setClientOrderId("exchange-generated-child-id");
+        child.setIdempotencyKey("PROTECTION_CHILD:999:91");
+        child.setStatus("CANCELED");
+        child.setPositionSide("LONG");
+        child.setReduceOnly(true);
+        child.setClosePosition(null);
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(new BigDecimal("0.4"));
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setSide("SELL");
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(previous),
+            Instant.parse("2026-12-06T01:00:00Z"));
+
+        assertEquals(0, executed.compareTo(BigDecimal.ZERO));
+    }
     @Test
     void confirmedFillReturnsEveryExactChildOrderForAnAggregatedPositionDecrease() {
         var first = local();
