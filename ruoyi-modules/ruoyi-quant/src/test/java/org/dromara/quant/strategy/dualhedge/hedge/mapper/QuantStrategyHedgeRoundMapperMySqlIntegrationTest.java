@@ -83,7 +83,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
         insertRound(SIGNAL_ABORT_ROUND_ID, "xml-query-hedge-signal-abort", 92005L, "XMLQUERYHEDGEF",
             "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
         insertRound(PROTECTION_ROUND_ID, "xml-query-hedge-protection", 92006L, "XMLQUERYHEDGEG",
-            "OPEN", "OPEN", "OPEN", null, null, null, null, null, null);
+            "OPENING", "OPEN", "OPEN", null, null, null, null, null, null);
         jdbc.update("UPDATE quant_strategy_hedge_round SET long_position_id=703, short_position_id=704 WHERE id=?",
             PROTECTION_ROUND_ID);
 
