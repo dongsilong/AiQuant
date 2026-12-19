@@ -216,6 +216,21 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    /** 保护 Algo 的子订单成交及持仓剩余数量已由公共保护账本核验后，同步双向轮次腿。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void reconcileProtectionTriggeredLeg(Long roundId, String legKey, Long positionId,
+                                                 String legStatus, Integer expectedVersion) {
+        if (roundId == null || positionId == null || expectedVersion == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))
+            || !("OPEN".equals(legStatus) || "CLOSED".equals(legStatus))) {
+            throw new IllegalArgumentException("保护成交后的双向轮次同步参数无效");
+        }
+        if (mapper.reconcileProtectionTriggeredLeg(roundId, legKey, positionId, legStatus,
+            expectedVersion, LocalDateTime.now()) != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
     /** 应与持仓结算处于同一事务；只允许已确认平仓腿回到 OPEN 或进入 CLOSED。 */
     @Transactional(rollbackFor = Exception.class)
     public void settleLegClose(Long roundId, String legKey, Long positionId, String legStatus, Integer expectedVersion) {
