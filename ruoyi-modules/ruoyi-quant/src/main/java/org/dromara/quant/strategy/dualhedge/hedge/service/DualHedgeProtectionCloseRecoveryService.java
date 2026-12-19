@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -42,6 +43,7 @@ public class DualHedgeProtectionCloseRecoveryService {
     private final StrategyPositionStateService positionStateService;
     private final DualHedgePositionStateService hedgePositionStateService;
     private final ExecutionRecordService executionRecordService;
+    private final StrategyFillAllocationMapper fillAllocationMapper;
     private final StrategyRuntimeExecutionCapability executionService;
     private final StrategyProtectionCapability protectionService;
     private final QuantPositionMapper positionMapper;
@@ -52,6 +54,7 @@ public class DualHedgeProtectionCloseRecoveryService {
             StrategyPositionStateService positionStateService,
             DualHedgePositionStateService hedgePositionStateService,
             ExecutionRecordService executionRecordService,
+            StrategyFillAllocationMapper fillAllocationMapper,
             StrategyRuntimeExecutionCapability executionService,
             StrategyProtectionCapability protectionService,
             QuantPositionMapper positionMapper,
@@ -60,6 +63,7 @@ public class DualHedgeProtectionCloseRecoveryService {
         this.positionStateService = positionStateService;
         this.hedgePositionStateService = hedgePositionStateService;
         this.executionRecordService = executionRecordService;
+        this.fillAllocationMapper = fillAllocationMapper;
         this.executionService = executionService;
         this.protectionService = protectionService;
         this.positionMapper = positionMapper;
@@ -176,6 +180,16 @@ public class DualHedgeProtectionCloseRecoveryService {
             || remainingQuantity.compareTo(initialQuantity.subtract(firstTakeProfitExecuted)) > 0) {
             return null;
         }
+        var cycleFills = fillAllocationMapper.summarizeHedgePositionCycleFills(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            legKey, state.getPositionCycleKey());
+        if (cycleFills == null || number(cycleFills.get("invalid_role_count")) != 0
+            || !(cycleFills.get("open_qty") instanceof BigDecimal openQuantity)
+            || !(cycleFills.get("close_qty") instanceof BigDecimal localCloseQuantity)
+            || openQuantity.compareTo(initialQuantity) != 0
+            || localCloseQuantity.signum() < 0 || localCloseQuantity.compareTo(openQuantity) > 0) {
+            return null;
+        }
         if ("CLOSED".equals(state.getStatus()) && remainingQuantity.signum() != 0) {
             return null;
         }
@@ -188,8 +202,8 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
-        // 双向策略的 FIRST_TAKE_PROFIT 是本地 CLOSE；保护 Algo 的成交总量需扣除该已结算数量。
-        BigDecimal expectedProtectionExecuted = initialQuantity.subtract(firstTakeProfitExecuted).subtract(remainingQuantity);
+        // 成交分配只包含策略本地 OPEN/CLOSE；保护子单单独记账，因此用周期总成交净额求保护成交累计量。
+        BigDecimal expectedProtectionExecuted = openQuantity.subtract(localCloseQuantity).subtract(remainingQuantity);
         if (expectedProtectionExecuted.signum() <= 0 || state.getOpenedAt() == null) {
             return null;
         }
@@ -286,6 +300,10 @@ public class DualHedgeProtectionCloseRecoveryService {
             candidate.roundId(), candidate.legKey(), candidate.positionId(),
             candidate.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN", round.getVersion());
         return true;
+    }
+
+    private static long number(Object value) {
+        return value instanceof Number number ? number.longValue() : -1L;
     }
 
     private static boolean validState(QuantStrategyPositionState state, QuantStrategyHedgeRound round,
