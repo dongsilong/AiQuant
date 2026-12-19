@@ -311,8 +311,8 @@ public class DualHedgePositionStateService {
         state.setPendingClientOrderId(null);
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
-        state.setRecoveryRequired(remainingQuantity.signum() == 0);
-        state.setProtectionRecoveryRequired(remainingQuantity.signum() == 0);
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
         state.setVersion(expectedVersion + 1);
         return state;
     }
