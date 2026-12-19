@@ -160,6 +160,17 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void protectionTriggeredStateSqlUsesPendingIdentityAndVersionCas() throws java.io.IOException {
+        var sql = MapperXmlTestSupport.statement("reconcileProtectionTriggeredClose");
+        assertTrue(sql.contains("version=#{version}"));
+        assertTrue(sql.contains("position_qty=#{expectedPositionQty}"));
+        assertTrue(sql.contains("pending_action <=> #{pendingAction}"));
+        assertTrue(sql.contains("pending_idempotency_key <=> #{pendingIdempotencyKey}"));
+        assertTrue(sql.contains("pending_order_id IS NULL"));
+        assertTrue(sql.contains("status IN ('OPEN','CLOSED','EXIT_PENDING')"));
+    }
+
+    @Test
     void failedUnsentOpenClearsOnlyExactPendingHedgeLeg() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setInstanceId(7L);
