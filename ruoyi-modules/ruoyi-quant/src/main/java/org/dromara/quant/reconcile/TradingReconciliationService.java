@@ -1189,9 +1189,11 @@ public class TradingReconciliationService {
         Instant from = exchangeOrder.createTime();
         Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
         Duration lifecycle = Duration.between(from, to);
-        if (from.isAfter(to) || lifecycle.compareTo(Duration.ofDays(90)) > 0) {
-            throw new IllegalStateException("订单生命周期超出 Binance 成交历史安全查询范围 orderId=" + exchangeOrderId
-                + " rangeStart=" + from + " rangeEnd=" + to + " duration=" + lifecycle);
+        Instant earliestRetainedFillTime = to.atZone(ZoneOffset.UTC).minusMonths(3).toInstant();
+        if (from.isAfter(to) || from.isBefore(earliestRetainedFillTime)) {
+            throw new IllegalStateException("订单生命周期超出 Binance 最近三个月成交历史安全查询范围 orderId=" + exchangeOrderId
+                + " rangeStart=" + from + " earliestRetainedTime=" + earliestRetainedFillTime
+                + " rangeEnd=" + to + " duration=" + lifecycle);
         }
         Instant orderUpdatedAt = exchangeOrder.updateTime() == null ? to : exchangeOrder.updateTime();
         if (orderUpdatedAt.isBefore(from)) {
