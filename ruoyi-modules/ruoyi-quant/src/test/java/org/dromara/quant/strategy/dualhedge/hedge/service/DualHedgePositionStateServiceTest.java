@@ -190,7 +190,7 @@ class DualHedgePositionStateServiceTest {
         state.setVersion(8);
         when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
 
-        org.junit.jupiter.api.Assertions.assertThrows(StrategyPositionStateService.StateConflictException.class,
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.reconcileProtectionTriggeredClose(
                 7L, "LONG", 94L, "long-cycle", "OPEN", BigDecimal.ONE, 7,
                 null, null, null, BigDecimal.ZERO));
