@@ -132,7 +132,8 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         service.reconcile(7L);
 
         verify(protections).confirmedFillSince(
-            eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), eq(BigDecimal.ONE));
+            eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
+            argThat((BigDecimal quantity) -> quantity != null && quantity.compareTo(BigDecimal.ONE) == 0));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
             7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2.3"), 3,
             null, null, null, new BigDecimal("1.3"));
