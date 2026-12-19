@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
