@@ -249,6 +249,18 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void rejectsExplicitClosePositionForQuantityBasedProtection() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, false, true);
+
+        assertFalse((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, actual));
+    }
+
+    @Test
     void oneWayProtectionIdentityRequiresReduceOnly() {
         QuantProtectionOrder local = order();
         var missingReduceOnly = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
