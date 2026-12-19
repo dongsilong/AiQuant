@@ -53,6 +53,29 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void findsActiveRoundByExactInstanceAndSymbolScope() {
+        var expected = validRound();
+        expected.setStatus("OPEN");
+        when(mapper.findActiveByScope(2L, "BTCUSDT")).thenReturn(expected);
+
+        assertSame(expected, service.findActiveByScope(2L, "BTCUSDT"));
+        assertNull(service.findActiveByScope(null, "BTCUSDT"));
+        assertNull(service.findActiveByScope(2L, " "));
+
+        verify(mapper).findActiveByScope(2L, "BTCUSDT");
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void activeRoundScopeQueryUsesTheGeneratedUniqueScopeKey() throws Exception {
+        var sql = MapperXmlTestSupport.statement("findActiveByScope");
+
+        assertTrue(sql.contains("active_scope_key = CONCAT"));
+        assertTrue(sql.contains("UPPER(#{symbol})"));
+        assertTrue(sql.contains("LIMIT 1"));
+    }
+
+    @Test
     void findsOnlyUnfinishedRoundsForTheRequestedInstance() {
         var expected = java.util.List.of(validRound());
         when(mapper.findUnfinishedByInstance(2L)).thenReturn(expected);
@@ -490,10 +513,30 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
-    void activeScopeConflictWithoutMatchingRoundKeyFailsClosed() {
+    void activeScopeConflictWithoutMatchingRoundKeyIsClassifiedAsExistingRound() {
         var requested = validRound();
-        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        var active = validRound();
+        active.setId(99L);
+        active.setHedgeRoundKey("existing-round");
+        active.setStatus("OPEN");
+        doThrow(new DuplicateKeyException("duplicate")).when(mapper).insert(requested);
         when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(null);
+        when(mapper.findActiveByScope(2L, "BTCUSDT")).thenReturn(active);
+
+        var exception = assertThrows(QuantStrategyHedgeRoundService.ActiveRoundExistsException.class,
+            () -> service.create(requested));
+
+        assertEquals(99L, exception.getRoundId());
+        assertEquals("OPEN", exception.getStatus());
+        verify(mapper).findActiveByScope(2L, "BTCUSDT");
+    }
+
+    @Test
+    void unrelatedDuplicateConstraintWithoutActiveRoundStillFailsClosed() {
+        var requested = validRound();
+        doThrow(new DuplicateKeyException("duplicate")).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(null);
+        when(mapper.findActiveByScope(2L, "BTCUSDT")).thenReturn(null);
 
         assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
             () -> service.create(requested));
