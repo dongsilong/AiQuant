@@ -32,6 +32,26 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    public static final class ActiveRoundExistsException extends IllegalStateException {
+        private final Long roundId;
+        private final String status;
+
+        public ActiveRoundExistsException(QuantStrategyHedgeRound existing) {
+            super("双向策略同一实例和交易对已有未结束轮次: roundId="
+                + existing.getId() + ", status=" + existing.getStatus());
+            this.roundId = existing.getId();
+            this.status = existing.getStatus();
+        }
+
+        public Long getRoundId() {
+            return roundId;
+        }
+
+        public String getStatus() {
+            return status;
+        }
+    }
+
     private static final Set<String> ROUND_STATUSES = Set.of(
         "SIGNAL_READY", "OPENING", "DEGRADED", "OPEN", "CLOSING", "CLOSED", "ABORTED");
     private static final Set<String> LEG_STATUSES = Set.of(
@@ -90,6 +110,14 @@ public class QuantStrategyHedgeRoundService {
         return round;
     }
 
+    /** 查询指定实例、交易对当前未结束的轮次；与数据库活动范围唯一约束保持同一判定口径。 */
+    public QuantStrategyHedgeRound findActiveByScope(Long instanceId, String symbol) {
+        if (instanceId == null || symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return mapper.findActiveByScope(instanceId, symbol.trim());
+    }
+
     /** 查询指定实例尚未结束的轮次，供Runtime接管前核对两条腿的持仓事实。 */
     public java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(Long instanceId) {
         return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
@@ -131,6 +159,10 @@ public class QuantStrategyHedgeRoundService {
             QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
             if (existing != null && sameCreationIdentity(existing, round)) {
                 return existing;
+            }
+            QuantStrategyHedgeRound active = mapper.findActiveByScope(round.getInstanceId(), round.getSymbol());
+            if (active != null) {
+                throw new ActiveRoundExistsException(active);
             }
             throw new RoundCreationConflictException(round.getHedgeRoundKey());
         }
