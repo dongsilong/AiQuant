@@ -277,6 +277,12 @@ public class DualHedgePositionStateService {
             || !java.util.Objects.equals(pendingIdempotencyKey, state.getPendingIdempotencyKey())
             || !java.util.Objects.equals(pendingClientOrderId, state.getPendingClientOrderId())
             || state.getPendingOrderId() != null
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getRecoveryRequired())
+                && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
             || expectedStatus.equals("CLOSED") && expectedPositionQty.signum() != 0
             || expectedStatus.equals("OPEN") && pendingAction != null
             || expectedStatus.equals("EXIT_PENDING")
@@ -306,11 +312,7 @@ public class DualHedgePositionStateService {
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
         state.setRecoveryRequired(remainingQuantity.signum() == 0);
-        state.setUnsafeRecovery(false);
-        state.setOtherRecoveryRequired(false);
-        state.setOtherUnsafeRecovery(false);
         state.setProtectionRecoveryRequired(remainingQuantity.signum() == 0);
-        state.setProtectionUnsafeRecovery(false);
         state.setVersion(expectedVersion + 1);
         return state;
     }
