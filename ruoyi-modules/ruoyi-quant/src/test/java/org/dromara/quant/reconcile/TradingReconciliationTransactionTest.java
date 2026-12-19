@@ -574,7 +574,8 @@ class TradingReconciliationTransactionTest {
             order.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(200).minusSeconds(5));
             when(orders.selectOne(any())).thenReturn(order);
             when(orders.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
-            Instant exchangeCreatedAt = Instant.now().minus(java.time.Duration.ofDays(2));
+            Instant exchangeCreatedAt = Instant.ofEpochMilli(
+                Instant.now().minus(java.time.Duration.ofDays(2)).toEpochMilli());
             Instant exchangeUpdatedAt = exchangeCreatedAt.plusSeconds(2);
             var exchangeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "QOPEN_test", "BUY", "MARKET",
                 "FILLED", BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, exchangeUpdatedAt,
