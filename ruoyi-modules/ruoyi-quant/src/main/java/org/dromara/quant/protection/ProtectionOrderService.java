@@ -1565,7 +1565,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             && expectedSide.equalsIgnoreCase(actual.side())
             && ("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
             && matchesReduceOnly(actual.positionSide(), actual.reduceOnly())
-            && Boolean.FALSE.equals(actual.closePosition());
+            // closePosition is nullable in Binance's QueryAlgoOrderResponse. For quantity-based
+            // orders, an omitted default-false field is valid; an explicit close-all remains invalid.
+            && !Boolean.TRUE.equals(actual.closePosition());
     }
 
     private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential, Set<String> allowedStatuses,
@@ -1763,6 +1765,14 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         boolean matching = matchesProtectionIdentity(local, actual);
         if (!matching) {
+            log.error("Binance保护单参数与本地意图不一致 credentialId={} symbol={} algoId={} clientAlgoId={} "
+                    + "localType={} exchangeType={} localSide={} exchangeSide={} localPositionSide={} exchangePositionSide={} "
+                    + "localQuantity={} exchangeQuantity={} localTriggerPrice={} exchangeTriggerPrice={} "
+                    + "exchangeReduceOnly={} exchangeClosePosition={}",
+                credentialId, local.getSymbol(), actual.algoId(), local.getClientOrderId(),
+                local.getOrderType(), actual.type(), expectedProtectionSide(local.getPositionSide()), actual.side(),
+                local.getPositionSide(), actual.positionSide(), local.getQuantity(), actual.quantity(),
+                local.getStopPrice(), actual.triggerPrice(), actual.reduceOnly(), actual.closePosition());
             throw new IllegalStateException("Binance 保护单字段与持久化意图不一致");
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
