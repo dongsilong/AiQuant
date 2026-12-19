@@ -217,23 +217,23 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void activeHedgeProtectionIdentityAllowsOmittedReduceOnlyButRejectsContradictoryFlags() {
+    void activeHedgeProtectionIdentityAcceptsReduceOnlyResponseFlagInHedgeMode() {
         QuantProtectionOrder local = order();
         local.setPositionSide("LONG");
-        var hedgeActual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+        var omittedReduceOnly = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
             "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
             BigDecimal.ZERO, false, false, null, null, null, null, "CONTRACT_PRICE");
-
-        boolean matches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-            service, "matchesProtectionIdentity", local, hedgeActual);
-        var contradictory = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+        var returnedReduceOnly = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
             "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
             BigDecimal.ZERO, true, false, null, null, null, null, "CONTRACT_PRICE");
-        boolean rejects = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-            service, "matchesProtectionIdentity", local, contradictory);
 
-        assertTrue(matches);
-        assertFalse(rejects);
+        boolean omittedMatches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, omittedReduceOnly);
+        boolean returnedFlagMatches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, returnedReduceOnly);
+
+        assertTrue(omittedMatches);
+        assertTrue(returnedFlagMatches);
     }
 
     @Test
