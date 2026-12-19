@@ -66,6 +66,77 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void reservesRiskReducingCloseWhenOnlyProtectionRecoveryIsPending() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(16L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(96L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setVersion(9);
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setProtectionUnsafeRecovery(false);
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+        when(mapper.reserveHedgeLegClose(eq(16L), eq(7L), eq("LONG"), eq(96L), eq("long-cycle"),
+            eq(9), eq("stop-close"), eq("client-stop-close"), eq(BigDecimal.ONE),
+            eq("CLOSE"), any())).thenReturn(1);
+
+        QuantStrategyPositionState reserved = service.reserveHedgeLegClose(
+            7L, "LONG", 96L, "long-cycle", BigDecimal.ONE, "stop-close", "client-stop-close");
+
+        assertEquals("EXIT_PENDING", reserved.getStatus());
+        assertEquals("CLOSE", reserved.getPendingAction());
+        assertEquals(10, reserved.getVersion());
+        verify(mapper).reserveHedgeLegClose(eq(16L), eq(7L), eq("LONG"), eq(96L), eq("long-cycle"),
+            eq(9), eq("stop-close"), eq("client-stop-close"), eq(BigDecimal.ONE), eq("CLOSE"), any());
+    }
+
+    @Test
+    void rejectsCloseWhenRecoveryIsNotLimitedToProtection() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(17L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(97L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setVersion(10);
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(false);
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.reserveHedgeLegClose(
+                7L, "LONG", 97L, "long-cycle", BigDecimal.ONE, "stop-close", "client-stop-close"));
+
+        verify(mapper, never()).reserveHedgeLegClose(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyInt(),
+            anyString(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void closeReservationSqlAllowsOnlyProtectionRecoveryAndNoUnsafeSource() throws java.io.IOException {
+        var sql = MapperXmlTestSupport.statement(
+            "mapper/quant/strategy/dualhedge/hedge/QuantStrategyHedgePositionStateMapper.xml",
+            "org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgePositionStateMapper",
+            "reserveHedgeLegClose");
+        assertTrue(sql.contains("(recovery_required='0' OR protection_recovery_required='1')"));
+        assertTrue(sql.contains("other_recovery_required='0'"));
+        assertTrue(sql.contains("other_unsafe_recovery='0'"));
+        assertTrue(sql.contains("unsafe_recovery='0'"));
+        assertTrue(sql.contains("protection_unsafe_recovery='0'"));
+    }
+
+    @Test
     void settlesOnlyVerifiedFirstTakeProfitExecutionQuantity() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(12L);
