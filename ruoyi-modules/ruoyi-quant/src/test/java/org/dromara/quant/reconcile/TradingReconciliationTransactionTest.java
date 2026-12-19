@@ -599,7 +599,7 @@ class TradingReconciliationTransactionTest {
             verify(gateway).queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), range.capture(), anyLong());
             assertEquals(exchangeCreatedAt, range.getValue().from());
             assertTrue(range.getValue().to().isAfter(range.getValue().from()));
-            assertTrue(range.getValue().to().isAfter(order.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC)));
+            assertTrue(range.getValue().to().isAfter(exchangeUpdatedAt));
         } finally {
             reconciliation.shutdownPositionSnapshotRetries();
         }
