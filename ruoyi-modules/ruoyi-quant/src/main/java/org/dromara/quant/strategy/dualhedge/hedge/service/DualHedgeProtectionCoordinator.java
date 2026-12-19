@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 双向轮次两条持仓腿的硬止损及双向阶梯保护协调入口。
@@ -34,6 +35,7 @@ public class DualHedgeProtectionCoordinator {
     private final StrategyPositionStateService positionStateService;
     private final StrategyRuntimeTradingAccess executionApplicationService;
     private final StrategyTradeNotificationCapability tradeNotifications;
+    private final QuantStrategyHedgeCloseService hedgeCloseService;
 
     /**
      * 只核实已有交易所硬止损，不创建、不替换、不重发任何订单。
@@ -111,6 +113,29 @@ public class DualHedgeProtectionCoordinator {
             positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
             return true;
         } catch (RuntimeException ex) {
+            if (exchangeProtectionApplicable && ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejected
+                && Integer.valueOf(-2021).equals(rejected.code())
+                && facts.state() != null && facts.state().getPositionCycleKey() != null
+                && !facts.state().getPositionCycleKey().isBlank()
+                && facts.state().getPositionQty() != null && facts.state().getPositionQty().signum() > 0
+                && position.getQuantity() != null
+                && facts.state().getPositionQty().compareTo(position.getQuantity()) == 0) {
+                try {
+                    String positionCycleKey = facts.state().getPositionCycleKey();
+                    String idempotencyKey = "dualhedge-stop-trigger:" + position.getId() + ":" + positionCycleKey;
+                    String clientOrderId = "QHST" + position.getId();
+                    hedgeCloseService.beginLegClose(roundId, legKey, position.getId(), positionCycleKey,
+                        facts.state().getPositionQty(), idempotencyKey, clientOrderId, "CLOSE");
+                    String reason = "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";
+                    tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
+                        roundId, legKey, position.getSymbol(), reason);
+                    log.error("双向策略止损条件已触发，保护单无法再挂入，已创建统一平仓预留 roundId={} legKey={} positionId={} clientOrderId={}",
+                        roundId, legKey, position.getId(), clientOrderId, ex);
+                    return false;
+                } catch (RuntimeException closeFailure) {
+                    ex.addSuppressed(closeFailure);
+                }
+            }
             if (exchangeProtectionApplicable) {
                 tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
                     roundId, legKey, position.getSymbol(), ex.getMessage());
