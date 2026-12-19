@@ -35,7 +35,7 @@ import java.util.Set;
 public class DualHedgeProtectionCloseRecoveryService {
 
     private static final Set<String> RUN_MODES = Set.of("LIVE", "TESTNET");
-    private static final Set<String> ROUND_STATUSES = Set.of("OPEN", "DEGRADED", "CLOSING");
+    private static final Set<String> ROUND_STATUSES = Set.of("OPENING", "OPEN", "DEGRADED", "CLOSING");
     private static final Set<String> LEG_STATUSES = Set.of("OPEN", "CLOSING");
 
     private final QuantStrategyHedgeRoundService roundService;
