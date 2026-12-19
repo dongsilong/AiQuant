@@ -2103,6 +2103,7 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           grep -q 'name="reconcilesAConfirmedFullProtectionCloseIntoThePositionLegAndRound"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           grep -q 'name="reconcilesPartialProtectionFillUsingCurrentExchangeRemainder"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
+          grep -q 'name="terminatesAnExpiredUnsentCloseReservationAfterExactProtectionFillIsProven"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
