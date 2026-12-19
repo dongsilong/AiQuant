@@ -633,6 +633,30 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void externalProtectionSnapshotPersistsWorkingTypeDuringAccountReconciliation() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            when(positions.selectList(any())).thenReturn(List.of());
+            when(protection.selectOne(any())).thenReturn(null);
+            when(protection.insert(any(org.dromara.quant.protection.domain.QuantProtectionOrder.class))).thenReturn(1);
+            var snapshot = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QHARD_external", "NEW",
+                "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+                null, true, false, null, null, Instant.now(), null, "MARK_PRICE");
+
+            int unmatched = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                reconciliation, "syncProtectionOrders", credential(), "BTCUSDT", List.of(), List.of(snapshot));
+
+            var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.protection.domain.QuantProtectionOrder.class);
+            verify(protection).insert(inserted.capture());
+            assertEquals("MARK_PRICE", inserted.getValue().getWorkingType());
+            assertEquals("EXCHANGE_CONDITIONAL", inserted.getValue().getProtectionType());
+            assertEquals(1, unmatched);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void staleOpenProtectionSnapshotCannotOverwriteFrozenIntentOrTerminalState() {
         var local = new org.dromara.quant.protection.domain.QuantProtectionOrder();
         local.setId(71L);
