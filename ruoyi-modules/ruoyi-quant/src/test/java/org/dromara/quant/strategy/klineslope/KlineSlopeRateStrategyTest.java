@@ -186,8 +186,13 @@ class KlineSlopeRateStrategyTest {
 
         assertEquals("MA5_MA7_DIRECTION_MISMATCH",
             strategy.entryMarketDataRejectionReason(Map.of(), opposite, EntrySignal.Direction.LONG));
-        assertEquals("MA5_MA7_DIRECTION_MISMATCH",
+        assertEquals(null,
             strategy.entryMarketDataRejectionReason(Map.of(), opposite, EntrySignal.Direction.SHORT));
+        StrategyMarketDataSnapshot oppositeForShort = new StrategyMarketDataSnapshot(
+            true, true, new BigDecimal("101.2"), new BigDecimal("101.0"), 7,
+            Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
+        assertEquals("MA5_MA7_DIRECTION_MISMATCH",
+            strategy.entryMarketDataRejectionReason(Map.of(), oppositeForShort, EntrySignal.Direction.SHORT));
         assertEquals("MA5_MA7_EQUAL",
             strategy.entryMarketDataRejectionReason(Map.of(), equal, EntrySignal.Direction.LONG));
         assertEquals("SNAPSHOT_NOT_READY",
