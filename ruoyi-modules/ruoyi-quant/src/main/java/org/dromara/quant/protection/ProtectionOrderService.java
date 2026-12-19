@@ -1333,6 +1333,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
             || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
             || local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())
+            || !expectedWorkingType(local).equalsIgnoreCase(Objects.toString(actual.workingType(), ""))
             || local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0
             || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || Boolean.TRUE.equals(actual.closePosition())
             || actual.quantity() == null || actual.quantity().signum() <= 0) {
@@ -1536,6 +1537,10 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /**
      * Persist exact exchange cancellation/trigger result before freeing any dispatch guard.
      */
+    private static String expectedWorkingType(QuantProtectionOrder local) {
+        return local.getWorkingType() == null ? "CONTRACT_PRICE" : local.getWorkingType();
+    }
+
     private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
         if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
             return Boolean.TRUE.equals(reduceOnly);
@@ -1561,6 +1566,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             && actual.algoId() != null && actual.algoId() > 0
             && (local.getExchangeOrderId() == null || local.getExchangeOrderId().equals(actual.algoId()))
             && local.getOrderType() != null && local.getOrderType().equalsIgnoreCase(actual.type())
+            && expectedWorkingType(local).equalsIgnoreCase(Objects.toString(actual.workingType(), ""))
             && local.getQuantity() != null && actual.quantity() != null && local.getQuantity().compareTo(actual.quantity()) == 0
             && local.getStopPrice() != null && actual.triggerPrice() != null && local.getStopPrice().compareTo(actual.triggerPrice()) == 0
             && expectedSide.equalsIgnoreCase(actual.side())
@@ -1770,19 +1776,20 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                     + "localClientAlgoId={} exchangeClientAlgoId={} localType={} exchangeType={} "
                     + "localPositionSide={} exchangePositionSide={} expectedOrderSide={} exchangeOrderSide={} "
                     + "localQuantity={} exchangeQuantity={} localTriggerPrice={} exchangeTriggerPrice={} "
-                    + "exchangeStatus={} exchangeReduceOnly={} exchangeClosePosition={}",
+                    + "localWorkingType={} exchangeWorkingType={} exchangeStatus={} exchangeReduceOnly={} exchangeClosePosition={}",
                 credentialId, local.getSymbol(), local.getExchangeOrderId(), actual.algoId(),
                 local.getClientOrderId(), actual.clientAlgoId(), local.getOrderType(), actual.type(),
                 local.getPositionSide(), actual.positionSide(),
                 "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL", actual.side(),
                 local.getQuantity(), actual.quantity(), local.getStopPrice(), actual.triggerPrice(),
-                actual.status(), actual.reduceOnly(), actual.closePosition());
+                expectedWorkingType(local), actual.workingType(), actual.status(), actual.reduceOnly(), actual.closePosition());
             throw new IllegalStateException("Binance 保护单字段与持久化意图不一致: symbol=" + local.getSymbol() + "/" + actual.symbol()
                 + ", side=" + ("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL") + "/" + actual.side()
                 + ", positionSide=" + local.getPositionSide() + "/" + actual.positionSide()
                 + ", orderType=" + local.getOrderType() + "/" + actual.type()
                 + ", quantity=" + local.getQuantity() + "/" + actual.quantity()
                 + ", triggerPrice=" + local.getStopPrice() + "/" + actual.triggerPrice()
+                + ", workingType=" + expectedWorkingType(local) + "/" + actual.workingType()
                 + ", reduceOnly=" + matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) + "/" + actual.reduceOnly()
                 + ", closePosition=false/" + actual.closePosition());
         }
@@ -1981,6 +1988,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || local.getExchangeOrderId() != null && !local.getExchangeOrderId().equals(actual.algoId())
             || !Objects.equals(local.getSymbol(), actual.symbol())
             || !sameTarget(local, actual.type(), actual.quantity(), actual.triggerPrice())
+            || !expectedWorkingType(local).equalsIgnoreCase(Objects.toString(actual.workingType(), ""))
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
             || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
             || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || Boolean.TRUE.equals(actual.closePosition())) {
