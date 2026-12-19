@@ -197,7 +197,7 @@ class DualHedgePositionStateServiceTest {
 
         verify(mapper, never()).reconcileProtectionTriggeredClose(
             anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyInt(), anyString(),
-            any(), any(), any(), any(), any(), anyBoolean(), any());
+            any(), any(), any(), any(), any(), any(), anyBoolean(), any());
     }
 
     @Test
