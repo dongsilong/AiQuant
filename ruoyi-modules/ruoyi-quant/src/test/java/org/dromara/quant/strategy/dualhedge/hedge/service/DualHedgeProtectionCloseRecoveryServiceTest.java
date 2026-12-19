@@ -52,6 +52,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
 
+        verify(positions).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
             7L, "LONG", 11L, "long-cycle", "CLOSED", BigDecimal.ZERO, 3,
             null, null, null, BigDecimal.ZERO);
@@ -72,6 +73,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
 
+        verify(positions).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
             7L, "SHORT", 22L, "short-cycle", "OPEN", new BigDecimal("2"), 3,
             null, null, null, new BigDecimal("1.4"));
@@ -133,6 +135,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
 
+        verify(positions, never()).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates, never()).reconcileProtectionTriggeredClose(
             anyLong(), anyString(), anyLong(), anyString(), anyString(), any(), anyInt(),
             any(), any(), any(), any());
