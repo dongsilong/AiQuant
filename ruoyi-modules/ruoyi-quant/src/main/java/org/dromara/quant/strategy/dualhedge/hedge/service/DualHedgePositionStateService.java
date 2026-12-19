@@ -231,7 +231,12 @@ public class DualHedgePositionStateService {
         }
         if (!"OPEN".equals(state.getStatus()) || state.getPositionQty() == null
             || state.getPositionQty().compareTo(targetQuantity) < 0 || state.getPendingAction() != null
-            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            || (Boolean.TRUE.equals(state.getRecoveryRequired())
+                && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
             throw new IllegalStateException("双腿持仓当前状态不允许发起新的平仓意图");
         }
         Integer version = state.getVersion();
