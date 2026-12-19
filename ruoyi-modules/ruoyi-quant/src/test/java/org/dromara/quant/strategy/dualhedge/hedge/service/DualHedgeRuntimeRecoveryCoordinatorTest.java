@@ -26,11 +26,14 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     private final DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
     private final DualHedgeCloseReservationConsumer closeReservations =
         mock(DualHedgeCloseReservationConsumer.class);
+    private final DualHedgeProtectionCloseRecoveryService protectionCloseRecovery =
+        mock(DualHedgeProtectionCloseRecoveryService.class);
     private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
     private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
     private final StrategyRuntimeExecutionCapability executionCapability = mock(StrategyRuntimeExecutionCapability.class);
     private final DualHedgeRuntimeRecoveryCoordinator coordinator =
-        new DualHedgeRuntimeRecoveryCoordinator(executions, positions, orders, rounds, recovery, settlement, protection, closeReservations, opening, admission);
+        new DualHedgeRuntimeRecoveryCoordinator(executions, positions, orders, rounds, recovery, settlement, protection,
+            closeReservations, protectionCloseRecovery, opening, admission);
 
     DualHedgeRuntimeRecoveryCoordinatorTest() {
         coordinator.setExecutionCapability(executionCapability);
