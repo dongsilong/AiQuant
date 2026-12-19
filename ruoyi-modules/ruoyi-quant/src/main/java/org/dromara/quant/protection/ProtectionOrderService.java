@@ -1333,7 +1333,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
             || local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())
             || local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0
-            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())
+            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || Boolean.TRUE.equals(actual.closePosition())
             || actual.quantity() == null || actual.quantity().signum() <= 0) {
             throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致");
         }
@@ -1371,7 +1371,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || actual.executedQuantity() == null || actual.executedQuantity().compareTo(childExecuted) != 0
             || !Objects.equals(actual.positionSide(), child.positionSide())
             || child.averagePrice() == null || child.averagePrice().signum() <= 0
-            || !matchesReduceOnly(child.positionSide(), child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
+            || !matchesReduceOnly(child.positionSide(), child.reduceOnly()) || Boolean.TRUE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单未能证明身份一致且成交子单已终结");
         }
         if (protectionJournal != null) {
@@ -1972,7 +1972,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || !sameTarget(local, actual.type(), actual.quantity(), actual.triggerPrice())
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
             || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
-            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())) {
+            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || Boolean.TRUE.equals(actual.closePosition())) {
             throw new IllegalStateException("复用的首止盈交易所快照与本地保护单身份或参数不一致");
         }
         if (decisionLogs != null) {
