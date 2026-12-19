@@ -94,7 +94,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             new BigDecimal("0.8"));
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "LONG", "long-cycle"))
             .thenReturn(java.util.Map.of("invalid_role_count", 0L,
-                "open_qty", new BigDecimal("3"), "close_qty", new BigDecimal("0.5")));
+                "open_qty", new BigDecimal("3"), "local_close_qty", new BigDecimal("0.5")));
 
         service.reconcile(7L);
 
@@ -116,7 +116,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             BigDecimal.ONE);
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "LONG", "long-cycle"))
             .thenReturn(java.util.Map.of("invalid_role_count", 0L,
-                "open_qty", new BigDecimal("3"), "close_qty", new BigDecimal("0.7")));
+                "open_qty", new BigDecimal("3"), "local_close_qty", new BigDecimal("0.7")));
 
         service.reconcile(7L);
 
@@ -142,7 +142,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             eq(BigDecimal.ONE))).thenReturn(protectionFill(BigDecimal.ONE));
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "SHORT", "short-cycle"))
             .thenReturn(java.util.Map.of("invalid_role_count", 0L,
-                "open_qty", BigDecimal.ONE, "close_qty", BigDecimal.ZERO));
+                "open_qty", BigDecimal.ONE, "local_close_qty", BigDecimal.ZERO));
         QuantExecutionRecord reserved = new QuantExecutionRecord();
         reserved.setId(99L);
         reserved.setCredentialId(3L);
@@ -303,7 +303,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", legKey,
             state.getPositionCycleKey())).thenReturn(java.util.Map.of(
                 "invalid_role_count", 0L, "open_qty", state.getInitialPositionQty(),
-                "close_qty", BigDecimal.ZERO));
+                "local_close_qty", BigDecimal.ZERO));
         when(rounds.findByIdForUpdate(51L)).thenReturn(round);
     }
 
