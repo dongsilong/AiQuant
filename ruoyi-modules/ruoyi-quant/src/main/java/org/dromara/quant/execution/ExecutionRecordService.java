@@ -347,6 +347,40 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 保护子订单已核实成交时，终止尚未派发且无有效领取者的本地平仓预留。
+     * 不处理 PENDING/UNKNOWN 或仍被消费线程持有的 RESERVED，避免覆盖在途交易所请求。
+     */
+    public boolean failReservedManualCloseAfterProtectionFill(QuantExecutionRecord record, String message) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getPositionId() == null
+            || record.getPositionCycleKey() == null || record.getTargetQuantity() == null
+            || record.getIdempotencyKey() == null || record.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || record.getExchangeOrderId() != null
+            || record.getExchangeOrderStatus() != null && !record.getExchangeOrderStatus().isBlank()
+            || record.getClaimUntil() != null && record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        String reason = message == null || message.isBlank()
+            ? "保护子订单已确认成交，未发送的本地平仓预留已终止" : message;
+        if (mapper.failReservedManualCloseAfterProtectionFill(record.getId(), record.getCredentialId(),
+            record.getStrategyId(), record.getStrategyInstanceId(), record.getSymbol(), record.getPositionId(),
+            record.getPositionCycleKey(), record.getTargetQuantity(), record.getIdempotencyKey(),
+            record.getClientOrderId(), reason, now) != 1) {
+            return false;
+        }
+        record.setExecutionStatus("FAILED");
+        record.setErrorMessage(reason);
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
+    /**
      * 在首次外部派发之前，将已领取的策略人工平仓命令原子升级为 PENDING。
      * 只有 claim token 仍有效且完整命令上下文完全匹配时，才允许进入订单恢复生命周期。
      */
