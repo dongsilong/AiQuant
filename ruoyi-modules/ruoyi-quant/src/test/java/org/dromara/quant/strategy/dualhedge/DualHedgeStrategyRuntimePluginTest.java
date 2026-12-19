@@ -233,6 +233,25 @@ class DualHedgeStrategyRuntimePluginTest {
         verify(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
         verify(roundService).abortSignalReady(88L);
 
+        var activeRound = mock(org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound.class);
+        when(activeRound.getId()).thenReturn(99L);
+        when(activeRound.getStatus()).thenReturn("OPEN");
+        when(roundService.findActiveByScope(11L, "BTCUSDT")).thenReturn(activeRound);
+        var nextReceivedAt = java.time.Instant.now();
+        var nextKlineOpenTime = nextReceivedAt.minusSeconds(5);
+        var nextSnapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT", "15m",
+            nextKlineOpenTime, new java.math.BigDecimal("101"), new java.math.BigDecimal("102"),
+            nextReceivedAt, nextReceivedAt, false, false);
+        var nextEvaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(nextKlineOpenTime,
+            new java.math.BigDecimal("102"), new java.math.BigDecimal("101"),
+            new java.math.BigDecimal("1"), new java.math.BigDecimal("45"),
+            new java.math.BigDecimal("45"), true);
+        callback.getValue().accept(new DualHedgeSignalSession.EvaluatedSnapshot(nextSnapshot, nextEvaluation));
+
+        verify(roundService).findActiveByScope(11L, "BTCUSDT");
+        verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.anyLong(), any());
+
         context.close();
     }
 
