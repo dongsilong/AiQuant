@@ -2163,7 +2163,7 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
           grep -q 'name="retryAfterPartialProjectionResubmitsEarlierFillForIdempotentProjection"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.service.StrategyPositionStateServiceTest.xml &&
-          grep -q 'name="flatSnapshotClosesCleanOpenStatesAcrossSingleAndHedgeLegs"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.service.StrategyPositionStateServiceTest.xml &&
+          grep -q 'name="flatSnapshotClosesHedgeLegsWithOnlyProtectionRecoveryAndPreservesCleanupGate"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.service.StrategyPositionStateServiceTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseMySqlIntegrationTest.xml &&
           grep -q 'name="expiredComputeLeaseTakeoverFencesPreviousNodeAndStaleReleaseCannotReleaseNewOwner"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseMySqlIntegrationTest.xml &&
           grep -q 'name="computeScopesAreIndependentByStrategyWhileTradeScopeRemainsShared"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseMySqlIntegrationTest.xml &&
