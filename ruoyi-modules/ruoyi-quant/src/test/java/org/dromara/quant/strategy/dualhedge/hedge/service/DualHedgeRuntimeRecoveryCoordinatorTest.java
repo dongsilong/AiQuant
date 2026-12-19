@@ -328,6 +328,38 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void startupContinuesNormalOpenLegRecoveryWhenTheExchangeSnapshotShowsItIsStillOpen() {
+        QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setCredentialId(9L);
+        openingRound.setStrategyId(4L);
+        openingRound.setSymbol("BTCUSDT");
+        openingRound.setVersion(3);
+        openingRound.setLongOrderId(201L);
+        openingRound.setLongIdempotencyKey("long-open-key");
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, List.of(openingRound), List.of());
+        var openPosition = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", java.math.BigDecimal.ONE, new java.math.BigDecimal("100"),
+            new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+            java.math.BigDecimal.TEN, 10, null, null);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
+        when(rounds.findById(11L)).thenReturn(openingRound);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
+        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of(openPosition));
+        when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of(openPosition))).thenReturn(false);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(201L));
+        when(executionCapability.reconcileOrderFillsForRuntime(9L, "BTCUSDT", 201L)).thenReturn(2);
+        when(admission.inspect(7L)).thenReturn(inspection);
+
+        coordinator.recoverBeforeAdmission(7L);
+
+        verify(positionLink).reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of(openPosition));
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+    }
+
+    @Test
     void startupKeepsAnUnlinkedOpenLegBlockedWhenTheFullExchangeSnapshotIsUnavailable() {
         QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
         openingRound.setCredentialId(9L);
