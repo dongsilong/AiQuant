@@ -1178,8 +1178,8 @@ public class TradingReconciliationService {
             || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
             || order.getClientOrderId() != null && !order.getClientOrderId().equals(exchangeOrder.clientOrderId())
             || exchangeOrder.createTime() == null
-            || exchangeOrder.executedQuantity() == null
-            || exchangeOrder.executedQuantity().compareTo(order.getExecutedQuantity()) != 0) {
+            || exchangeOrder.executedQuantity() == null || exchangeOrder.executedQuantity().signum() <= 0
+            || exchangeOrder.executedQuantity().compareTo(order.getExecutedQuantity()) < 0) {
             throw new IllegalStateException("Binance 精确订单事实与本地成交订单身份、创建时间或累计成交数量不一致，暂缓成交补偿 orderId="
                 + exchangeOrderId + " localClientOrderId=" + order.getClientOrderId()
                 + " exchangeClientOrderId=" + (exchangeOrder == null ? null : exchangeOrder.clientOrderId())
@@ -1217,16 +1217,33 @@ public class TradingReconciliationService {
             }
             total = total.add(fill.quantity());
         }
-        if (total.compareTo(order.getExecutedQuantity()) != 0) {
-            throw new IllegalStateException("交易所成交明细合计与订单累计成交数量不一致");
+        if (total.compareTo(exchangeOrder.executedQuantity()) != 0) {
+            throw new IllegalStateException("交易所成交明细合计与 Binance 精确订单累计成交数量不一致");
         }
         transaction.executeWithoutResult(status -> {
+            syncOrders(credential, List.of(orderFact));
+            QuantOrder refreshedOrder = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credential.getId())
+                .eq(QuantOrder::getSymbol, symbol)
+                .eq(QuantOrder::getExchangeOrderId, exchangeOrderId));
+            if (refreshedOrder == null || !exchangeOrderId.equals(refreshedOrder.getExchangeOrderId())
+                || !symbol.equalsIgnoreCase(refreshedOrder.getSymbol())
+                || !Objects.equals(exchangeOrder.clientOrderId(), refreshedOrder.getClientOrderId())
+                || refreshedOrder.getExecutedQuantity() == null
+                || refreshedOrder.getExecutedQuantity().compareTo(exchangeOrder.executedQuantity()) != 0
+                || !Objects.equals(exchangeOrder.status(), refreshedOrder.getStatus())) {
+                throw new IllegalStateException("Binance 精确订单事实未能单调合并到本地订单账本，暂缓成交归属 orderId="
+                    + exchangeOrderId + " localStatus=" + (refreshedOrder == null ? null : refreshedOrder.getStatus())
+                    + " exchangeStatus=" + exchangeOrder.status()
+                    + " localExecutedQuantity=" + (refreshedOrder == null ? null : refreshedOrder.getExecutedQuantity())
+                    + " exchangeExecutedQuantity=" + exchangeOrder.executedQuantity());
+            }
             boolean intentReady = orderIntentService != null
-                && orderIntentService.promoteRecoveredOrder(credential.getId(), order);
+                && orderIntentService.promoteRecoveredOrder(credential.getId(), refreshedOrder);
             if (!intentReady) {
                 log.warn("精确订单成交已同步，但缺少可验证的不可变策略订单意图；成交保持待归属，不建立策略持仓关联 credentialId={} symbol={} orderId={} clientOrderId={} strategyId={} instanceId={}",
-                    credential.getId(), symbol, exchangeOrderId, order.getClientOrderId(),
-                    order.getStrategyId(), order.getStrategyInstanceId());
+                    credential.getId(), symbol, exchangeOrderId, refreshedOrder.getClientOrderId(),
+                    refreshedOrder.getStrategyId(), refreshedOrder.getStrategyInstanceId());
             }
             syncTrades(credential, fills);
         });
