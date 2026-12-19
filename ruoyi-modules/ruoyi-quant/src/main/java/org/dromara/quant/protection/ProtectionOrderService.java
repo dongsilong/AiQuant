@@ -1548,12 +1548,13 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return expectedWorkingType(local).equalsIgnoreCase(actual.workingType());
     }
 
-    private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
+    static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
         if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
             return Boolean.TRUE.equals(reduceOnly);
         }
-        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
-            && !Boolean.TRUE.equals(reduceOnly);
+        // Hedge Mode 不允许在下单请求中传 reduceOnly；Algo 查询回包仍可能返回 true。
+        // LONG/SHORT 的实际平仓语义由 side 与 positionSide 的配对核验保证，不能用回包标志反向否定。
+        return "LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide);
     }
 
     private static boolean matchesProtectionIdentity(QuantProtectionOrder local, ExchangeGateway.ProtectionOrderSnapshot actual) {
