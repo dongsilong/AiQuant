@@ -223,6 +223,20 @@ public class QuantStrategyHedgePositionLinkService {
         VerifiedOpenFill verifiedOpenFill = requireVerifiedOpenFill(round, legKey, state, orderId, clientOrderId);
         QuantOrder order = verifiedOpenFill.order();
         BigDecimal allocatedQuantity = verifiedOpenFill.allocatedQuantity();
+        Map<String, Object> cycleFills = fillAllocationMapper.summarizeHedgePositionCycleFills(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            legKey, state.getPositionCycleKey());
+        Object invalidRoleCount = cycleFills == null ? null : cycleFills.get("invalid_role_count");
+        BigDecimal cycleOpenQuantity = cycleFills == null ? null : cycleQuantity(cycleFills.get("open_qty"));
+        BigDecimal cycleCloseQuantity = cycleFills == null ? null : cycleQuantity(cycleFills.get("close_qty"));
+        if (!(invalidRoleCount instanceof Number invalidRoles) || invalidRoles.longValue() != 0
+            || cycleOpenQuantity == null || cycleOpenQuantity.compareTo(allocatedQuantity) != 0
+            || cycleCloseQuantity == null || cycleCloseQuantity.compareTo(allocatedQuantity) != 0) {
+            throw new PositionLinkConflictException(round.getId(), legKey,
+                "账户快照虽为空，但当前持仓周期的开仓/平仓成交归属尚未完整，拒绝把未归属平仓推断为已结算"
+                    + "; openQty=" + cycleOpenQuantity + "; expectedQty=" + allocatedQuantity
+                    + "; closeQty=" + cycleCloseQuantity + "; invalidRoleCount=" + invalidRoleCount);
+        }
         if (order.getAveragePrice() == null || order.getAveragePrice().signum() <= 0) {
             throw new PositionLinkConflictException(roundId, legKey, "已平仓周期的原开仓订单缺少有效成交均价");
         }
@@ -350,6 +364,10 @@ public class QuantStrategyHedgePositionLinkService {
             position.getId(), idempotencyKey, round.getSymbol(), legKey,
             order.getExecutedQuantity(), order.getAveragePrice(), position.getQuantity(), position.getEntryPrice(),
             Instant.now(), order.getExchangeOrderId(), order.getClientOrderId(), source);
+    }
+
+    private static BigDecimal cycleQuantity(Object value) {
+        return value instanceof BigDecimal quantity && quantity.signum() >= 0 ? quantity : null;
     }
 
     private static boolean sameLong(Object actual, Long expected) {
