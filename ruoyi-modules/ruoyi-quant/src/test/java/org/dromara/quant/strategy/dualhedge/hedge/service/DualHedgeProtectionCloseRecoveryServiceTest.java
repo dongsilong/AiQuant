@@ -54,7 +54,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             "org.dromara.quant.execution.mapper.StrategyFillAllocationMapper",
             "summarizeHedgePositionCycleFills");
         assertTrue(sql.contains("AS local_close_qty"));
-        assertTrue(sql.contains("q.idempotency_key LIKE 'PROTECTION_CHILD:%'"));
+        assertTrue(sql.contains("LEFT(q.idempotency_key,17) = 'PROTECTION_CHILD:'"));
         assertTrue(sql.contains("q.exchange_order_id=a.exchange_order_id"));
     }
 
