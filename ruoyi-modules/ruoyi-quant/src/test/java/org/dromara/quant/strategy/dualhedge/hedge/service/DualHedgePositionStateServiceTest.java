@@ -212,7 +212,7 @@ class DualHedgePositionStateServiceTest {
         assertTrue(sql.contains("AND other_unsafe_recovery='0'"));
         assertTrue(sql.contains("AND unsafe_recovery='0'"));
         assertTrue(sql.contains("AND protection_unsafe_recovery='0'"));
-        assertFalse(sql.contains("other_recovery_required='0',"));
+        assertTrue(!sql.contains("other_recovery_required='0',"));
     }
 
     @Test
