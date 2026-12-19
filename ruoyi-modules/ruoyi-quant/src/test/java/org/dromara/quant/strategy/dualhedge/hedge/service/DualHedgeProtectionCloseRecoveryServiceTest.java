@@ -310,7 +310,9 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             .thenReturn(1);
         when(execution.queryPositionsForRuntime(3L)).thenReturn(exchangePositions);
         when(protections.confirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
-            eq(confirmedProtectionQuantity))).thenReturn(protectionFill(confirmedProtectionQuantity));
+            argThat((BigDecimal quantity) -> quantity != null
+                && quantity.compareTo(confirmedProtectionQuantity) == 0)))
+            .thenReturn(protectionFill(confirmedProtectionQuantity));
         when(executions.findUnresolvedByStrategyInstance(7L)).thenReturn(List.of());
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", legKey,
             state.getPositionCycleKey())).thenReturn(java.util.Map.of(
