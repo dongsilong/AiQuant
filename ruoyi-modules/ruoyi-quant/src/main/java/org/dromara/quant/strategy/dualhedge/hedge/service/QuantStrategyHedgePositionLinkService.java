@@ -9,6 +9,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
@@ -47,6 +48,9 @@ public class QuantStrategyHedgePositionLinkService {
     private final QuantOrderMapper orderMapper;
     private final QuantPositionMapper positionMapper;
     private final QuantSymbolMapper symbolMapper;
+
+    private record VerifiedOpenFill(QuantOrder order, BigDecimal allocatedQuantity) {
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public ConfirmedOpenPosition attachConfirmedPosition(Long roundId, String legKey, Integer expectedVersion) {
@@ -88,47 +92,9 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(roundId, legKey, "策略持仓状态不处于匹配的待确认开仓或已确认状态");
         }
 
-        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
-            .eq(QuantOrder::getCredentialId, round.getCredentialId())
-            .eq(QuantOrder::getSymbol, round.getSymbol())
-            .eq(QuantOrder::getExchangeOrderId, orderId)
-            .eq(QuantOrder::getStrategyId, round.getStrategyId())
-            .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId())
-            .eq(QuantOrder::getPositionSide, legKey)
-            .last("FOR UPDATE"));
-        if (order == null || !Objects.equals(orderId, order.getExchangeOrderId())
-            || !clientOrderId.equals(order.getClientOrderId())
-            || !List.of("FILLED", "CANCELED", "EXPIRED").contains(
-                order.getStatus() == null ? "" : order.getStatus().toUpperCase(Locale.ROOT))
-            || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
-            throw new PositionLinkConflictException(roundId, legKey, "无法锁定具有有效累计成交数量的本地订单");
-        }
-
-        List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
-            round.getCredentialId(), round.getSymbol().toUpperCase(Locale.ROOT), orderId);
-        if (allocations == null || allocations.isEmpty()) {
-            throw new PositionLinkConflictException(roundId, legKey, "该订单没有可验证的成交分配事实");
-        }
-        BigDecimal allocatedQuantity = BigDecimal.ZERO;
-        for (Map<String, Object> allocation : allocations) {
-            if (!sameLong(allocation.get("credential_id"), round.getCredentialId())
-                || !round.getSymbol().equalsIgnoreCase(stringValue(allocation.get("symbol")))
-                || !sameLong(allocation.get("exchange_order_id"), orderId)
-                || !sameLong(allocation.get("strategy_id"), round.getStrategyId())
-                || !sameLong(allocation.get("strategy_instance_id"), round.getInstanceId())
-                || !Objects.equals(allocation.get("position_side"), legKey)
-                || !Objects.equals(allocation.get("fill_role"), "OPEN")
-                || !Objects.equals(allocation.get("position_cycle_key"), state.getPositionCycleKey())
-                || !(allocation.get("allocated_qty") instanceof BigDecimal quantity)
-                || quantity.signum() <= 0) {
-                throw new PositionLinkConflictException(roundId, legKey, "成交分配与凭证、策略、实例、订单、方向、开仓角色、周期键或成交数量冲突");
-            }
-            allocatedQuantity = allocatedQuantity.add(quantity);
-        }
-
-        if (allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
-            throw new PositionLinkConflictException(roundId, legKey, "订单累计成交数量与已归属成交分配数量不一致");
-        }
+        VerifiedOpenFill verifiedOpenFill = requireVerifiedOpenFill(round, legKey, state, orderId, clientOrderId);
+        QuantOrder order = verifiedOpenFill.order();
+        BigDecimal allocatedQuantity = verifiedOpenFill.allocatedQuantity();
 
         QuantPosition position = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>()
             .eq(QuantPosition::getCredentialId, round.getCredentialId())
@@ -200,6 +166,175 @@ public class QuantStrategyHedgePositionLinkService {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
         return confirmedOpenExecution(round, legKey, idempotencyKey, order, position);
+    }
+
+
+    /**
+     * 订单恢复已确认、但当前周期没有绑定持仓ID时，按账户空仓快照收敛已退出的历史开仓腿。
+     * 仅使用原开仓身份与成交分配建立历史关联，不生成平仓成交归属。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean reconcileConfirmedFlatOpenPosition(Long roundId, String legKey, Integer expectedVersion,
+            List<ExchangeGateway.PositionSnapshot> snapshots) {
+        if (roundId == null || expectedVersion == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向策略空仓开仓腿恢复缺少轮次、版本或持仓方向");
+        }
+        QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
+        if (round == null || round.getVersion() == null || !expectedVersion.equals(round.getVersion())
+            || round.getInstanceId() == null || round.getStrategyId() == null
+            || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()) {
+            throw new PositionLinkConflictException(roundId, legKey, "轮次身份或版本已变化");
+        }
+        boolean isLong = "LONG".equals(legKey);
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long orderId = isLong ? round.getLongOrderId() : round.getShortOrderId();
+        Long linkedPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        String clientOrderId = isLong ? round.getLongClientOrderId() : round.getShortClientOrderId();
+        if (!"OPEN".equals(legStatus) || orderId == null || orderId <= 0 || linkedPositionId != null
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new PositionLinkConflictException(roundId, legKey, "该腿不是具有完整身份的未绑定OPEN腿");
+        }
+        if (!isLegFlatInSnapshot(round.getSymbol(), legKey, snapshots)) {
+            return false;
+        }
+
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
+        if (state == null || state.getId() == null || state.getVersion() == null
+            || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || !"OPEN_PENDING".equals(state.getStatus()) || !"OPEN".equals(state.getPendingAction())
+            || state.getPositionId() != null
+            || !idempotencyKey.equals(state.getPendingIdempotencyKey())
+            || !clientOrderId.equals(state.getPendingClientOrderId())
+            || state.getPendingOrderId() != null && !orderId.equals(state.getPendingOrderId())
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
+            throw new PositionLinkConflictException(roundId, legKey, "OPEN_PENDING状态或恢复来源与精确开仓身份不一致");
+        }
+
+        VerifiedOpenFill verifiedOpenFill = requireVerifiedOpenFill(round, legKey, state, orderId, clientOrderId);
+        QuantOrder order = verifiedOpenFill.order();
+        BigDecimal allocatedQuantity = verifiedOpenFill.allocatedQuantity();
+        if (order.getAveragePrice() == null || order.getAveragePrice().signum() <= 0) {
+            throw new PositionLinkConflictException(roundId, legKey, "已平仓周期的原开仓订单缺少有效成交均价");
+        }
+        QuantPosition flatPosition = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>()
+            .eq(QuantPosition::getCredentialId, round.getCredentialId())
+            .eq(QuantPosition::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT))
+            .eq(QuantPosition::getPositionSide, legKey)
+            .last("FOR UPDATE"));
+        if (flatPosition == null || flatPosition.getId() == null || flatPosition.getId() <= 0
+            || !Objects.equals(flatPosition.getCredentialId(), round.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(flatPosition.getSymbol())
+            || !legKey.equals(flatPosition.getPositionSide())
+            || flatPosition.getQuantity() == null || flatPosition.getQuantity().signum() != 0) {
+            throw new PositionLinkConflictException(roundId, legKey, "交易所空仓快照与本地零数量持仓行未形成精确匹配");
+        }
+
+        state.setPositionId(flatPosition.getId());
+        state.setEntryPrice(order.getAveragePrice());
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setInitialPositionQty(allocatedQuantity);
+        state.setHighestPriceSinceEntry(order.getAveragePrice());
+        state.setLowestPriceSinceEntry(order.getAveragePrice());
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        positionStateService.markClosedAwaitingProtectionCleanup(state);
+
+        if (roundMapper.reconcileFlatPositionLeg(roundId, legKey, flatPosition.getId(), orderId,
+            idempotencyKey, clientOrderId, expectedVersion, LocalDateTime.now()) != 1) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+        return true;
+    }
+
+    private VerifiedOpenFill requireVerifiedOpenFill(QuantStrategyHedgeRound round, String legKey,
+            QuantStrategyPositionState state, Long orderId, String clientOrderId) {
+        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            .eq(QuantOrder::getCredentialId, round.getCredentialId())
+            .eq(QuantOrder::getSymbol, round.getSymbol())
+            .eq(QuantOrder::getExchangeOrderId, orderId)
+            .eq(QuantOrder::getStrategyId, round.getStrategyId())
+            .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId())
+            .eq(QuantOrder::getPositionSide, legKey)
+            .last("FOR UPDATE"));
+        if (order == null || !Objects.equals(orderId, order.getExchangeOrderId())
+            || !clientOrderId.equals(order.getClientOrderId())
+            || !List.of("FILLED", "CANCELED", "EXPIRED").contains(
+                order.getStatus() == null ? "" : order.getStatus().toUpperCase(Locale.ROOT))
+            || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
+            throw new PositionLinkConflictException(round.getId(), legKey, "无法锁定具有有效累计成交数量的本地订单");
+        }
+        List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
+            round.getCredentialId(), round.getSymbol().toUpperCase(Locale.ROOT), orderId);
+        if (allocations == null || allocations.isEmpty()) {
+            throw new PositionLinkConflictException(round.getId(), legKey, "该订单没有可验证的成交分配事实");
+        }
+        BigDecimal allocatedQuantity = BigDecimal.ZERO;
+        for (Map<String, Object> allocation : allocations) {
+            if (!sameLong(allocation.get("credential_id"), round.getCredentialId())
+                || !round.getSymbol().equalsIgnoreCase(stringValue(allocation.get("symbol")))
+                || !sameLong(allocation.get("exchange_order_id"), orderId)
+                || !sameLong(allocation.get("strategy_id"), round.getStrategyId())
+                || !sameLong(allocation.get("strategy_instance_id"), round.getInstanceId())
+                || !Objects.equals(allocation.get("position_side"), legKey)
+                || !Objects.equals(allocation.get("fill_role"), "OPEN")
+                || !Objects.equals(allocation.get("position_cycle_key"), state.getPositionCycleKey())
+                || !(allocation.get("allocated_qty") instanceof BigDecimal quantity)
+                || quantity.signum() <= 0) {
+                throw new PositionLinkConflictException(round.getId(), legKey,
+                    "成交分配与凭证、策略、实例、订单、方向、开仓角色、周期键或成交数量冲突");
+            }
+            allocatedQuantity = allocatedQuantity.add(quantity);
+        }
+        if (allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
+            throw new PositionLinkConflictException(round.getId(), legKey, "订单累计成交数量与已归属成交分配数量不一致");
+        }
+        return new VerifiedOpenFill(order, allocatedQuantity);
+    }
+
+    private static boolean isLegFlatInSnapshot(String symbol, String legKey,
+            List<ExchangeGateway.PositionSnapshot> snapshots) {
+        if (snapshots == null) {
+            throw new IllegalStateException("无法取得完整账户持仓快照，拒绝推断策略腿已平仓");
+        }
+        int matchingRows = 0;
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null || snapshot.symbol() == null || snapshot.symbol().isBlank()) {
+                throw new IllegalStateException("账户持仓快照包含缺少交易对身份的记录");
+            }
+            if (!symbol.equalsIgnoreCase(snapshot.symbol())) {
+                continue;
+            }
+            if (snapshot.side() == null || snapshot.quantity() == null) {
+                throw new IllegalStateException("目标交易对持仓快照缺少方向或数量");
+            }
+            String side = snapshot.side().toUpperCase(Locale.ROOT);
+            if (!("LONG".equals(side) || "SHORT".equals(side))) {
+                throw new IllegalStateException("目标交易对不是双向持仓快照，拒绝推断空仓: " + side);
+            }
+            if (legKey.equals(side)) {
+                matchingRows++;
+                if (snapshot.quantity().signum() != 0) {
+                    return false;
+                }
+            }
+        }
+        if (matchingRows > 1) {
+            throw new IllegalStateException("目标持仓方向在账户快照中重复出现，拒绝推断空仓");
+        }
+        return true;
     }
 
     private ConfirmedOpenPosition confirmedOpenExecution(QuantStrategyHedgeRound round, String legKey,
