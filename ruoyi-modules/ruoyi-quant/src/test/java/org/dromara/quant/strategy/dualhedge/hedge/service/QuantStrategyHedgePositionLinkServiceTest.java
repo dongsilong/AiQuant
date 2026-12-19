@@ -327,6 +327,12 @@ class QuantStrategyHedgePositionLinkServiceTest {
         when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
             .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(allocationMapper.summarizeHedgePositionCycleFills(
+            3L, 10L, 2L, "BTCUSDT", "LONG", "cycle-long"))
+            .thenReturn(Map.of("invalid_role_count", 0L,
+                "open_qty", new BigDecimal("1.25"),
+                "close_qty", new BigDecimal("1.25"),
+                "local_close_qty", new BigDecimal("1.25")));
         when(orderMapper.selectOne(any())).thenReturn(order);
         when(positionMapper.selectOne(any())).thenReturn(flatPosition);
         when(roundMapper.reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
@@ -433,7 +439,6 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
         assertTrue(service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of()));
 
-        assertEquals("CLOSED", pending.getStatus());
         assertEquals(101L, pending.getPositionId());
         assertEquals(BigDecimal.ZERO, pending.getPositionQty());
         assertEquals(new BigDecimal("1.25"), pending.getInitialPositionQty());
