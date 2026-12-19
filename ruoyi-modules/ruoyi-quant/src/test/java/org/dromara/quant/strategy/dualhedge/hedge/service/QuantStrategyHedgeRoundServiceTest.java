@@ -519,6 +519,23 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void protectionTriggeredLegSettlementPreservesRemainingSiblingStateAndUsesExactPositionIdentity() throws IOException {
+        var sql = MapperXmlTestSupport.statement("reconcileProtectionTriggeredLeg");
+        assertTrue(sql.contains("long_position_id = #{positionId}"));
+        assertTrue(sql.contains("short_position_id = #{positionId}"));
+        assertTrue(sql.contains("status IN ('OPEN', 'DEGRADED', 'CLOSING')"));
+        assertTrue(sql.contains("version = version + 1"));
+
+        when(mapper.reconcileProtectionTriggeredLeg(eq(9L), eq("LONG"), eq(77L), eq("CLOSED"), eq(4), any()))
+            .thenReturn(1);
+        assertDoesNotThrow(() -> service.reconcileProtectionTriggeredLeg(9L, "LONG", 77L, "CLOSED", 4));
+        verify(mapper).reconcileProtectionTriggeredLeg(eq(9L), eq("LONG"), eq(77L), eq("CLOSED"), eq(4), any());
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.reconcileProtectionTriggeredLeg(9L, "LONG", 77L, "UNKNOWN", 4));
+    }
+
+    @Test
     void settlesLongCloseToOpenAndUsesExpectedVersionAndPositionIdentity() {
         when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any())).thenReturn(1);
         assertDoesNotThrow(() -> service.settleLegClose(9L, "LONG", 77L, "OPEN", 4));
