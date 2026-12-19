@@ -579,6 +579,27 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void flatSnapshotLegReconciliationRequiresExactOrderCycleAndVersion() throws IOException {
+        var sql = MapperXmlTestSupport.statement("reconcileFlatPositionLeg");
+        assertTrue(sql.contains("long_idempotency_key = #{idempotencyKey}"));
+        assertTrue(sql.contains("short_idempotency_key = #{idempotencyKey}"));
+        assertTrue(sql.contains("long_client_order_id = #{clientOrderId}"));
+        assertTrue(sql.contains("short_client_order_id = #{clientOrderId}"));
+        assertTrue(sql.contains("long_order_id = #{orderId}"));
+        assertTrue(sql.contains("short_order_id = #{orderId}"));
+        assertTrue(sql.contains("version = #{expectedVersion}"));
+
+        when(mapper.reconcileFlatPositionLeg(eq(9L), eq("LONG"), eq(77L), eq(101L),
+            eq("long-key"), eq("long-client"), eq(4), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.reconcileFlatPositionLeg(
+            9L, "LONG", 77L, 101L, "long-key", "long-client", 4));
+        verify(mapper).reconcileFlatPositionLeg(eq(9L), eq("LONG"), eq(77L), eq(101L),
+            eq("long-key"), eq("long-client"), eq(4), any());
+        assertThrows(IllegalArgumentException.class, () -> service.reconcileFlatPositionLeg(
+            9L, "BOTH", 77L, 101L, "long-key", "long-client", 4));
+    }
+
+    @Test
     void settlesLongCloseToOpenAndUsesExpectedVersionAndPositionIdentity() {
         when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any())).thenReturn(1);
         assertDoesNotThrow(() -> service.settleLegClose(9L, "LONG", 77L, "OPEN", 4));

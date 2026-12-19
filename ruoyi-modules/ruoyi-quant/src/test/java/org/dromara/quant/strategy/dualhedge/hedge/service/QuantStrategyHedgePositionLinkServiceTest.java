@@ -8,6 +8,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
@@ -309,6 +310,56 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void reconcilesConfirmedOpenPendingLegAsClosedWhenExchangeAndLocalPositionAreFlat() {
+        var round = round();
+        var state = state("LONG", null, "cycle-long");
+        state.setId(301L);
+        state.setVersion(0);
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-long-key");
+        state.setPendingClientOrderId("open-long-client");
+        var flatPosition = position("LONG", 101L);
+        flatPosition.setQuantity(BigDecimal.ZERO);
+        var order = order("1.25");
+        order.setAveragePrice(new BigDecimal("100"));
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(positionMapper.selectOne(any())).thenReturn(flatPosition);
+        when(roundMapper.reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
+            eq("open-long-key"), eq("open-long-client"), eq(4), any())).thenReturn(1);
+
+        assertTrue(service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of()));
+
+        assertEquals(101L, state.getPositionId());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(new BigDecimal("1.25"), state.getInitialPositionQty());
+        assertEquals(new BigDecimal("100"), state.getEntryPrice());
+        verify(stateService).markClosedAwaitingProtectionCleanup(state);
+        verify(roundMapper).reconcileFlatPositionLeg(eq(1L), eq("LONG"), eq(101L), eq(201L),
+            eq("open-long-key"), eq("open-long-client"), eq(4), any());
+        verify(hedgeStateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
+            anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    void keepsOpenPendingLegWhenAccountSnapshotStillContainsItsDirection() {
+        var round = round();
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        var liveLong = new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
+            new BigDecimal("100"), null, null, null, null, null, null, null);
+
+        assertFalse(service.reconcileConfirmedFlatOpenPosition(1L, "LONG", 4, List.of(liveLong)));
+
+        verifyNoInteractions(stateService, allocationMapper, orderMapper, positionMapper);
+        verify(roundMapper, never()).reconcileFlatPositionLeg(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
     void refusesToInitializeFirstTakeProfitWithoutMarketQuantityStep() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
@@ -367,6 +418,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         order.setClientOrderId("open-long-client");
         order.setStatus("FILLED");
         order.setExecutedQuantity(new BigDecimal(executedQuantity));
+        order.setAveragePrice(new BigDecimal("100"));
         return order;
     }
 
