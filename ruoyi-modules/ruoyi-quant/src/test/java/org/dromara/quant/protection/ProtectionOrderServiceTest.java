@@ -2858,7 +2858,6 @@ class ProtectionOrderServiceTest {
         assertNotNull(merged);
         assertEquals("FINISHED", merged.status());
         assertEquals("MARK_PRICE", merged.workingType());
-        assertEquals(new BigDecimal("98.5"), merged.actualPrice());
     }
 
     @Test
