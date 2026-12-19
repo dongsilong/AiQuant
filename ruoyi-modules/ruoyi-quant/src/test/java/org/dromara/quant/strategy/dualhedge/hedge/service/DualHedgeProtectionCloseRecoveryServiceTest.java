@@ -122,6 +122,41 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void terminatesAnExpiredUnsentCloseReservationAfterExactProtectionFillIsProven() {
+        QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
+        QuantStrategyPositionState state = state("EXIT_PENDING", BigDecimal.ONE, "CLOSE", "local-close");
+        state.setPendingClientOrderId("local-client");
+        prepare(round, state, List.of(), BigDecimal.ONE);
+
+        QuantExecutionRecord reserved = new QuantExecutionRecord();
+        reserved.setId(99L);
+        reserved.setCredentialId(3L);
+        reserved.setStrategyId(4L);
+        reserved.setStrategyInstanceId(7L);
+        reserved.setSymbol("BTCUSDT");
+        reserved.setPositionId(22L);
+        reserved.setPositionCycleKey("short-cycle");
+        reserved.setTargetQuantity(BigDecimal.ONE);
+        reserved.setIdempotencyKey("local-close");
+        reserved.setClientOrderId("local-client");
+        reserved.setOperationType("CLOSE");
+        reserved.setExecutionStatus("RESERVED");
+        reserved.setClaimToken("expired-claim");
+        reserved.setClaimUntil(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        when(executions.findForUpdate(3L, "local-close")).thenReturn(reserved);
+        when(executions.findUnresolvedByStrategyInstance(7L)).thenReturn(List.of(reserved));
+        when(executions.failReservedManualCloseAfterProtectionFill(eq(reserved), anyString())).thenReturn(true);
+
+        service.reconcile(7L);
+
+        verify(executions).failReservedManualCloseAfterProtectionFill(eq(reserved), anyString());
+        verify(hedgeStates).reconcileProtectionTriggeredClose(
+            7L, "SHORT", 22L, "short-cycle", "EXIT_PENDING", BigDecimal.ONE, 3,
+            "CLOSE", "local-close", "local-client", BigDecimal.ZERO);
+        verify(rounds).reconcileProtectionTriggeredLeg(51L, "SHORT", 22L, "CLOSED", 8);
+    }
+
+    @Test
     void keepsTheRoundUnchangedWhenProtectionChildFillCannotBeProven() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
         QuantStrategyPositionState state = state("CLOSED", BigDecimal.ZERO, null, null);
