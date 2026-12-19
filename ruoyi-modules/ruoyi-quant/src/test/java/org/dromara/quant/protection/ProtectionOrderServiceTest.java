@@ -2831,6 +2831,27 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hardStopRecoveryRejectsExchangeWorkingTypeThatDiffersFromPersistedIntent() {
+        position.setProtectionCycleKey("cycle-a");
+        position.setProtectionPolicyVersion(3);
+        QuantProtectionOrder local = order();
+        local.setProtectionType("HARD_STOP");
+        local.setPositionCycleKey("cycle-a");
+        local.setWorkingType("MARK_PRICE");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "NEW", "SELL", "BOTH",
+                "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO,
+                true, false, null, null, null, null, "CONTRACT_PRICE"));
+
+        assertFalse(service.isSingleHardStopWorking(1L, position));
+
+        verify(gateway).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(mapper, never()).updateById(org.mockito.ArgumentMatchers.<QuantProtectionOrder>argThat(
+            candidate -> "WORKING".equals(candidate.getStatus())));
+    }
+
+    @Test
     void recoveryRejectsDuplicateActiveHardStopsWithinTheSameCycle() {
         position.setProtectionCycleKey("cycle-a");
         QuantProtectionOrder first = order();
