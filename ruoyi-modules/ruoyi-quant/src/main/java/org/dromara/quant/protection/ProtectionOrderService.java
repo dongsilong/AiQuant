@@ -1777,7 +1777,14 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL", actual.side(),
                 local.getQuantity(), actual.quantity(), local.getStopPrice(), actual.triggerPrice(),
                 actual.status(), actual.reduceOnly(), actual.closePosition());
-            throw new IllegalStateException("Binance 保护单字段与持久化意图不一致");
+            throw new IllegalStateException("Binance 保护单字段与持久化意图不一致: symbol=" + local.getSymbol() + "/" + actual.symbol()
+                + ", side=" + ("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL") + "/" + actual.side()
+                + ", positionSide=" + local.getPositionSide() + "/" + actual.positionSide()
+                + ", orderType=" + local.getOrderType() + "/" + actual.type()
+                + ", quantity=" + local.getQuantity() + "/" + actual.quantity()
+                + ", triggerPrice=" + local.getStopPrice() + "/" + actual.triggerPrice()
+                + ", reduceOnly=" + matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) + "/" + actual.reduceOnly()
+                + ", closePosition=false/" + actual.closePosition());
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
         local.setStatus("WORKING");
