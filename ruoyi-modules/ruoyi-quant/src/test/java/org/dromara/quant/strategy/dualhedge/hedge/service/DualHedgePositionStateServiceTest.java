@@ -133,6 +133,8 @@ class DualHedgePositionStateServiceTest {
         assertEquals("OPEN", recovered.getStatus());
         assertEquals(new BigDecimal("1.4"), recovered.getPositionQty());
         assertEquals(new BigDecimal("0.2"), recovered.getFirstTakeProfitExecutedQty());
+        assertTrue(recovered.getRecoveryRequired());
+        assertTrue(recovered.getProtectionRecoveryRequired());
         assertNull(recovered.getPendingAction());
         assertTrue(recovered.getRecoveryRequired());
         assertTrue(recovered.getProtectionRecoveryRequired());
@@ -218,6 +220,8 @@ class DualHedgePositionStateServiceTest {
         assertTrue(sql.contains("AND other_unsafe_recovery='0'"));
         assertTrue(sql.contains("AND unsafe_recovery='0'"));
         assertTrue(sql.contains("AND protection_unsafe_recovery='0'"));
+        assertTrue(sql.contains("protection_recovery_required='1'"));
+        assertTrue(sql.contains("recovery_required='1'"));
         assertTrue(!sql.contains("other_recovery_required='0',"));
     }
 
