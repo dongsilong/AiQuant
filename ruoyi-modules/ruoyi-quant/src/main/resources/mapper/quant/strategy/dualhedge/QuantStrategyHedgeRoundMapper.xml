@@ -158,7 +158,7 @@ UPDATE quant_strategy_hedge_round
             END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
-          AND status IN ('OPEN', 'DEGRADED', 'CLOSING')
+          AND status IN ('OPENING', 'OPEN', 'DEGRADED', 'CLOSING')
           AND #{legStatus} IN ('OPEN', 'CLOSED')
           AND (
               (#{legKey} = 'LONG' AND long_leg_status IN ('OPEN', 'CLOSING') AND long_position_id = #{positionId})
