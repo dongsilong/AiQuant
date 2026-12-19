@@ -1236,13 +1236,16 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void triggeredAlgoWithWrongChildIdentityRemainsBlocked() {
-        var fixture = triggeredRecoveryFixture("another-client-id", "FILLED", "300685");
+    void triggeredAlgoAcceptsIndependentChildClientOrderIdWhenActualOrderIdMatches() {
+        var fixture = triggeredRecoveryFixture("exchange-generated-child-id", "FILLED", "300685");
 
-        assertFalse(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+        assertTrue(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
 
-        verify(mapper, never()).updateById(fixture.local());
-        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        assertEquals("FINISHED", fixture.local().getStatus());
+        assertEquals(new BigDecimal("300685"), fixture.local().getExecutedQuantity());
+        verify(mapper).updateById(fixture.local());
+        verify(dispatcher).recoveredFromExchange(1L, "JCTUSDT", "cancel-key",
+            "QHARD_triggered", 1000000282028535L);
     }
 
     @Test
