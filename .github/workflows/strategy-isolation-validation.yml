@@ -2099,6 +2099,7 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.OpenCapacityServiceTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
+          grep -q 'name="rebuildsProtectionWhileThePositionHasAProtectionRecoveryGate"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
           grep -q 'name="reconcilesAConfirmedFullProtectionCloseIntoThePositionLegAndRound"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest.xml &&
