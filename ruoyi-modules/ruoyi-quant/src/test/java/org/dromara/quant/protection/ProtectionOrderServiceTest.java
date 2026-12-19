@@ -417,10 +417,14 @@ class ProtectionOrderServiceTest {
     @Test
     void v3HardStopUsesMarkRoiAndPersistsMarkWorkingType() {
         position.setProtectionPolicyVersion(3);
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        var submittedRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            submittedRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call ->
-            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null, new BigDecimal("99.01")));
+            snapshot(55L, submittedRequest.get(), call.getArgument(2), "NEW", null));
 
         var protection = service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
@@ -469,10 +473,14 @@ class ProtectionOrderServiceTest {
     void v3ProtectionAllowsDualHedgeStepStopAndUsesMarkPrice() {
         position.setProtectionPolicyVersion(3);
         position.setProtectionCycleKey("dual-cycle");
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        var submittedRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            submittedRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call ->
-            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null, new BigDecimal("99")));
+            snapshot(55L, submittedRequest.get(), call.getArgument(2), "NEW", BigDecimal.ZERO));
 
         service.syncStrategyProtections(1L, position, BigDecimal.ONE,
             List.of(new org.dromara.quant.strategy.ProtectionSignal("DUAL_HEDGE_STEP_SL", "STOP_MARKET", BigDecimal.ONE,
@@ -1947,7 +1955,7 @@ class ProtectionOrderServiceTest {
             return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
         });
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call ->
-            snapshot(66L, call.getArgument(2), BigDecimal.ONE, "NEW", BigDecimal.ZERO, placedRequest.get().stopPrice()));
+            snapshot(66L, placedRequest.get(), call.getArgument(2), "NEW", BigDecimal.ZERO));
 
         assertNotSame(step, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
