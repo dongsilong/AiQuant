@@ -300,6 +300,12 @@ public class DualHedgeProtectionCloseRecoveryService {
             && state.getOpenedAt() != null
             && state.getPositionQty() != null && state.getPositionQty().signum() >= 0
             && Set.of("OPEN", "CLOSED", "EXIT_PENDING").contains(state.getStatus())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            && (!Boolean.TRUE.equals(state.getRecoveryRequired())
+                || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
             && ("CLOSED".equals(state.getStatus())
                 ? state.getPositionQty().signum() == 0 && state.getPendingAction() == null
                     && state.getPendingIdempotencyKey() == null && state.getPendingClientOrderId() == null
