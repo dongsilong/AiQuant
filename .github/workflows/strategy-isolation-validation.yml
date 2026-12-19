@@ -1958,7 +1958,7 @@ jobs:
           test &&
           bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false -DskipTests=false
-          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,org.dromara.quant.runtime.StrategyRuntimeCalculationsTest,org.dromara.quant.runtime.StrategyManualCloseReservationRecoveryServiceTest,org.dromara.quant.runtime.StrategyCredentialLifecycleEventServiceTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
+          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,org.dromara.quant.runtime.StrategyRuntimeCalculationsTest,org.dromara.quant.runtime.StrategyManualCloseReservationRecoveryServiceTest,org.dromara.quant.runtime.StrategyCredentialLifecycleEventServiceTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest,org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCloseRecoveryServiceTest
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
           set -x &&
