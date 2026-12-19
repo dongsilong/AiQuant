@@ -313,7 +313,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
             7L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
             null, null, List.of(openingRound), List.of());
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openingRound));
-        when(rounds.findById(11L)).thenReturn(openingRound, closedRound, closedRound, closedRound);
+        when(rounds.findById(11L)).thenReturn(closedRound, closedRound);
         when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
             new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
         when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of());
