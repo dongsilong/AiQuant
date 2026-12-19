@@ -305,6 +305,51 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void promotesAnExchangeOrderPlaceholderToExactProtectionChildIdentity() {
+        var existing = new QuantOrder();
+        existing.setId(11L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(91L);
+        existing.setClientOrderId("child-client");
+        existing.setStrategyId(2L);
+        existing.setStrategyInstanceId(3L);
+        existing.setPositionSide("BOTH");
+        existing.setIdempotencyKey("EXCHANGE_ORDER:BTCUSDT:91");
+        when(orders.selectOne(any())).thenReturn(existing);
+        when(orders.updateById(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, local(), actual("BOTH"), child(91L), BigDecimal.ZERO));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).updateById(saved.capture());
+        assertEquals("PROTECTION_CHILD:71:91", saved.getValue().getIdempotencyKey());
+        verify(intents).recordVerifiedProtectionChild(
+            1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
+    }
+
+    @Test
+    void rejectsExistingOrderWithAnotherLocalIdempotencyIdentity() {
+        var existing = new QuantOrder();
+        existing.setId(12L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(91L);
+        existing.setClientOrderId("child-client");
+        existing.setStrategyId(2L);
+        existing.setStrategyInstanceId(3L);
+        existing.setPositionSide("BOTH");
+        existing.setIdempotencyKey("local-close-intent");
+        when(orders.selectOne(any())).thenReturn(existing);
+
+        assertThrows(IllegalStateException.class,
+            () -> journal.bindChild(credential, local(), actual("BOTH"), child(91L), BigDecimal.ZERO));
+
+        verify(orders, never()).updateById(any(QuantOrder.class));
+        verifyNoInteractions(intents);
+    }
+
+    @Test
     void reducedAlgoQuantityIsAcceptedOnlyWhenExactChildProvesFullFill() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         var parent = local();
