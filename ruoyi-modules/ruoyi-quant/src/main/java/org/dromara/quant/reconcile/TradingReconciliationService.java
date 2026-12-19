@@ -1172,11 +1172,15 @@ public class TradingReconciliationService {
         }
         ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(),
             credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+        String requestedClientOrderId = order.getClientOrderId();
+        if (requestedClientOrderId != null && requestedClientOrderId.startsWith("EXCHANGE:")) {
+            requestedClientOrderId = null;
+        }
         ExchangeGateway.OrderSnapshot exchangeOrder = gateway.queryOrder(exchangeCredential, symbol, exchangeOrderId,
-            order.getClientOrderId());
+            requestedClientOrderId);
         if (exchangeOrder == null || !exchangeOrderId.equals(exchangeOrder.orderId())
             || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
-            || order.getClientOrderId() != null && !order.getClientOrderId().equals(exchangeOrder.clientOrderId())
+            || requestedClientOrderId != null && !requestedClientOrderId.equals(exchangeOrder.clientOrderId())
             || exchangeOrder.createTime() == null
             || exchangeOrder.executedQuantity() == null || exchangeOrder.executedQuantity().signum() <= 0
             || exchangeOrder.executedQuantity().compareTo(order.getExecutedQuantity()) < 0) {
