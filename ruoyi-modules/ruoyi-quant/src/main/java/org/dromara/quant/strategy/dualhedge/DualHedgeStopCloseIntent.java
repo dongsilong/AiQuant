@@ -3,7 +3,9 @@ package org.dromara.quant.strategy.dualhedge;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 硬止损被交易所明确拒绝后，由保护协调器持久化的全量平仓意图。
@@ -16,13 +18,24 @@ public final class DualHedgeStopCloseIntent {
         return "dualhedge-stop-trigger:" + positionId + ":" + cycleKey;
     }
 
-    public static String clientOrderId(Long positionId) {
-        return "QHST" + positionId;
+    /** A position row may be reused; the position cycle is not. */
+    public static String clientOrderId(Long positionId, String cycleKey) {
+        return "QHSC" + UUID.nameUUIDFromBytes(idempotencyKey(positionId, cycleKey).getBytes(StandardCharsets.UTF_8))
+            .toString().replace("-", "");
+    }
+
+    public static boolean hasLegacyIdentity(Long positionId, String cycleKey, String key, String clientId) {
+        return matchesKey(positionId, cycleKey, key) && ("QHST" + positionId).equals(clientId);
     }
 
     public static boolean hasIdentity(Long positionId, String cycleKey, String key, String clientId) {
+        return matchesKey(positionId, cycleKey, key)
+            && (("QHST" + positionId).equals(clientId) || clientOrderId(positionId, cycleKey).equals(clientId));
+    }
+
+    private static boolean matchesKey(Long positionId, String cycleKey, String key) {
         return positionId != null && positionId > 0 && cycleKey != null && !cycleKey.isBlank()
-            && idempotencyKey(positionId, cycleKey).equals(key) && clientOrderId(positionId).equals(clientId);
+            && idempotencyKey(positionId, cycleKey).equals(key);
     }
 
     public static boolean isProtectionRecovery(QuantStrategyPositionState state) {

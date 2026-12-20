@@ -139,7 +139,7 @@ public class DualHedgeProtectionCoordinator {
                     }
                     String positionCycleKey = closeState.getPositionCycleKey();
                     String idempotencyKey = DualHedgeStopCloseIntent.idempotencyKey(closePosition.getId(), positionCycleKey);
-                    String clientOrderId = DualHedgeStopCloseIntent.clientOrderId(closePosition.getId());
+                    String clientOrderId = DualHedgeStopCloseIntent.clientOrderId(closePosition.getId(), positionCycleKey);
                     hedgeCloseService.beginLegClose(roundId, legKey, closePosition.getId(), positionCycleKey,
                         closeState.getPositionQty(), idempotencyKey, clientOrderId, "CLOSE");
                     String reason = "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";

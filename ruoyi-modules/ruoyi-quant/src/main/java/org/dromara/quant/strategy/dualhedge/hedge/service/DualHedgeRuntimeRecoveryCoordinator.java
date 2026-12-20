@@ -445,6 +445,22 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 && round.getCredentialId() != null) {
                 QuantExecutionRecord execution = executionRecordService.find(
                     round.getCredentialId(), position.getPendingIdempotencyKey());
+                if (execution != null && "CLOSE".equals(execution.getOperationType())
+                    && Objects.equals(round.getCredentialId(), execution.getCredentialId())
+                    && Objects.equals(round.getStrategyId(), execution.getStrategyId())
+                    && Objects.equals(round.getInstanceId(), execution.getStrategyInstanceId())
+                    && Objects.equals(round.getSymbol(), execution.getSymbol())
+                    && position.getPositionId() != null && Objects.equals(position.getPositionId(), execution.getPositionId())
+                    && Objects.equals(position.getPositionId(),
+                        "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId())
+                    && position.getPositionCycleKey() != null
+                    && Objects.equals(position.getPositionCycleKey(), execution.getPositionCycleKey())
+                    && Objects.equals(position.getPendingClientOrderId(), execution.getClientOrderId())
+                    && Set.of("RESERVED", "PENDING", "UNKNOWN").contains(
+                        execution.getExecutionStatus() == null ? "" : execution.getExecutionStatus())) {
+                    // An exact in-flight reservation is not a settlement conflict. Recovery still owns it.
+                    return;
+                }
                 if (execution != null && "CLOSE".equalsIgnoreCase(execution.getOperationType())
                     && Set.of("CONFIRMED", "RECOVERED").contains(
                         execution.getExecutionStatus() == null ? "" : execution.getExecutionStatus().toUpperCase(java.util.Locale.ROOT))

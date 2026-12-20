@@ -46,6 +46,46 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
   AND execution_status='RESERVED'
   AND (claim_token IS NULL OR claim_token=#{claimToken} OR claim_until IS NULL OR claim_until <= #{now})]]></update>
+    <!-- The old intent is immutable. Never release or reuse its ticket/client identity. -->
+    <update id="rebindUnsentLegacyStopClose" timeout="3"><![CDATA[UPDATE quant_execution_record e
+JOIN quant_strategy_position_state s ON s.instance_id=e.strategy_instance_id
+  AND s.leg_key=#{legKey} AND s.direction=#{legKey}
+  AND s.position_id=e.position_id AND s.position_cycle_key=e.position_cycle_key
+JOIN quant_strategy_pre_dispatch_intent old_i ON old_i.credential_id=e.credential_id
+  AND old_i.symbol=e.symbol AND old_i.client_order_id=e.client_order_id
+  AND old_i.strategy_id=e.strategy_id AND old_i.strategy_instance_id=e.strategy_instance_id
+  AND old_i.operation_type='CLOSE' AND old_i.position_side=#{legKey}
+  AND old_i.exchange_side=CASE WHEN #{legKey}='LONG' THEN 'SELL' ELSE 'BUY' END
+  AND old_i.position_cycle_key IS NOT NULL AND old_i.position_cycle_key<>e.position_cycle_key
+  AND old_i.idempotency_key=CONCAT('dualhedge-stop-trigger:',e.position_id,':',old_i.position_cycle_key)
+JOIN quant_order_dispatch_ticket old_t ON old_t.credential_id=old_i.credential_id
+  AND old_t.idempotency_key=old_i.idempotency_key AND old_t.symbol=e.symbol
+  AND old_t.client_order_id=old_i.client_order_id AND old_t.operation_type='CLOSE'
+  AND old_t.strategy_instance_id=e.strategy_instance_id
+SET e.client_order_id=#{newClientId}, e.updated_at=#{now},
+    s.pending_client_order_id=#{newClientId}, s.version=s.version+1, s.updated_at=#{now}
+WHERE e.id=#{id} AND e.operation_type='CLOSE' AND e.execution_status='RESERVED'
+  AND e.client_order_id=#{oldClientId} AND e.client_order_id=CONCAT('QHST',e.position_id)
+  AND e.idempotency_key=CONCAT('dualhedge-stop-trigger:',e.position_id,':',e.position_cycle_key)
+  AND e.exchange_order_id IS NULL AND (e.exchange_order_status IS NULL OR e.exchange_order_status='')
+  AND (e.claim_token IS NULL OR e.claim_until IS NULL OR e.claim_until<=#{now})
+  AND s.status='EXIT_PENDING' AND s.pending_action='CLOSE' AND s.pending_order_id IS NULL
+  AND s.pending_idempotency_key=e.idempotency_key AND s.pending_client_order_id=e.client_order_id
+  AND e.target_quantity>0 AND e.target_quantity=s.position_qty
+  AND ((old_t.dispatch_status IN ('FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED') AND old_t.exchange_order_id IS NULL)
+       OR (old_t.dispatch_status IN ('ACKED','RECOVERED') AND EXISTS (
+         SELECT 1 FROM quant_order old_o WHERE old_o.credential_id=old_i.credential_id
+           AND old_o.symbol=old_i.symbol AND old_o.exchange_order_id=old_t.exchange_order_id
+           AND old_o.client_order_id=old_i.client_order_id AND old_o.side=old_i.exchange_side
+           AND old_o.position_side=old_i.position_side
+           AND old_o.status IN ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED')
+       )))
+  AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t
+        WHERE t.credential_id=e.credential_id AND t.idempotency_key=e.idempotency_key)
+  AND NOT EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
+        WHERE i.credential_id=e.credential_id AND i.symbol=e.symbol AND i.client_order_id=#{newClientId})
+  AND NOT EXISTS (SELECT 1 FROM quant_order o WHERE o.credential_id=e.credential_id AND o.symbol=e.symbol
+        AND (o.idempotency_key=e.idempotency_key OR o.client_order_id=#{newClientId}))]]></update>
     <update id="promoteReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='PENDING', claim_token=NULL, claim_until=NULL, updated_at=#{now}
 WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}

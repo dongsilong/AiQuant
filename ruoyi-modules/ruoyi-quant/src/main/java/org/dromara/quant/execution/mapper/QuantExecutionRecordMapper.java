@@ -58,6 +58,10 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
                                  @Param("claimToken") String claimToken, @Param("now") LocalDateTime now,
                                  @Param("claimUntil") LocalDateTime claimUntil);
 
+    int rebindUnsentLegacyStopClose(@Param("id") Long id, @Param("oldClientId") String oldClientId,
+                                   @Param("newClientId") String newClientId, @Param("legKey") String legKey,
+                                   @Param("now") LocalDateTime now);
+
     int promoteReservedManualClose(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId,
                                    @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
                                    @Param("positionId") Long positionId, @Param("positionCycleKey") String positionCycleKey,

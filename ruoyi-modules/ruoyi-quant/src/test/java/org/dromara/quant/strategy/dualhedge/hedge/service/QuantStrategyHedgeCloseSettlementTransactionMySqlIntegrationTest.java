@@ -206,6 +206,77 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"safe", "old-unknown", "current-ticket", "active-claim"})
+    void rebindsLegacyStopCloseOnlyBeforeDispatchAndKeepsTheOldIntent(String scenario) {
+        String cycle = "cycle-close-transaction";
+        String oldCycle = "cycle-close-prior";
+        String key = "dualhedge-stop-trigger:" + POSITION_ID + ":" + cycle;
+        String oldKey = "dualhedge-stop-trigger:" + POSITION_ID + ":" + oldCycle;
+        String oldClient = "QHST" + POSITION_ID;
+        String newClient = org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(POSITION_ID, cycle);
+        var now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        try {
+            jdbc.update("""
+                UPDATE quant_strategy_position_state SET pending_idempotency_key=?, pending_client_order_id=? WHERE id=?
+                """, key, oldClient, POSITION_STATE_ID);
+            jdbc.update("""
+                INSERT INTO quant_execution_record
+                    (id,credential_id,strategy_id,strategy_instance_id,position_id,position_cycle_key,operation_type,symbol,
+                     target_quantity,idempotency_key,client_order_id,execution_status,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,'CLOSE',?,10,?,?,'RESERVED',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+                """, EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID, cycle, SYMBOL, key, oldClient);
+            jdbc.update("""
+                INSERT INTO quant_order_dispatch_ticket
+                    (credential_id,symbol,idempotency_key,operation_type,client_order_id,strategy_instance_id,lease_epoch,dispatch_status)
+                VALUES (?,?,?,'CLOSE',?,?,11,?)
+                """, CREDENTIAL_ID, SYMBOL, oldKey, oldClient, INSTANCE_ID,
+                "old-unknown".equals(scenario) ? "UNKNOWN" : "FAILED_NOT_SENT");
+            jdbc.update("""
+                INSERT INTO quant_strategy_pre_dispatch_intent
+                    (credential_id,symbol,idempotency_key,client_order_id,strategy_id,strategy_instance_id,operation_type,
+                     position_side,exchange_side,position_cycle_key,lease_epoch)
+                VALUES (?,?,?,?,?,?,'CLOSE','LONG','SELL',?,11)
+                """, CREDENTIAL_ID, SYMBOL, oldKey, oldClient, STRATEGY_ID, INSTANCE_ID, oldCycle);
+            if ("current-ticket".equals(scenario)) {
+                jdbc.update("""
+                    INSERT INTO quant_order_dispatch_ticket
+                        (credential_id,symbol,idempotency_key,operation_type,client_order_id,strategy_instance_id,lease_epoch,dispatch_status)
+                    VALUES (?,?,?,'CLOSE',?,?,11,'DISPATCHING')
+                    """, CREDENTIAL_ID, SYMBOL, key, oldClient, INSTANCE_ID);
+            }
+            if ("active-claim".equals(scenario)) {
+                jdbc.update("UPDATE quant_execution_record SET claim_token='owned', claim_until=? WHERE id=?",
+                    now.plusMinutes(2), EXECUTION_ID);
+            }
+
+            var tx = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(dataSource));
+            boolean safe = "safe".equals(scenario);
+            assertEquals(Boolean.valueOf(safe), tx.execute(status -> {
+                rounds.findByIdForUpdate(ROUND_ID);
+                var execution = executions.findForUpdate(CREDENTIAL_ID, key);
+                positions.findByInstanceForUpdate(INSTANCE_ID, "LONG");
+                boolean changed = executions.rebindUnsentLegacyStopClose(execution, "LONG", newClient, now);
+                if (changed) {
+                    assertEquals(newClient, execution.getClientOrderId());
+                    assertTrue(executions.claimReservedManualClose(execution, "new-claim", now, now.plusMinutes(2)));
+                }
+                return changed;
+            }));
+            String expected = safe ? newClient : oldClient;
+            assertEquals(expected, jdbc.queryForObject("SELECT pending_client_order_id FROM quant_strategy_position_state WHERE id=?",
+                String.class, POSITION_STATE_ID));
+            assertEquals(expected, jdbc.queryForObject("SELECT client_order_id FROM quant_execution_record WHERE id=?",
+                String.class, EXECUTION_ID));
+            assertEquals(oldClient, jdbc.queryForObject(
+                "SELECT client_order_id FROM quant_strategy_pre_dispatch_intent WHERE credential_id=? AND idempotency_key=?",
+                String.class, CREDENTIAL_ID, oldKey));
+        } finally {
+            jdbc.update("DELETE FROM quant_strategy_pre_dispatch_intent WHERE credential_id=? AND idempotency_key=?", CREDENTIAL_ID, oldKey);
+            jdbc.update("DELETE FROM quant_order_dispatch_ticket WHERE credential_id=? AND idempotency_key IN (?,?)", CREDENTIAL_ID, oldKey, key);
+        }
+    }
+
     @Test
     void definitelyFailedCloseRestoresPositionAndRoundAtomicallyAndIsIdempotent() {
         jdbc.update("""

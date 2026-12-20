@@ -15,6 +15,23 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DualHedgeProtectionCoordinatorTest {
+    @Test
+    void stopClientIdIsStableWithinOneCycleButDoesNotReuseAPositionRowAcrossCycles() {
+        var first = org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "cycle-a");
+        var second = org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "cycle-b");
+        var key = org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.idempotencyKey(12L, "cycle-b");
+        org.junit.jupiter.api.Assertions.assertEquals(36, first.length());
+        org.junit.jupiter.api.Assertions.assertNotEquals(first, second);
+        org.junit.jupiter.api.Assertions.assertEquals(second,
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "cycle-b"));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.hasIdentity(12L, "cycle-b", key, second));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.hasIdentity(12L, "cycle-b", key, "QHST12"));
+        org.junit.jupiter.api.Assertions.assertFalse(
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.hasIdentity(12L, "cycle-b", key, first));
+    }
+
 
     private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
     private final StrategyProtectionCapability protectionService = mock(StrategyProtectionCapability.class);
@@ -129,7 +146,8 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(coordinator.ensureHardStop(1L, "SHORT"));
 
         verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", BigDecimal.ONE,
-            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+            "dualhedge-stop-trigger:12:short-cycle",
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "short-cycle"), "CLOSE");
         verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
         verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
             "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
@@ -186,7 +204,8 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
         verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", new BigDecimal("0.7"),
-            "dualhedge-stop-trigger:12:short-cycle", "QHST12", "CLOSE");
+            "dualhedge-stop-trigger:12:short-cycle",
+            org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "short-cycle"), "CLOSE");
         verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
             "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
         verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);

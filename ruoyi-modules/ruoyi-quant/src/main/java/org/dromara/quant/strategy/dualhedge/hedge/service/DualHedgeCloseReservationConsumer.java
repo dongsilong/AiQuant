@@ -79,6 +79,17 @@ public class DualHedgeCloseReservationConsumer {
                 continue;
             }
 
+            if (DualHedgeStopCloseIntent.matchesReservation(state, execution)
+                && "CLOSE".equals(state.getPendingAction())
+                && DualHedgeStopCloseIntent.hasLegacyIdentity(execution.getPositionId(), execution.getPositionCycleKey(),
+                    execution.getIdempotencyKey(), execution.getClientOrderId())) {
+                String clientId = DualHedgeStopCloseIntent.clientOrderId(execution.getPositionId(), execution.getPositionCycleKey());
+                if (executionRecordService.rebindUnsentLegacyStopClose(execution, match.legKey(), clientId, now)) {
+                    log.info("双向止损旧客户端订单号被上一持仓周期占用，已重绑定未发送预留 instanceId={} legKey={} executionRecordId={}",
+                        execution.getStrategyInstanceId(), match.legKey(), execution.getId());
+                }
+            }
+
             String claimToken = UUID.randomUUID().toString();
             LocalDateTime claimUntil = now.plusMinutes(2);
             if (executionRecordService.claimReservedManualClose(execution, claimToken, now, claimUntil)) {

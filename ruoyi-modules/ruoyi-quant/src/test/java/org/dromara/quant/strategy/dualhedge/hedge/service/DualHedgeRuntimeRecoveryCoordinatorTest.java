@@ -272,6 +272,37 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"RESERVED", "PENDING", "UNKNOWN", "MISMATCH"})
+    void defersOnlyExactPendingCloseWithoutInvokingSettlement(String status) {
+        var closing = round("CLOSING", "CLOSING", "CLOSED");
+        closing.setLongPositionId(301L);
+        closing.setCredentialId(9L);
+        closing.setStrategyId(4L);
+        var position = new QuantStrategyPositionState();
+        position.setPositionId(301L);
+        position.setPositionCycleKey("cycle-a");
+        position.setPendingIdempotencyKey("close-key");
+        position.setPendingClientOrderId("close-client");
+        var execution = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setOperationType("CLOSE");
+        execution.setExecutionStatus("MISMATCH".equals(status) ? "RESERVED" : status);
+        execution.setCredentialId(9L);
+        execution.setStrategyId(4L);
+        execution.setStrategyInstanceId(7L);
+        execution.setSymbol("BTCUSDT");
+        execution.setPositionId(301L);
+        execution.setPositionCycleKey("MISMATCH".equals(status) ? "cycle-other" : "cycle-a");
+        execution.setClientOrderId("close-client");
+        when(positions.findByInstance(7L, "LONG")).thenReturn(position);
+        when(executions.find(9L, "close-key")).thenReturn(execution);
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(coordinator, "settleCloseIfConfirmed", closing, "LONG");
+
+        verify(settlement).recoverDefinitelyFailed(11L, "LONG");
+        verify(settlement, times("MISMATCH".equals(status) ? 1 : 0)).settle(11L, "LONG");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void reconcilesExactCloseOrderFillsBeforeSettlement(boolean needsQuantityRule) {
         QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");

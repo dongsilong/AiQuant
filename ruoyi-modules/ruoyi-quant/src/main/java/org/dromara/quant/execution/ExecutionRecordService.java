@@ -287,6 +287,19 @@ public class ExecutionRecordService {
         return true;
     }
 
+    /** Called under the round -> execution -> position locks, before claiming an unsent stop close. */
+    public boolean rebindUnsentLegacyStopClose(QuantExecutionRecord record, String legKey, String newClientId, LocalDateTime now) {
+        int changed = mapper.rebindUnsentLegacyStopClose(record.getId(), record.getClientOrderId(), newClientId, legKey, now);
+        if (changed == 0) {
+            return false;
+        }
+        if (changed != 2) {
+            throw new IllegalStateException("双向止损客户端订单号未能同时更新执行账本和持仓腿，禁止派发");
+        }
+        record.setClientOrderId(newClientId);
+        return true;
+    }
+
     /**
      * 原子领取尚未派发的策略人工平仓命令。
      * 该领取只写入短期消费租约，不改变 RESERVED 状态，也不会触发交易所请求。
