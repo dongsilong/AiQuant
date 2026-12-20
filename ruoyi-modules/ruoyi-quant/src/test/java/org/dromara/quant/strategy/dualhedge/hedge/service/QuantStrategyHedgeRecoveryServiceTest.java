@@ -28,12 +28,11 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
     private final QuantStrategyHedgeExecutionLinkService executionLink = mock(QuantStrategyHedgeExecutionLinkService.class);
-    private final QuantStrategyHedgeRoundService roundService = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgePositionLinkService positionLink = mock(QuantStrategyHedgePositionLinkService.class);
     private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
     private final StrategyTradeNotificationCapability notificationService = mock(StrategyTradeNotificationCapability.class);
     private final QuantStrategyHedgeRecoveryService service =
-        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink, strategyMapper, notificationService);
+        new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, positionLink, strategyMapper, notificationService);
 
     @Test
     void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
@@ -52,7 +51,6 @@ class QuantStrategyHedgeRecoveryServiceTest {
         assertThrows(QuantStrategyHedgeRecoveryService.RecoveryConflictException.class,
             () -> service.recoverConfirmedOpenLeg(10L, "LONG"));
 
-        verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
         verify(positionLink, never()).attachConfirmedPosition(anyLong(), anyString(), anyInt());
     }
@@ -70,26 +68,28 @@ class QuantStrategyHedgeRecoveryServiceTest {
         service.recoverConfirmedOpenLeg(10L, "LONG");
 
         verify(roundMapper).recoverLongLegOpen(eq(10L), eq(88L), eq(5), any(LocalDateTime.class));
-        verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "LONG", 6);
     }
 
     @Test
-    void recoveredAcceptedShortLegUsesNormalMonotonicTransitionBeforeBinding() {
+    void recoveredAcceptedShortLegUsesExactOrderCasAfterOtherLegAlreadyClosed() {
         var before = round(4, "SHORT", "ACCEPTED", null);
         var linked = round(5, "SHORT", "ACCEPTED", 89L);
         var opened = round(6, "SHORT", "OPEN", 89L);
+        linked.setStatus("CLOSING");
+        linked.setLongLegStatus("CLOSED");
+        opened.setLongLegStatus("CLOSED");
         when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
         when(roundMapper.selectById(10L)).thenReturn(linked, opened);
         var shortExecution = execution("RECOVERED", "CANCELED");
         shortExecution.setExchangeOrderId(89L);
         when(executionLink.attachConfirmedOrder(10L, "SHORT", 4)).thenReturn(shortExecution);
+        when(roundMapper.recoverShortLegOpen(eq(10L), eq(89L), eq(5), any(LocalDateTime.class))).thenReturn(1);
 
         service.recoverConfirmedOpenLeg(10L, "SHORT");
 
-        verify(roundService).updateLegStatus(10L, "SHORT", "OPEN", 5);
-        verify(roundMapper, never()).recoverShortLegOpen(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper).recoverShortLegOpen(eq(10L), eq(89L), eq(5), any(LocalDateTime.class));
         verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "SHORT", 6);
     }
@@ -103,7 +103,6 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
         service.recoverConfirmedOpenLeg(10L, "LONG");
 
-        verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
         verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "LONG", 4);
@@ -140,7 +139,6 @@ class QuantStrategyHedgeRecoveryServiceTest {
             () -> service.recoverConfirmedOpenLeg(10L, "LONG"));
 
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
-        verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(positionLink, never()).attachConfirmedPosition(anyLong(), anyString(), anyInt());
     }
 

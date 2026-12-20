@@ -448,9 +448,9 @@ class QuantStrategyHedgeRoundServiceTest {
         var recoverLongSql = MapperXmlTestSupport.statement("recoverLongLegOpen");
         var recoverShortSql = MapperXmlTestSupport.statement("recoverShortLegOpen");
 
-        assertTrue(recoverLongSql.contains("status = 'DEGRADED'"));
+        assertTrue(recoverLongSql.contains("ELSE 'DEGRADED' END"));
         assertFalse(recoverLongSql.contains("THEN 'OPEN'"));
-        assertTrue(recoverShortSql.contains("status = 'DEGRADED'"));
+        assertTrue(recoverShortSql.contains("ELSE 'DEGRADED' END"));
         assertFalse(recoverShortSql.contains("THEN 'OPEN'"));
     }
 
@@ -552,13 +552,13 @@ class QuantStrategyHedgeRoundServiceTest {
         assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'"));
-        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("WHEN short_leg_status = 'CLOSING' THEN 'CLOSING'"));
+        assertTrue(settleLongSql.contains("ELSE 'DEGRADED'"));
         assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'"));
-        assertTrue(settleLongSql.contains("WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
         assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'"));
-        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("WHEN long_leg_status = 'CLOSING' THEN 'CLOSING'"));
+        assertTrue(settleShortSql.contains("ELSE 'DEGRADED'"));
         assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'"));
-        assertTrue(settleShortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
     }
 
     @Test

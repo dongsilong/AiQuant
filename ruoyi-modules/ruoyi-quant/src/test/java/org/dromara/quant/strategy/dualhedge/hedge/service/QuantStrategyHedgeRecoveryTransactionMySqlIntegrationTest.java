@@ -84,7 +84,6 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private QuantPosition shortSnapshot;
     private QuantOrder order;
     private QuantStrategyPositionState positionState;
-    private QuantStrategyHedgeRoundService roundService;
     private QuantStrategyHedgePositionLinkService positionLink;
     private QuantExecutionRecord execution;
     private QuantStrategyHedgeRecoveryService service;
@@ -243,9 +242,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             roundMapper, positionStateService, hedgePositionStateService, allocationMapper, orderMapper,
             positionMapper, symbolMapper);
 
-        roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
-            roundMapper, executionLink, roundService, positionLink, mock(QuantStrategyMapper.class),
+            roundMapper, executionLink, positionLink, mock(QuantStrategyMapper.class),
             mock(StrategyTradeNotificationCapability.class)));
     }
 

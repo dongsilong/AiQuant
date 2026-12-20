@@ -183,6 +183,58 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
         }
     }
 
+    @Test
+    void recoversShortFromLegacyClosingRoundWithoutReopeningClosedLong() {
+        insertRound(RECOVERY_ROUND_ID, "legacy-closing-short", 92002L, "RECOVERSHORT",
+            "CLOSING", "CLOSED", "ACCEPTED", "legacy-long-key", "legacy-short-key",
+            "legacy-long-client", "legacy-short-client", 711L, 712L);
+        jdbc.update("UPDATE quant_strategy_hedge_round SET long_position_id=701 WHERE id=?", RECOVERY_ROUND_ID);
+
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
+            LocalDateTime now = LocalDateTime.now();
+            assertEquals(0, mapper.updateShortLegStatus(RECOVERY_ROUND_ID, "OPEN", 0, now));
+            assertEquals(0, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 799L, 0, now));
+            assertEquals(0, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 99, now));
+            assertEquals(0, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 711L, 0, now));
+            assertEquals(1, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 0, now));
+            var round = mapper.selectById(RECOVERY_ROUND_ID);
+            assertEquals("DEGRADED", round.getStatus());
+            assertEquals("CLOSED", round.getLongLegStatus());
+            assertEquals("OPEN", round.getShortLegStatus());
+            assertEquals(1, round.getVersion());
+            assertEquals(1, mapper.attachShortPosition(RECOVERY_ROUND_ID, 702L, 712L, 1, now));
+            assertEquals(702L, mapper.selectById(RECOVERY_ROUND_ID).getShortPositionId());
+        }
+    }
+
+    @Test
+    void exactRecoveryKeepsSiblingCloseInFlightAndSettlementStopsClosingOnceNoLegIsClosing() {
+        insertRound(RECOVERY_ROUND_ID, "closing-short-recover-long", 92002L, "RECOVERLONG",
+            "CLOSING", "PARTIALLY_FILLED", "CLOSING", "recovery-long-key", "closing-short-key",
+            "recovery-long-client", "closing-short-client", 811L, 812L);
+        insertRound(OPEN_ROUND_ID, "closing-long-pending-short", 92001L, "PENDINGSHORT",
+            "CLOSING", "CLOSING", "ACCEPTED", "closing-long-key", "pending-short-key",
+            "closing-long-client", "pending-short-client", 821L, 822L);
+        jdbc.update("UPDATE quant_strategy_hedge_round SET short_position_id=802 WHERE id=?", RECOVERY_ROUND_ID);
+        jdbc.update("UPDATE quant_strategy_hedge_round SET long_position_id=801 WHERE id=?", OPEN_ROUND_ID);
+
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
+            LocalDateTime now = LocalDateTime.now();
+            assertEquals(1, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 811L, 0, now));
+            assertEquals("CLOSING", mapper.selectById(RECOVERY_ROUND_ID).getStatus());
+            assertEquals("CLOSING", mapper.selectById(RECOVERY_ROUND_ID).getShortLegStatus());
+            assertEquals(1, mapper.settleShortLegClose(RECOVERY_ROUND_ID, 802L, "CLOSED", 1, now));
+            assertEquals("DEGRADED", mapper.selectById(RECOVERY_ROUND_ID).getStatus());
+
+            assertEquals(1, mapper.settleLongLegClose(OPEN_ROUND_ID, 801L, "CLOSED", 0, now));
+            assertEquals("DEGRADED", mapper.selectById(OPEN_ROUND_ID).getStatus());
+            assertEquals("ACCEPTED", mapper.selectById(OPEN_ROUND_ID).getShortLegStatus());
+            assertEquals(1, mapper.recoverShortLegOpen(OPEN_ROUND_ID, 822L, 1, now));
+        }
+    }
+
     private void insertRound(long id, String roundKey, long instanceId, String symbol,
                               String status, String longStatus, String shortStatus,
                               String longKey, String shortKey,

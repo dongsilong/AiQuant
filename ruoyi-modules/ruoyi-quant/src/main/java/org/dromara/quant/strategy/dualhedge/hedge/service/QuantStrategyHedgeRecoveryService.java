@@ -38,7 +38,6 @@ public class QuantStrategyHedgeRecoveryService {
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final QuantStrategyHedgeExecutionLinkService executionLinkService;
-    private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgePositionLinkService positionLinkService;
     private final QuantStrategyMapper strategyMapper;
     private final StrategyTradeNotificationCapability notificationService;
@@ -87,19 +86,17 @@ public class QuantStrategyHedgeRecoveryService {
             throw new RecoveryConflictException(roundId, legKey, "轮次订单ID与恢复执行记录不一致");
         }
         if (!"OPEN".equals(legStatus)) {
-            int updated;
-            if ("UNKNOWN".equals(legStatus)) {
-                LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-                updated = "LONG".equals(legKey)
-                    ? roundMapper.recoverLongLegOpen(roundId, linkedOrderId, round.getVersion(), now)
-                    : roundMapper.recoverShortLegOpen(roundId, linkedOrderId, round.getVersion(), now);
-                if (updated != 1) {
-                    throw new RecoveryConflictException(roundId, legKey, "UNKNOWN 持仓腿恢复 CAS 冲突");
-                }
-            } else if (Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
-                roundService.updateLegStatus(roundId, legKey, "OPEN", round.getVersion());
-            } else {
+            if (legStatus == null || !Set.of("UNKNOWN", "DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
                 throw new RecoveryConflictException(roundId, legKey, "当前持仓腿状态不允许恢复为 OPEN: " + legStatus);
+            }
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            int updated = "LONG".equals(legKey)
+                ? roundMapper.recoverLongLegOpen(roundId, linkedOrderId, round.getVersion(), now)
+                : roundMapper.recoverShortLegOpen(roundId, linkedOrderId, round.getVersion(), now);
+            if (updated != 1) {
+                throw new RecoveryConflictException(roundId, legKey, "已确认开仓腿恢复 CAS 未命中"
+                    + "; roundStatus=" + round.getStatus() + "; legStatus=" + legStatus
+                    + "; version=" + round.getVersion() + "; orderId=" + linkedOrderId);
             }
             round = roundMapper.selectById(roundId);
             if (round == null || round.getVersion() == null) {

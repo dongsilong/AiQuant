@@ -107,22 +107,26 @@ UPDATE quant_strategy_hedge_round
     <update id="recoverLongLegOpen"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET long_leg_status = 'OPEN',
-            status = 'DEGRADED',
+            status = CASE WHEN short_leg_status = 'CLOSING' THEN 'CLOSING' ELSE 'DEGRADED' END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
-          AND status IN ('OPENING', 'DEGRADED')
-          AND long_leg_status = 'UNKNOWN'
+          AND (status IN ('OPENING', 'DEGRADED')
+               OR (status = 'CLOSING' AND short_leg_status IN ('OPEN', 'CLOSING', 'CLOSED')))
+          AND long_leg_status IN ('UNKNOWN', 'DISPATCHING', 'ACCEPTED', 'PARTIALLY_FILLED')
           AND long_order_id = #{orderId}
+          AND long_position_id IS NULL
 ]]></update>
     <update id="recoverShortLegOpen"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET short_leg_status = 'OPEN',
-            status = 'DEGRADED',
+            status = CASE WHEN long_leg_status = 'CLOSING' THEN 'CLOSING' ELSE 'DEGRADED' END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
-          AND status IN ('OPENING', 'DEGRADED')
-          AND short_leg_status = 'UNKNOWN'
+          AND (status IN ('OPENING', 'DEGRADED')
+               OR (status = 'CLOSING' AND long_leg_status IN ('OPEN', 'CLOSING', 'CLOSED')))
+          AND short_leg_status IN ('UNKNOWN', 'DISPATCHING', 'ACCEPTED', 'PARTIALLY_FILLED')
           AND short_order_id = #{orderId}
+          AND short_position_id IS NULL
 ]]></update>
     <select id="selectByHedgeRoundKey" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
 SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
@@ -205,8 +209,8 @@ UPDATE quant_strategy_hedge_round
                 WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
                 WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
                 WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'OPEN' THEN 'DEGRADED'
-                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'CLOSED' THEN 'DEGRADED'
-                ELSE 'CLOSING'
+                WHEN short_leg_status = 'CLOSING' THEN 'CLOSING'
+                ELSE 'DEGRADED'
             END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
@@ -221,8 +225,8 @@ UPDATE quant_strategy_hedge_round
                 WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
                 WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
                 WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'OPEN' THEN 'DEGRADED'
-                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'CLOSED' THEN 'DEGRADED'
-                ELSE 'CLOSING'
+                WHEN long_leg_status = 'CLOSING' THEN 'CLOSING'
+                ELSE 'DEGRADED'
             END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}

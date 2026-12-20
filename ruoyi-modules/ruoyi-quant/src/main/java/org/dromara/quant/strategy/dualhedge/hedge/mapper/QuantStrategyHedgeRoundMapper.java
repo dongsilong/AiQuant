@@ -67,12 +67,12 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
                             @Param("orderId") Long orderId, @Param("expectedVersion") Integer expectedVersion,
                             @Param("updatedAt") LocalDateTime updatedAt);
 
-    /** 仅供已核实的交易所恢复事实将 UNKNOWN LONG 腿推进为 OPEN。 */
+    /** 仅供已核实的交易所恢复事实将待确认的 LONG 腿推进为 OPEN。 */
     int recoverLongLegOpen(@Param("id") Long id, @Param("orderId") Long orderId,
                            @Param("expectedVersion") Integer expectedVersion,
                            @Param("updatedAt") LocalDateTime updatedAt);
 
-    /** 仅供已核实的交易所恢复事实将 UNKNOWN SHORT 腿推进为 OPEN。 */
+    /** 仅供已核实的交易所恢复事实将待确认的 SHORT 腿推进为 OPEN。 */
     int recoverShortLegOpen(@Param("id") Long id, @Param("orderId") Long orderId,
                             @Param("expectedVersion") Integer expectedVersion,
                             @Param("updatedAt") LocalDateTime updatedAt);
