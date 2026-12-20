@@ -90,11 +90,15 @@ class StrategyManualCloseApplicationServiceTest {
         verifyNoInteractions(strategyAccountMapper, credentialMapper, symbolMapper, reservationService);
     }
 
-    @Test
-    void rejectsCredentialOwnedByAnotherUser() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"RUNNING", "STOPPED"})
+    void rejectsCredentialOwnedByAnotherUser(String instanceStatus) {
         try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(USER_ID);
             prepareUntilCredential();
+            var instance = instance();
+            instance.setStatus(instanceStatus);
+            when(instanceMapper.selectById(INSTANCE_ID)).thenReturn(instance);
             QuantCredential credential = credential();
             credential.setUserId(USER_ID + 1);
             when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);

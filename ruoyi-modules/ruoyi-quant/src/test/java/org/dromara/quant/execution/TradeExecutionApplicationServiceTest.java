@@ -218,6 +218,8 @@ class TradeExecutionApplicationServiceTest {
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
         symbol.setStatus("1");
+        symbol.setPricePrecision(2);
+        symbol.setQuantityPrecision(3);
         when(symbols.selectOne(any())).thenReturn(symbol);
         when(gateway.queryPositions(any(), org.mockito.ArgumentMatchers.eq("BTCUSDT"))).thenReturn(java.util.List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
