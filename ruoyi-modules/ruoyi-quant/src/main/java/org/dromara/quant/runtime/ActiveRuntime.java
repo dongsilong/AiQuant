@@ -71,6 +71,8 @@ final class ActiveRuntime {
      * FIXED: 仅保护模式；策略/凭证/交易对停用但仍有未平仓持仓时为 true。
      */
     volatile boolean protectionOnly;
+    /** 开仓专用初始化失败时保留持仓管理，待下次监督成功准备后解除开仓阻断。 */
+    volatile boolean entrySetupBlocked;
     /**
      * 当前策略运行实例定义。
      */

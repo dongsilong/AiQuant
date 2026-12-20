@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StrategyPositionProjectionContractTest {
     @Test
     void inventoryUsesRowLockAndReplayIsUnique() throws Exception {
-        String mapper = readResource("/mapper/quant/StrategyPositionProjectionMapper.xml");
+        String mapper = readResource("/mapper/quant/StrategyPositionProjectionMapper.xml").replace("\r\n", "\n");
         assertTrue(mapper.contains("FOR UPDATE"));
         assertTrue(mapper.contains("FROM quant_strategy_order_intent"));
         assertTrue(mapper.contains("exchange_order_id=#{orderId}"));

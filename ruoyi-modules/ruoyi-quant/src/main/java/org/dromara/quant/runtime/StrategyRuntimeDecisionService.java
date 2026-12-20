@@ -182,8 +182,12 @@ class StrategyRuntimeDecisionService {
     }
 
     private boolean isMarketPriceStale(ActiveRuntime runtime, Instant localNow, long maxAgeMillis) {
+        Instant latestTradeEventAt = runtime.latestTradeEventAt;
+        if (!runtime.marketHealthy || !runtime.marketStreamReady || latestTradeEventAt == null) {
+            return true;
+        }
         Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-        return isMarketPriceStale(runtime.marketHealthy, runtime.marketStreamReady, runtime.latestTradeEventAt, exchangeNow, maxAgeMillis);
+        return isMarketPriceStale(true, true, latestTradeEventAt, exchangeNow, maxAgeMillis);
     }
 
     static boolean isMarketPriceStale(boolean marketHealthy, boolean marketStreamReady, Instant latestTradeEventAt, Instant exchangeNow,
@@ -462,9 +466,6 @@ class StrategyRuntimeDecisionService {
      */
     private void evaluate(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event, long callbackStartedNanos, long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos) {
         long nowMillis = System.currentTimeMillis();
-        long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
-        Instant localNow = Instant.now();
-        Instant exchangeNow = localNow.plusMillis(exchangeOffsetMillis);
         long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
         if (!event.replay()) {
             if (runtime.marketHealthy && runtime.marketStreamReady) {
@@ -491,7 +492,8 @@ class StrategyRuntimeDecisionService {
                 runtime.nextMarketUnreadyLogAt = nowMillis + 60_000L;
                 Instant lastTradeAt = runtime.latestTradeEventAt;
                 long lastTradeAgeMillis = lastTradeAt == null ? -1L
-                    : java.time.Duration.between(lastTradeAt, exchangeNow).toMillis();
+                    : java.time.Duration.between(lastTradeAt,
+                        Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()))).toMillis();
                 log.warn("策略行情门控持续未就绪 instanceId={} mode={} symbol={} eventType={} blockReason={} streamStatus={} marketHealthy={} marketStreamReady={} unreadyDurationMillis={} lastTradeEventAt={} lastTradeAgeMillis={} maxEventAgeMillis={} eventTime={}",
                     runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), event.type(), marketBlockReason,
                     runtime.marketStreamStatus, runtime.marketHealthy, runtime.marketStreamReady,
@@ -505,9 +507,9 @@ class StrategyRuntimeDecisionService {
             }
             return;
         }
-        exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
+        long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
         Instant decisionAt = Instant.now();
-        exchangeNow = decisionAt.plusMillis(exchangeOffsetMillis);
+        Instant exchangeNow = decisionAt.plusMillis(exchangeOffsetMillis);
         if (log.isDebugEnabled() && System.currentTimeMillis() >= runtime.nextLatencyLogAt) {
             runtime.nextLatencyLogAt = System.currentTimeMillis() + 5_000L;
             log.debug("策略行情分段延迟 instanceId={} symbol={} receiveDelayMillis={} queueWaitMillis={} eventAgeMillis={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
@@ -763,7 +765,7 @@ class StrategyRuntimeDecisionService {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
             return;
         }
-        if (runtime.protectionOnly) {
+        if (runtime.protectionOnly || runtime.entrySetupBlocked) {
             logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
             return;
         }

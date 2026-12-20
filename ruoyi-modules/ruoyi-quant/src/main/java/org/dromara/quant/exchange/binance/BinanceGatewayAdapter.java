@@ -2199,10 +2199,6 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return new DerivativesTradingUsdsFuturesRestApi(marketRestClient(new ApiClient(restConfiguration(marketBaseUrl(runMode)))));
     }
 
-    okhttp3.OkHttpClient marketHttpClient(okhttp3.OkHttpClient client) {
-        return restHttpClient(client, MARKET_REST_CONNECT_TIMEOUT_SECONDS, MARKET_REST_READ_TIMEOUT_SECONDS, MARKET_REST_CALL_TIMEOUT_SECONDS);
-    }
-
     ApiClient marketRestClient(ApiClient client) {
         client.setHttpClient(restHttpClient(client.getHttpClient(), MARKET_REST_CONNECT_TIMEOUT_SECONDS, MARKET_REST_READ_TIMEOUT_SECONDS,
             MARKET_REST_CALL_TIMEOUT_SECONDS, RestRequestScheduler.Kind.BACKGROUND));

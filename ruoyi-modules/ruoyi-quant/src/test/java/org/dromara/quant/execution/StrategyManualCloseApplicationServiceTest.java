@@ -64,9 +64,9 @@ class StrategyManualCloseApplicationServiceTest {
     }
 
     @Test
-    void rejectsInstanceThatIsNotRunningBeforeResolvingTradingIdentity() {
+    void rejectsInvalidInstanceStatusBeforeResolvingTradingIdentity() {
         QuantStrategyInstance instance = instance();
-        instance.setStatus("STOPPED");
+        instance.setStatus("INVALID");
         when(instanceMapper.selectById(INSTANCE_ID)).thenReturn(instance);
 
         assertThrows(ServiceException.class, () -> service.reserve(request()));
@@ -105,16 +105,26 @@ class StrategyManualCloseApplicationServiceTest {
         }
     }
 
-    @Test
-    void resolvesTradingIdentityFromInstanceAndPersistsWithAuthenticatedUser() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"RUNNING,0", "STOPPED,1"})
+    void resolvesTradingIdentityFromInstanceAndPersistsWithAuthenticatedUser(String instanceStatus, String bindingStatus) {
         try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(USER_ID);
             prepareUntilCredential();
+            QuantStrategyInstance instance = instance();
+            instance.setStatus(instanceStatus);
+            when(instanceMapper.selectById(INSTANCE_ID)).thenReturn(instance);
+            QuantStrategySymbol binding = strategySymbol();
+            binding.setStatus(bindingStatus);
+            when(strategySymbolMapper.selectById(STRATEGY_SYMBOL_ID)).thenReturn(binding);
+            QuantStrategyAccount account = strategyAccount();
+            account.setStatus(bindingStatus);
+            when(strategyAccountMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(account);
             when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential());
             QuantSymbol symbol = new QuantSymbol();
             symbol.setId(SYMBOL_ID);
             symbol.setSymbol("BTCUSDT");
-            symbol.setStatus("0");
+            symbol.setStatus(bindingStatus);
             when(symbolMapper.selectById(SYMBOL_ID)).thenReturn(symbol);
 
             QuantExecutionRecord reserved = new QuantExecutionRecord();
@@ -130,6 +140,12 @@ class StrategyManualCloseApplicationServiceTest {
             verify(strategyService).get(STRATEGY_ID);
             verify(reservationService).reserve(CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID,
                 "BTCUSDT", new BigDecimal("0.25"), "manual-key", USER_ID);
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "manualCloseBinding"),
+                QuantStrategyAccount.class);
+            var query = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+            verify(strategyAccountMapper).selectOne(query.capture());
+            assertFalse(query.getValue().getSqlSegment().contains("status"));
         }
     }
 

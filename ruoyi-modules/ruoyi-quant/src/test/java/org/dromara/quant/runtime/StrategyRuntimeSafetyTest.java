@@ -2810,6 +2810,65 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void stoppedProtectionRuntimeConsumesValidReservedManualClose() throws Exception {
+        Fixture f = fixture();
+        try {
+            ActiveRuntime runtime = (ActiveRuntime) f.runtime;
+            runtime.instance.setStatus("STOPPED");
+            runtime.protectionOnly = true;
+            runtime.reconciling.set(true);
+            var persisted = new QuantStrategyPositionState();
+            org.springframework.beans.BeanUtils.copyProperties(runtime.state, persisted);
+            persisted.setStatus("EXIT_PENDING");
+            persisted.setPendingAction("MANUAL_CLOSE_RESERVED");
+            persisted.setPendingIdempotencyKey("manual-close-key");
+            persisted.setPendingClientOrderId("manual-close-client");
+            when(f.dependencies.get(StrategyPositionStateService.class).findByInstance(1L)).thenReturn(persisted);
+
+            QuantExecutionRecord reservation = new QuantExecutionRecord();
+            reservation.setId(91L);
+            reservation.setCredentialId(3L);
+            reservation.setStrategyId(2L);
+            reservation.setStrategyInstanceId(1L);
+            reservation.setOperationType("CLOSE");
+            reservation.setSymbol("BTCUSDT");
+            reservation.setPositionId(4L);
+            reservation.setPositionCycleKey("cycle");
+            reservation.setTargetQuantity(new BigDecimal("0.5"));
+            reservation.setIdempotencyKey("manual-close-key");
+            reservation.setClientOrderId("manual-close-client");
+            reservation.setExecutionStatus("RESERVED");
+            var records = f.dependencies.get(org.dromara.quant.execution.ExecutionRecordService.class);
+            when(records.findById(91L)).thenReturn(reservation);
+            when(records.claimReservedManualClose(eq(reservation), anyString(), any(), any())).thenAnswer(call -> {
+                reservation.setClaimToken(call.getArgument(1));
+                return true;
+            });
+            var reconciliation = f.dependencies.get(org.dromara.quant.reconcile.TradingReconciliationService.class);
+            when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+                new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
+                    new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
+            var positionMapper = f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+            when(positionMapper.selectList(any())).thenReturn(List.of(runtime.position));
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+            when(execution.closeReservedByRuntime(eq(reservation), eq("LONG"), anyString(), eq(1L), isNull()))
+                .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "NEW", 55L, "manual-close-client"));
+
+            assertTrue(f.service.dispatchReservedManualClose(1L, 91L));
+            verify(execution, timeout(2_000)).closeReservedByRuntime(eq(reservation), eq("LONG"), anyString(), eq(1L), isNull());
+            runtime.manualCloseTask.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("EXIT_PENDING", runtime.state.getStatus());
+            assertEquals("MANUAL_CLOSE", runtime.state.getPendingAction());
+            assertEquals(55L, runtime.state.getPendingOrderId());
+            verify(records).claimReservedManualClose(eq(reservation), anyString(), any(), any());
+            verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+        } finally {
+            ((ActiveRuntime) f.runtime).reconciling.set(false);
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
         Fixture f = fixture();
         try {

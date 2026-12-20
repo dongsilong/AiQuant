@@ -479,8 +479,14 @@ public class StrategyRuntimeService {
      * 确保指定策略实例拥有有效运行上下文和租约。
      * FIXED: 策略/凭证/交易对被停用但存在未平仓持仓时，进入保护模式而不是完全停止。
      */
-    private void configureEntryMaMarket(ActiveRuntime runtime) {
-        entryMarketDataService.configure(runtime, runtimeToEvaluate -> decisionService.scheduleEntryMaRecoveryEvaluation(callbacks, runtimeToEvaluate));
+    private boolean configureEntryMaMarket(ActiveRuntime runtime) {
+        try {
+            entryMarketDataService.configure(runtime, runtimeToEvaluate -> decisionService.scheduleEntryMaRecoveryEvaluation(callbacks, runtimeToEvaluate));
+            return true;
+        } catch (RuntimeException ex) {
+            retainPositionManagementAfterEntryFailure(runtime, ex);
+            return false;
+        }
     }
 
     private void onEntryMaMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
@@ -551,8 +557,7 @@ public class StrategyRuntimeService {
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
-        boolean hasOpenPosition =
-                            existingState != null && !"CLOSED".equals(existingState.getStatus()) && ((existingState.getPositionQty() != null && existingState.getPositionQty().signum() > 0) || existingState.getPendingAction() != null || "PROTECTION_CLEANUP".equals(existingState.getStatus()));
+        boolean hasOpenPosition = hasPositionManagementFacts(existingState);
 
         if (!hasOpenPosition && !tradingAllowed) {
             stopInactiveRuntime(instance.getId());
@@ -606,8 +611,9 @@ public class StrategyRuntimeService {
                 current.protectionOnly = protectionOnly;
                     StrategyRuntimeLeaseSnapshots.updateLeaseSnapshot(current, leaseSnapshot);
             }
-            configureEntryMaMarket(current);
-            prepareTrading(current);
+            if (configureEntryMaMarket(current)) {
+                prepareTrading(current);
+            }
             resumeRecoveryIfNeeded(current);
             return true;
         }
@@ -661,6 +667,7 @@ public class StrategyRuntimeService {
             log.error("既有持仓保护事实不完整，保留现有委托，需人工核查 instanceId={}", instance.getId());
         }
         try {
+            boolean entryMarketConfigured;
             synchronized (runtime) {
                 executionService.retainPreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
                 activeRuntimes.put(instance.getId(), runtime);
@@ -678,7 +685,7 @@ public class StrategyRuntimeService {
                     runtime.marketStreamStatus = "CONNECTING";
                 }
             });
-                configureEntryMaMarket(runtime);
+                entryMarketConfigured = configureEntryMaMarket(runtime);
                 if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                     runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
                         if (event != null && recoveryService.affectsRuntimePositionFacts(runtime, event)) {
@@ -690,10 +697,11 @@ public class StrategyRuntimeService {
                     });
                 }
             }
-            prepareTrading(runtime);
+            if (entryMarketConfigured) {
+                prepareTrading(runtime);
+            }
         } catch (RuntimeException ex) {
-            // A failed private-stream subscription or trading preparation must
-            // not leave a half-initialized runtime with a live market socket.
+            // 必需的行情、账户订阅等初始化失败时，不保留半初始化的 Runtime。
             activeRuntimes.remove(instance.getId(), runtime);
             try {
                 runtimeShutdownService.closeRuntime(runtime);
@@ -745,9 +753,32 @@ public class StrategyRuntimeService {
             return;
         }
         if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-            int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-            executionService.prepareOpenForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, StrategyRuntimeCalculations.effectiveMarginMode(runtime));
+            try {
+                int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                executionService.prepareOpenForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, StrategyRuntimeCalculations.effectiveMarginMode(runtime));
+            } catch (RuntimeException ex) {
+                retainPositionManagementAfterEntryFailure(runtime, ex);
+                return;
+            }
         }
+        runtime.entrySetupBlocked = false;
+    }
+
+    private static boolean hasPositionManagementFacts(QuantStrategyPositionState state) {
+        return state != null && !"CLOSED".equals(state.getStatus())
+            && (state.getPositionQty() != null && state.getPositionQty().signum() > 0
+                || state.getPendingAction() != null || "PROTECTION_CLEANUP".equals(state.getStatus()));
+    }
+
+    private void retainPositionManagementAfterEntryFailure(ActiveRuntime runtime, RuntimeException failure) {
+        synchronized (runtime) {
+            if (runtime.position == null && !hasPositionManagementFacts(runtime.state)) {
+                throw failure;
+            }
+            runtime.entrySetupBlocked = true;
+        }
+        log.warn("开仓准备暂不可用，保留持仓保护和恢复，等待下一轮监督 instanceId={} credentialId={} symbol={} errorType={}",
+            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), failure.getClass().getSimpleName());
     }
 
     /**

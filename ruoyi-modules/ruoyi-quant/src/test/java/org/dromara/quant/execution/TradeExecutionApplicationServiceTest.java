@@ -87,6 +87,10 @@ class TradeExecutionApplicationServiceTest {
         assertEquals("ISOLATED", command.marginMode());
         assertEquals(5L, command.computeEpoch());
         assertEquals(new BigDecimal("0.001"), command.executionRuleSnapshot().marketQuantityStep());
+        symbol.setStatus("1");
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> service.openReservedByRuntime(reservation, "LONG", "claim-token", new BigDecimal("100"), 10, "ISOLATED", 7L, 5L, null,
+                new OpenPositionCommand.ExecutionRuleSnapshot(new BigDecimal("0.001"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5"))));
     }
 
     @Test
@@ -122,8 +126,9 @@ class TradeExecutionApplicationServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"LONG,SELL,true", "SHORT,BUY,true", "LONG,SELL,false", "SHORT,BUY,false"})
-    void hedgeCloseMapsDirectionWithoutReadingEntryRisk(String direction, String expectedSide, boolean reserved) throws Exception {
+    @CsvSource({"LONG,SELL,true,0", "SHORT,BUY,true,0", "LONG,SELL,false,0", "SHORT,BUY,false,0",
+        "LONG,SELL,true,1", "SHORT,BUY,true,1", "LONG,SELL,false,1", "SHORT,BUY,false,1"})
+    void hedgeCloseMapsDirectionWithoutReadingEntryRisk(String direction, String expectedSide, boolean reserved, String symbolStatus) throws Exception {
         var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
         Object[] arguments = Arrays.stream(constructor.getParameterTypes())
             .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
@@ -150,7 +155,7 @@ class TradeExecutionApplicationServiceTest {
         symbol.setSymbol("BTCUSDT");
         symbol.setPricePrecision(2);
         symbol.setQuantityPrecision(3);
-        symbol.setStatus("0");
+        symbol.setStatus(symbolStatus);
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(riskMapper.selectOne(any())).thenThrow(new org.springframework.dao.DataRetrievalFailureException("risk table unavailable"));
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
@@ -192,5 +197,50 @@ class TradeExecutionApplicationServiceTest {
         assertEquals("hedge-cycle", command.positionCycleKey());
         verify(gateway).queryPositionMode(any());
         verifyNoInteractions(riskMapper);
+    }
+
+    @Test
+    void accountOwnerCanReduceExistingPositionOnDisabledLocalSymbol() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentials = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var symbols = (QuantSymbolMapper) ReflectionTestUtils.getField(service, "symbolMapper");
+        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
+        var execution = (TradeExecutionPort) ReflectionTestUtils.getField(service, "executionPort");
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setUserId(99L);
+        credential.setRunMode("TESTNET");
+        credential.setStatus("0");
+        when(credentials.selectById(3L)).thenReturn(credential);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("1");
+        when(symbols.selectOne(any())).thenReturn(symbol);
+        when(gateway.queryPositions(any(), org.mockito.ArgumentMatchers.eq("BTCUSDT"))).thenReturn(java.util.List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 10, null, null)));
+        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(execution.close(any())).thenReturn(new ExecutionResult(true, "NEW", 55L, "manual-close"));
+        var request = new ClosePositionRequest();
+        request.setCredentialId(3L);
+        request.setSymbol("BTCUSDT");
+        request.setPositionSide("LONG");
+        request.setQuantity(new BigDecimal("0.5"));
+        request.setIdempotencyKey("manual-close");
+
+        try (var login = org.mockito.Mockito.mockStatic(org.dromara.common.satoken.utils.LoginHelper.class)) {
+            login.when(org.dromara.common.satoken.utils.LoginHelper::getUserId).thenReturn(99L);
+            assertEquals(55L, service.closeByUser(request).orderId());
+            request.setQuantity(new BigDecimal("2"));
+            assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> service.closeByUser(request));
+        }
+        var command = org.mockito.ArgumentCaptor.forClass(ClosePositionCommand.class);
+        verify(execution).close(command.capture());
+        assertEquals("SELL", command.getValue().side());
+        assertEquals(new BigDecimal("0.5"), command.getValue().quantity());
+        assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> service.requireSymbol("BTCUSDT"));
     }
 }
