@@ -279,27 +279,15 @@ public class StrategyRuntimeService {
             recoverClosedProtectionCleanup();
             return;
         }
-        List<QuantStrategyInstance> instances = instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStatus, "RUNNING"));
+        List<QuantStrategyInstance> instances = new ArrayList<>(
+            instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStatus, "RUNNING")));
         // 停止开仓不等于停止已有持仓的保护，重启后仍恢复未平仓实例。
         Set<Long> discovered = new HashSet<>();
         instances.forEach(instance -> discovered.add(instance.getId()));
-        for (QuantStrategyPositionState state : stateService.findUnclosed()) {
-            if (discovered.add(state.getInstanceId())) {
-                QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
-                if (instance != null && "STOPPED".equals(instance.getStatus())) {
-                    instances.add(instance);
-                }
-            }
-        }
+        appendDiscoveredInstances(instances, discovered,
+            stateService.findUnclosed().stream().map(QuantStrategyPositionState::getInstanceId).toList(), true);
         // 独立策略使用自己的持仓/执行事实，不一定在公共 PositionState 中留下记录。
-        for (Long instanceId : runtimeExtensionCoordinator.unresolvedInstanceIds()) {
-            if (discovered.add(instanceId)) {
-                QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
-                if (instance != null) {
-                    instances.add(instance);
-                }
-            }
-        }
+        appendDiscoveredInstances(instances, discovered, runtimeExtensionCoordinator.unresolvedInstanceIds(), false);
         log.debug("策略运行时监督任务发现运行/持仓保护实例数量={}", instances.size());
         Set<Long> activeIds = new HashSet<>();
         for (QuantStrategyInstance instance : instances) {
@@ -330,6 +318,25 @@ public class StrategyRuntimeService {
         // 扩展 Runtime 仅清理本轮数据库发现集合之外的实例；初始化暂时失败不代表实例已失效。
         runtimeExtensionCoordinator.retainOnly(discovered);
         recoverClosedProtectionCleanup();
+    }
+
+    private void appendDiscoveredInstances(List<QuantStrategyInstance> instances, Set<Long> discovered,
+                                           Collection<Long> instanceIds, boolean stoppedOnly) {
+        List<Long> newIds = instanceIds.stream().filter(discovered::add).toList();
+        if (newIds.isEmpty()) {
+            return;
+        }
+        Map<Long, QuantStrategyInstance> byId = new HashMap<>();
+        for (QuantStrategyInstance instance : instanceMapper.selectByIds(newIds)) {
+            byId.put(instance.getId(), instance);
+        }
+        // 保持两类恢复来源原有的优先顺序及状态条件，即使实例记录已缺失也保留发现事实。
+        for (Long instanceId : newIds) {
+            QuantStrategyInstance instance = byId.get(instanceId);
+            if (instance != null && (!stoppedOnly || "STOPPED".equals(instance.getStatus()))) {
+                instances.add(instance);
+            }
+        }
     }
 
     /**

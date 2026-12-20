@@ -48,7 +48,7 @@ class TradingReconciliationSchedulerTest {
         when(lease.ownsCurrentLease(credential.getId())).thenReturn(false);
 
         TradingReconciliationScheduler scheduler =
-            new TradingReconciliationScheduler(credentials, reconciliation, properties, lease);
+            new TradingReconciliationScheduler(credentials, reconciliation, lease, properties);
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(
             scheduler, "runReconciliation", credential, 48);
 

@@ -102,7 +102,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     private ExecutionResult closeByUserAuthorized(ClosePositionRequest request, QuantCredential credential) {
-        QuantSymbol symbol = requireSymbol(request.getSymbol());
+        QuantSymbol symbol = requireSymbol(request.getSymbol(), true);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         if ("PAPER".equalsIgnoreCase(credential.getRunMode())) {
             QuantPosition position =
@@ -224,7 +224,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             throw new IllegalArgumentException("策略平仓持仓身份必须同时包含有效持仓ID和周期键");
         }
         QuantCredential credential = requireCredential(credentialId);
-        QuantSymbol symbolEntity = requireSymbol(symbol);
+        QuantSymbol symbolEntity = requireSymbol(symbol, true);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, positionSide);
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
@@ -254,7 +254,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             throw new IllegalArgumentException("策略人工平仓预留上下文不完整或方向无效");
         }
         QuantCredential credential = requireCredential(reservation.getCredentialId());
-        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol());
+        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol(), true);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, direction);
@@ -526,8 +526,13 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
      * 读取必需数据，不满足条件时抛出异常。
      */
     public QuantSymbol requireSymbol(String symbolCode) {
+        return requireSymbol(symbolCode, false);
+    }
+
+    private QuantSymbol requireSymbol(String symbolCode, boolean closing) {
         QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>().eq(QuantSymbol::getSymbol, symbolCode));
-        if (symbol == null || !"0".equals(symbol.getStatus())) {
+        // 本地停用用于禁止新开仓，已有持仓的减仓仍由执行层按数量及持仓方向校验。
+        if (symbol == null || !closing && !"0".equals(symbol.getStatus())) {
             throw new ServiceException("交易对不存在或已停用");
         }
         return symbol;

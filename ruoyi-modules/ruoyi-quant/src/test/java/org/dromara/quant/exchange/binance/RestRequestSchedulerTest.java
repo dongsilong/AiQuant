@@ -56,7 +56,7 @@ class RestRequestSchedulerTest {
     @Test
     void protectionVerificationIsReservedAheadOfTradeRequests() throws InterruptedException {
         var scheduler = new RestRequestScheduler(200);
-        scheduler.acquire(RestRequestScheduler.Kind.BACKGROUND, 40);
+        scheduler.acquire(RestRequestScheduler.Kind.BACKGROUND, 80);
 
         var sequence = new java.util.concurrent.atomic.AtomicInteger();
         var tradeOrder = new java.util.concurrent.atomic.AtomicInteger();
@@ -105,7 +105,7 @@ class RestRequestSchedulerTest {
     @Test
     void agedAccountRequestReservesItsWeightFromBackgroundReads() throws InterruptedException {
         var scheduler = new RestRequestScheduler(50);
-        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 40);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
 
         var sequence = new java.util.concurrent.atomic.AtomicInteger();
         var accountOrder = new java.util.concurrent.atomic.AtomicInteger();
@@ -154,7 +154,7 @@ class RestRequestSchedulerTest {
     @Test
     void agedBackgroundRequestCannotReserveWeightAheadOfAccountRequests() throws InterruptedException {
         var scheduler = new RestRequestScheduler(100);
-        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 40);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
 
         var backgroundDone = new java.util.concurrent.CountDownLatch(1);
         var accountDone = new java.util.concurrent.CountDownLatch(1);
@@ -198,7 +198,7 @@ class RestRequestSchedulerTest {
     @Test
     void liveAndTestnetRequestsShareTheSameGlobalTokenBudget() throws InterruptedException {
         var scheduler = new RestRequestScheduler(100);
-        scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 40);
+        scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 80);
 
         var liveDone = new java.util.concurrent.CountDownLatch(1);
         var testnetDone = new java.util.concurrent.CountDownLatch(1);
@@ -240,7 +240,7 @@ class RestRequestSchedulerTest {
     @Test
     void queueTimeoutIncludesTheWaitingTicketInQueueSnapshot() {
         var scheduler = new RestRequestScheduler(60_000L);
-        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 40);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
 
         var failure = assertThrows(ExchangeMarketPort.RequestDeferredException.class,
             () -> scheduler.acquire(RestRequestScheduler.Kind.TRADE, 1));
@@ -272,7 +272,7 @@ class RestRequestSchedulerTest {
     @Test
     void liveQueueCapacityDoesNotRejectTestnetRequests() throws InterruptedException {
         var scheduler = new RestRequestScheduler(60_000L);
-        scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 40);
+        scheduler.acquire("fapi.binance.com", RestRequestScheduler.Kind.BACKGROUND, 80);
 
         var liveWaiters = new java.util.ArrayList<Thread>();
         for (int i = 0; i < 16; i++) {

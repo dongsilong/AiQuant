@@ -209,6 +209,12 @@ public class LiveOrderDispatcherTest {
             assertEquals(LiveOrderDispatcher.DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, blocked.reason());
             assertNull(f.mapper().ticketStatus(1L, "attempt-" + requestedOperation));
         }
+        var otherSymbol = f.other().begin(1L, "ETHUSDT", "other-symbol-close", "CLOSE", "other-symbol-client", null, null);
+        var otherAccount = f.other().begin(2L, "BTCUSDT", "other-account-protection", "PROTECT_CREATE", "other-account-client", null, null);
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, otherSymbol.key()));
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(2L, otherAccount.key()));
+        f.other().notSent(otherSymbol);
+        f.other().notSent(otherAccount);
         assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, holder.key()));
         assertEquals(occupyingOperation, f.other().activeDispatch(1L, "BTCUSDT").operationType());
         var occupiedSeconds = (Number) f.mapper().activeDispatch(1L, "BTCUSDT").entrySet().stream()

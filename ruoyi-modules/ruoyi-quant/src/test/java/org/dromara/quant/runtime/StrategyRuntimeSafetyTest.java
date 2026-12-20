@@ -552,6 +552,290 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void staleMarketProtectionReusesOnlyCompletedPricesForTheSameMarketInOneRound() throws Exception {
+        Fixture live = fixture();
+        Fixture otherLive = fixture();
+        Fixture testnet = fixture();
+        try {
+            var first = staleProtectionRuntime(live, 3L, "LIVE");
+            var second = staleProtectionRuntime(otherLive, 5L, "LIVE");
+            var third = staleProtectionRuntime(testnet, 7L, "TESTNET");
+            var gateway = live.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call ->
+                new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now()));
+            when(gateway.queryLastTradePrice("TESTNET", "BTCUSDT")).thenAnswer(call ->
+                new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("98"), null, Instant.now()));
+            var decision = live.dependencies.get(StrategyRuntimeDecisionService.class);
+            var callbacks = inlineRestProtectionCallbacks(live);
+
+            decision.checkStaleMarketProtectionPrices(callbacks, List.of(first, second, third));
+
+            verify(gateway).queryLastTradePrice("LIVE", "BTCUSDT");
+            verify(gateway).queryLastTradePrice("TESTNET", "BTCUSDT");
+            for (Fixture f : List.of(live, otherLive, testnet)) {
+                verify(f.plugin).evaluateExit(any(), anyMap());
+                verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+            }
+            verify(live.plugin).evaluateExit(argThat(context -> new BigDecimal("99").compareTo(context.currentPrice()) == 0), anyMap());
+            verify(otherLive.plugin).evaluateExit(argThat(context -> new BigDecimal("99").compareTo(context.currentPrice()) == 0), anyMap());
+            verify(testnet.plugin).evaluateExit(argThat(context -> new BigDecimal("98").compareTo(context.currentPrice()) == 0), anyMap());
+            first.nextRestProtectionPollAt = 0L;
+            second.nextRestProtectionPollAt = 0L;
+            decision.checkStaleMarketProtectionPrices(callbacks, List.of(first, second));
+            verify(gateway, times(2)).queryLastTradePrice("LIVE", "BTCUSDT");
+            verify(live.plugin, times(2)).evaluateExit(any(), anyMap());
+            verify(otherLive.plugin, times(2)).evaluateExit(any(), anyMap());
+        } finally {
+            live.service.destroy();
+            otherLive.service.destroy();
+            testnet.service.destroy();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void invalidSharedMarketPriceDoesNotPreventAnotherAccountFromQuerying(boolean requestFailed) throws Exception {
+        Fixture live = fixture();
+        Fixture otherLive = fixture();
+        try {
+            var first = staleProtectionRuntime(live, 3L, "LIVE");
+            var second = staleProtectionRuntime(otherLive, 5L, "LIVE");
+            var gateway = live.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call -> {
+                if (requestFailed) {
+                    throw new IllegalStateException("price request failed");
+                }
+                return new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now().minusSeconds(60));
+            }).thenAnswer(call -> new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now()));
+
+            live.dependencies.get(StrategyRuntimeDecisionService.class).checkStaleMarketProtectionPrices(
+                inlineRestProtectionCallbacks(live), List.of(first, second));
+
+            verify(gateway, times(2)).queryLastTradePrice("LIVE", "BTCUSDT");
+            verify(live.plugin, never()).evaluateExit(any(), anyMap());
+            verify(otherLive.plugin).evaluateExit(any(), anyMap());
+        } finally {
+            live.service.destroy();
+            otherLive.service.destroy();
+        }
+    }
+
+    @Test
+    void pendingPublicPriceRequestDoesNotBlockIndependentAccountProtection() throws Exception {
+        Fixture live = fixture();
+        Fixture otherLive = fixture();
+        var firstStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirst = new java.util.concurrent.CountDownLatch(1);
+        Thread firstQuery = null;
+        try {
+            var first = staleProtectionRuntime(live, 3L, "LIVE");
+            var second = staleProtectionRuntime(otherLive, 5L, "LIVE");
+            var gateway = live.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call -> {
+                firstStarted.countDown();
+                assertTrue(releaseFirst.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                return new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now());
+            }).thenAnswer(call -> new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now()));
+            List<Runnable> tasks = new ArrayList<>();
+            var executor = mock(java.util.concurrent.ExecutorService.class);
+            doAnswer(call -> {
+                tasks.add(call.getArgument(0));
+                return null;
+            }).when(executor).execute(any(Runnable.class));
+            var callbacks = new StrategyRuntimeCallbacks(executor, live.callbacks().reconciliation(), live.callbacks().exitEvaluation());
+            live.dependencies.get(StrategyRuntimeDecisionService.class).checkStaleMarketProtectionPrices(callbacks, List.of(first, second));
+            assertEquals(2, tasks.size());
+
+            firstQuery = Thread.startVirtualThread(tasks.getFirst());
+            assertTrue(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            tasks.get(1).run();
+
+            verify(gateway, times(2)).queryLastTradePrice("LIVE", "BTCUSDT");
+            verify(otherLive.plugin).evaluateExit(any(), anyMap());
+            verify(live.plugin, never()).evaluateExit(any(), anyMap());
+            releaseFirst.countDown();
+            firstQuery.join(2_000L);
+            assertFalse(firstQuery.isAlive());
+            verify(live.plugin).evaluateExit(any(), anyMap());
+        } finally {
+            releaseFirst.countDown();
+            if (firstQuery != null) {
+                firstQuery.join(2_000L);
+            }
+            live.service.destroy();
+            otherLive.service.destroy();
+        }
+    }
+
+    @Test
+    void lockedLaterRuntimeDoesNotDelayEarlierAccountPriceQuery() throws Exception {
+        Fixture live = fixture();
+        Fixture otherLive = fixture();
+        Thread scan = null;
+        try {
+            var first = staleProtectionRuntime(live, 3L, "LIVE");
+            var second = staleProtectionRuntime(otherLive, 5L, "LIVE");
+            var gateway = live.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call ->
+                new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now()));
+            var decision = live.dependencies.get(StrategyRuntimeDecisionService.class);
+            var callbacks = inlineRestProtectionCallbacks(live);
+
+            synchronized (second) {
+                scan = Thread.startVirtualThread(() ->
+                    decision.checkStaleMarketProtectionPrices(callbacks, List.of(first, second)));
+                verify(live.plugin, timeout(2_000)).evaluateExit(any(), anyMap());
+                verify(otherLive.plugin, never()).evaluateExit(any(), anyMap());
+            }
+            scan.join(2_000L);
+            assertFalse(scan.isAlive());
+            verify(otherLive.plugin).evaluateExit(any(), anyMap());
+            verify(gateway).queryLastTradePrice("LIVE", "BTCUSDT");
+        } finally {
+            if (scan != null) {
+                scan.join(2_000L);
+            }
+            live.service.destroy();
+            otherLive.service.destroy();
+        }
+    }
+
+    @Test
+    void sharedMarketPriceCannotBypassPositionIdentityOrLeaseChecks() throws Exception {
+        Fixture live = fixture();
+        Fixture otherLive = fixture();
+        Fixture leaseLost = fixture();
+        try {
+            var first = staleProtectionRuntime(live, 3L, "LIVE");
+            var second = staleProtectionRuntime(otherLive, 5L, "LIVE");
+            var third = staleProtectionRuntime(leaseLost, 7L, "LIVE");
+            var gateway = live.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call -> {
+                var replacement = new QuantStrategyPositionState();
+                org.springframework.beans.BeanUtils.copyProperties(second.state, replacement);
+                second.state = replacement;
+                third.leaseSnapshot = null;
+                return new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now());
+            }).thenAnswer(call -> new ExchangeGateway.PriceSnapshot("BTCUSDT", new BigDecimal("99"), null, Instant.now()));
+
+            live.dependencies.get(StrategyRuntimeDecisionService.class).checkStaleMarketProtectionPrices(
+                inlineRestProtectionCallbacks(live), List.of(first, second, third));
+
+            verify(gateway, times(2)).queryLastTradePrice("LIVE", "BTCUSDT");
+            verify(live.plugin).evaluateExit(any(), anyMap());
+            verify(otherLive.plugin).evaluateExit(any(), anyMap());
+            verify(leaseLost.plugin, never()).evaluateExit(any(), anyMap());
+        } finally {
+            live.service.destroy();
+            otherLive.service.destroy();
+            leaseLost.service.destroy();
+        }
+    }
+
+    private ActiveRuntime staleProtectionRuntime(Fixture fixture, long credentialId, String mode) {
+        var runtime = (ActiveRuntime) fixture.runtime;
+        runtime.credential.setId(credentialId);
+        runtime.credential.setRunMode(mode);
+        runtime.instance.setId(credentialId);
+        runtime.instance.setCredentialId(credentialId);
+        runtime.position.setId(credentialId + 100L);
+        runtime.position.setCredentialId(credentialId);
+        runtime.state.setInstanceId(runtime.instance.getId());
+        runtime.state.setPositionId(runtime.position.getId());
+        runtime.state.setPositionCycleKey("cycle-" + credentialId);
+        runtime.marketHealthy = false;
+        runtime.marketStreamReady = false;
+        runtime.latestTradeEventAt = null;
+        runtime.nextRestProtectionPollAt = 0L;
+        return runtime;
+    }
+
+    private StrategyRuntimeCallbacks inlineRestProtectionCallbacks(Fixture fixture) {
+        var executor = mock(java.util.concurrent.ExecutorService.class);
+        doAnswer(call -> {
+            call.<Runnable>getArgument(0).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+        return new StrategyRuntimeCallbacks(executor, fixture.callbacks().reconciliation(), fixture.callbacks().exitEvaluation());
+    }
+
+    @Test
+    void supervisionBatchLoadsRecoveryInstancesWithoutChangingDiscoveryPriority() throws Exception {
+        Fixture f = fixture();
+        try {
+            var instances = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+            var definitions = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+            var extension = f.dependencies.get(StrategyRuntimeExtensionCoordinator.class);
+            var stateService = f.dependencies.get(StrategyPositionStateService.class);
+            f.dependencies.get(QuantProperties.class).getRuntime().setEnabled(true);
+            var running = new QuantStrategyInstance();
+            running.setId(1L);
+            running.setStrategyId(101L);
+            running.setStatus("RUNNING");
+            var stopped = new QuantStrategyInstance();
+            stopped.setId(2L);
+            stopped.setStrategyId(102L);
+            stopped.setStatus("STOPPED");
+            var nonStopped = new QuantStrategyInstance();
+            nonStopped.setId(3L);
+            nonStopped.setStrategyId(103L);
+            nonStopped.setStatus("RUNNING");
+            var extensionOnly = new QuantStrategyInstance();
+            extensionOnly.setId(5L);
+            extensionOnly.setStrategyId(105L);
+            extensionOnly.setStatus("RUNNING");
+            List<QuantStrategyPositionState> openStates = new ArrayList<>();
+            for (long id : List.of(1L, 2L, 2L, 3L, 4L)) {
+                var state = new QuantStrategyPositionState();
+                state.setInstanceId(id);
+                openStates.add(state);
+            }
+            when(instances.selectList(any())).thenReturn(List.of(running));
+            when(stateService.findUnclosed()).thenReturn(openStates);
+            when(instances.selectByIds(List.of(2L, 3L, 4L))).thenReturn(List.of(nonStopped, stopped));
+            when(extension.unresolvedInstanceIds()).thenReturn(new LinkedHashSet<>(List.of(3L, 4L, 5L, 6L)));
+            when(instances.selectByIds(List.of(5L, 6L))).thenReturn(List.of(extensionOnly));
+
+            f.service.supervise();
+
+            verify(instances).selectByIds(List.of(2L, 3L, 4L));
+            verify(instances).selectByIds(List.of(5L, 6L));
+            verify(instances, never()).selectById(any());
+            var order = inOrder(definitions);
+            order.verify(definitions).selectById(101L);
+            order.verify(definitions).selectById(102L);
+            order.verify(definitions).selectById(105L);
+            verify(definitions, never()).selectById(103L);
+            verify(extension).retainOnly(Set.of(1L, 2L, 3L, 4L, 5L, 6L));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void failedSupervisionBatchDoesNotEvictRuntimeOrExtensionRecoveryFacts() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            var instances = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+            var extension = f.dependencies.get(StrategyRuntimeExtensionCoordinator.class);
+            var stateService = f.dependencies.get(StrategyPositionStateService.class);
+            f.dependencies.get(QuantProperties.class).getRuntime().setEnabled(true);
+            var anotherState = new QuantStrategyPositionState();
+            anotherState.setInstanceId(8L);
+            when(instances.selectList(any())).thenReturn(List.of(f.instance));
+            when(stateService.findUnclosed()).thenReturn(List.of(anotherState));
+            when(instances.selectByIds(List.of(8L))).thenThrow(new IllegalStateException("database unavailable"));
+
+            assertThrows(IllegalStateException.class, f.service::supervise);
+            assertFalse(runtime.closed);
+            verify(extension, never()).retainOnly(anySet());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void disablingRuntimeStopsLocalProtectionForAnExistingPosition() throws Exception {
         Fixture f = fixture();
         try {

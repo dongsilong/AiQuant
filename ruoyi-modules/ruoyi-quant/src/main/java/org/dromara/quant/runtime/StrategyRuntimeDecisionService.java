@@ -68,8 +68,18 @@ class StrategyRuntimeDecisionService {
     void checkStaleMarketProtectionPrices(StrategyRuntimeCallbacks callbacks, Collection<ActiveRuntime> activeRuntimes) {
         long nowMillis = System.currentTimeMillis();
         long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
+        // 先记录本轮持仓引用，避免复用在该持仓变化前就已开始查询的价格。
+        List<RestProtectionPoll> polls = new ArrayList<>();
         for (ActiveRuntime runtime : activeRuntimes) {
-            if (runtime == null || !canEvaluateRestProtection(runtime) || !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) {
+            if (runtime != null) {
+                polls.add(new RestProtectionPoll(runtime, runtime.position, runtime.state, runtime.credential.getRunMode()));
+            }
+        }
+        // 只复用本轮已完成的有效公开价格。其他账户的查询未完成或失败时，各自正常查询。
+        Map<RestProtectionMarket, ExchangeGateway.PriceSnapshot> roundPrices = new ConcurrentHashMap<>();
+        for (RestProtectionPoll poll : polls) {
+            ActiveRuntime runtime = poll.runtime();
+            if (!canEvaluateRestProtection(runtime) || !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) {
                 continue;
             }
             synchronized (runtime) {
@@ -88,30 +98,36 @@ class StrategyRuntimeDecisionService {
                     try {
                         QuantPosition expectedPosition;
                         QuantStrategyPositionState expectedState;
+                        String runMode;
                         synchronized (runtime) {
                             if (!canEvaluateRestProtection(runtime)) {
                                 return;
                             }
                             expectedPosition = runtime.position;
                             expectedState = runtime.state;
+                            runMode = runtime.credential.getRunMode();
                         }
-                        long requestStartedAt = System.nanoTime();
-                        ExchangeGateway.PriceSnapshot snapshot = gateway.queryLastTradePrice(runtime.credential.getRunMode(), runtime.symbol.getSymbol());
-                        long requestDurationMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStartedAt);
-                        Instant observedAt = snapshot == null ? null : snapshot.observedAt();
-                        BigDecimal price = snapshot == null ? null : snapshot.lastTradePrice();
-                        Instant completedAt = Instant.now();
-                        Instant exchangeNow = completedAt.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-                        long snapshotAgeMillis = observedAt == null ? Long.MAX_VALUE
-                            : java.time.Duration.between(observedAt, exchangeNow).toMillis();
-                        if (snapshot == null || !runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
-                            || price == null || price.signum() <= 0 || observedAt == null
-                            || requestDurationMillis > maxEventAgeMillis || snapshotAgeMillis < 0 || snapshotAgeMillis > maxEventAgeMillis) {
-                            return;
+                        String symbol = runtime.symbol.getSymbol();
+                        var market = new RestProtectionMarket(runMode, symbol.toUpperCase(Locale.ROOT));
+                        ExchangeGateway.PriceSnapshot snapshot = expectedPosition == poll.position() && expectedState == poll.state()
+                            && Objects.equals(runMode, poll.runMode()) ? roundPrices.get(market) : null;
+                        if (!isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis)) {
+                            long requestStartedAt = System.nanoTime();
+                            snapshot = gateway.queryLastTradePrice(runMode, symbol);
+                            long requestDurationMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStartedAt);
+                            if (requestDurationMillis > maxEventAgeMillis
+                                || !isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis)) {
+                                return;
+                            }
+                            roundPrices.merge(market, snapshot,
+                                (previous, latest) -> previous.observedAt().isAfter(latest.observedAt()) ? previous : latest);
                         }
+                        Instant observedAt = snapshot.observedAt();
+                        BigDecimal price = snapshot.lastTradePrice();
                         StrategyContext context;
                         synchronized (runtime) {
                             if (runtime.position != expectedPosition || runtime.state != expectedState
+                                || !Objects.equals(runMode, runtime.credential.getRunMode())
                                 || !canEvaluateRestProtection(runtime)
                                 || !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) {
                                 return;
@@ -143,6 +159,21 @@ class StrategyRuntimeDecisionService {
             }
         }
     }
+
+    private boolean isUsableRestProtectionPrice(ExchangeGateway.PriceSnapshot snapshot, String runMode, String symbol, long maxAgeMillis) {
+        if (snapshot == null || !symbol.equalsIgnoreCase(snapshot.symbol()) || snapshot.lastTradePrice() == null
+            || snapshot.lastTradePrice().signum() <= 0 || snapshot.observedAt() == null) {
+            return false;
+        }
+        Instant exchangeNow = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runMode));
+        long ageMillis = java.time.Duration.between(snapshot.observedAt(), exchangeNow).toMillis();
+        return ageMillis >= 0 && ageMillis <= maxAgeMillis;
+    }
+
+    private record RestProtectionPoll(ActiveRuntime runtime, QuantPosition position, QuantStrategyPositionState state,
+                                      String runMode) { }
+
+    private record RestProtectionMarket(String runMode, String symbol) { }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
         return runtime != null && !runtime.closed && runtime.position != null && runtime.state != null

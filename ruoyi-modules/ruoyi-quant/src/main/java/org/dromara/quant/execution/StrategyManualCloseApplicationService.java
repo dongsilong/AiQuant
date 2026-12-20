@@ -47,22 +47,21 @@ public class StrategyManualCloseApplicationService {
             throw new ServiceException("策略实例不存在或实例关联信息不完整");
         }
 
-        if (!"RUNNING".equals(instance.getStatus())) {
-            throw new ServiceException("策略实例未运行，不能提交由 ActiveRuntime 消费的人工平仓命令");
+        if (!"RUNNING".equals(instance.getStatus()) && !"STOPPED".equals(instance.getStatus())) {
+            throw new ServiceException("策略实例状态无效，不能提交人工平仓命令");
         }
 
         var strategy = strategyService.get(instance.getStrategyId());
         QuantStrategySymbol strategySymbol = strategySymbolMapper.selectById(instance.getStrategySymbolId());
         if (strategySymbol == null || !Objects.equals(strategySymbol.getStrategyId(), instance.getStrategyId())
-            || strategySymbol.getSymbolId() == null || !"0".equals(strategySymbol.getStatus())) {
-            throw new ServiceException("策略实例交易对绑定不存在、已停用或归属不匹配");
+            || strategySymbol.getSymbolId() == null) {
+            throw new ServiceException("策略实例交易对绑定不存在或归属不匹配");
         }
 
         QuantStrategyAccount accountBinding = strategyAccountMapper.selectOne(
             new LambdaQueryWrapper<QuantStrategyAccount>()
                 .eq(QuantStrategyAccount::getStrategyId, instance.getStrategyId())
-                .eq(QuantStrategyAccount::getCredentialId, instance.getCredentialId())
-                .eq(QuantStrategyAccount::getStatus, "0"));
+                .eq(QuantStrategyAccount::getCredentialId, instance.getCredentialId()));
         if (accountBinding == null) {
             throw new ServiceException("策略实例未绑定有效交易账户");
         }
@@ -75,9 +74,9 @@ public class StrategyManualCloseApplicationService {
         }
 
         QuantSymbol symbol = symbolMapper.selectById(strategySymbol.getSymbolId());
-        if (symbol == null || !"0".equals(symbol.getStatus()) || symbol.getSymbol() == null
+        if (symbol == null || symbol.getSymbol() == null
             || symbol.getSymbol().isBlank()) {
-            throw new ServiceException("策略实例交易对不存在或不可交易");
+            throw new ServiceException("策略实例交易对不存在");
         }
 
         var reservation = reservationService.reserve(credential.getId(), strategy.getId(), instance.getId(),

@@ -84,7 +84,7 @@ class StrategyRuntimeExecutionService {
         String claimToken = UUID.randomUUID().toString();
         QuantExecutionRecord record;
         synchronized (runtime) {
-            if (runtime.closed || runtime.protectionOnly || runtime.stateRefreshRequired || runtime.positionReconciling
+            if (runtime.closed || runtime.stateRefreshRequired || runtime.positionReconciling
                 || runtime.protectionSyncing.get() || !runtime.positionFactsReady || runtime.position == null || runtime.state == null
                 || !runtime.exitCoordinating.compareAndSet(false, true)) {
                 return false;
