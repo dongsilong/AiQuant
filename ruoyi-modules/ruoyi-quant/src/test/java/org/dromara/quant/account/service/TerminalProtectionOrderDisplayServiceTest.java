@@ -1,9 +1,13 @@
 package org.dromara.quant.account.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -16,6 +20,12 @@ import static org.mockito.Mockito.*;
 class TerminalProtectionOrderDisplayServiceTest {
     private final QuantProtectionOrderMapper mapper = mock(QuantProtectionOrderMapper.class);
     private final TerminalProtectionOrderDisplayService service = new TerminalProtectionOrderDisplayService(mapper);
+
+    @BeforeEach
+    void initializeLambdaColumnsForMockMapper() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "terminal-protection-order-test"),
+            QuantProtectionOrder.class);
+    }
 
     @Test
     void identifiesAConfirmedTrailingTakeProfitWithoutChangingItsExchangeStopOrderType() {

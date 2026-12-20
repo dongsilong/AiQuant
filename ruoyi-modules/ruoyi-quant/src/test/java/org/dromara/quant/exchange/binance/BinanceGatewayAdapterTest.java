@@ -591,6 +591,73 @@ class BinanceGatewayAdapterTest {
         assertEquals(3, attempts.get());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {1, 4, 400})
+    void historyWarnsOnlyOnFinalFailureAndDoesNotTurnFailuresIntoEmptyResults(int scenario) throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/fapi/v1/time", exchange -> {
+            try (exchange) {
+                byte[] body = ("{\"serverTime\":" + System.currentTimeMillis() + "}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.createContext("/fapi/v1/userTrades", exchange -> {
+            try (exchange) {
+                int attempt = attempts.incrementAndGet();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                if (scenario != 400 && attempt <= scenario) {
+                    // Truncate a successful HTTP response to cause an SDK-wrapped read failure.
+                    exchange.sendResponseHeaders(200, 128);
+                    exchange.getResponseBody().write('[');
+                    return;
+                }
+                byte[] body = (scenario == 400 ? "{\"code\":-1121,\"msg\":\"sensitive-body-marker\"}" : "[]")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(scenario == 400 ? 400 : 200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(BinanceGatewayAdapter.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        server.start();
+        try {
+            var properties = new org.dromara.quant.config.QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
+            Instant now = Instant.now();
+            var range = new ExchangeGateway.TimeRange(now.minusSeconds(90), now);
+            if (scenario == 1) {
+                assertTrue(adapter.queryTrades(credential, "BRUSDT", range).isEmpty());
+            } else {
+                assertThrows(RuntimeException.class, () -> adapter.queryTrades(credential, "BRUSDT", range));
+            }
+            assertEquals(scenario == 1 ? 2 : scenario == 400 ? 1 : 4, attempts.get());
+            var warnings = appender.list.stream()
+                .filter(event -> event.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.WARN))
+                .filter(event -> event.getFormattedMessage().contains("成交历史") || event.getFormattedMessage().contains("准备重试"))
+                .toList();
+            assertEquals(scenario == 1 ? 0 : 1, warnings.size());
+            if (scenario != 1) {
+                var warning = warnings.getFirst();
+                assertTrue(warning.getFormattedMessage().contains("最终失败 symbol=BRUSDT runMode=TESTNET"));
+                assertFalse(warning.getFormattedMessage().contains("sensitive-body-marker"));
+                assertNull(warning.getThrowableProxy());
+                if (scenario == 400) {
+                    assertTrue(warning.getFormattedMessage().contains("httpStatus=400 binanceCode=-1121"));
+                }
+            }
+        } finally {
+            server.stop(0);
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @Test
     void retriesOkHttpInterruptedIoTimeout() {
         var attempts = new java.util.concurrent.atomic.AtomicInteger();

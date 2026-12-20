@@ -1196,8 +1196,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 }
                 long delay = NETWORK_RETRY_BASE_DELAY_MILLIS * (1L << attempt)
                     + java.util.concurrent.ThreadLocalRandom.current().nextLong(NETWORK_RETRY_JITTER_MILLIS + 1L);
-                log.warn("Binance REST 网络连接异常，准备重试: kind={}, runMode={}, attempt={}/{}, delay={}ms, errorType={}",
-                    kind, runMode, attempt + 1, MAX_NETWORK_RETRIES, delay, ex.getClass().getSimpleName());
+                log.debug("Binance REST 网络连接异常，准备重试: kind={}, runMode={}, retry={}/{}, delay={}ms, causeType={}",
+                    kind, runMode, attempt + 1, MAX_NETWORK_RETRIES, delay, rootCauseType(ex));
                 try {
                     Thread.sleep(delay);
                 } catch (InterruptedException interrupted) {
@@ -1361,22 +1361,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
         long from = range.from().toEpochMilli();
         long to = range.to().toEpochMilli();
+        String normalizedSymbol = symbol.trim();
         TradeHistoryResult result = collectCompleteTradeHistory(from, to, (startTime, endTime) ->
-            signedRead(credential, RestRequestScheduler.Kind.BACKGROUND, client -> {
-                try {
-                    ApiResponse<AccountTradeListResponse> response = client.accountTradeList(
-                        symbol.trim(), null, startTime, endTime, null, (long) ALGO_HISTORY_PAGE_SIZE, RECV_WINDOW_MILLIS);
-                    List<TradeSnapshot> page = response == null || response.getData() == null ? null
-                        : response.getData().stream().map(BinanceGatewayAdapter::tradeSnapshot).toList();
-                    log.debug("Binance 账户成交历史分段查询 symbol={} startTime={} endTime={} returnedCount={}",
-                        symbol.trim(), startTime, endTime, page == null ? -1 : page.size());
-                    return page;
-                } catch (RuntimeException ex) {
-                    log.warn("Binance 账户成交历史分段请求失败 symbol={} startTime={} endTime={} errorType={}",
-                        symbol.trim(), startTime, endTime, ex.getClass().getSimpleName());
-                    throw ex;
-                }
-            }));
+            queryTradeHistorySegment(credential, normalizedSymbol, startTime, endTime));
         if (!result.complete()) {
             log.warn("Binance 账户成交历史查询不完整 symbol={} startTime={} endTime={} queryCount={}",
                 symbol.trim(), from, to, result.queryCount());
@@ -1385,14 +1372,31 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         if (!isTradeHistoryWithinQuery(result.trades(), symbol, from, to)) {
             throw new IllegalStateException("Binance 历史成交包含交易对、订单身份或时间范围不匹配的记录，无法证明查询完整");
         }
-        if (result.trades().isEmpty()) {
-            log.warn("Binance 账户成交历史查询完整但结果为空 symbol={} startTime={} endTime={} queryCount={}",
-                symbol.trim(), from, to, result.queryCount());
-        } else {
-            log.debug("Binance 账户成交历史查询完成 symbol={} startTime={} endTime={} queryCount={} tradeCount={}",
-                symbol.trim(), from, to, result.queryCount(), result.trades().size());
-        }
+        log.debug("Binance 账户成交历史查询完成 symbol={} startTime={} endTime={} queryCount={} tradeCount={}",
+            normalizedSymbol, from, to, result.queryCount(), result.trades().size());
         return result.trades();
+    }
+
+    private List<TradeSnapshot> queryTradeHistorySegment(Credential credential, String symbol, long startTime, long endTime) {
+        final ApiResponse<AccountTradeListResponse> response;
+        try {
+            response = signedRead(credential, RestRequestScheduler.Kind.BACKGROUND, client -> client.accountTradeList(
+                symbol, null, startTime, endTime, null, (long) ALGO_HISTORY_PAGE_SIZE, RECV_WINDOW_MILLIS));
+        } catch (ExchangeMarketPort.RequestDeferredException deferred) {
+            // The shared scheduler already records deferrals. Preserve its backoff for the caller.
+            throw deferred;
+        } catch (RuntimeException ex) {
+            var error = apiError(ex);
+            Integer status = error == null || error.getCode() <= 0 ? null : error.getCode();
+            log.warn("Binance 账户成交历史分段请求最终失败 symbol={} runMode={} startTime={} endTime={} httpStatus={} binanceCode={} causeType={}",
+                symbol, credential.runMode(), startTime, endTime, status, error == null ? null : errorCode(error), rootCauseType(ex));
+            throw ex;
+        }
+        List<TradeSnapshot> page = response == null || response.getData() == null ? null
+            : response.getData().stream().map(BinanceGatewayAdapter::tradeSnapshot).toList();
+        log.debug("Binance 账户成交历史分段查询 symbol={} startTime={} endTime={} returnedCount={}",
+            symbol, startTime, endTime, page == null ? -1 : page.size());
+        return page;
     }
 
     static TradeHistoryResult collectCompleteTradeHistory(long startTime, long endTime,

@@ -41,8 +41,9 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void backfillsOnlyTheUniqueExactSameCycleFraxCloseAndRateLimitsRetry(boolean unique) {
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 1, 2})
+    void backfillsOnlyTheUniqueExactSameCycleFraxCloseAndRateLimitsRetry(int candidateCount) {
+        boolean unique = candidateCount == 1;
         var closeIntents = mock(org.dromara.quant.execution.StrategyOrderIntentMapper.class);
         org.springframework.test.util.ReflectionTestUtils.setField(coordinator, "closeIntents", closeIntents);
         var frax = round("DEGRADED", "CLOSED", "OPEN");
@@ -53,7 +54,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         var qty = new java.math.BigDecimal("8891");
         var gap = new QuantStrategyHedgePositionLinkService.MissingCloseFill("cycle-frax", qty);
         when(closeIntents.findCloseOrderIdsByCycle(9L, "FRAXUSDT", 7L, "cycle-frax", "SHORT", "BUY", qty))
-            .thenReturn(unique ? List.of(300L) : List.of(300L, 301L));
+            .thenReturn(candidateCount == 0 ? List.of() : unique ? List.of(300L) : List.of(300L, 301L));
 
         if (unique) {
             var order = new QuantOrder();
@@ -75,6 +76,9 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         org.junit.jupiter.api.Assertions.assertFalse(org.springframework.test.util.ReflectionTestUtils.<Boolean>invokeMethod(coordinator,
             "reconcileMissingCloseEvidence", frax, "SHORT", gap));
         verify(closeIntents).findCloseOrderIdsByCycle(9L, "FRAXUSDT", 7L, "cycle-frax", "SHORT", "BUY", qty);
+        if (!unique) {
+            verifyNoInteractions(orders, executionCapability);
+        }
         verify(executionCapability, times(unique ? 1 : 0)).reconcileOrderFillsForRuntime(9L, "FRAXUSDT", 300L);
         verify(executionCapability, times(unique ? 1 : 0)).reconcilePositionsForOpenRecovery(9L);
     }
