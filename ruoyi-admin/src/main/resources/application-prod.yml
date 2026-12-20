@@ -257,8 +257,8 @@ mail:
   user: 3402238213@qq.com
   # 密码（注意，某些邮箱需要为SMTP服务单独设置密码，详情查看相关帮助）
   pass: ${MAIL_PASSWORD:}
-  # 使用 STARTTLS安全连接，STARTTLS是对纯文本通信协议的扩展。
-  starttlsEnable: true
+  # 465 端口使用隐式 SSL；STARTTLS 应用于 587 等明文连接升级模式。
+  starttlsEnable: false
   # 使用SSL安全连接
   sslEnable: true
   # SMTP超时时长，单位毫秒，缺省值不超时
