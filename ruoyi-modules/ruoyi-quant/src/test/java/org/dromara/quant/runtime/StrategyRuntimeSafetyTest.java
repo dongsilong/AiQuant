@@ -4347,6 +4347,15 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void pendingExecutionDoesNotConsumeTheDynamicProtectionRequest() {
+        var requested = new java.util.concurrent.atomic.AtomicBoolean(true);
+        assertFalse(StrategyRuntimeProtectionService.consumeDynamicProtectionRequest(requested, true));
+        assertTrue(requested.get());
+        assertTrue(StrategyRuntimeProtectionService.consumeDynamicProtectionRequest(requested, false));
+        assertFalse(StrategyRuntimeProtectionService.consumeDynamicProtectionRequest(requested, false));
+    }
+
+    @Test
     void hardStopFailureSkipsNonUrgentProtectionTargetsAndKeepsLocalFallback() throws Exception {
         Fixture f = fixture();
         try {
@@ -4357,6 +4366,8 @@ class StrategyRuntimeSafetyTest {
             verify(f.protection, never()).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
+            assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(
+                f.runtime, "dynamicProtectionRequested")).get(), "hard stop failure must not lose the dynamic targets");
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             assertTrue(state.getRecoveryRequired(), "交易所硬止损未确认时必须保持恢复阻断");
             assertFalse(state.getUnsafeRecovery(), "保护单失败不能阻止本地安全减仓");

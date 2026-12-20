@@ -20,6 +20,7 @@ import org.dromara.quant.account.mapper.QuantAccountSnapshotMapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.account.mapper.QuantTradeTimeMapper;
 import org.dromara.quant.account.service.TerminalPositionLadderService;
+import org.dromara.quant.account.service.TerminalProtectionOrderDisplayService;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -81,6 +82,7 @@ public class QuantAccountQueryController {
     private final TradingReconciliationService reconciliationService;
     private final QuantTradeNotificationService notificationService;
     private final TerminalPositionLadderService terminalPositionLadderService;
+    private final TerminalProtectionOrderDisplayService terminalProtectionOrderDisplayService;
     @Autowired
     @Qualifier("quantTradingSyncExecutor")
     private TaskExecutor tradingSyncExecutor;
@@ -314,8 +316,15 @@ public class QuantAccountQueryController {
      */
     @SaCheckPermission(value = {"quant:order:list", "quant:terminal:list"}, mode = SaMode.OR)
     @GetMapping("/order/{credentialId}/protection")
-    public R<List<ExchangeGateway.ProtectionOrderSnapshot>> protectionOrders(@PathVariable Long credentialId, @RequestParam(required = false) String symbol) {
-        return R.ok(gateway.queryProtectionOrders(credential(credentialId), symbol));
+    public R<List<TerminalProtectionOrderDisplayService.View>> protectionOrders(@PathVariable Long credentialId,
+            @RequestParam(required = false) String symbol) {
+        var snapshots = gateway.queryProtectionOrders(credential(credentialId), symbol);
+        try {
+            return R.ok(terminalProtectionOrderDisplayService.project(credentialId, snapshots));
+        } catch (org.springframework.dao.DataAccessException ex) {
+            log.warn("条件单用途暂不可用，保留交易所活动条件单 credentialId={}", credentialId, ex);
+            return R.ok(TerminalProtectionOrderDisplayService.withoutPurpose(snapshots));
+        }
     }
 
     /**

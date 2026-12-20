@@ -398,7 +398,8 @@ class StrategyRuntimeProtectionService {
                                 snapshot.setLeverage(runtime.state.getFrozenLeverage());
                                 snapshot.setEntryPrice(runtime.state.getEntryPrice());
                             }
-                            boolean includeDynamic = runtime.dynamicProtectionRequested.getAndSet(false) && !runtime.hasPendingAction();
+                            boolean includeDynamic = consumeDynamicProtectionRequest(runtime.dynamicProtectionRequested,
+                                runtime.hasPendingAction());
                             BigDecimal hardStopRatio = contextService.resolveHardStopRatio(runtime);
                             if (snapshot.getProtectionPolicyVersion() != null && snapshot.getProtectionPolicyVersion() >= 2 && hardStopRatio != null
                                 && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0) {
@@ -444,6 +445,8 @@ class StrategyRuntimeProtectionService {
                         }
                         if (!leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
                             runtime.marketHealthy = false;
+                            // The generation change did not fulfill any protection target.
+                            if (work.dynamic()) runtime.dynamicProtectionRequested.set(true);
                             runtime.protectionRequested.set(false);
                             break;
                         }
@@ -471,6 +474,7 @@ class StrategyRuntimeProtectionService {
                         }
                         RuntimeException failure = null;
                         boolean hardStopConfirmed = false;
+                        boolean dynamicConfirmed = false;
                         int confirmedStep = 0;
                         // 硬止损优先并独立确认；止盈等其他目标失败不能跳过硬止损。
                         try {
@@ -508,6 +512,7 @@ class StrategyRuntimeProtectionService {
                                 work.state() == null ? null : work.state().getFirstTakeProfitTargetQty() == null ? null :
                                       PositionProtectionState.remainingFirstProfit(work.state()),
                                         work.state() == null ? null : work.state().getFirstTakeProfitLocalExecutedQty(), work.live());
+                                    dynamicConfirmed = true;
                                 }
                             } catch (RuntimeException ex) {
                                 if (failure == null) {
@@ -540,6 +545,11 @@ class StrategyRuntimeProtectionService {
                              runtime.position == null || !Objects.equals(runtime.position.getId(), work.position().getId()) || runtime.state == null || !Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey());
                             boolean current =
                              !runtime.closed && !obsolete && runtime.state == work.state() && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
+                            if (!runtime.closed && !obsolete && work.dynamic() && (!dynamicConfirmed || failure != null || !current)) {
+                                // Retry through the existing reconciliation/backoff path. Do not spin the worker
+                                // or attempt dynamic exchange orders before a hard stop has been confirmed.
+                                runtime.dynamicProtectionRequested.set(true);
+                            }
                             if (current) {
                                 runtime.hardStopConfirmed = hardStopConfirmed;
                                 if (hardStopConfirmed) {
@@ -565,7 +575,7 @@ class StrategyRuntimeProtectionService {
                                 if (failure != null) {
                                     protectionSyncFailed.set(true);
                                     markProtectionDegraded(runtime, "交易所保护创建/同步失败", failure);
-                                } else if (work.dynamic() && runtime.protectionDegraded && !runtime.hasPendingAction()) {
+                                } else if (dynamicConfirmed && runtime.protectionDegraded && !runtime.hasPendingAction()) {
                                     // 保护恢复只能解除自身降级；未知成交/持仓归属必须由事实恢复链路核实。
                                     runtime.state.setProtectionRecoveryRequired(false);
                                     runtime.state.setProtectionUnsafeRecovery(false);
@@ -876,6 +886,11 @@ class StrategyRuntimeProtectionService {
         runtime.lastProtectionTarget = target;
         runtime.lastProtectionRequestNanos = now;
         requestProtectionSync(callbacks, runtime, true);
+    }
+
+    static boolean consumeDynamicProtectionRequest(AtomicBoolean requested, boolean pendingAction) {
+        // Do not drop a request just because the current tick is still settling an order.
+        return !pendingAction && requested.getAndSet(false);
     }
 
     private record ProtectionWork(Long credentialId, QuantPosition position, QuantStrategyPositionState state, BigDecimal ratio, BigDecimal initialQuantity,

@@ -169,6 +169,7 @@
                                 <testInclude>**/QuantOrderMapperTest.java</testInclude>
                                 <testInclude>**/TerminalPositionLadderMapperTest.java</testInclude>
                                 <testInclude>**/TerminalPositionLadderServiceTest.java</testInclude>
+                                <testInclude>**/TerminalProtectionOrderDisplayServiceTest.java</testInclude>
                                 <testInclude>**/QuantMapperXmlContractTest.java</testInclude>
                                 <testInclude>**/QuantOrderFillCoverageMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/TradeCycleProjectionServiceTest.java</testInclude>

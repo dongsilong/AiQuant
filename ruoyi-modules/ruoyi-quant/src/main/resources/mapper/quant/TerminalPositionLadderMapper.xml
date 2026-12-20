@@ -32,7 +32,7 @@
           AND o.position_cycle_key=ps.position_cycle_key AND o.protection_type=t.protection_type
           AND o.strategy_id=s.id AND o.strategy_instance_id=si.id
           AND o.status IN ('WORKING','PAPER_ACCEPTED') AND o.stop_price>0
-          AND o.step_index=t.confirmed_step AND t.confirmed_step>0
+          AND o.step_index>0 AND o.step_index<=t.confirmed_step
         WHERE p.credential_id=#{credentialId} AND p.quantity<>0 AND p.entry_price>0 AND p.symbol IN
         ]]>
         <foreach collection="symbols" item="symbol" open="(" separator="," close=")">#{symbol}</foreach>
