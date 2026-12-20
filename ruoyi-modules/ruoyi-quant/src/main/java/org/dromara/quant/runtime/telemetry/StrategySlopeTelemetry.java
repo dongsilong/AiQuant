@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.telemetry;
 
 import java.math.BigDecimal;
 import java.time.Instant;

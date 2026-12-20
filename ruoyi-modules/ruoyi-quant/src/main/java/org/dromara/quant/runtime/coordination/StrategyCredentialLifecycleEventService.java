@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.coordination;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +14,7 @@ import java.util.function.BiConsumer;
 @Slf4j
 @RequiredArgsConstructor
 @Component
-class StrategyCredentialLifecycleEventService {
+public class StrategyCredentialLifecycleEventService {
     private final RedissonClient redissonClient;
 
     private RTopic invalidationTopic;
@@ -22,7 +22,7 @@ class StrategyCredentialLifecycleEventService {
     private int invalidationListenerId = -1;
     private int disableListenerId = -1;
 
-    void start(BiConsumer<Long, Boolean> handler) {
+    public void start(BiConsumer<Long, Boolean> handler) {
         invalidationTopic = redissonClient.getTopic("quant:credential-runtime-invalidation");
         invalidationListenerId = invalidationTopic.addListener(Long.class,
             (channel, credentialId) -> handler.accept(credentialId, false));
@@ -31,11 +31,11 @@ class StrategyCredentialLifecycleEventService {
             (channel, credentialId) -> handler.accept(credentialId, true));
     }
 
-    void publishInvalidation(Long credentialId) {
+    public void publishInvalidation(Long credentialId) {
         publish(invalidationTopic, credentialId);
     }
 
-    void publishDisable(Long credentialId) {
+    public void publishDisable(Long credentialId) {
         publish(disableTopic, credentialId);
     }
 
@@ -49,7 +49,7 @@ class StrategyCredentialLifecycleEventService {
         }
     }
 
-    void close() {
+    public void close() {
         if (invalidationTopic != null && invalidationListenerId >= 0) {
             invalidationTopic.removeListener(invalidationListenerId);
             invalidationListenerId = -1;

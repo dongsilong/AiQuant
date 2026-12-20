@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.recovery;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +27,7 @@ import java.util.function.Supplier;
 @Slf4j
 @RequiredArgsConstructor
 @Component
-class StrategyManualCloseReservationRecoveryService {
+public class StrategyManualCloseReservationRecoveryService {
     private final RedissonClient redissonClient;
     private final ExecutionRecordService executionRecordService;
     private final AtomicBoolean recoveryRunning = new AtomicBoolean();
@@ -43,7 +43,7 @@ class StrategyManualCloseReservationRecoveryService {
     private Supplier<List<Long>> localInstanceIds;
     private BiPredicate<Long, Long> dispatcher;
 
-    void start(Executor recoveryExecutor, Supplier<List<Long>> localInstanceIds,
+    public void start(Executor recoveryExecutor, Supplier<List<Long>> localInstanceIds,
                BiPredicate<Long, Long> dispatcher) {
         this.recoveryExecutor = recoveryExecutor;
         this.localInstanceIds = localInstanceIds;
@@ -57,7 +57,7 @@ class StrategyManualCloseReservationRecoveryService {
     /**
      * 预留事务提交后广播；无论 Pub/Sub 是否成功，都在当前节点尝试消费。
      */
-    void publishAndConsumeLocally(Long executionRecordId) {
+    public void publishAndConsumeLocally(Long executionRecordId) {
         if (executionRecordId == null) {
             return;
         }
@@ -122,7 +122,7 @@ class StrategyManualCloseReservationRecoveryService {
         }
     }
 
-    void close() {
+    public void close() {
         if (reservationTopic != null && reservationListenerId >= 0) {
             reservationTopic.removeListener(reservationListenerId);
             reservationListenerId = -1;

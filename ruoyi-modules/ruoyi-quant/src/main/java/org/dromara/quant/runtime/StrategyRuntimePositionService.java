@@ -11,6 +11,7 @@ import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateRecoveryService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.service.StrategyPositionStateSnapshotMerger;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;

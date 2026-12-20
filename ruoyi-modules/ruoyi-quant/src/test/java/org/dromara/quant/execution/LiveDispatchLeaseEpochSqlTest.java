@@ -22,6 +22,7 @@ class LiveDispatchLeaseEpochSqlTest {
     void rejectsStaleEpochAndExpiredLeaseAtAtomicClaim() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:live_lease_claim_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(ds);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.LiveOrderDispatcherTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT, symbol VARCHAR(32), active_dispatch_key VARCHAR(160),
@@ -30,8 +31,9 @@ class LiveDispatchLeaseEpochSqlTest {
         jdbc.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
               credential_id BIGINT, symbol VARCHAR(32), instance_id BIGINT,
+              lease_type VARCHAR(16), scope_strategy_id BIGINT,
               lease_epoch BIGINT, owner_token VARCHAR(200), lease_until TIMESTAMP,
-              PRIMARY KEY(credential_id,symbol))
+              PRIMARY KEY(credential_id,symbol,lease_type,scope_strategy_id))
             """);
         jdbc.execute("""
             CREATE TABLE quant_order_dispatch_ticket (
@@ -47,13 +49,18 @@ class LiveDispatchLeaseEpochSqlTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
+        factory.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/LiveOrderDispatchMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(LiveOrderDispatchMapper.class);
         var dispatcher = new LiveOrderDispatcher(mapper, new DataSourceTransactionManager(ds));
-        jdbc.update("INSERT INTO quant_strategy_runtime_lease VALUES (1,'BTCUSDT',50,7,'node-a',DATEADD('MINUTE',5,CURRENT_TIMESTAMP))");
+        jdbc.update("INSERT INTO quant_strategy_runtime_lease VALUES (1,'BTCUSDT',50,'TRADE',0,7,'node-a',DATEADD('MINUTE',5,CURRENT_TIMESTAMP))");
         assertThrows(IllegalStateException.class, () -> dispatcher.begin(1L, "BTCUSDT", "stale", "OPEN", "c-stale", 50L, 6L));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_order_dispatch_ticket", Long.class));
         jdbc.update("UPDATE quant_strategy_runtime_lease SET lease_epoch=8, instance_id=51, owner_token='node-b'");
         assertThrows(IllegalStateException.class, () -> dispatcher.begin(1L, "BTCUSDT", "old-owner", "OPEN", "c-old", 50L, 7L));
+        jdbc.update("UPDATE quant_strategy_runtime_lease SET lease_until=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP)");
+        assertThrows(IllegalStateException.class, () -> dispatcher.begin(1L, "BTCUSDT", "expired", "OPEN", "c-expired", 51L, 8L));
+        jdbc.update("UPDATE quant_strategy_runtime_lease SET lease_until=DATEADD('MINUTE',5,CURRENT_TIMESTAMP)");
         var ticket = dispatcher.begin(1L, "BTCUSDT", "current", "OPEN", "c-current", 51L, 8L);
         assertEquals("DISPATCHING", mapper.ticketStatus(1L, "current"));
         dispatcher.unknown(ticket);

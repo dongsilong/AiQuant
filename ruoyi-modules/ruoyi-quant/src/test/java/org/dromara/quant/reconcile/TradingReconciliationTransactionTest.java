@@ -547,12 +547,12 @@ class TradingReconciliationTransactionTest {
         try {
             java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
             stubCommonFacts();
-            Instant before = Instant.now();
+            Instant before = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             service().reconcileCredential(credential(), 24);
             var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
             verify(gateway).queryOrderHistory(any(), isNull(), range.capture(), anyLong());
             assertFalse(range.getValue().to().isBefore(before));
-            assertFalse(range.getValue().to().isAfter(Instant.now()));
+            assertFalse(range.getValue().to().isAfter(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)));
             assertEquals(java.time.Duration.ofHours(24), java.time.Duration.between(range.getValue().from(), range.getValue().to()));
         } finally {
             java.util.TimeZone.setDefault(previous);

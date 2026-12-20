@@ -5,6 +5,7 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.recovery.StrategyClosedProtectionCleanupRecoveryService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;

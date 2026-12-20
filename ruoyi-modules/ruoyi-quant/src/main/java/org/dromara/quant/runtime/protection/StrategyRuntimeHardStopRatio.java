@@ -1,15 +1,15 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.protection;
 
 import java.math.BigDecimal;
 
 /**
  * 固定硬止损比例的优先级解析。
  */
-final class StrategyRuntimeHardStopRatio {
+public final class StrategyRuntimeHardStopRatio {
     private StrategyRuntimeHardStopRatio() {
     }
 
-    static BigDecimal resolve(BigDecimal frozenRatio, BigDecimal snapshotRatio,
+    public static BigDecimal resolve(BigDecimal frozenRatio, BigDecimal snapshotRatio,
                               BigDecimal strategyDefaultRatio, BigDecimal strategyStopLossRatio,
                               BigDecimal symbolHardStopMarginLossRatio, BigDecimal strategyHardStopMarginLossRatio) {
         for (BigDecimal ratio : new BigDecimal[]{frozenRatio, snapshotRatio, strategyDefaultRatio,

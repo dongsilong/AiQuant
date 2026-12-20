@@ -1,5 +1,7 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceEvent;
+import org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

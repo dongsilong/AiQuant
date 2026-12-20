@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.springframework.stereotype.Component;
 
 /**

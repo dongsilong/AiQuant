@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
-import org.dromara.quant.runtime.StrategySlopeTelemetry;
-import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetry;
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

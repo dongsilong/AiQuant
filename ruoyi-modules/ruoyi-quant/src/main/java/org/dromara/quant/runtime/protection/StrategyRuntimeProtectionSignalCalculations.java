@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.protection;
 
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.dromara.quant.strategy.StrategyContext;
@@ -13,11 +13,11 @@ import java.util.Map;
 /**
  * 策略保护信号及交易对冻结止损信号的纯计算逻辑。
  */
-final class StrategyRuntimeProtectionSignalCalculations {
+public final class StrategyRuntimeProtectionSignalCalculations {
     private StrategyRuntimeProtectionSignalCalculations() {
     }
 
-    static List<ProtectionSignal> evaluate(StrategyPlugin plugin, StrategyContext context,
+    public static List<ProtectionSignal> evaluate(StrategyPlugin plugin, StrategyContext context,
                                            Map<String, Object> params, BigDecimal frozenSymbolStopLossRatio) {
         StrategyProtectionPolicy policy = StrategyProtectionPolicy.resolve(plugin);
         List<ProtectionSignal> signals = new ArrayList<>(policy.evaluateProtection(context, params));

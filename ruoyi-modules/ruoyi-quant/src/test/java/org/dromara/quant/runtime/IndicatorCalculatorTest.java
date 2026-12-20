@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.market.IndicatorCalculator;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.junit.jupiter.api.Test;
 

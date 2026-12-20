@@ -8,6 +8,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
+import org.dromara.quant.runtime.protection.PositionProtectionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.*;
 import org.springframework.stereotype.Service;

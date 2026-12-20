@@ -2,6 +2,7 @@ package org.dromara.quant.execution;
 
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -27,7 +28,8 @@ class ClosedOpenReservationPreparationTest {
 
     private TradeExecutionApplicationService service() {
         var service = new TradeExecutionApplicationService(mock(QuantCredentialMapper.class), mock(QuantSymbolMapper.class), mock(QuantRiskConfigMapper.class),
-            mock(RiskDecisionService.class), mock(TradeExecutionPort.class), new QuantProperties(), gateway, mock(QuantPositionMapper.class), mock(PaperTradingService.class),
+            mock(RiskDecisionService.class), mock(TradeExecutionPort.class), new QuantProperties(), gateway, mock(AccountPositionSnapshotQuery.class),
+            mock(QuantPositionMapper.class), mock(PaperTradingService.class),
             mock(TradingPreparationService.class));
         ReflectionTestUtils.setField(service, "positionCache", positions);
         ReflectionTestUtils.setField(service, "openCapacityService", capacity);

@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.protection.StrategyRuntimeHardStopRatio;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;

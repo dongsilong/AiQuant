@@ -5,6 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceEvent;
+import org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub;
+import org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate;
 import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;
 import org.springframework.stereotype.Service;
 

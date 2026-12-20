@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.protection;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.QuantityNormalizer;
@@ -14,11 +14,11 @@ import java.util.Map;
 /**
  * 本地保护信号触发判断的纯计算逻辑。
  */
-final class StrategyRuntimeProtectionExitCalculations {
+public final class StrategyRuntimeProtectionExitCalculations {
     private StrategyRuntimeProtectionExitCalculations() {
     }
 
-    static List<ExitSignal> evaluate(StrategyProtectionPolicy policy, List<ProtectionSignal> signals,
+    public static List<ExitSignal> evaluate(StrategyProtectionPolicy policy, List<ProtectionSignal> signals,
                                      StrategyContext context, ExchangeGateway.SymbolRule protectionRule,
                                      Map<String, Object> params) {
         for (ProtectionSignal signal : signals) {

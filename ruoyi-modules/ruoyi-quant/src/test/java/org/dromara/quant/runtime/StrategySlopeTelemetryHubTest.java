@@ -1,5 +1,7 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetry;
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 

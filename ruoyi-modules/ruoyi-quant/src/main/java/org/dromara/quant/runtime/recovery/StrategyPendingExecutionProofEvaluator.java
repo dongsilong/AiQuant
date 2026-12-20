@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.recovery;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 
@@ -16,11 +16,11 @@ import java.util.Set;
  * 待执行订单恢复所需的成交事实证明计算。
  * 只计算给定交易所事实是否满足完整证明条件，不读取外部数据、不修改 Runtime 状态。
  */
-final class StrategyPendingExecutionProofEvaluator {
+public final class StrategyPendingExecutionProofEvaluator {
     private StrategyPendingExecutionProofEvaluator() {
     }
 
-    static Instant resolveCloseProofStartTime(LocalDateTime openedAt, Long pendingOrderTime,
+    public static Instant resolveCloseProofStartTime(LocalDateTime openedAt, Long pendingOrderTime,
                                                  LocalDateTime executionCreatedAt) {
         Instant openedAtInstant = openedAt == null ? null
             : openedAt.minusSeconds(60).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
@@ -38,7 +38,7 @@ final class StrategyPendingExecutionProofEvaluator {
         return executionCreatedAt == null ? null : executionCreatedAt.toInstant(java.time.ZoneOffset.UTC);
     }
 
-    static Instant resolvePendingCloseAttemptStartTime(Long pendingOrderTime, LocalDateTime executionCreatedAt) {
+    public static Instant resolvePendingCloseAttemptStartTime(Long pendingOrderTime, LocalDateTime executionCreatedAt) {
         Instant pendingInstant = pendingOrderTime == null || pendingOrderTime <= 0 ? null
             : Instant.ofEpochMilli(pendingOrderTime);
         Instant executionInstant = executionCreatedAt == null ? null
@@ -57,7 +57,7 @@ final class StrategyPendingExecutionProofEvaluator {
      * 必须同时满足：普通活动委托完整为空、当前交易所持仓与发起前数量一致、
      * 从请求发起时间到核验时间没有该持仓方向的成交，且成交历史查询完整。
      */
-    static CloseNotExecutedProofResult evaluatePendingCloseNotExecutedProof(
+    public static CloseNotExecutedProofResult evaluatePendingCloseNotExecutedProof(
         String symbol, String direction, BigDecimal expectedRemainingQuantity,
         ExchangeGateway.PositionMode positionMode,
         List<ExchangeGateway.OrderSnapshot> openOrders,
@@ -127,14 +127,14 @@ final class StrategyPendingExecutionProofEvaluator {
         return new CloseNotExecutedProofResult(true, "NO_TRADE_AFTER_CLOSE_ATTEMPT", trades.size());
     }
 
-    record CloseNotExecutedProofResult(boolean proven, String reason, int tradeCount) {
+    public record CloseNotExecutedProofResult(boolean proven, String reason, int tradeCount) {
     }
 
     /**
      * 证明未知退出订单对应的仓位已由交易所成交记录完全平掉。
      * Binance 成交接口单次最多返回 1000 条；达到上限视为可能截断，不作为恢复依据。
      */
-    static CloseProofResult evaluatePendingCloseProof(String symbol, String direction, BigDecimal expectedCycleQuantity,
+    public static CloseProofResult evaluatePendingCloseProof(String symbol, String direction, BigDecimal expectedCycleQuantity,
                                                        ExchangeGateway.PositionMode positionMode,
                                                        List<ExchangeGateway.TradeSnapshot> trades, Instant from, Instant to) {
         if (symbol == null || symbol.isBlank() || !Set.of("LONG", "SHORT").contains(direction == null ? "" : direction)
@@ -208,13 +208,13 @@ final class StrategyPendingExecutionProofEvaluator {
         return new CloseProofResult(true, "PROVEN", trades.size(), closeQuantity, increaseQuantity, remaining);
     }
 
-    record CloseProofResult(boolean proven, String reason, int tradeCount, BigDecimal closeQuantity,
+    public record CloseProofResult(boolean proven, String reason, int tradeCount, BigDecimal closeQuantity,
                             BigDecimal increaseQuantity, BigDecimal remainingQuantity) {
     }
     /**
      * 完整单向开平仓成交证明；不接受缺失、截断或其他开仓订单混入的历史。
      */
-    static boolean closedPendingOpenProven(ExchangeGateway.OrderSnapshot order, String direction, List<ExchangeGateway.TradeSnapshot> trades) {
+    public static boolean closedPendingOpenProven(ExchangeGateway.OrderSnapshot order, String direction, List<ExchangeGateway.TradeSnapshot> trades) {
         if (order.orderId() == null || order.executedQuantity() == null || order.executedQuantity().signum() <= 0 || !Set.of("LONG", "SHORT").contains(direction == null ? "" :
          direction) || trades == null || trades.isEmpty() || trades.size() >= 1000) {
             return false;

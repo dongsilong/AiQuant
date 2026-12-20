@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.recovery;
 
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -13,11 +13,11 @@ import java.util.Objects;
 /**
  * 人工平仓预留命令与持仓周期的身份事实校验。
  */
-final class StrategyManualCloseReservationFacts {
+public final class StrategyManualCloseReservationFacts {
     private StrategyManualCloseReservationFacts() {
     }
 
-    static boolean matchesReservedManualCloseFacts(QuantStrategyInstance instance, QuantCredential credential,
+    public static boolean matchesReservedManualCloseFacts(QuantStrategyInstance instance, QuantCredential credential,
             QuantStrategy strategy, QuantSymbol symbol, QuantPosition position, QuantStrategyPositionState currentState,
             QuantStrategyPositionState persistedState, QuantExecutionRecord record) {
         if (instance == null || credential == null || strategy == null || symbol == null || position == null
@@ -50,7 +50,7 @@ final class StrategyManualCloseReservationFacts {
         return true;
     }
 
-    static boolean matchesReservedManualClosePositionFacts(QuantPosition reservedPosition,
+    public static boolean matchesReservedManualClosePositionFacts(QuantPosition reservedPosition,
             QuantStrategyPositionState state, QuantExecutionRecord record, QuantPosition exchangePosition) {
         if (reservedPosition == null || state == null || record == null || exchangePosition == null
             || reservedPosition.getId() == null || !Objects.equals(reservedPosition.getId(), exchangePosition.getId())
@@ -80,7 +80,7 @@ final class StrategyManualCloseReservationFacts {
         return true;
     }
 
-    static void syncRecoveredClosePositionQuantity(QuantStrategyPositionState state, QuantPosition position) {
+    public static void syncRecoveredClosePositionQuantity(QuantStrategyPositionState state, QuantPosition position) {
         if (state != null && position != null && position.getQuantity() != null) {
             state.setPositionQty(position.getQuantity());
         }

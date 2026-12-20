@@ -2,6 +2,7 @@ package org.dromara.quant.runtime;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.protection.PositionProtectionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
 import org.dromara.quant.util.QuantJsonMapper;

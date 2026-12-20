@@ -1,6 +1,7 @@
 package org.dromara.quant.runtime;
 
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.protection.PositionProtectionState;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

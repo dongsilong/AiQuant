@@ -3,9 +3,9 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
-import org.dromara.quant.runtime.StrategyPositionReturnRate;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 

@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.recovery;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +29,7 @@ import java.util.concurrent.Executor;
 @Slf4j
 @RequiredArgsConstructor
 @Component
-class StrategyClosedProtectionCleanupRecoveryService {
+public class StrategyClosedProtectionCleanupRecoveryService {
     private final StrategyPositionStateService stateService;
     private final QuantStrategyInstanceMapper instanceMapper;
     private final QuantCredentialMapper credentialMapper;
@@ -39,12 +39,12 @@ class StrategyClosedProtectionCleanupRecoveryService {
     private final StrategyProtectionCapability protectionOrderService;
     private final Set<Long> recoveries = ConcurrentHashMap.newKeySet();
 
-    static boolean hasProtectionRecoverySource(QuantStrategyPositionState state) {
+    public static boolean hasProtectionRecoverySource(QuantStrategyPositionState state) {
         return state != null && (Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
             || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
     }
 
-    void recover(Executor executor, java.util.function.Predicate<Long> isRuntimeActive) {
+    public void recover(Executor executor, java.util.function.Predicate<Long> isRuntimeActive) {
         for (QuantStrategyPositionState state : stateService.findClosedProtectionCleanupPending()) {
             Long instanceId = state.getInstanceId();
             if (instanceId == null || isRuntimeActive.test(instanceId) || !recoveries.add(instanceId)) {

@@ -5,6 +5,8 @@ import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub;
+import org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate;
 import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;

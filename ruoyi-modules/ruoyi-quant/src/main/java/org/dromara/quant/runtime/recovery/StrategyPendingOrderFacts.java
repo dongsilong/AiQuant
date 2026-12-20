@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.recovery;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 
@@ -7,20 +7,20 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /** 无副作用的待执行订单及交易所快照事实判定。 */
-final class StrategyPendingOrderFacts {
+public final class StrategyPendingOrderFacts {
     private StrategyPendingOrderFacts() {
     }
 
-    static long elapsedMillis(long startedAt) {
+    public static long elapsedMillis(long startedAt) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
     }
 
-    static boolean isVerifiedFlatSnapshot(List<ExchangeGateway.PositionSnapshot> snapshots, String symbol) {
+    public static boolean isVerifiedFlatSnapshot(List<ExchangeGateway.PositionSnapshot> snapshots, String symbol) {
         return snapshots != null && snapshots.stream().allMatch(position -> position != null
             && symbol.equalsIgnoreCase(position.symbol()) && position.quantity() != null && position.quantity().signum() == 0);
     }
 
-    static boolean hasExactOrderIdentity(ExchangeGateway.OrderSnapshot order, String symbol, Long expectedOrderId,
+    public static boolean hasExactOrderIdentity(ExchangeGateway.OrderSnapshot order, String symbol, Long expectedOrderId,
                                          String expectedClientOrderId) {
         return order != null && symbol.equalsIgnoreCase(order.symbol()) && order.orderId() != null
             && (expectedOrderId == null || expectedOrderId.equals(order.orderId()))
@@ -29,7 +29,7 @@ final class StrategyPendingOrderFacts {
                 || expectedClientOrderId.equals(order.clientOrderId()));
     }
 
-    static boolean isConfirmedOpenFill(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
+    public static boolean isConfirmedOpenFill(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
             Long expectedOrderId, String expectedClientOrderId, String positionSide, BigDecimal positionQuantity) {
         return matchesConfirmedOpenOrder(order, symbol, direction, expectedOrderId, expectedClientOrderId)
             && order.executedQuantity() != null && order.executedQuantity().signum() > 0
@@ -37,7 +37,7 @@ final class StrategyPendingOrderFacts {
             && positionQuantity.compareTo(order.executedQuantity()) <= 0;
     }
 
-    static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
+    public static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
                                              Long expectedOrderId, String expectedClientOrderId) {
         if (order == null || symbol == null || direction == null || order.orderId() == null
             || !symbol.equalsIgnoreCase(order.symbol())
@@ -53,11 +53,11 @@ final class StrategyPendingOrderFacts {
     }
 
 
-    record CloseFillQuantities(BigDecimal expectedRemaining, BigDecimal actualRemaining,
+    public record CloseFillQuantities(BigDecimal expectedRemaining, BigDecimal actualRemaining,
                                BigDecimal additionalProtectedClose) {
     }
 
-    static CloseFillQuantities calculateConfirmedCloseFillQuantities(BigDecimal beforeQuantity,
+    public static CloseFillQuantities calculateConfirmedCloseFillQuantities(BigDecimal beforeQuantity,
             BigDecimal executedQuantity, BigDecimal actualRemaining, String direction, String positionSide,
             boolean positionSnapshotConfirmedFlat) {
         if (direction == null || direction.isBlank()
@@ -68,7 +68,7 @@ final class StrategyPendingOrderFacts {
         }
         return calculateCloseFillQuantities(beforeQuantity, executedQuantity, actualRemaining);
     }
-    static CloseFillQuantities calculateCloseFillQuantities(BigDecimal beforeQuantity,
+    public static CloseFillQuantities calculateCloseFillQuantities(BigDecimal beforeQuantity,
             BigDecimal executedQuantity, BigDecimal actualRemaining) {
         if (beforeQuantity == null || executedQuantity == null || actualRemaining == null
             || beforeQuantity.signum() < 0 || executedQuantity.signum() < 0
@@ -83,14 +83,14 @@ final class StrategyPendingOrderFacts {
             expectedRemaining.subtract(actualRemaining));
     }
 
-    enum OrderStatus {
+    public enum OrderStatus {
         ACTIVE,
         FILLED,
         TERMINAL,
         UNKNOWN
     }
 
-    static OrderStatus classifyOrderStatus(String status) {
+    public static OrderStatus classifyOrderStatus(String status) {
         if (isActiveOrder(status)) {
             return OrderStatus.ACTIVE;
         }
@@ -103,11 +103,11 @@ final class StrategyPendingOrderFacts {
         return OrderStatus.UNKNOWN;
     }
 
-    static boolean isActiveOrder(String status) {
+    public static boolean isActiveOrder(String status) {
         return "NEW".equalsIgnoreCase(status) || "PARTIALLY_FILLED".equalsIgnoreCase(status);
     }
 
-    static boolean isTerminalOrder(String status) {
+    public static boolean isTerminalOrder(String status) {
         return "FILLED".equalsIgnoreCase(status) || "CANCELED".equalsIgnoreCase(status)
             || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status);
     }

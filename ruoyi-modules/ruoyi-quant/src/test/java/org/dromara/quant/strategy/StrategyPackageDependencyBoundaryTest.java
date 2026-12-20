@@ -486,7 +486,7 @@ class StrategyPackageDependencyBoundaryTest {
     private String commonRuntimeSource() throws IOException {
         Path runtimePackage = Path.of("src/main/java/org/dromara/quant/runtime");
         StringBuilder source = new StringBuilder();
-        try (var paths = Files.list(runtimePackage)) {
+        try (var paths = Files.walk(runtimePackage)) {
             for (Path path : paths.filter(path -> path.toString().endsWith(".java")).toList()) {
                 source.append(Files.readString(path)).append('\n');
             }

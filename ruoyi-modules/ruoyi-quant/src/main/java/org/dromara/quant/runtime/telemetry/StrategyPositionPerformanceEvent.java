@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.telemetry;
 
 import lombok.Builder;
 

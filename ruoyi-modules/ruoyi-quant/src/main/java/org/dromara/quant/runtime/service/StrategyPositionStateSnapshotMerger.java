@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.service;
 
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 
@@ -9,11 +9,11 @@ import java.util.Objects;
  *
  * <p>只合并同一持仓周期内的极值；最新持久化状态中的数量、待执行动作和恢复标记始终优先。</p>
  */
-final class StrategyPositionStateSnapshotMerger {
+public final class StrategyPositionStateSnapshotMerger {
     private StrategyPositionStateSnapshotMerger() {
     }
 
-    static MergeResult merge(Long instanceId, QuantStrategyPositionState previous, QuantStrategyPositionState latest,
+    public static MergeResult merge(Long instanceId, QuantStrategyPositionState previous, QuantStrategyPositionState latest,
                              boolean extremaPersistencePending, boolean extremaPriceEventPending,
                              boolean maximumReturnRatePersistencePending) {
         if (latest == null) {
@@ -59,7 +59,7 @@ final class StrategyPositionStateSnapshotMerger {
             nextMaximumReturnRatePersistencePending);
     }
 
-    record MergeResult(QuantStrategyPositionState state, boolean extremaPersistencePending,
+    public record MergeResult(QuantStrategyPositionState state, boolean extremaPersistencePending,
                        boolean extremaPriceEventPending, boolean maximumReturnRatePersistencePending) {
     }
 }

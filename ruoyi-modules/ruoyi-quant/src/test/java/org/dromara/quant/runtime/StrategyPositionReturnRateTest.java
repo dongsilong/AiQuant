@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

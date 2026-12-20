@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.runtime.protection;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -15,7 +15,7 @@ import java.util.Set;
 /**
  * 交易所保护单目标的纯计算逻辑。
  */
-final class StrategyRuntimeProtectionCalculations {
+public final class StrategyRuntimeProtectionCalculations {
     private StrategyRuntimeProtectionCalculations() {
     }
 
@@ -23,7 +23,7 @@ final class StrategyRuntimeProtectionCalculations {
      * 合并交易所侧完全相同的条件单目标。策略退出判断仍保留全部信号，
      * 这里只避免硬止损、策略止损和交易对止损重复创建相同的 Binance 单。
      */
-    static List<ProtectionSignal> deduplicateExchangeProtectionSignals(List<ProtectionSignal> signals,
+    public static List<ProtectionSignal> deduplicateExchangeProtectionSignals(List<ProtectionSignal> signals,
             QuantPosition position, BigDecimal initialQuantity, BigDecimal hardStopRatio,
             ExchangeGateway.SymbolRule rule, int leverage) {
         if (signals == null || signals.isEmpty() || position == null || position.getQuantity() == null) {

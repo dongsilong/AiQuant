@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.strategy.EntrySignal;
-import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
+import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
@@ -465,7 +465,7 @@ class DualHedgeStrategyPluginContractTest {
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
 
         StrategySlopeTelemetryHub telemetryHub = new StrategySlopeTelemetryHub();
-        List<org.dromara.quant.runtime.StrategySlopeTelemetry> telemetryEvents = new java.util.ArrayList<>();
+        List<org.dromara.quant.runtime.telemetry.StrategySlopeTelemetry> telemetryEvents = new java.util.ArrayList<>();
         AutoCloseable telemetrySubscription = telemetryHub.subscribe(100L, 221L, telemetryEvents::add);
         DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub), telemetryHub);
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
@@ -585,7 +585,7 @@ class DualHedgeStrategyPluginContractTest {
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
 
         DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub),
-            mock(org.dromara.quant.runtime.StrategySlopeTelemetryHub.class));
+            mock(org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub.class));
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(122L, 222L, 322L);
         context.registerEntryLease(new TestEntryLease());
