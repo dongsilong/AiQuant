@@ -1401,12 +1401,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (local.getPositionId() == null || local.getPositionCycleKey() == null || local.getQuantity() == null) {
             throw new IllegalStateException("保护单缺少持仓周期或原始数量，无法证明 Algo 剩余数量");
         }
-        BigDecimal priorExecuted = priorProtectionExecuted(credentialId, local, actual.createTime());
+        BigDecimal priorExecuted = priorReductionForTriggeredAlgo(credentialId, local, actual);
         BigDecimal expectedRemaining = local.getQuantity().subtract(priorExecuted);
         boolean quantityMatches = expectedRemaining.signum() > 0 && expectedRemaining.compareTo(actual.quantity()) == 0;
         if (!quantityMatches) {
             throw new IllegalStateException("Algo 数量变化无法由当前 Algo 创建后已确认的保护成交解释；localQuantity=" + local.getQuantity()
-                + "; postAlgoProtectionExecuted=" + priorExecuted + "; algoQuantity=" + actual.quantity()
+                + "; provenPriorReduction=" + priorExecuted + "; algoQuantity=" + actual.quantity()
                 + "; algoCreateTime=" + actual.createTime());
         }
 
@@ -1509,6 +1509,22 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     }
 
     /** 仅累计当前 Binance Algo 创建之后、由精确保护子订单记录证明的其他保护成交。 */
+    private BigDecimal priorReductionForTriggeredAlgo(Long credentialId, QuantProtectionOrder local,
+            ExchangeGateway.ProtectionOrderSnapshot actual) {
+        BigDecimal protectionExecuted = priorProtectionExecuted(credentialId, local, actual.createTime());
+        if (protectionExecuted.signum() != 0 || protectionJournal == null
+            || !Objects.equals(credentialId, local.getCredentialId())
+            || local.getQuantity() == null || actual.quantity() == null
+            || actual.quantity().signum() <= 0 || local.getQuantity().compareTo(actual.quantity()) <= 0
+            || !Objects.equals(local.getPositionSide(), actual.positionSide())
+            || !Set.of("TRIGGERED", "FINISHED").contains(Objects.toString(actual.status(), ""))) {
+            return protectionExecuted;
+        }
+        // Only use an independent exact proof in the local-close-only case. Never sum ambiguous overlaps.
+        BigDecimal localClose = protectionJournal.confirmedLocalCloseBeforeTrigger(local, actual.createTime(), actual.triggerTime());
+        return localClose != null && localClose.signum() > 0 ? localClose : protectionExecuted;
+    }
+
     private BigDecimal priorProtectionExecuted(Long credentialId, QuantProtectionOrder local, java.time.Instant currentAlgoCreateTime) {
         if (local.getPositionId() == null || local.getPositionCycleKey() == null || currentAlgoCreateTime == null || protectionJournal == null) {
             return BigDecimal.ZERO;
@@ -2101,7 +2117,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         if (child != null && protectionJournal != null) {
             protectionJournal.bindChild(credential, order, actual, child,
-                priorProtectionExecuted(order.getCredentialId(), order, actual.createTime()));
+                priorReductionForTriggeredAlgo(order.getCredentialId(), order, actual));
         }
         if (child == null || child.executedQuantity() == null || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())) {
             throw new ProtectionExecutionPendingException();

@@ -167,6 +167,23 @@ public class ProtectionOrderJournalService {
         return total;
     }
 
+    /** 不从 Algo 数量差推断成交；只使用严格位于创建和触发之间的同腿本地减仓。 */
+    public BigDecimal confirmedLocalCloseBeforeTrigger(QuantProtectionOrder parent,
+            java.time.Instant createdAt, java.time.Instant triggerAt) {
+        if (parent == null || parent.getCredentialId() == null || parent.getPositionId() == null
+            || parent.getStrategyId() == null || parent.getStrategyInstanceId() == null
+            || parent.getSymbol() == null || parent.getSymbol().isBlank()
+            || parent.getPositionCycleKey() == null || parent.getPositionCycleKey().isBlank()
+            || !("LONG".equals(parent.getPositionSide()) || "SHORT".equals(parent.getPositionSide()))
+            || createdAt == null || triggerAt == null || !createdAt.isBefore(triggerAt)) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal quantity = protections.sumVerifiedLocalCloseBetween(parent,
+            "LONG".equals(parent.getPositionSide()) ? "SELL" : "BUY",
+            LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC), LocalDateTime.ofInstant(triggerAt, ZoneOffset.UTC));
+        return quantity == null ? BigDecimal.ZERO : quantity;
+    }
+
     private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
         return ProtectionOrderService.matchesReduceOnly(exchangePositionSide, reduceOnly);
     }

@@ -86,7 +86,10 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             return order;
         });
 
-        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+        var ex = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+        assertTrue(ex.getMessage().contains("orderId=500"));
+        assertTrue(ex.getMessage().contains("expectedSide=SELL/LONG"));
+        assertTrue(ex.getMessage().contains("localSide=SELL/BOTH"));
 
         verifyNoInteractions(intents, allocations);
     }

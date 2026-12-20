@@ -166,6 +166,30 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void localCloseProofRequiresExactOwnerAndStrictAlgoLifetime() {
+        var parent = new QuantProtectionOrder();
+        parent.setCredentialId(1L);
+        parent.setPositionId(20L);
+        parent.setPositionCycleKey("cycle-long");
+        parent.setPositionSide("LONG");
+        parent.setSymbol("BTCUSDT");
+        var created = java.time.Instant.parse("2026-12-20T14:16:42.384Z");
+        var trigger = created.plusSeconds(10);
+
+        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger));
+        parent.setStrategyId(3L);
+        parent.setStrategyInstanceId(4L);
+        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, created));
+        verifyNoInteractions(protections);
+
+        var from = java.time.LocalDateTime.ofInstant(created, java.time.ZoneOffset.UTC);
+        var to = java.time.LocalDateTime.ofInstant(trigger, java.time.ZoneOffset.UTC);
+        when(protections.sumVerifiedLocalCloseBetween(parent, "SELL", from, to)).thenReturn(new BigDecimal("19235"));
+        assertEquals(new BigDecimal("19235"), journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger));
+        verify(protections).sumVerifiedLocalCloseBetween(parent, "SELL", from, to);
+    }
+
+    @Test
     void priorProtectionExecutedAfterIncludesExactTerminalPartialChildFill() {
         var current = local();
         current.setId(72L);

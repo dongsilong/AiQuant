@@ -318,6 +318,42 @@ class ProtectionOrderServiceTest {
         verify(gateway, never()).placeProtectionOrder(any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"19235,true", "0,false", "19234,false"})
+    void reducedAlgoRequiresExactPriorLocalCloseProof(String priorQuantity, boolean accepted) {
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setQuantity(new BigDecimal("38471"));
+        var quantity = new BigDecimal("19236");
+        var prior = new BigDecimal(priorQuantity);
+        var created = Instant.parse("2026-12-20T14:16:42.384Z");
+        var trigger = created.plusSeconds(10);
+        var childTime = trigger.plusMillis(20);
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "LONG", "STOP_MARKET", quantity, new BigDecimal("99"), childTime,
+            quantity, false, false, 777L, new BigDecimal("98.5"), created, trigger, "CONTRACT_PRICE");
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, "child-order", "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, quantity, quantity, childTime, new BigDecimal("98.5"), "LONG", false, childTime, false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(journal.confirmedLocalCloseBeforeTrigger(local, created, trigger)).thenReturn(prior);
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        if (accepted) {
+            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);
+            assertEquals(55L, org.springframework.test.util.ReflectionTestUtils.<Long>invokeMethod(
+                service, "persistVerifiedTriggeredProtection", 1L, local, credential, actual));
+            verify(journal).bindChild(credential, local, actual, child, prior);
+            assertEquals("FINISHED", local.getStatus());
+        } else {
+            assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                service, "persistVerifiedTriggeredProtection", 1L, local, credential, actual));
+            verify(gateway, never()).queryOrder(any(), any(), any(), any());
+            verify(journal, never()).bindChild(any(), any(), any(), any(), any());
+        }
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
     @Test
     void triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills() {
         var local = order();

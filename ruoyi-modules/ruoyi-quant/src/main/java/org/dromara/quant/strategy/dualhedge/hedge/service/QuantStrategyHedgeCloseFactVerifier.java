@@ -134,7 +134,22 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() < 0
             || order.getExecutedQuantity().compareTo(order.getOriginalQuantity()) > 0
             || order.getExecutedQuantity().compareTo(position.getPositionQty()) > 0) {
-            throw conflict("本地订单事实与执行账本、持仓腿不一致");
+            throw conflict(order == null ? "找不到精确平仓订单 orderId=" + exchangeOrderId
+                : "本地订单事实与执行账本、持仓腿不一致"
+                    + "; orderId=" + exchangeOrderId
+                    + "; accountMatches=" + Objects.equals(order.getCredentialId(), round.getCredentialId())
+                    + "; symbolMatches=" + Objects.equals(order.getSymbol(), round.getSymbol())
+                    + "; exchangeOrderMatches=" + Objects.equals(order.getExchangeOrderId(), exchangeOrderId)
+                    + "; strategyMatches=" + Objects.equals(order.getStrategyId(), round.getStrategyId())
+                    + "; instanceMatches=" + Objects.equals(order.getStrategyInstanceId(), round.getInstanceId())
+                    + "; clientOrderMatches=" + Objects.equals(order.getClientOrderId(), clientOrderId)
+                    + "; expectedSide=" + expectedExchangeSide + "/" + legKey
+                    + "; localSide=" + order.getSide() + "/" + order.getPositionSide()
+                    + "; closePosition=" + order.getClosePosition()
+                    + "; localStatus=" + order.getStatus() + "; ledgerStatus=" + execution.getExchangeOrderStatus()
+                    + "; originalQty=" + order.getOriginalQuantity() + "; targetQty=" + execution.getTargetQuantity()
+                    + "; executedQty=" + order.getExecutedQuantity() + "; positionQty=" + position.getPositionQty()
+                    + "; protectionRecovery=" + stopCloseRecovery);
         }
 
         Map<String, Object> intent = orderIntentMapper.find(round.getCredentialId(), round.getSymbol(), exchangeOrderId);
