@@ -94,6 +94,43 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void stagesExactlyOneLaterProtectionChildWithoutSettlingTheEarlierTakeProfit() {
+        var round = round("CLOSING", "CLOSING", "CLOSED", "LONG", 11L);
+        var state = state("EXIT_PENDING", new BigDecimal("2"), "FIRST_TAKE_PROFIT", "long-local");
+        prepare(round, state, List.of(), BigDecimal.ONE);
+        var record = new QuantExecutionRecord();
+        record.setCredentialId(3L);
+        record.setStrategyId(4L);
+        record.setStrategyInstanceId(7L);
+        record.setSymbol("BTCUSDT");
+        record.setPositionId(11L);
+        record.setPositionCycleKey("long-cycle");
+        record.setIdempotencyKey("long-local");
+        record.setClientOrderId(state.getPendingClientOrderId());
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("RECOVERED");
+        record.setExchangeOrderStatus("FILLED");
+        record.setExchangeOrderId(402518213L);
+        when(executions.find(3L, "long-local")).thenReturn(record);
+        when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "LONG", "long-cycle"))
+            .thenReturn(java.util.Map.of("invalid_role_count", 0L, "open_qty", new BigDecimal("2"),
+                "local_close_qty", BigDecimal.ONE));
+        when(fillAllocations.findAllocationsByOrder(3L, "BTCUSDT", 402518213L)).thenReturn(List.of(java.util.Map.of(
+            "strategy_id", 4L, "strategy_instance_id", 7L, "exchange_order_id", 402518213L,
+            "position_side", "LONG", "position_cycle_key", "long-cycle", "fill_role", "CLOSE",
+            "allocated_qty", BigDecimal.ONE)));
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
+            eq(BigDecimal.ONE))).thenReturn(new ProtectionOrderJournalService.ConfirmedProtectionFill(
+                BigDecimal.ONE, new BigDecimal("99"), Instant.now(), List.of(902L)));
+
+        service.reconcile(7L);
+
+        verify(execution).reconcileOrderFillsForRuntime(3L, "BTCUSDT", 902L);
+        verifyNoInteractions(hedgeStates);
+        verify(rounds, never()).findByIdForUpdate(anyLong());
+    }
+
+    @Test
     void reconcilesPartialProtectionFillUsingCurrentExchangeRemainder() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
         QuantStrategyPositionState state = state("OPEN", new BigDecimal("2"), null, null);

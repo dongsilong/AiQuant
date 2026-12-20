@@ -153,7 +153,13 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
                 : verifier.verify(roundId, legKey, true, closeRule);
         String legStatus = facts.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN";
 
-        if (facts.roundedFirstTakeProfit()) {
+        if (facts.orderedProtectionQuantity().signum() > 0) {
+            hedgePositionStateService.settleOrderedHedgeLegClose(
+                facts.instanceId(), facts.legKey(), facts.positionId(), facts.positionCycleKey(),
+                facts.pendingIdempotencyKey(), facts.pendingClientOrderId(), facts.remainingQuantity(),
+                facts.pendingAction(), facts.executedQuantity(), facts.roundedFirstTakeProfit(),
+                facts.orderedProtectionQuantity());
+        } else if (facts.roundedFirstTakeProfit()) {
             hedgePositionStateService.settleConfirmedHedgeLegClose(
                 facts.instanceId(), facts.legKey(), facts.positionId(), facts.positionCycleKey(),
                 facts.pendingIdempotencyKey(), facts.pendingClientOrderId(), facts.remainingQuantity(),

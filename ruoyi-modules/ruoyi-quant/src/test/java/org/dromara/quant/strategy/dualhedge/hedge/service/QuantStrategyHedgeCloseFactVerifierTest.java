@@ -104,6 +104,43 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         org.junit.jupiter.api.Assertions.assertTrue(actionFailure.getMessage().contains("NOT_LOCAL_FIRST_TAKE_PROFIT"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"19236,0,true", "19235,0,false", "19236,1,false", "0,0,false"})
+    void settlesOrderedFullProtectionOnlyWithCompleteEarlierTakeProfit(String childQty, long unresolved, boolean expected) {
+        var tp = new BigDecimal("19235");
+        stubBase("RECOVERED", tp);
+        var position = positions.findByInstanceForUpdate(30L, "LONG");
+        position.setPositionQty(new BigDecimal("38471"));
+        position.setPendingAction("FIRST_TAKE_PROFIT");
+        position.setFirstTakeProfitTargetQty(new BigDecimal("19235.5"));
+        var execution = executions.findForUpdate(10L, "close-key");
+        execution.setTargetQuantity(new BigDecimal("19235.5"));
+        execution.setExchangeOrderStatus("FILLED");
+        var order = orders.findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L);
+        order.setOrderType("MARKET");
+        order.setStatus("FILLED");
+        order.setOriginalQuantity(tp);
+        order.setExecutedQuantity(tp);
+        var rule = new org.dromara.quant.exchange.ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 4, 1,
+            new BigDecimal("0.0001"), new BigDecimal("0.1"), BigDecimal.ONE, new BigDecimal("100000"),
+            new BigDecimal("100000"), new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.1"), BigDecimal.ONE);
+        var exact = new QuantStrategyHedgeCloseFactVerifier.ExactCloseRule(10L, 500L, rule);
+        when(fillJournal.countUnresolvedForHedgeClose(10L, "BTCUSDT", "LONG", ENTRY_KLINE_OPEN, 500L)).thenReturn(unresolved);
+        when(allocations.summarizeHedgePositionCycleFills(10L, 20L, 30L, "BTCUSDT", "LONG", "cycle-a"))
+            .thenReturn(Map.of("invalid_role_count", 0, "open_qty", new BigDecimal("38471"), "close_qty", new BigDecimal("38471")));
+        when(allocations.findOrderedFullProtectionQuantity(10L, 20L, 30L, "BTCUSDT", "LONG", "cycle-a", 101L,
+            "SELL", 500L, tp)).thenReturn(new BigDecimal(childQty));
+        if (expected) {
+            var verified = verifier.verify(1L, "LONG", true, exact);
+            assertEquals(tp, verified.executedQuantity());
+            assertEquals(new BigDecimal("19236"), verified.orderedProtectionQuantity());
+            assertEquals(0, verified.remainingQuantity().signum());
+        } else {
+            assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true, exact));
+        }
+    }
+
     @Test
     void blocksUnknownExecutionBeforeReadingOrderOrFills() {
         stubBase("UNKNOWN", new BigDecimal("2"));

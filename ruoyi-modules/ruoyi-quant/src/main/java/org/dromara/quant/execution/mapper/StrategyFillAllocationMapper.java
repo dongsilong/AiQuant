@@ -48,6 +48,13 @@ public interface StrategyFillAllocationMapper {
         @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
         @Param("positionSide") String positionSide, @Param("positionCycleKey") String positionCycleKey);
 
+    /** Exact full protection child allocated strictly after the last trade of the specified local close. */
+    BigDecimal findOrderedFullProtectionQuantity(@Param("credentialId") Long credentialId,
+        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
+        @Param("positionSide") String positionSide, @Param("positionCycleKey") String positionCycleKey,
+        @Param("positionId") Long positionId, @Param("exchangeSide") String exchangeSide,
+        @Param("localOrderId") Long localOrderId, @Param("localExecuted") BigDecimal localExecuted);
+
     List<Map<String, Object>> summarizeFeesByAsset(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 

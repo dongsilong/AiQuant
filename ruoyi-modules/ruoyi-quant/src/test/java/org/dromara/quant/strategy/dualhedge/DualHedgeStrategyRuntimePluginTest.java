@@ -353,6 +353,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(DualHedgeOpenReservationConsumer.class));
             applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
                 () -> mock(QuantStrategyHedgeRoundService.class));
+            applicationContext.registerBean(org.dromara.quant.execution.StrategyOrderIntentMapper.class,
+                () -> mock(org.dromara.quant.execution.StrategyOrderIntentMapper.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
                 () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
             applicationContext.registerBean(HedgeProtectionCleanupRecoveryService.class,

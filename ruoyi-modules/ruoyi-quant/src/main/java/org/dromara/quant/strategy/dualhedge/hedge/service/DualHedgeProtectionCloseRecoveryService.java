@@ -146,13 +146,26 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
-        // First settle the exact already-sent local close. Binding its triggered sibling protection
-        // first would change cycle totals before EXIT_PENDING is reconciled against its own fill.
+        // For a filled first take profit followed by a complete stop, stage evidence only.
+        // The close verifier will prove order using immutable trade times and settle both atomically.
+        QuantExecutionRecord sentClose = null;
         if ("EXIT_PENDING".equals(state.getStatus())) {
             QuantExecutionRecord pending = executionRecordService.find(round.getCredentialId(), state.getPendingIdempotencyKey());
             if (pending != null && pending.getExchangeOrderId() != null
                 && Set.of("CONFIRMED", "RECOVERED").contains(Objects.toString(pending.getExecutionStatus(), ""))) {
-                return null;
+                if (!"FIRST_TAKE_PROFIT".equals(state.getPendingAction()) || !"CLOSE".equals(pending.getOperationType())
+                    || !"FILLED".equals(pending.getExchangeOrderStatus())
+                    || !Objects.equals(round.getCredentialId(), pending.getCredentialId())
+                    || !Objects.equals(round.getStrategyId(), pending.getStrategyId())
+                    || !Objects.equals(round.getInstanceId(), pending.getStrategyInstanceId())
+                    || !Objects.equals(round.getSymbol(), pending.getSymbol())
+                    || !Objects.equals(positionId, pending.getPositionId())
+                    || !Objects.equals(state.getPositionCycleKey(), pending.getPositionCycleKey())
+                    || !Objects.equals(state.getPendingIdempotencyKey(), pending.getIdempotencyKey())
+                    || !Objects.equals(state.getPendingClientOrderId(), pending.getClientOrderId())) {
+                    return null;
+                }
+                sentClose = pending;
             }
         }
 
@@ -217,6 +230,10 @@ public class DualHedgeProtectionCloseRecoveryService {
         if (expectedProtectionExecuted.signum() <= 0 || state.getOpenedAt() == null) {
             return null;
         }
+        if (sentClose != null && (remainingQuantity.signum() != 0 || localCloseQuantity.signum() <= 0
+            || !hasAllocatedLocalTakeProfit(round, legKey, state, sentClose.getExchangeOrderId()))) {
+            return null;
+        }
         var fill = protectionService.recoverConfirmedFillSince(
             round.getCredentialId(), position, state.getOpenedAt(), expectedProtectionExecuted);
         if (fill == null || fill.quantity() == null
@@ -226,12 +243,34 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
+        if (sentClose != null) {
+            if (fill.orderIds().size() == 1) {
+                Long child = fill.orderIds().getFirst();
+                if (child != null && child > 0 && !child.equals(sentClose.getExchangeOrderId())) {
+                    executionService.reconcileOrderFillsForRuntime(round.getCredentialId(), round.getSymbol(), child);
+                }
+            }
+            return null;
+        }
+
         return new Candidate(round.getId(), round.getInstanceId(), round.getCredentialId(),
             round.getStrategyId(), round.getSymbol(), legKey, positionId, state.getPositionCycleKey(),
             state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
             state.getPendingAction(),
             state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
             fill.orderIds());
+    }
+
+    private boolean hasAllocatedLocalTakeProfit(QuantStrategyHedgeRound round, String legKey,
+            QuantStrategyPositionState state, Long orderId) {
+        var fills = fillAllocationMapper.findAllocationsByOrder(round.getCredentialId(), round.getSymbol(), orderId);
+        return fills != null && !fills.isEmpty() && fills.stream().allMatch(row -> row != null
+            && number(row.get("strategy_id")) == round.getStrategyId()
+            && number(row.get("strategy_instance_id")) == round.getInstanceId()
+            && number(row.get("exchange_order_id")) == orderId
+            && legKey.equals(row.get("position_side")) && "CLOSE".equals(row.get("fill_role"))
+            && state.getPositionCycleKey().equals(row.get("position_cycle_key"))
+            && row.get("allocated_qty") instanceof BigDecimal quantity && quantity.signum() > 0);
     }
 
     private boolean apply(Candidate candidate) {

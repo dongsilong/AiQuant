@@ -200,6 +200,36 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void closesOrderedTakeProfitAndStopAtomicallyWithoutCountingTheStopAsTakeProfit() {
+        var state = new QuantStrategyPositionState();
+        state.setId(12L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(92L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("EXIT_PENDING");
+        state.setPositionQty(new BigDecimal("38471"));
+        state.setVersion(5);
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("tp-long");
+        state.setPendingClientOrderId("client-tp-long");
+        state.setFirstTakeProfitTargetQty(new BigDecimal("19235.5"));
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+        when(mapper.settleConfirmedHedgeLegClose(eq(12L), eq(7L), eq("LONG"), eq(92L), eq("long-cycle"),
+            eq(5), eq("tp-long"), eq("client-tp-long"), eq(BigDecimal.ZERO),
+            eq("FIRST_TAKE_PROFIT"), eq(new BigDecimal("19235")), eq(true), any())).thenReturn(1);
+
+        var settled = service.settleOrderedHedgeLegClose(7L, "LONG", 92L, "long-cycle", "tp-long", "client-tp-long",
+            BigDecimal.ZERO, "FIRST_TAKE_PROFIT", new BigDecimal("19235"), true, new BigDecimal("19236"));
+
+        assertEquals("CLOSED", settled.getStatus());
+        assertEquals(BigDecimal.ZERO, settled.getPositionQty());
+        assertEquals(new BigDecimal("19235"), settled.getFirstTakeProfitExecutedQty());
+        assertTrue(settled.getProtectionRecoveryRequired());
+    }
+
+    @Test
     void reconcilesProtectionTriggeredPartialCloseOnlyWithExactPendingIdentityAndVersion() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(13L);

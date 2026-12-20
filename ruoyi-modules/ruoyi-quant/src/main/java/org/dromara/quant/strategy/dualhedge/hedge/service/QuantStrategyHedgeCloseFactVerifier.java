@@ -250,14 +250,27 @@ public class QuantStrategyHedgeCloseFactVerifier {
         }
         BigDecimal remainingQuantity = openQuantity.subtract(closeQuantity);
         BigDecimal expectedRemaining = position.getPositionQty().subtract(order.getExecutedQuantity());
+        BigDecimal orderedProtectionQuantity = BigDecimal.ZERO;
+        if (remainingQuantity.signum() == 0 && expectedRemaining.signum() > 0
+            && exactOrderFillReconciled && "FIRST_TAKE_PROFIT".equals(position.getPendingAction())
+            && "FILLED".equals(upper(order.getStatus())) && !stopCloseRecovery
+            && allocatedQuantity.signum() > 0) {
+            BigDecimal proof = fillAllocationMapper.findOrderedFullProtectionQuantity(
+                round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+                legKey, position.getPositionCycleKey(), positionId, expectedExchangeSide, exchangeOrderId, allocatedQuantity);
+            if (proof != null && proof.compareTo(expectedRemaining) == 0) {
+                orderedProtectionQuantity = proof;
+            }
+        }
         if (remainingQuantity.signum() < 0 || expectedRemaining.signum() < 0
-            || remainingQuantity.compareTo(expectedRemaining) != 0) {
+            || remainingQuantity.add(orderedProtectionQuantity).compareTo(expectedRemaining) != 0) {
             throw conflict("持仓周期成交净数量与当前持仓及本次平仓成交不一致");
         }
 
         return new VerifiedCloseFacts(roundId, round.getInstanceId(), legKey, positionId,
             position.getPositionCycleKey(), idempotencyKey, clientOrderId, round.getVersion(),
-            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity, position.getPendingAction(), roundedFirstTakeProfit);
+            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity, position.getPendingAction(),
+            roundedFirstTakeProfit, orderedProtectionQuantity);
     }
 
     private static String upper(String value) {
@@ -281,7 +294,16 @@ public class QuantStrategyHedgeCloseFactVerifier {
                                      String pendingClientOrderId, Integer roundVersion,
                                      Long exchangeOrderId, BigDecimal executedQuantity,
                                      BigDecimal remainingQuantity, String pendingAction,
-                                     boolean roundedFirstTakeProfit) {
+                                     boolean roundedFirstTakeProfit, BigDecimal orderedProtectionQuantity) {
+        public VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
+                                  String positionCycleKey, String pendingIdempotencyKey, String pendingClientOrderId,
+                                  Integer roundVersion, Long exchangeOrderId, BigDecimal executedQuantity,
+                                  BigDecimal remainingQuantity, String pendingAction, boolean roundedFirstTakeProfit) {
+            this(roundId, instanceId, legKey, positionId, positionCycleKey, pendingIdempotencyKey, pendingClientOrderId,
+                roundVersion, exchangeOrderId, executedQuantity, remainingQuantity, pendingAction,
+                roundedFirstTakeProfit, BigDecimal.ZERO);
+        }
+
         public VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
                                   String positionCycleKey, String pendingIdempotencyKey, String pendingClientOrderId,
                                   Integer roundVersion, Long exchangeOrderId, BigDecimal executedQuantity,

@@ -182,4 +182,44 @@ WHERE a.credential_id=#{credentialId}
   AND a.position_side=#{positionSide}
   AND a.position_cycle_key=#{positionCycleKey}
 ]]></select>
+    <select id="findOrderedFullProtectionQuantity" resultType="java.math.BigDecimal" timeout="3"><![CDATA[
+SELECT CASE WHEN COUNT(*)=1 THEN MAX(proven.qty) ELSE NULL END
+FROM (
+    SELECT q.id, SUM(a.allocated_qty) AS qty
+    FROM quant_protection_order p
+    JOIN quant_order q ON q.credential_id=p.credential_id AND q.symbol=p.symbol
+      AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+      AND q.strategy_id=p.strategy_id AND q.strategy_instance_id=p.strategy_instance_id
+    JOIN quant_strategy_order_intent i ON i.credential_id=q.credential_id AND i.symbol=q.symbol
+      AND i.exchange_order_id=q.exchange_order_id AND i.client_order_id=q.client_order_id
+      AND i.strategy_id=p.strategy_id AND i.strategy_instance_id=p.strategy_instance_id
+      AND i.position_cycle_key=p.position_cycle_key AND i.position_side=p.position_side
+      AND i.fill_role='CLOSE' AND i.exchange_side=#{exchangeSide}
+    JOIN quant_strategy_fill_allocation a ON a.credential_id=q.credential_id AND a.symbol=q.symbol
+      AND a.exchange_order_id=q.exchange_order_id AND a.strategy_id=p.strategy_id
+      AND a.strategy_instance_id=p.strategy_instance_id AND a.position_side=p.position_side
+      AND a.position_cycle_key=p.position_cycle_key AND a.fill_role='CLOSE' AND a.side=#{exchangeSide}
+    JOIN quant_strategy_fill_journal j ON j.credential_id=a.credential_id AND j.symbol=a.symbol
+      AND j.exchange_trade_id=a.exchange_trade_id AND j.exchange_order_id=a.exchange_order_id
+      AND j.attribution_status='ATTRIBUTED' AND j.quantity=a.allocated_qty
+      AND j.position_side=p.position_side AND j.side=#{exchangeSide}
+    CROSS JOIN (
+        SELECT MAX(trade_time) AS local_last_trade
+        FROM quant_strategy_fill_journal
+        WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND exchange_order_id=#{localOrderId}
+          AND attribution_status='ATTRIBUTED' AND position_side=#{positionSide} AND side=#{exchangeSide}
+        HAVING COUNT(*)=COUNT(trade_time) AND SUM(quantity)=#{localExecuted}
+    ) local_close
+    WHERE p.credential_id=#{credentialId} AND p.symbol=#{symbol} AND p.strategy_id=#{strategyId}
+      AND p.strategy_instance_id=#{instanceId} AND p.position_id=#{positionId}
+      AND p.position_cycle_key=#{positionCycleKey} AND p.position_side=#{positionSide} AND p.status='FINISHED'
+      AND q.exchange_order_id<>#{localOrderId} AND q.position_side=#{positionSide} AND q.side=#{exchangeSide}
+      AND q.status='FILLED' AND COALESCE(q.close_position,0)=0 AND q.executed_quantity=q.original_quantity
+      AND q.executed_quantity=p.executed_quantity AND q.executed_quantity>0
+      AND q.exchange_created_at>local_close.local_last_trade AND a.allocated_qty>0
+    GROUP BY q.id, q.executed_quantity, local_close.local_last_trade
+    HAVING SUM(a.allocated_qty)=q.executed_quantity AND COUNT(*)=COUNT(j.trade_time)
+       AND MIN(j.trade_time)>local_close.local_last_trade
+) proven
+]]></select>
 </mapper>

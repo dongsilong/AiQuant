@@ -350,6 +350,20 @@ public class DualHedgePositionStateService {
     public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
             String pendingAction, BigDecimal executedQuantity, boolean roundedFirstTakeProfit) {
+        return settleOrderedHedgeLegClose(instanceId, legKey, positionId, cycleKey, idempotencyKey, clientOrderId,
+            remainingQuantity, pendingAction, executedQuantity, roundedFirstTakeProfit, BigDecimal.ZERO);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState settleOrderedHedgeLegClose(Long instanceId, String legKey, Long positionId,
+            String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
+            String pendingAction, BigDecimal executedQuantity, boolean roundedFirstTakeProfit,
+            BigDecimal orderedProtectionQuantity) {
+        if (orderedProtectionQuantity == null || orderedProtectionQuantity.signum() < 0
+            || orderedProtectionQuantity.signum() > 0 && (!"FIRST_TAKE_PROFIT".equals(pendingAction)
+                || remainingQuantity == null || remainingQuantity.signum() != 0)) {
+            throw new IllegalArgumentException("仅允许有顺序证明的保护成交完成首次止盈后的剩余仓位");
+        }
         if (roundedFirstTakeProfit && !"FIRST_TAKE_PROFIT".equals(pendingAction)) {
             throw new IllegalArgumentException("只有首次止盈可以按已核实的可成交步长完成");
         }
@@ -375,7 +389,7 @@ public class DualHedgePositionStateService {
             throw new IllegalStateException("平仓结算事实与当前持仓腿或待执行意图不匹配");
         }
         BigDecimal actualExecutedQuantity = state.getPositionQty().subtract(remainingQuantity);
-        if (executedQuantity.compareTo(actualExecutedQuantity) != 0) {
+        if (executedQuantity.add(orderedProtectionQuantity).compareTo(actualExecutedQuantity) != 0) {
             throw new IllegalStateException("平仓成交数量与持仓剩余数量变化不一致");
         }
         BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
