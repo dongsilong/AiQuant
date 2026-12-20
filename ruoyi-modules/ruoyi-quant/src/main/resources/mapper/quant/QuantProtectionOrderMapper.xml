@@ -107,42 +107,4 @@ WHERE p.strategy_id IS NULL
             AND owner.strategy_id <> #{strategyId}
       )
   )]]></select>
-    <select id="sumVerifiedLocalCloseBetween" resultType="java.math.BigDecimal" timeout="3"><![CDATA[
-        SELECT COALESCE(SUM(a.allocated_qty), 0)
-        FROM quant_strategy_fill_allocation a
-        JOIN quant_strategy_fill_journal j
-          ON j.credential_id = a.credential_id AND j.symbol = a.symbol
-         AND j.exchange_trade_id = a.exchange_trade_id AND j.exchange_order_id = a.exchange_order_id
-         AND j.attribution_status = 'ATTRIBUTED' AND j.quantity = a.allocated_qty
-         AND j.position_side = #{parent.positionSide} AND j.side = #{side}
-        JOIN quant_strategy_order_intent i
-          ON i.credential_id = a.credential_id AND i.symbol = a.symbol
-         AND i.exchange_order_id = a.exchange_order_id
-         AND i.strategy_id = a.strategy_id AND i.strategy_instance_id = a.strategy_instance_id
-         AND i.position_cycle_key = a.position_cycle_key AND i.position_side = a.position_side
-         AND i.fill_role = 'CLOSE' AND i.exchange_side = #{side}
-        JOIN quant_order q
-          ON q.credential_id = a.credential_id AND q.symbol = a.symbol AND q.exchange_order_id = a.exchange_order_id
-         AND q.client_order_id = i.client_order_id AND q.strategy_id = a.strategy_id
-         AND q.strategy_instance_id = a.strategy_instance_id AND q.side = #{side}
-         AND q.position_side = a.position_side AND COALESCE(q.close_position, 0) = 0
-         AND q.status IN ('FILLED', 'CANCELED', 'EXPIRED')
-         AND q.executed_quantity >= a.allocated_qty AND q.executed_quantity <= q.original_quantity
-         AND LEFT(q.idempotency_key, 17) <> 'PROTECTION_CHILD:'
-        WHERE a.credential_id = #{parent.credentialId} AND a.symbol = #{parent.symbol}
-          AND a.strategy_id = #{parent.strategyId} AND a.strategy_instance_id = #{parent.strategyInstanceId}
-          AND a.position_cycle_key = #{parent.positionCycleKey} AND a.position_side = #{parent.positionSide}
-          AND a.side = #{side} AND a.fill_role = 'CLOSE' AND a.allocated_qty > 0
-          AND j.trade_time > #{createdAt} AND j.trade_time < #{triggerAt}
-          AND EXISTS (
-              SELECT 1 FROM quant_execution_record e
-              WHERE e.credential_id = a.credential_id AND e.symbol = a.symbol
-                AND e.exchange_order_id = a.exchange_order_id AND e.client_order_id = i.client_order_id
-                AND e.idempotency_key = q.idempotency_key
-                AND e.strategy_id = a.strategy_id AND e.strategy_instance_id = a.strategy_instance_id
-                AND e.position_id = #{parent.positionId} AND e.position_cycle_key = a.position_cycle_key
-                AND e.operation_type = 'CLOSE' AND e.execution_status IN ('CONFIRMED', 'RECOVERED')
-                AND e.exchange_order_status = q.status AND e.target_quantity = q.original_quantity
-          )
-    ]]></select>
 </mapper>

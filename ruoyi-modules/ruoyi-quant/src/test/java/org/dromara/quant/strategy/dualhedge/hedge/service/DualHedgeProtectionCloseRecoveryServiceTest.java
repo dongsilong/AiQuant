@@ -78,6 +78,22 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void settlesConfirmedLocalOrderBeforeBindingTriggeredProtectionChild() {
+        var round = round("CLOSING", "CLOSING", "CLOSED", "LONG", 11L);
+        var state = state("EXIT_PENDING", new BigDecimal("2"), "FIRST_TAKE_PROFIT", "long-local");
+        prepare(round, state, List.of(), BigDecimal.ONE);
+        var record = new QuantExecutionRecord();
+        record.setExecutionStatus("RECOVERED");
+        record.setExchangeOrderId(402518213L);
+        when(executions.find(3L, "long-local")).thenReturn(record);
+
+        service.reconcile(7L);
+
+        verify(executions).find(3L, "long-local");
+        verifyNoInteractions(protections, hedgeStates);
+    }
+
+    @Test
     void reconcilesPartialProtectionFillUsingCurrentExchangeRemainder() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
         QuantStrategyPositionState state = state("OPEN", new BigDecimal("2"), null, null);

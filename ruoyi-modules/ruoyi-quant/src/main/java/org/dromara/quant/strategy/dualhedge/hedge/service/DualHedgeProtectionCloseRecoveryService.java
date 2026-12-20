@@ -146,6 +146,16 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
+        // First settle the exact already-sent local close. Binding its triggered sibling protection
+        // first would change cycle totals before EXIT_PENDING is reconciled against its own fill.
+        if ("EXIT_PENDING".equals(state.getStatus())) {
+            QuantExecutionRecord pending = executionRecordService.find(round.getCredentialId(), state.getPendingIdempotencyKey());
+            if (pending != null && pending.getExchangeOrderId() != null
+                && Set.of("CONFIRMED", "RECOVERED").contains(Objects.toString(pending.getExecutionStatus(), ""))) {
+                return null;
+            }
+        }
+
         QuantPosition position = positionMapper.selectById(positionId);
         if (position == null || !Objects.equals(positionId, position.getId())
             || !Objects.equals(round.getCredentialId(), position.getCredentialId())

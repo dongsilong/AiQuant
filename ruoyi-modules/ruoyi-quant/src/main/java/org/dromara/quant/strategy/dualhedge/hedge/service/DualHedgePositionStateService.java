@@ -333,6 +333,17 @@ public class DualHedgePositionStateService {
     public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
             String pendingAction, BigDecimal executedQuantity) {
+        return settleConfirmedHedgeLegClose(instanceId, legKey, positionId, cycleKey, idempotencyKey,
+            clientOrderId, remainingQuantity, pendingAction, executedQuantity, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
+            String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
+            String pendingAction, BigDecimal executedQuantity, boolean roundedFirstTakeProfit) {
+        if (roundedFirstTakeProfit && !"FIRST_TAKE_PROFIT".equals(pendingAction)) {
+            throw new IllegalArgumentException("只有首次止盈可以按已核实的可成交步长完成");
+        }
         if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))
             || executedQuantity == null || executedQuantity.signum() < 0) {
             throw new IllegalArgumentException("已确认双腿平仓动作或成交数量无效");
@@ -363,7 +374,8 @@ public class DualHedgePositionStateService {
         if ("FIRST_TAKE_PROFIT".equals(pendingAction)) {
             firstTakeProfitExecuted = firstTakeProfitExecuted.add(executedQuantity);
         }
-        boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+        boolean firstTakeProfitTriggered = roundedFirstTakeProfit
+            || Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
             || state.getFirstTakeProfitTargetQty() != null
                 && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
         Integer version = state.getVersion();

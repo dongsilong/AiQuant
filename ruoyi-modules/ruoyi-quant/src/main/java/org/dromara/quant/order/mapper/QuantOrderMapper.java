@@ -14,6 +14,14 @@ public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder>
                                             @Param("symbol") String symbol,
                                             @Param("exchangeOrderId") Long exchangeOrderId);
 
+    /** 已归属到同腿、同持仓周期的精确本地减仓成交，时间来自交易所原始流水。 */
+    java.math.BigDecimal sumVerifiedLocalCloseBetween(@Param("parent") org.dromara.quant.protection.domain.QuantProtectionOrder parent,
+        @Param("side") String side, @Param("createdAt") java.time.LocalDateTime createdAt,
+        @Param("triggerAt") java.time.LocalDateTime triggerAt);
+
+    /** Verify exact FILLED MARKET quantity against the executable grid for a locked close order. */
+    boolean hasVerifiedCloseStepRounding(@Param("orderId") Long orderId, @Param("executionId") Long executionId);
+
     /** Read-only comparison of order fill quantities with the exact credential/symbol history coverage interval. */
     java.util.Map<String, Object> auditExecutedFillCoverage(@Param("credentialId") Long credentialId);
 

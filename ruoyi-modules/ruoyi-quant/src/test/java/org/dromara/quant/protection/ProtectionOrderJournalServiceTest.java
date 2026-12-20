@@ -184,9 +184,9 @@ class ProtectionOrderJournalServiceTest {
 
         var from = java.time.LocalDateTime.ofInstant(created, java.time.ZoneOffset.UTC);
         var to = java.time.LocalDateTime.ofInstant(trigger, java.time.ZoneOffset.UTC);
-        when(protections.sumVerifiedLocalCloseBetween(parent, "SELL", from, to)).thenReturn(new BigDecimal("19235"));
+        when(orders.sumVerifiedLocalCloseBetween(parent, "SELL", from, to)).thenReturn(new BigDecimal("19235"));
         assertEquals(new BigDecimal("19235"), journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger));
-        verify(protections).sumVerifiedLocalCloseBetween(parent, "SELL", from, to);
+        verify(orders).sumVerifiedLocalCloseBetween(parent, "SELL", from, to);
     }
 
     @Test

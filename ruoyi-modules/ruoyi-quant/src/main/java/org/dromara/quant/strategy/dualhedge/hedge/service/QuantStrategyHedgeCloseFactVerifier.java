@@ -128,7 +128,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !upper(execution.getExchangeOrderStatus()).equals(upper(order.getStatus()))
             || execution.getTargetQuantity() == null || execution.getTargetQuantity().signum() <= 0
             || order.getOriginalQuantity() == null || order.getOriginalQuantity().signum() <= 0
-            || order.getOriginalQuantity().compareTo(execution.getTargetQuantity()) != 0
+            || order.getOriginalQuantity().compareTo(execution.getTargetQuantity()) > 0
             || stopCloseRecovery && execution.getTargetQuantity().compareTo(position.getPositionQty()) != 0
             || order.getOriginalQuantity().compareTo(position.getPositionQty()) > 0
             || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() < 0
@@ -162,6 +162,21 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !expectedExchangeSide.equals(intent.get("exchange_side"))
             || !clientOrderId.equals(intent.get("client_order_id"))) {
             throw conflict("不可变订单意图无法证明该订单属于当前持仓腿和周期");
+        }
+
+        boolean roundedFirstTakeProfit = order.getOriginalQuantity().compareTo(execution.getTargetQuantity()) != 0;
+        if (roundedFirstTakeProfit) {
+            BigDecimal firstExecuted = position.getFirstTakeProfitExecutedQty() == null
+                ? BigDecimal.ZERO : position.getFirstTakeProfitExecutedQty();
+            if (!"FIRST_TAKE_PROFIT".equals(position.getPendingAction()) || stopCloseRecovery
+                || position.getFirstTakeProfitTargetQty() == null || firstExecuted.signum() < 0
+                || position.getFirstTakeProfitTargetQty().subtract(firstExecuted).compareTo(execution.getTargetQuantity()) != 0
+                || order.getId() == null || execution.getId() == null
+                || !orderMapper.hasVerifiedCloseStepRounding(order.getId(), execution.getId())) {
+                throw conflict("平仓目标与原始订单数量不同，且无法证明已全成的首次止盈只是按步长下调"
+                    + "; orderId=" + exchangeOrderId + "; originalQty=" + order.getOriginalQuantity()
+                    + "; targetQty=" + execution.getTargetQuantity());
+            }
         }
 
         if (!exactOrderFillReconciled && (order.getUpdatedAt() == null || !fillSyncCursorService.isCompleteThrough(
@@ -214,7 +229,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
 
         return new VerifiedCloseFacts(roundId, round.getInstanceId(), legKey, positionId,
             position.getPositionCycleKey(), idempotencyKey, clientOrderId, round.getVersion(),
-            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity, position.getPendingAction());
+            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity, position.getPendingAction(), roundedFirstTakeProfit);
     }
 
     private static String upper(String value) {
@@ -237,7 +252,16 @@ public class QuantStrategyHedgeCloseFactVerifier {
                                      String positionCycleKey, String pendingIdempotencyKey,
                                      String pendingClientOrderId, Integer roundVersion,
                                      Long exchangeOrderId, BigDecimal executedQuantity,
-                                     BigDecimal remainingQuantity, String pendingAction) {
+                                     BigDecimal remainingQuantity, String pendingAction,
+                                     boolean roundedFirstTakeProfit) {
+        public VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
+                                  String positionCycleKey, String pendingIdempotencyKey, String pendingClientOrderId,
+                                  Integer roundVersion, Long exchangeOrderId, BigDecimal executedQuantity,
+                                  BigDecimal remainingQuantity, String pendingAction) {
+            this(roundId, instanceId, legKey, positionId, positionCycleKey, pendingIdempotencyKey,
+                pendingClientOrderId, roundVersion, exchangeOrderId, executedQuantity, remainingQuantity, pendingAction, false);
+        }
+
         public VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
                                   String positionCycleKey, String pendingIdempotencyKey,
                                   String pendingClientOrderId, Integer roundVersion,

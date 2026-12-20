@@ -55,6 +55,42 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         verify(orders).findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void settlesOnlyStepProvenFilledFirstTakeProfit(boolean stepProof) {
+        BigDecimal requested = new BigDecimal("19235.5");
+        BigDecimal filled = new BigDecimal("19235");
+        stubBase("RECOVERED", filled);
+        var position = positions.findByInstanceForUpdate(30L, "LONG");
+        position.setPendingAction("FIRST_TAKE_PROFIT");
+        position.setPositionQty(new BigDecimal("38471"));
+        position.setFirstTakeProfitTargetQty(requested);
+        var execution = executions.findForUpdate(10L, "close-key");
+        execution.setId(600L);
+        execution.setTargetQuantity(requested);
+        execution.setExchangeOrderStatus("FILLED");
+        var order = orders.findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L);
+        order.setId(700L);
+        order.setOrderType("MARKET");
+        order.setStatus("FILLED");
+        order.setOriginalQuantity(filled);
+        order.setExecutedQuantity(filled);
+        when(orders.hasVerifiedCloseStepRounding(700L, 600L)).thenReturn(stepProof);
+        when(allocations.summarizeHedgePositionCycleFills(10L, 20L, 30L, "BTCUSDT", "LONG", "cycle-a"))
+            .thenReturn(Map.of("invalid_role_count", 0, "open_qty", new BigDecimal("38471"), "close_qty", filled));
+
+        if (stepProof) {
+            var verified = verifier.verify(1L, "LONG", true);
+            assertEquals(filled, verified.executedQuantity());
+            assertEquals(new BigDecimal("19236"), verified.remainingQuantity());
+            assertTrue(verified.roundedFirstTakeProfit());
+        } else {
+            assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        }
+        position.setPendingAction("CLOSE");
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+    }
+
     @Test
     void blocksUnknownExecutionBeforeReadingOrderOrFills() {
         stubBase("UNKNOWN", new BigDecimal("2"));

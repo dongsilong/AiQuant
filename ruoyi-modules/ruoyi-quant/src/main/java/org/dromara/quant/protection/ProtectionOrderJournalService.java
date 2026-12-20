@@ -178,7 +178,7 @@ public class ProtectionOrderJournalService {
             || createdAt == null || triggerAt == null || !createdAt.isBefore(triggerAt)) {
             return BigDecimal.ZERO;
         }
-        BigDecimal quantity = protections.sumVerifiedLocalCloseBetween(parent,
+        BigDecimal quantity = orders.sumVerifiedLocalCloseBetween(parent,
             "LONG".equals(parent.getPositionSide()) ? "SELL" : "BUY",
             LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC), LocalDateTime.ofInstant(triggerAt, ZoneOffset.UTC));
         return quantity == null ? BigDecimal.ZERO : quantity;

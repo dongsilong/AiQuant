@@ -136,8 +136,9 @@ class DualHedgePositionStateServiceTest {
         assertTrue(sql.contains("protection_unsafe_recovery='0'"));
     }
 
-    @Test
-    void settlesOnlyVerifiedFirstTakeProfitExecutionQuantity() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void settlesOnlyVerifiedFirstTakeProfitExecutionQuantity(boolean rounded) {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(12L);
         state.setInstanceId(7L);
@@ -152,7 +153,7 @@ class DualHedgePositionStateServiceTest {
         state.setPendingIdempotencyKey("tp-long");
         state.setPendingClientOrderId("client-tp-long");
         state.setFirstTakeProfitExecutedQty(new BigDecimal("0.1"));
-        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        state.setFirstTakeProfitTargetQty(new BigDecimal(rounded ? "0.55" : "0.5"));
         when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
         when(mapper.settleConfirmedHedgeLegClose(eq(12L), eq(7L), eq("LONG"), eq(92L), eq("long-cycle"),
             eq(5), eq("tp-long"), eq("client-tp-long"), eq(new BigDecimal("0.6")),
@@ -160,7 +161,7 @@ class DualHedgePositionStateServiceTest {
 
         QuantStrategyPositionState settled = service.settleConfirmedHedgeLegClose(
             7L, "LONG", 92L, "long-cycle", "tp-long", "client-tp-long",
-            new BigDecimal("0.6"), "FIRST_TAKE_PROFIT", new BigDecimal("0.4"));
+            new BigDecimal("0.6"), "FIRST_TAKE_PROFIT", new BigDecimal("0.4"), rounded);
 
         assertEquals("OPEN", settled.getStatus());
         assertEquals(new BigDecimal("0.6"), settled.getPositionQty());
