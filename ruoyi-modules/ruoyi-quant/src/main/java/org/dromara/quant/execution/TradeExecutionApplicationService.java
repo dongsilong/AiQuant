@@ -491,6 +491,14 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
+    public java.util.List<ExchangeGateway.PositionSnapshot> reconcilePositionsForOpenRecovery(Long credentialId) {
+        if (tradingReconciliation == null) {
+            throw new IllegalStateException("账户持仓对账服务尚未就绪");
+        }
+        return tradingReconciliation.refreshPositionsForOpenRecovery(requireCredential(credentialId));
+    }
+
+    @Override
     public RuntimeCredentialSnapshot requireRuntimeCredential(Long credentialId) {
         QuantCredential credential = requireCredential(credentialId);
         return new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(),

@@ -666,6 +666,14 @@ public class TradingReconciliationService {
         return loadAccountPositionSnapshot(credential, "runtime-reconcile", true, false).positions();
     }
 
+    /**
+     * A recovered terminal open may postdate the cached account view. Refresh and commit before
+     * position linkage, sharing any in-flight account refresh and keeping the existing write fence.
+     */
+    public List<ExchangeGateway.PositionSnapshot> refreshPositionsForOpenRecovery(QuantCredential credential) {
+        return refreshAccountPositionSnapshot(credential, "open-recovery");
+    }
+
     /** Invalidate the in-memory account snapshot after a private-stream event. */
     public void invalidateRuntimePositionSnapshot(Long credentialId) {
         if (credentialId != null) {

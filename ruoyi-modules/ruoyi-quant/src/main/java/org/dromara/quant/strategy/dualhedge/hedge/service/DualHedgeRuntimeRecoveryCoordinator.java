@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -323,7 +322,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 throw new IllegalStateException("不支持当前运行模式的账户空仓恢复: " + credential.runMode());
             }
             List<ExchangeGateway.PositionSnapshot> snapshots =
-                executionCapability.queryPositionsForRuntime(credentialId);
+                executionCapability.reconcilePositionsForOpenRecovery(credentialId);
             if (snapshots == null) {
                 throw new IllegalStateException("公共执行服务未返回完整账户持仓快照");
             }
@@ -393,8 +392,10 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     }
 
     private boolean ensureOpenLegProtection(QuantStrategyHedgeRound round, String legKey) {
-        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
-        if (!"OPEN".equals(legStatus)) {
+        boolean isLong = "LONG".equals(legKey);
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long positionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        if (!"OPEN".equals(legStatus) || positionId == null || positionId <= 0) {
             return false;
         }
         try {
@@ -493,16 +494,24 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
             return;
         }
+        final List<ExchangeGateway.PositionSnapshot> snapshots;
         try {
-            List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> snapshots =
-                executionCapability.queryPositionsForRuntime(round.getCredentialId());
+            snapshots = java.util.Objects.requireNonNull(
+                executionCapability.reconcilePositionsForOpenRecovery(round.getCredentialId()),
+                "公共执行服务未返回已提交的账户持仓快照");
+        } catch (RuntimeException ex) {
+            log.warn("双向策略账户持仓快照查询或提交失败，保持开仓腿恢复阻断 roundId={} legKey={} orderId={}",
+                round.getId(), legKey, execution.getExchangeOrderId(), ex);
+            return;
+        }
+        try {
             if (recoveryService.recoverConfirmedOpenLegAfterFlatSnapshot(round.getId(), legKey, snapshots)) {
                 log.info("双向策略按账户空仓快照收敛未关联的已结束开仓周期 roundId={} legKey={} orderId={}",
                     round.getId(), legKey, execution.getExchangeOrderId());
                 return;
             }
         } catch (RuntimeException ex) {
-            log.warn("双向策略账户持仓快照暂不可用，保持开仓腿恢复阻断 roundId={} legKey={} orderId={}",
+            log.warn("双向策略已取得账户持仓快照，但开仓腿状态或成交归属未通过恢复校验 roundId={} legKey={} orderId={}",
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
             return;
         }

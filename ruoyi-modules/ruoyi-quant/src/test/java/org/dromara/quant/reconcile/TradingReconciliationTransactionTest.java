@@ -900,6 +900,37 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void openRecoveryRefreshesAndCommitsBothDirectionsInsteadOfUsingCachedFlatSnapshot() {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET");
+        var longLeg = new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null);
+        var shortLeg = new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ONE.negate(), BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null);
+        when(gateway.queryPositions(any(), isNull())).thenReturn(List.of(), List.of(longLeg, shortLeg));
+        var writes = new java.util.ArrayList<String>();
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            org.dromara.quant.position.domain.QuantPosition position = invocation.getArgument(0);
+            assertEquals(1L, position.getCredentialId());
+            assertEquals("BTCUSDT", position.getSymbol());
+            assertEquals(BigDecimal.ONE, position.getQuantity());
+            writes.add(position.getPositionSide());
+            return 1;
+        }).when(positions).insert(any(org.dromara.quant.position.domain.QuantPosition.class));
+        try {
+            assertTrue(reconciliation.runtimePositionSnapshot(testnet).isEmpty());
+            assertEquals(List.of(longLeg, shortLeg), reconciliation.refreshPositionsForOpenRecovery(testnet));
+            assertEquals(List.of("LONG", "SHORT"), writes);
+            verify(gateway, times(2)).queryPositions(any(), isNull());
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void runtimeReconciliationReusesRecentCompleteAccountSnapshot() {
         stubCommonFacts();
         var reconciliation = service();

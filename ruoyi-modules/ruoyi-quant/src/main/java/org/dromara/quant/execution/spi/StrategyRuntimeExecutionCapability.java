@@ -154,4 +154,7 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
 
     /** 通过公共凭证校验和账户持仓快照合并服务读取全量持仓，不向策略暴露交易所密钥对象。 */
     List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId);
+
+    /** 返回已提交到底层账户持仓表的完整账户快照，供需要绑定本地持仓ID的开仓恢复使用。 */
+    List<ExchangeGateway.PositionSnapshot> reconcilePositionsForOpenRecovery(Long credentialId);
 }

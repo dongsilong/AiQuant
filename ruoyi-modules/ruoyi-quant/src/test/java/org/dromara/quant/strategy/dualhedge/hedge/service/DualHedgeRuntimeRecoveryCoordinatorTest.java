@@ -271,8 +271,16 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
 
         coordinator.reconcileManagedPositions(7L);
 
-        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
-        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+        var ordered = inOrder(executionCapability, recovery);
+        ordered.verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 101L);
+        ordered.verify(executionCapability).reconcilePositionsForOpenRecovery(9L);
+        ordered.verify(recovery).recoverConfirmedOpenLegAfterFlatSnapshot(11L, "LONG", List.of());
+        ordered.verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+        ordered.verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 102L);
+        ordered.verify(executionCapability).reconcilePositionsForOpenRecovery(9L);
+        ordered.verify(recovery).recoverConfirmedOpenLegAfterFlatSnapshot(11L, "SHORT", List.of());
+        ordered.verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+        verify(executionCapability, never()).queryPositionsForRuntime(anyLong());
         verify(protection, never()).ensureHardStop(anyLong(), anyString());
     }
 
@@ -296,8 +304,49 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void failedSnapshotCommitDoesNotBindOrProtectAnUnlinkedLegButDoesNotBlockItsSibling() {
+        var round = round("DEGRADED", "OPEN", "OPEN");
+        round.setCredentialId(9L);
+        round.setVersion(3);
+        round.setLongPositionId(null);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "TESTNET", "0", 1L));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L))
+            .thenThrow(new IllegalStateException("持仓快照写入失败"));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verifyNoInteractions(recovery, positionLink);
+        verify(protection, never()).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+    }
+
+    @Test
+    void confirmedOpenDoesNotUseStaleLocalPositionAfterSnapshotCommitFails() {
+        var round = round("DEGRADED", "ACCEPTED", "OPEN");
+        round.setCredentialId(9L);
+        round.setVersion(4);
+        round.setLongIdempotencyKey("long-open-key");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L))
+            .thenThrow(new IllegalStateException("持仓快照旧于本地水位"));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(executionCapability).reconcilePositionsForOpenRecovery(9L);
+        verifyNoInteractions(recovery);
+        verify(protection, never()).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
+    }
+
+    @Test
     void startupReconcilesAnUnlinkedOpenLegOnlyAfterTheCompleteExchangeSnapshotProvesFlat() {
         QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setLongPositionId(null);
         openingRound.setCredentialId(9L);
         openingRound.setStrategyId(4L);
         openingRound.setSymbol("BTCUSDT");
@@ -316,13 +365,13 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         when(rounds.findById(11L)).thenReturn(closedRound, closedRound);
         when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
             new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
-        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of());
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
         when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of())).thenReturn(true);
         when(admission.inspect(7L)).thenReturn(inspection);
 
         coordinator.recoverBeforeAdmission(7L);
 
-        verify(executionCapability).queryPositionsForRuntime(9L);
+        verify(executionCapability).reconcilePositionsForOpenRecovery(9L);
         verify(positionLink).reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of());
         verify(recovery, never()).recoverConfirmedOpenLeg(11L, "LONG");
     }
@@ -330,6 +379,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     @Test
     void startupContinuesNormalOpenLegRecoveryWhenTheExchangeSnapshotShowsItIsStillOpen() {
         QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setLongPositionId(null);
         openingRound.setCredentialId(9L);
         openingRound.setStrategyId(4L);
         openingRound.setSymbol("BTCUSDT");
@@ -347,7 +397,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         when(rounds.findById(11L)).thenReturn(openingRound);
         when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
             new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "LIVE", "0", 1L));
-        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of(openPosition));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of(openPosition));
         when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 3, List.of(openPosition))).thenReturn(false);
         when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(201L));
         when(executionCapability.reconcileOrderFillsForRuntime(9L, "BTCUSDT", 201L)).thenReturn(2);
@@ -362,6 +412,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     @Test
     void startupKeepsAnUnlinkedOpenLegBlockedWhenTheFullExchangeSnapshotIsUnavailable() {
         QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setLongPositionId(null);
         openingRound.setCredentialId(9L);
         openingRound.setStrategyId(4L);
         openingRound.setSymbol("BTCUSDT");
@@ -374,13 +425,13 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         when(rounds.findById(11L)).thenReturn(openingRound);
         when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
             new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "TESTNET", "0", 1L));
-        when(executionCapability.queryPositionsForRuntime(9L))
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L))
             .thenThrow(new IllegalStateException("position snapshot unavailable"));
         when(admission.inspect(7L)).thenReturn(inspection);
 
         coordinator.recoverBeforeAdmission(7L);
 
-        verify(executionCapability).queryPositionsForRuntime(9L);
+        verify(executionCapability).reconcilePositionsForOpenRecovery(9L);
         verify(positionLink, never()).reconcileConfirmedFlatOpenPosition(anyLong(), anyString(), anyInt(), anyList());
         verify(recovery, never()).recoverConfirmedOpenLeg(11L, "LONG");
     }
@@ -388,6 +439,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     @Test
     void periodicPositionRecoveryAlsoReconcilesAnUnlinkedOpenLegAfterAFullFlatSnapshot() {
         QuantStrategyHedgeRound openingRound = round("DEGRADED", "OPEN", "CLOSED");
+        openingRound.setLongPositionId(null);
         openingRound.setCredentialId(9L);
         openingRound.setStrategyId(4L);
         openingRound.setSymbol("BTCUSDT");
@@ -403,7 +455,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of());
         when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
             new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, "TESTNET", "0", 1L));
-        when(executionCapability.queryPositionsForRuntime(9L)).thenReturn(List.of());
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
         when(positionLink.reconcileConfirmedFlatOpenPosition(11L, "LONG", 6, List.of())).thenReturn(true);
 
         coordinator.reconcileManagedPositions(7L);
@@ -444,9 +496,16 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setId(11L);
         round.setInstanceId(7L);
+        round.setSymbol("BTCUSDT");
         round.setStatus(status);
         round.setLongLegStatus(longStatus);
         round.setShortLegStatus(shortStatus);
+        if ("OPEN".equals(longStatus)) {
+            round.setLongPositionId(301L);
+        }
+        if ("OPEN".equals(shortStatus)) {
+            round.setShortPositionId(302L);
+        }
         return round;
     }
 }

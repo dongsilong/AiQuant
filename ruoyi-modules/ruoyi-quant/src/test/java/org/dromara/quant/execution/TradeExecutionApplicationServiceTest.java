@@ -7,6 +7,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
 import org.junit.jupiter.api.Tag;
@@ -17,6 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,6 +30,29 @@ import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class TradeExecutionApplicationServiceTest {
+
+    @Test
+    void openRecoveryUsesCommittedAccountReconciliationRatherThanRawPositionQuery() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentials = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var reconciliation = mock(TradingReconciliationService.class);
+        ReflectionTestUtils.setField(service, "tradingReconciliation", reconciliation);
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        credential.setStatus("0");
+        when(credentials.selectById(3L)).thenReturn(credential);
+        when(reconciliation.refreshPositionsForOpenRecovery(credential)).thenReturn(List.of());
+
+        assertEquals(List.of(), service.reconcilePositionsForOpenRecovery(3L));
+
+        verify(reconciliation).refreshPositionsForOpenRecovery(credential);
+        verifyNoInteractions(ReflectionTestUtils.getField(service, "accountPositionSnapshotQuery"));
+    }
 
     @Test
     void reservedHedgeOpenBuildsCommandFromClaimedOpenReservation() throws Exception {
