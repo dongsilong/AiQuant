@@ -19,6 +19,7 @@ import org.dromara.quant.account.domain.vo.QuantTradeVo;
 import org.dromara.quant.account.mapper.QuantAccountSnapshotMapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.account.mapper.QuantTradeTimeMapper;
+import org.dromara.quant.account.service.TerminalPositionLadderService;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -79,6 +80,7 @@ public class QuantAccountQueryController {
     private final QuantOrderMapper orderMapper;
     private final TradingReconciliationService reconciliationService;
     private final QuantTradeNotificationService notificationService;
+    private final TerminalPositionLadderService terminalPositionLadderService;
     @Autowired
     @Qualifier("quantTradingSyncExecutor")
     private TaskExecutor tradingSyncExecutor;
@@ -161,6 +163,26 @@ public class QuantAccountQueryController {
     @SaCheckPermission(value = {"quant:position:list", "quant:terminal:list"}, mode = SaMode.OR)
     @GetMapping("/position/{credentialId}")
     public ResponseEntity<R<List<ExchangeGateway.PositionSnapshot>>> positions(@PathVariable Long credentialId, @RequestParam(required = false) String symbol) {
+        return positionResponse(credentialId, symbol, Function.identity());
+    }
+
+    /** 交易终端唯一持仓入口：保留交易所仓位事实，只附加已验证的策略阶梯。 */
+    @SaCheckPermission("quant:terminal:list")
+    @GetMapping("/terminal/position/{credentialId}")
+    public ResponseEntity<R<List<TerminalPositionLadderService.Position>>> terminalPositions(
+            @PathVariable Long credentialId, @RequestParam(required = false) String symbol) {
+        return positionResponse(credentialId, symbol, snapshots -> {
+            try {
+                return terminalPositionLadderService.project(credentialId, snapshots);
+            } catch (org.springframework.dao.DataAccessException ex) {
+                log.warn("交易终端阶梯投影暂不可用，保留交易所持仓 credentialId={}", credentialId, ex);
+                return TerminalPositionLadderService.withoutLadders(snapshots);
+            }
+        });
+    }
+
+    private <T> ResponseEntity<R<List<T>>> positionResponse(Long credentialId, String symbol,
+            Function<List<ExchangeGateway.PositionSnapshot>, List<T>> projection) {
         long startedAt = System.nanoTime();
         long credentialStartedAt = startedAt;
         try {
@@ -168,7 +190,7 @@ public class QuantAccountQueryController {
             long credentialElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - credentialStartedAt);
             long exchangeStartedAt = System.nanoTime();
             try {
-                return ResponseEntity.ok(R.ok(gateway.queryPositions(credential, symbol)));
+                return ResponseEntity.ok(R.ok(projection.apply(gateway.queryPositions(credential, symbol))));
             } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException deferred) {
                 long retryAfterMillis = deferred.retryAfterMillis();
                 ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE);

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.quant.account.mapper.TerminalPositionLadderMapper">
+    <select id="selectActive" resultType="org.dromara.quant.account.domain.vo.TerminalPositionLadderFacts" timeout="3">
+        <![CDATA[
+        SELECT p.id AS position_id, ps.position_cycle_key AS cycle_key, p.symbol, ps.direction,
+               LOWER(TRIM(s.plugin_code)) AS plugin_code, p.entry_price, ABS(p.quantity) AS quantity,
+               ps.maximum_return_rate,
+               CASE WHEN ps.direction='SHORT' THEN ps.lowest_price_since_entry
+                    ELSE ps.highest_price_since_entry END AS favorable_price,
+               ps.frozen_leverage, ps.highest_step,
+               GREATEST(COALESCE(ps.confirmed_protection_step,0), COALESCE(t.confirmed_step,0)) AS confirmed_step,
+               o.stop_price AS trigger_price
+        FROM quant_position p
+        JOIN quant_strategy_position_state ps ON ps.position_id=p.id
+          AND ps.status IN ('OPEN','EXIT_PENDING')
+          AND ps.position_cycle_key IS NOT NULL AND TRIM(ps.position_cycle_key)<>''
+          AND ps.position_qty=ABS(p.quantity) AND ps.position_qty>0
+          AND ABS(ps.entry_price-p.entry_price)<=0.00000001
+          AND ps.direction=CASE WHEN p.position_side IN ('LONG','SHORT') THEN p.position_side
+                                WHEN p.position_side='BOTH' AND p.quantity<0 THEN 'SHORT'
+                                WHEN p.position_side='BOTH' AND p.quantity>0 THEN 'LONG' END
+        JOIN quant_strategy_instance si ON si.id=ps.instance_id AND si.credential_id=p.credential_id
+        JOIN quant_strategy s ON s.id=si.strategy_id AND (
+              (s.plugin_code='dual_hedge_slope' AND ps.leg_key=ps.direction)
+           OR (s.plugin_code='kline_slope_rate' AND ps.leg_key='SINGLE'))
+        LEFT JOIN quant_protection_target t ON t.position_id=p.id AND t.credential_id=p.credential_id
+          AND t.position_cycle_key=ps.position_cycle_key AND t.position_side=p.position_side
+          AND t.protection_type=CASE WHEN s.plugin_code='dual_hedge_slope' THEN 'DUAL_HEDGE_STEP_SL' ELSE 'STEP_TP' END
+        LEFT JOIN quant_protection_order o ON o.id=t.current_order_id AND o.credential_id=p.credential_id
+          AND o.position_id=p.id AND o.symbol=p.symbol AND o.position_side=t.position_side
+          AND o.position_cycle_key=ps.position_cycle_key AND o.protection_type=t.protection_type
+          AND o.strategy_id=s.id AND o.strategy_instance_id=si.id
+          AND o.status IN ('WORKING','PAPER_ACCEPTED') AND o.stop_price>0
+          AND o.step_index=t.confirmed_step AND t.confirmed_step>0
+        WHERE p.credential_id=#{credentialId} AND p.quantity<>0 AND p.entry_price>0 AND p.symbol IN
+        ]]>
+        <foreach collection="symbols" item="symbol" open="(" separator="," close=")">#{symbol}</foreach>
+    </select>
+</mapper>
