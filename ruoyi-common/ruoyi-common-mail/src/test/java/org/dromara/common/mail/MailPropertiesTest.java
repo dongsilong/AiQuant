@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("common-mail 功能单元测试")
@@ -38,7 +39,7 @@ class MailPropertiesTest {
         assertEquals("sender@example.com", account.getUser());
         assertEquals("secret", account.getPass());
         assertEquals("Sender <sender@example.com>", account.getFrom());
-        assertTrue(!account.isStarttlsEnable());
+        assertFalse(account.isStarttlsEnable());
         assertTrue(account.isSslEnable());
         assertEquals(5000L, ReflectionTestUtils.getField(account, "timeout"));
         assertEquals(3000L, ReflectionTestUtils.getField(account, "connectionTimeout"));
