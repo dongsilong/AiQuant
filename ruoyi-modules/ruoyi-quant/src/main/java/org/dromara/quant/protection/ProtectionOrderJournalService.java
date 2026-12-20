@@ -169,7 +169,8 @@ public class ProtectionOrderJournalService {
 
     /** 不从 Algo 数量差推断成交；只使用严格位于创建和触发之间的同腿本地减仓。 */
     public BigDecimal confirmedLocalCloseBeforeTrigger(QuantProtectionOrder parent,
-            java.time.Instant createdAt, java.time.Instant triggerAt) {
+            java.time.Instant createdAt, java.time.Instant triggerAt,
+            java.util.function.Supplier<ExchangeGateway.SymbolRule> environmentRule) {
         if (parent == null || parent.getCredentialId() == null || parent.getPositionId() == null
             || parent.getStrategyId() == null || parent.getStrategyInstanceId() == null
             || parent.getSymbol() == null || parent.getSymbol().isBlank()
@@ -178,10 +179,42 @@ public class ProtectionOrderJournalService {
             || createdAt == null || triggerAt == null || !createdAt.isBefore(triggerAt)) {
             return BigDecimal.ZERO;
         }
-        BigDecimal quantity = orders.sumVerifiedLocalCloseBetween(parent,
+        var candidates = orders.findVerifiedLocalClosesBetween(parent,
             "LONG".equals(parent.getPositionSide()) ? "SELL" : "BUY",
             LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC), LocalDateTime.ofInstant(triggerAt, ZoneOffset.UTC));
-        return quantity == null ? BigDecimal.ZERO : quantity;
+        BigDecimal total = BigDecimal.ZERO;
+        ExchangeGateway.SymbolRule closeRule = null;
+        boolean ruleRead = false;
+        if (candidates == null) {
+            return total;
+        }
+        for (var candidate : candidates) {
+            if (candidate == null || !(candidate.get("original_qty") instanceof BigDecimal original)
+                || !(candidate.get("target_qty") instanceof BigDecimal target)
+                || !(candidate.get("executed_qty") instanceof BigDecimal executed)
+                || !(candidate.get("allocated_qty") instanceof BigDecimal allocated)
+                || original.signum() <= 0 || allocated.signum() <= 0 || allocated.compareTo(executed) > 0
+                || executed.compareTo(original) > 0 || original.compareTo(target) > 0) {
+                return BigDecimal.ZERO;
+            }
+            if (original.compareTo(target) == 0) {
+                total = total.add(allocated);
+                continue;
+            }
+            if (!ruleRead) {
+                closeRule = environmentRule == null ? null : environmentRule.get();
+                ruleRead = true;
+            }
+            if (org.dromara.quant.exchange.QuantityNormalizer.matchesFilledMarketClose(parent.getSymbol(),
+                Objects.toString(candidate.get("order_type"), ""),
+                Objects.toString(candidate.get("order_status"), ""), target, original, executed, closeRule)) {
+                total = total.add(allocated);
+            } else {
+                // A known but unproven local reduction prevents using a partial history as an exact quantity.
+                return BigDecimal.ZERO;
+            }
+        }
+        return total;
     }
 
     private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {

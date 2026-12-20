@@ -1521,7 +1521,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return protectionExecuted;
         }
         // Only use an independent exact proof in the local-close-only case. Never sum ambiguous overlaps.
-        BigDecimal localClose = protectionJournal.confirmedLocalCloseBeforeTrigger(local, actual.createTime(), actual.triggerTime());
+        BigDecimal localClose = protectionJournal.confirmedLocalCloseBeforeTrigger(local, actual.createTime(), actual.triggerTime(),
+            () -> rule(credentialId, local.getSymbol()));
         return localClose != null && localClose.signum() > 0 ? localClose : protectionExecuted;
     }
 

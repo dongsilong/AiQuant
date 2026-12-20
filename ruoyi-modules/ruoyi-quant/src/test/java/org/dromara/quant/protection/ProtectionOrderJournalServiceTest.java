@@ -176,17 +176,47 @@ class ProtectionOrderJournalServiceTest {
         var created = java.time.Instant.parse("2026-12-20T14:16:42.384Z");
         var trigger = created.plusSeconds(10);
 
-        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger));
+        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger, null));
         parent.setStrategyId(3L);
         parent.setStrategyInstanceId(4L);
-        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, created));
+        assertEquals(BigDecimal.ZERO, journal.confirmedLocalCloseBeforeTrigger(parent, created, created, null));
         verifyNoInteractions(protections);
 
         var from = java.time.LocalDateTime.ofInstant(created, java.time.ZoneOffset.UTC);
         var to = java.time.LocalDateTime.ofInstant(trigger, java.time.ZoneOffset.UTC);
-        when(orders.sumVerifiedLocalCloseBetween(parent, "SELL", from, to)).thenReturn(new BigDecimal("19235"));
-        assertEquals(new BigDecimal("19235"), journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger));
-        verify(orders).sumVerifiedLocalCloseBetween(parent, "SELL", from, to);
+        var filled = new BigDecimal("19235");
+        when(orders.findVerifiedLocalClosesBetween(parent, "SELL", from, to)).thenReturn(List.of(java.util.Map.of(
+            "original_qty", filled, "target_qty", filled, "executed_qty", filled, "allocated_qty", filled)));
+
+        assertEquals(new BigDecimal("19235"), journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger, null));
+        verify(orders).findVerifiedLocalClosesBetween(parent, "SELL", from, to);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void algoPriorReductionUsesExactEnvironmentNormalization(boolean matchingStep) {
+        var parent = new QuantProtectionOrder();
+        parent.setCredentialId(1L);
+        parent.setPositionId(20L);
+        parent.setStrategyId(3L);
+        parent.setStrategyInstanceId(4L);
+        parent.setPositionCycleKey("cycle-long");
+        parent.setPositionSide("LONG");
+        parent.setSymbol("ONDOUSDT");
+        var created = java.time.Instant.parse("2026-12-20T14:16:42.384Z");
+        var trigger = created.plusSeconds(10);
+        var filled = new BigDecimal("19235");
+        when(orders.findVerifiedLocalClosesBetween(eq(parent), eq("SELL"), any(), any()))
+            .thenReturn(List.of(java.util.Map.of("original_qty", filled, "target_qty", new BigDecimal("19235.5"),
+                "executed_qty", filled, "allocated_qty", filled, "order_type", "MARKET", "order_status", "FILLED")));
+        var lot = new BigDecimal("0.1");
+        var market = matchingStep ? BigDecimal.ONE : lot;
+        var rule = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 4, 1,
+            new BigDecimal("0.0001"), lot, market, new BigDecimal("100000"), new BigDecimal("100000"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, lot, market);
+
+        assertEquals(matchingStep ? filled : BigDecimal.ZERO,
+            journal.confirmedLocalCloseBeforeTrigger(parent, created, trigger, () -> rule));
     }
 
     @Test

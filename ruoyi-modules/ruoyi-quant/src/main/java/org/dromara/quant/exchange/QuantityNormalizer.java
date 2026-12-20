@@ -142,6 +142,22 @@ public final class QuantityNormalizer {
         return normalized;
     }
 
+    /** Match a fully filled close against precisely the same normalizer used to submit it. */
+    public static boolean matchesFilledMarketClose(String symbol, String type, String status, BigDecimal target,
+            BigDecimal original, BigDecimal executed, ExchangeGateway.SymbolRule rule) {
+        if (rule == null || symbol == null || !symbol.equalsIgnoreCase(rule.symbol())
+            || !"MARKET".equalsIgnoreCase(type) || !"FILLED".equalsIgnoreCase(status)
+            || target == null || original == null || original.signum() <= 0 || original.compareTo(target) >= 0
+            || executed == null || executed.compareTo(original) != 0) {
+            return false;
+        }
+        try {
+            return original.compareTo(quantity(target, rule, "MARKET")) == 0;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     /** 按 LOT_SIZE 的 minQty 锚点向下截断，并校验最小/最大数量。 */
     public static BigDecimal quantity(BigDecimal value, ExchangeGateway.SymbolRule rule) {
         if (value == null || rule == null || rule.stepSize() == null || rule.stepSize().signum() < 0) {

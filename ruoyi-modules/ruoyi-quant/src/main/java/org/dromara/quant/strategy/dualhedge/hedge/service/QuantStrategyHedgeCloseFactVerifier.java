@@ -48,9 +48,16 @@ public class QuantStrategyHedgeCloseFactVerifier {
         return verify(roundId, legKey, false);
     }
 
+    record ExactCloseRule(Long credentialId, Long exchangeOrderId, org.dromara.quant.exchange.ExchangeGateway.SymbolRule rule) {}
+
     /** exactOrderFillReconciled 仅由已完成指定订单生命周期精确补采的结算入口传入。 */
     @Transactional(rollbackFor = Exception.class)
     VerifiedCloseFacts verify(Long roundId, String legKey, boolean exactOrderFillReconciled) {
+        return verify(roundId, legKey, exactOrderFillReconciled, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    VerifiedCloseFacts verify(Long roundId, String legKey, boolean exactOrderFillReconciled, ExactCloseRule closeRule) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向策略平仓事实核验参数无效");
         }
@@ -175,9 +182,13 @@ public class QuantStrategyHedgeCloseFactVerifier {
             } else if (firstTarget == null || firstExecuted.signum() < 0
                 || firstTarget.subtract(firstExecuted).compareTo(execution.getTargetQuantity()) != 0) {
                 unprovenReason = "FROZEN_FIRST_TAKE_PROFIT_REMAINDER_MISMATCH";
-            } else if (order.getId() == null || execution.getId() == null) {
-                unprovenReason = "LOCAL_ROW_ID_MISSING";
-            } else if (!orderMapper.hasVerifiedCloseStepRounding(order.getId(), execution.getId())) {
+            } else if (!exactOrderFillReconciled || closeRule == null || closeRule.rule() == null
+                || !round.getCredentialId().equals(closeRule.credentialId())
+                || !exchangeOrderId.equals(closeRule.exchangeOrderId())) {
+                unprovenReason = "EXACT_ORDER_ENVIRONMENT_RULE_REQUIRED";
+            } else if (!org.dromara.quant.exchange.QuantityNormalizer.matchesFilledMarketClose(round.getSymbol(),
+                order.getOrderType(), order.getStatus(), execution.getTargetQuantity(), order.getOriginalQuantity(),
+                order.getExecutedQuantity(), closeRule.rule())) {
                 unprovenReason = "FILLED_MARKET_STEP_PROOF_NOT_FOUND";
             }
             if (unprovenReason != null) {
@@ -188,7 +199,11 @@ public class QuantStrategyHedgeCloseFactVerifier {
                     + "; orderType=" + order.getOrderType() + "; orderStatus=" + order.getStatus()
                     + "; executionStatus=" + execution.getExecutionStatus()
                     + "; originalQty=" + order.getOriginalQuantity() + "; targetQty=" + execution.getTargetQuantity()
-                    + "; executedQty=" + order.getExecutedQuantity());
+                    + "; executedQty=" + order.getExecutedQuantity()
+                    + (closeRule == null || closeRule.rule() == null ? "" :
+                        "; lotStep=" + closeRule.rule().stepSize() + "; marketStep=" + closeRule.rule().marketStepSize()
+                        + "; lotMinQty=" + closeRule.rule().minQuantity()
+                        + "; marketMinQty=" + closeRule.rule().marketMinQuantity()));
             }
         }
 

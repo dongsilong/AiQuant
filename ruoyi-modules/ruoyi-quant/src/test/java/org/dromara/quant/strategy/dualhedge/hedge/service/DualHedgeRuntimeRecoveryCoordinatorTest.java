@@ -228,8 +228,9 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         verify(protection, never()).ensureHardStop(11L, "LONG");
     }
 
-    @Test
-    void reconcilesExactCloseOrderFillsBeforeSettlement() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void reconcilesExactCloseOrderFillsBeforeSettlement(boolean needsQuantityRule) {
         QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
         closing.setCredentialId(9L);
         closing.setSymbol("BTCUSDT");
@@ -243,6 +244,15 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         execution.setExchangeOrderId(501L);
         var order = new QuantOrder();
         order.setExecutedQuantity(new java.math.BigDecimal("2"));
+        var rule = mock(org.dromara.quant.exchange.ExchangeGateway.SymbolRule.class);
+        if (needsQuantityRule) {
+            position.setPendingAction("FIRST_TAKE_PROFIT");
+            execution.setTargetQuantity(new java.math.BigDecimal("2.5"));
+            order.setOrderType("MARKET");
+            order.setStatus("FILLED");
+            order.setOriginalQuantity(new java.math.BigDecimal("2"));
+            when(executionCapability.queryCloseQuantityRuleForRuntime(9L, "BTCUSDT")).thenReturn(rule);
+        }
 
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing));
         when(rounds.findById(11L)).thenReturn(settled);
@@ -254,8 +264,16 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
 
         coordinator.reconcileManagedPositions(7L);
 
-        verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L);
-        verify(settlement).settleAfterExactOrderFillReconciliation(11L, "LONG");
+        var sequence = inOrder(executionCapability, settlement);
+        sequence.verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 501L);
+        if (needsQuantityRule) {
+            sequence.verify(executionCapability).queryCloseQuantityRuleForRuntime(9L, "BTCUSDT");
+            sequence.verify(settlement).settleAfterExactOrderFillReconciliation(11L, "LONG",
+                new QuantStrategyHedgeCloseFactVerifier.ExactCloseRule(9L, 501L, rule));
+        } else {
+            sequence.verify(settlement).settleAfterExactOrderFillReconciliation(11L, "LONG");
+            verify(executionCapability, never()).queryCloseQuantityRuleForRuntime(anyLong(), anyString());
+        }
     }
 
     @Test

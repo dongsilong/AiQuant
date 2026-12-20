@@ -300,6 +300,15 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
+    public ExchangeGateway.SymbolRule queryCloseQuantityRuleForRuntime(Long credentialId, String symbol) {
+        QuantCredential credential = requireCredential(credentialId);
+        if (!"LIVE".equalsIgnoreCase(credential.getRunMode()) && !"TESTNET".equalsIgnoreCase(credential.getRunMode())) {
+            throw new IllegalStateException("非交易所运行模式不能证明历史市价平仓数量");
+        }
+        return gateway.queryTradingRule(toCredential(credential), symbol);
+    }
+
+    @Override
     public int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId) {
         if (tradingReconciliation == null) {
             throw new IllegalStateException("成交事实补偿服务尚未就绪");

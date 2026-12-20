@@ -336,7 +336,7 @@ class ProtectionOrderServiceTest {
             BigDecimal.ZERO, quantity, quantity, childTime, new BigDecimal("98.5"), "LONG", false, childTime, false);
         var journal = mock(ProtectionOrderJournalService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
-        when(journal.confirmedLocalCloseBeforeTrigger(local, created, trigger)).thenReturn(prior);
+        when(journal.confirmedLocalCloseBeforeTrigger(eq(local), eq(created), eq(trigger), any())).thenReturn(prior);
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         if (accepted) {
             when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);

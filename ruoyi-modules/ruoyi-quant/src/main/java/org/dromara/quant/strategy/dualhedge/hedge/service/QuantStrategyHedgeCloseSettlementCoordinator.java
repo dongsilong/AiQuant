@@ -128,21 +128,29 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settle(Long roundId, String legKey) {
-        return settleVerified(roundId, legKey, false);
+        return settleVerified(roundId, legKey, false, null);
     }
 
     /** 仅供已完成该订单精确成交补采的 Runtime 恢复入口使用。 */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleAfterExactOrderFillReconciliation(
         Long roundId, String legKey) {
-        return settleVerified(roundId, legKey, true);
+        return settleVerified(roundId, legKey, true, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleAfterExactOrderFillReconciliation(
+        Long roundId, String legKey, QuantStrategyHedgeCloseFactVerifier.ExactCloseRule closeRule) {
+        return settleVerified(roundId, legKey, true, closeRule);
     }
 
     private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts settleVerified(
-        Long roundId, String legKey, boolean exactOrderFillReconciled) {
-        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts = exactOrderFillReconciled
-            ? verifier.verify(roundId, legKey, true)
-            : verifier.verify(roundId, legKey);
+        Long roundId, String legKey, boolean exactOrderFillReconciled,
+        QuantStrategyHedgeCloseFactVerifier.ExactCloseRule closeRule) {
+        QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts = !exactOrderFillReconciled
+            ? verifier.verify(roundId, legKey)
+            : closeRule == null ? verifier.verify(roundId, legKey, true)
+                : verifier.verify(roundId, legKey, true, closeRule);
         String legStatus = facts.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN";
 
         if (facts.roundedFirstTakeProfit()) {

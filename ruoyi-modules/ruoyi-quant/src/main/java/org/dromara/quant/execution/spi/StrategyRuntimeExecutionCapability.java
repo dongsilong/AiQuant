@@ -131,6 +131,9 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
         OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot
     );
 
+    /** 只读取得指定账户运行环境的交易规则，不依赖本地交易对镜像。 */
+    ExchangeGateway.SymbolRule queryCloseQuantityRuleForRuntime(Long credentialId, String symbol);
+
     /** 精确补齐已确认策略订单的交易所成交事实与现有成交归属账本。 */
     int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId);
 

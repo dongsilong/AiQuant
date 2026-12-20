@@ -426,6 +426,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 return;
             }
             boolean exactOrderFillReconciled = false;
+            QuantStrategyHedgeCloseFactVerifier.ExactCloseRule closeRule = null;
             QuantStrategyPositionState position = positionStateService.findByInstance(round.getInstanceId(), legKey);
             if (position != null && position.getPendingIdempotencyKey() != null
                 && round.getCredentialId() != null) {
@@ -448,10 +449,20 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                         log.info("双向策略平仓订单成交补采完成，等待归属和结算核验 roundId={} legKey={} orderId={} exchangeFillCount={}",
                             round.getId(), legKey, execution.getExchangeOrderId(), fillCount);
                         exactOrderFillReconciled = true;
+                        if ("FIRST_TAKE_PROFIT".equals(position.getPendingAction())
+                            && "MARKET".equalsIgnoreCase(order.getOrderType()) && "FILLED".equalsIgnoreCase(order.getStatus())
+                            && order.getOriginalQuantity() != null && execution.getTargetQuantity() != null
+                            && order.getOriginalQuantity().compareTo(execution.getTargetQuantity()) < 0) {
+                            closeRule = new QuantStrategyHedgeCloseFactVerifier.ExactCloseRule(
+                                round.getCredentialId(), execution.getExchangeOrderId(),
+                                executionCapability.queryCloseQuantityRuleForRuntime(round.getCredentialId(), round.getSymbol()));
+                        }
                     }
                 }
             }
-            if (exactOrderFillReconciled) {
+            if (closeRule != null) {
+                closeSettlementCoordinator.settleAfterExactOrderFillReconciliation(round.getId(), legKey, closeRule);
+            } else if (exactOrderFillReconciled) {
                 closeSettlementCoordinator.settleAfterExactOrderFillReconciliation(round.getId(), legKey);
             } else {
                 closeSettlementCoordinator.settle(round.getId(), legKey);

@@ -75,25 +75,32 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         order.setStatus("FILLED");
         order.setOriginalQuantity(filled);
         order.setExecutedQuantity(filled);
-        when(orders.hasVerifiedCloseStepRounding(700L, 600L)).thenReturn(stepProof);
+        var step = stepProof ? BigDecimal.ONE : new BigDecimal("0.1");
+        var rule = new org.dromara.quant.exchange.ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 4, 1,
+            new BigDecimal("0.0001"), new BigDecimal("0.1"), step, new BigDecimal("100000"), new BigDecimal("100000"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.1"), step);
+        var exactRule = new QuantStrategyHedgeCloseFactVerifier.ExactCloseRule(10L, 500L, rule);
+        var differentOrder = new QuantStrategyHedgeCloseFactVerifier.ExactCloseRule(10L, 501L, rule);
+        var noProof = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true, differentOrder));
+        assertTrue(noProof.getMessage().contains("EXACT_ORDER_ENVIRONMENT_RULE_REQUIRED"));
         when(allocations.summarizeHedgePositionCycleFills(10L, 20L, 30L, "BTCUSDT", "LONG", "cycle-a"))
             .thenReturn(Map.of("invalid_role_count", 0, "open_qty", new BigDecimal("38471"), "close_qty", filled));
 
         if (stepProof) {
-            var verified = verifier.verify(1L, "LONG", true);
+            var verified = verifier.verify(1L, "LONG", true, exactRule);
             assertEquals(filled, verified.executedQuantity());
             assertEquals(new BigDecimal("19236"), verified.remainingQuantity());
             assertTrue(verified.roundedFirstTakeProfit());
         } else {
-            var failure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+            var failure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true, exactRule));
             org.junit.jupiter.api.Assertions.assertTrue(failure.getMessage().contains("FILLED_MARKET_STEP_PROOF_NOT_FOUND"));
         }
         position.setFirstTakeProfitExecutedQty(BigDecimal.ONE);
-        var remainderFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        var remainderFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true, exactRule));
         org.junit.jupiter.api.Assertions.assertTrue(remainderFailure.getMessage()
             .contains("FROZEN_FIRST_TAKE_PROFIT_REMAINDER_MISMATCH"));
         position.setPendingAction("CLOSE");
-        var actionFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        var actionFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true, exactRule));
         org.junit.jupiter.api.Assertions.assertTrue(actionFailure.getMessage().contains("NOT_LOCAL_FIRST_TAKE_PROFIT"));
     }
 
