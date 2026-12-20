@@ -285,6 +285,32 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void startupPositionLinkConflictKeepsAdmissionBlockedButStillChecksConfirmedSiblingProtection() {
+        var round = round("DEGRADED", "OPEN", "ACCEPTED");
+        round.setCredentialId(9L);
+        round.setVersion(4);
+        round.setShortIdempotencyKey("short-open-key");
+        var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(7L,
+            DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, List.of(round), List.of());
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+        when(admission.inspect(7L)).thenReturn(inspection);
+        doThrow(new QuantStrategyHedgePositionLinkService.PositionLinkConflictException(
+            11L, "SHORT", "snapshotQty=1.0; allocatedOpenQty=1.25"))
+            .when(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+
+        var facts = coordinator.recoverBeforeAdmission(7L);
+
+        org.junit.jupiter.api.Assertions.assertTrue(facts.runtimeAdmission(true).isEmpty());
+        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+        verify(protection).reconcileExistingHardStop(11L, "LONG");
+        verify(protection, never()).reconcileExistingHardStop(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(anyLong(), anyString());
+    }
+
+    @Test
     void oneLegRecoveryFailureDoesNotPreventTheOtherTerminalLegFromRecovering() {
         QuantStrategyHedgeRound round = round("OPENING", "ACCEPTED", "ACCEPTED");
         round.setCredentialId(9L);

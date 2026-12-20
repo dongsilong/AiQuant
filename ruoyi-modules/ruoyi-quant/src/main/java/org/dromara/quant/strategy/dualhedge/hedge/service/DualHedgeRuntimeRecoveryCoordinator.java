@@ -81,7 +81,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
             if (longDecision.shouldRecover()) {
                 boolean mayChangeRound = mayChangeLegDuringRecovery(current, "LONG");
-                recoverLegIfConfirmed(current, "LONG");
+                recoverLegBeforeAdmission(current, "LONG");
                 if (mayChangeRound) {
                     current = latestRound(current);
                 }
@@ -93,7 +93,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
             if (shortDecision.shouldRecover()) {
                 boolean mayChangeRound = mayChangeLegDuringRecovery(current, "SHORT");
-                recoverLegIfConfirmed(current, "SHORT");
+                recoverLegBeforeAdmission(current, "SHORT");
                 if (mayChangeRound) {
                     current = latestRound(current);
                 }
@@ -110,10 +110,12 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (current == null || !instanceId.equals(current.getInstanceId())) {
                 continue;
             }
-            if ("OPEN".equals(current.getLongLegStatus())) {
+            if ("OPEN".equals(current.getLongLegStatus())
+                && current.getLongPositionId() != null && current.getLongPositionId() > 0) {
                 protectionCoordinator.reconcileExistingHardStop(current.getId(), "LONG");
             }
-            if ("OPEN".equals(current.getShortLegStatus())) {
+            if ("OPEN".equals(current.getShortLegStatus())
+                && current.getShortPositionId() != null && current.getShortPositionId() > 0) {
                 protectionCoordinator.reconcileExistingHardStop(current.getId(), "SHORT");
             }
         }
@@ -457,6 +459,16 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         } catch (RuntimeException ex) {
             log.warn("双向策略平仓事实尚未满足自动结算条件，保留待恢复状态 roundId={} legKey={}",
                 round.getId(), legKey, ex);
+        }
+    }
+
+    private void recoverLegBeforeAdmission(QuantStrategyHedgeRound round, String legKey) {
+        try {
+            recoverLegIfConfirmed(round, legKey);
+        } catch (QuantStrategyHedgePositionLinkService.PositionLinkConflictException ex) {
+            // 归属冲突仍留在原腿，后续准入继续按持久化事实判定。不要跳过另一腿的恢复和保护核验。
+            log.warn("双向策略启动前持仓归属未确认，保留相应腿的阻断并继续核验另一腿 roundId={} legKey={} reason={}",
+                round.getId(), legKey, ex.getMessage());
         }
     }
 

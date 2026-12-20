@@ -218,6 +218,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var round = round(0, "LONG", "CLOSING", 88L);
         round.setStatus("CLOSING");
         round.setShortLegStatus("OPEN");
+        round.setShortPositionId(102L);
         when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
         when(rounds.findById(10L)).thenReturn(round);
         doThrow(new IllegalStateException("平仓成交事实尚未完整"))

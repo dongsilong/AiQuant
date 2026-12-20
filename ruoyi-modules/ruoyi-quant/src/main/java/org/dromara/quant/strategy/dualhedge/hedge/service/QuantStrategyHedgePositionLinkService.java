@@ -110,7 +110,12 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(roundId, legKey, "账户持仓快照尚未就绪或身份字段不完整，等待后续恢复核实");
         }
         if (position.getQuantity().compareTo(allocatedQuantity) != 0) {
-            throw new PositionLinkConflictException(roundId, legKey, "账户聚合持仓数量与当前策略腿成交分配数量不一致，拒绝错误认领");
+            throw new PositionLinkConflictException(roundId, legKey,
+                "账户聚合持仓数量与当前策略腿成交分配数量不一致，拒绝错误认领"
+                    + "; symbol=" + round.getSymbol() + "; orderId=" + orderId
+                    + "; positionId=" + position.getId() + "; cycleKey=" + state.getPositionCycleKey()
+                    + "; snapshotQty=" + position.getQuantity().toPlainString()
+                    + "; allocatedOpenQty=" + allocatedQuantity.toPlainString());
         }
         if (linkedPositionId != null && !linkedPositionId.equals(position.getId())) {
             throw new PositionLinkConflictException(roundId, legKey, "轮次已绑定不同的账户持仓快照ID");

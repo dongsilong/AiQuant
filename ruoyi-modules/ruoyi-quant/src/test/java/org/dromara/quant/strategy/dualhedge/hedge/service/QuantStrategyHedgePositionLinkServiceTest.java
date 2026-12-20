@@ -126,6 +126,26 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void reportsBothQuantitiesWithoutClaimingAnUnmatchedAccountPosition() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        var snapshot = position("LONG", 101L);
+        snapshot.setQuantity(new BigDecimal("0.75"));
+        when(positionMapper.selectOne(any())).thenReturn(snapshot);
+
+        var error = assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+
+        assertTrue(error.getMessage().contains("snapshotQty=0.75"));
+        assertTrue(error.getMessage().contains("allocatedOpenQty=1.25"));
+        assertTrue(error.getMessage().contains("orderId=201"));
+        assertTrue(error.getMessage().contains("cycleKey=cycle-long"));
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void rejectsAllocationWithDifferentCycleOrOwnership() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
