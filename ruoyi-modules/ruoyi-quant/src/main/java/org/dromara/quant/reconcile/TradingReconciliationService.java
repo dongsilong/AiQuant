@@ -671,7 +671,19 @@ public class TradingReconciliationService {
      * position linkage, sharing any in-flight account refresh and keeping the existing write fence.
      */
     public List<ExchangeGateway.PositionSnapshot> refreshPositionsForOpenRecovery(QuantCredential credential) {
-        return refreshAccountPositionSnapshot(credential, "open-recovery");
+        try {
+            return loadAccountPositionSnapshot(credential, "open-recovery", false, false, false).positions();
+        } catch (SnapshotSupersededException first) {
+            // Trading stream updates can invalidate a fetch in flight. Start again with current
+            // generations (or join another full refresh); never fall back to the pre-open cache.
+            log.debug("开仓恢复持仓快照遇到更新的私有流事件，立即重新核验一次 credentialId={}", credential.getId());
+            try {
+                return loadAccountPositionSnapshot(credential, "open-recovery:retry", false, false, false).positions();
+            } catch (SnapshotSupersededException second) {
+                schedulePositionSnapshotRetry(credential, "open-recovery:superseded", 1_000L);
+                throw second;
+            }
+        }
     }
 
     /** Invalidate the in-memory account snapshot after a private-stream event. */
@@ -693,6 +705,11 @@ public class TradingReconciliationService {
     }
 
     private AccountPositionSnapshot loadAccountPositionSnapshot(QuantCredential credential, String trigger, boolean reuseFresh, boolean refreshAccount) {
+        return loadAccountPositionSnapshot(credential, trigger, reuseFresh, refreshAccount, true);
+    }
+
+    private AccountPositionSnapshot loadAccountPositionSnapshot(QuantCredential credential, String trigger,
+            boolean reuseFresh, boolean refreshAccount, boolean deferOnSuperseded) {
         if (credential == null || credential.getId() == null) {
             throw new IllegalArgumentException("账户持仓快照必须提供凭证");
         }
@@ -719,11 +736,20 @@ public class TradingReconciliationService {
         CompletableFuture<AccountPositionSnapshot> existing = positionRefreshes.putIfAbsent(credentialId, created);
         if (existing != null) {
             long waitStartedAt = System.nanoTime();
-            AccountPositionSnapshot snapshot = joinPositionRefresh(existing);
+            AccountPositionSnapshot snapshot;
+            try {
+                snapshot = joinPositionRefresh(existing);
+            } catch (SnapshotSupersededException ex) {
+                // The owner completes the failed future before removing it in finally; a waiting
+                // recovery must not rejoin the same already-invalid fetch on its one retry.
+                positionRefreshes.remove(credentialId, existing);
+                throw ex;
+            }
             log.debug("等待共享账户持仓快照 credentialId={} trigger={} waitMs={}", credentialId, trigger,
                 java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - waitStartedAt));
             if (positionGeneration(credentialId) != snapshot.positionGeneration()
                 || runtimeSnapshotGeneration(credentialId) != snapshot.runtimeGeneration()) {
+                positionRefreshes.remove(credentialId, existing);
                 throw new SnapshotSupersededException("共享账户持仓快照在使用前已失效");
             }
             // The in-flight position refresh already queried the account balance; reuse
@@ -780,7 +806,9 @@ public class TradingReconciliationService {
             // 私有流事件/其他更新已使本次快照过期：不能提交旧快照，也不能把它当成交易所故障。
             // 同时安排一个按 credential 合并的只读刷新，避免仅依赖策略行情事件触发恢复，
             // 否则低流动性交易对可能长期停留在 POSITION_FACTS_UNVERIFIED。
-            schedulePositionSnapshotRetry(credential, trigger + ":superseded", 1_000L);
+            if (deferOnSuperseded) {
+                schedulePositionSnapshotRetry(credential, trigger + ":superseded", 1_000L);
+            }
             created.completeExceptionally(ex);
             throw ex;
         } catch (RuntimeException ex) {

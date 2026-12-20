@@ -1031,6 +1031,94 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void openRecoveryRetriesOnceAndNeverCommitsTheSupersededAccountSnapshot() {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET");
+        var old = new ExchangeGateway.PositionSnapshot("FRAXUSDT", "SHORT", new BigDecimal("-17952"), BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null);
+        var current = new ExchangeGateway.PositionSnapshot("FRAXUSDT", "SHORT", new BigDecimal("-9061"), BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null);
+        when(gateway.queryPositions(any(), isNull()))
+            .thenAnswer(invocation -> {
+                reconciliation.invalidateRuntimePositionSnapshot(1L);
+                return List.of(old);
+            }).thenReturn(List.of(current));
+        try {
+            assertEquals(List.of(current), reconciliation.refreshPositionsForOpenRecovery(testnet));
+            verify(gateway, times(2)).queryPositions(any(), isNull());
+            var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.position.domain.QuantPosition.class);
+            verify(positions).insert(inserted.capture());
+            assertEquals(new BigDecimal("9061"), inserted.getValue().getQuantity());
+            assertEquals("SHORT", inserted.getValue().getPositionSide());
+            verifyNoInteractions(errors);
+            assertTrue(((java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(
+                reconciliation, "positionRetryTasks")).isEmpty(), "immediate success must not also schedule a third read");
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
+    void repeatingStreamRacesKeepRecoveryBlockedAndScheduleOneBoundedRetry() {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET");
+        when(gateway.queryPositions(any(), isNull())).thenAnswer(invocation -> {
+            reconciliation.invalidateRuntimePositionSnapshot(1L);
+            return List.of();
+        });
+        try {
+            assertThrows(TradingReconciliationService.SnapshotSupersededException.class,
+                () -> reconciliation.refreshPositionsForOpenRecovery(testnet));
+            verify(gateway, times(2)).queryPositions(any(), isNull());
+            verifyNoInteractions(errors, positions, accounts);
+            var pending = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(
+                reconciliation, "positionRetryTasks");
+            assertEquals(1, pending.size());
+            assertTrue(pending.containsKey(1L));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
+    void retrySeesANewFetchEvenWhenTheSharedFailedFutureHasNotBeenRemovedYet() {
+        stubCommonFacts();
+        var reconciliation = service();
+        @SuppressWarnings("unchecked")
+        var inFlight = (java.util.Map<Long, java.util.concurrent.CompletableFuture<?>>)
+            org.springframework.test.util.ReflectionTestUtils.getField(reconciliation, "positionRefreshes");
+        inFlight.put(1L, java.util.concurrent.CompletableFuture.failedFuture(
+            new TradingReconciliationService.SnapshotSupersededException()));
+        try {
+            assertTrue(reconciliation.refreshPositionsForOpenRecovery(credential()).isEmpty());
+            verify(gateway).queryPositions(any(), isNull());
+            assertTrue(inFlight.isEmpty());
+            verifyNoInteractions(errors);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
+    void openRecoveryDoesNotRetryAnOrdinaryExchangeFailureImmediately() {
+        stubCommonFacts();
+        var reconciliation = service();
+        when(gateway.queryPositions(any(), isNull())).thenThrow(new IllegalStateException("exchange failure"));
+        try {
+            assertThrows(IllegalStateException.class, () -> reconciliation.refreshPositionsForOpenRecovery(credential()));
+            verify(gateway).queryPositions(any(), isNull());
+            verify(errors).record(1L, "exchange failure");
+            verifyNoInteractions(positions, accounts);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void supersededRestSnapshotDoesNotRecordAnExchangeFailureOrWriteOldPositions() {
         stubCommonFacts();
         var reconciliation = service();

@@ -7,6 +7,7 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.reconcile.TradingReconciliationService.SnapshotSupersededException;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
@@ -337,6 +338,10 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 throw new IllegalStateException("公共执行服务未返回完整账户持仓快照");
             }
             return new UnlinkedOpenLegSnapshotContext(true, List.copyOf(snapshots));
+        } catch (SnapshotSupersededException ex) {
+            log.info("双向策略未关联腿的快照已被更新的私有流事件取代，本轮不使用旧快照 instanceId={} credentialId={}",
+                instanceId, credentialId);
+            return new UnlinkedOpenLegSnapshotContext(true, null);
         } catch (RuntimeException ex) {
             log.warn("双向策略未关联开仓腿无法取得完整账户持仓事实，保留恢复阻断 instanceId={} credentialId={}",
                 instanceId, credentialId, ex);
@@ -530,6 +535,10 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             snapshots = java.util.Objects.requireNonNull(
                 executionCapability.reconcilePositionsForOpenRecovery(round.getCredentialId()),
                 "公共执行服务未返回已提交的账户持仓快照");
+        } catch (SnapshotSupersededException ex) {
+            log.info("双向策略开仓恢复快照已被更新的私有流事件取代，本轮不使用旧快照 roundId={} legKey={} orderId={}",
+                round.getId(), legKey, execution.getExchangeOrderId());
+            return;
         } catch (RuntimeException ex) {
             log.warn("双向策略账户持仓快照查询或提交失败，保持开仓腿恢复阻断 roundId={} legKey={} orderId={}",
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
