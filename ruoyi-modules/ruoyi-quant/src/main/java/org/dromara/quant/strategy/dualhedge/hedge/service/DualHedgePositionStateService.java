@@ -151,6 +151,14 @@ public class DualHedgePositionStateService {
     public QuantStrategyPositionState confirmHedgeLegOpen(QuantStrategyPositionState state,
             String legKey, String idempotencyKey, String clientOrderId, Long exchangeOrderId,
             Long positionId, BigDecimal actualQuantity, BigDecimal entryPrice) {
+        return confirmHedgeLegOpenWithVerifiedRemainder(state, legKey, idempotencyKey, clientOrderId,
+            exchangeOrderId, positionId, actualQuantity, actualQuantity, entryPrice);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState confirmHedgeLegOpenWithVerifiedRemainder(QuantStrategyPositionState state,
+            String legKey, String idempotencyKey, String clientOrderId, Long exchangeOrderId,
+            Long positionId, BigDecimal initialQuantity, BigDecimal actualQuantity, BigDecimal entryPrice) {
         String normalizedLegKey = normalizeLegKey(legKey);
         if (state == null || state.getId() == null || state.getInstanceId() == null
             || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
@@ -161,6 +169,7 @@ public class DualHedgePositionStateService {
             || exchangeOrderId == null || exchangeOrderId <= 0
             || positionId == null || positionId <= 0
             || actualQuantity == null || actualQuantity.signum() <= 0
+            || initialQuantity == null || initialQuantity.compareTo(actualQuantity) < 0
             || entryPrice == null || entryPrice.signum() <= 0) {
             throw new IllegalArgumentException("双腿开仓成交确认缺少有效的持仓、周期或订单事实");
         }
@@ -186,7 +195,7 @@ public class DualHedgePositionStateService {
         state.setStatus("OPEN");
         state.setEntryPrice(entryPrice);
         state.setPositionQty(actualQuantity);
-        state.setInitialPositionQty(actualQuantity);
+        state.setInitialPositionQty(initialQuantity);
         state.setHighestPriceSinceEntry(entryPrice);
         state.setLowestPriceSinceEntry(entryPrice);
         state.setPendingAction(null);

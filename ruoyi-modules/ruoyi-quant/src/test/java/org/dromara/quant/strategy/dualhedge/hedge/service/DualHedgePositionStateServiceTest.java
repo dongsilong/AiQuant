@@ -39,6 +39,35 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void confirmsReducedOpenWithSeparateInitialAndLiveQuantitiesWithoutRecordingATakeProfit() {
+        var state = new QuantStrategyPositionState();
+        state.setId(11L);
+        state.setVersion(3);
+        state.setInstanceId(7L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionCycleKey("short-cycle");
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-short");
+        state.setPendingClientOrderId("client-short");
+        state.setFirstTakeProfitTargetQty(new BigDecimal("8976"));
+
+        var confirmed = service.confirmHedgeLegOpenWithVerifiedRemainder(state, "SHORT",
+            "open-short", "client-short", 277109250L, 91L,
+            new BigDecimal("17952"), new BigDecimal("9061"), new BigDecimal("100"));
+
+        assertEquals("OPEN", confirmed.getStatus());
+        assertEquals(91L, confirmed.getPositionId());
+        assertEquals(new BigDecimal("17952"), confirmed.getInitialPositionQty());
+        assertEquals(new BigDecimal("9061"), confirmed.getPositionQty());
+        assertEquals(new BigDecimal("8976"), confirmed.getFirstTakeProfitTargetQty());
+        assertNull(confirmed.getFirstTakeProfitExecutedQty());
+        assertNull(confirmed.getPendingAction());
+        verify(commonStateService).save(confirmed);
+    }
+
+    @Test
     void reservesCloseIntentThroughHedgeMapper() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(11L);

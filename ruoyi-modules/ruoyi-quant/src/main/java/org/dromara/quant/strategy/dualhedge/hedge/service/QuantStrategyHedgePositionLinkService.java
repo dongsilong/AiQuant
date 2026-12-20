@@ -109,13 +109,10 @@ public class QuantStrategyHedgePositionLinkService {
             || position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
             throw new PositionLinkConflictException(roundId, legKey, "账户持仓快照尚未就绪或身份字段不完整，等待后续恢复核实");
         }
-        if (position.getQuantity().compareTo(allocatedQuantity) != 0) {
-            throw new PositionLinkConflictException(roundId, legKey,
-                "账户聚合持仓数量与当前策略腿成交分配数量不一致，拒绝错误认领"
-                    + "; symbol=" + round.getSymbol() + "; orderId=" + orderId
-                    + "; positionId=" + position.getId() + "; cycleKey=" + state.getPositionCycleKey()
-                    + "; snapshotQty=" + position.getQuantity().toPlainString()
-                    + "; allocatedOpenQty=" + allocatedQuantity.toPlainString());
+        boolean recoveringReducedPosition = position.getQuantity().compareTo(allocatedQuantity) != 0;
+        if (recoveringReducedPosition) {
+            requireExactReducedPosition(round, legKey, state, orderId, linkedPositionId,
+                openPending, position, allocatedQuantity);
         }
         if (linkedPositionId != null && !linkedPositionId.equals(position.getId())) {
             throw new PositionLinkConflictException(roundId, legKey, "轮次已绑定不同的账户持仓快照ID");
@@ -137,21 +134,40 @@ public class QuantStrategyHedgePositionLinkService {
             if (firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
                 throw new PositionLinkConflictException(roundId, legKey, "初始持仓数量按市价步进规范化后无法形成有效首次止盈数量");
             }
-            state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
             firstTakeProfitTargetInitialized = true;
         } else if (firstTakeProfitTarget.signum() < 0
             || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
             throw new PositionLinkConflictException(roundId, legKey, "已冻结首次止盈目标数量与初始成交数量冲突");
         }
 
+        if (recoveringReducedPosition) {
+            BigDecimal firstExecuted = state.getFirstTakeProfitExecutedQty() == null
+                ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+            if (firstExecuted.signum() < 0 || firstExecuted.compareTo(firstTakeProfitTarget) > 0
+                || !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+                    && firstTakeProfitTarget.subtract(firstExecuted).compareTo(position.getQuantity()) > 0) {
+                throw new PositionLinkConflictException(roundId, legKey,
+                    "已核验同周期净持仓，但冻结首次止盈状态不兼容，禁止猜测止盈完成或修改预定数量");
+            }
+        }
+
+        if (firstTakeProfitTargetInitialized) {
+            state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
+        }
         if (openPending) {
-            state = hedgePositionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
-                orderId, position.getId(), allocatedQuantity, position.getEntryPrice());
+            if (recoveringReducedPosition) {
+                state = hedgePositionStateService.confirmHedgeLegOpenWithVerifiedRemainder(state, legKey,
+                    idempotencyKey, clientOrderId, orderId, position.getId(), allocatedQuantity,
+                    position.getQuantity(), position.getEntryPrice());
+            } else {
+                state = hedgePositionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
+                    orderId, position.getId(), allocatedQuantity, position.getEntryPrice());
+            }
         } else if (firstTakeProfitTargetInitialized) {
             positionStateService.save(state);
         }
         if (!openPending && (!position.getId().equals(state.getPositionId())
-            || state.getPositionQty().compareTo(allocatedQuantity) != 0
+            || state.getPositionQty().compareTo(position.getQuantity()) != 0
             || state.getEntryPrice() == null || state.getEntryPrice().compareTo(position.getEntryPrice()) != 0)) {
             throw new PositionLinkConflictException(roundId, legKey, "已确认策略持仓与账户持仓快照不一致");
         }
@@ -173,6 +189,53 @@ public class QuantStrategyHedgePositionLinkService {
         return confirmedOpenExecution(round, legKey, idempotencyKey, order, position);
     }
 
+
+    /**
+     * 已归属的减仓可以发生在轮次重新关联之前。只接受原开仓订单构成该周期全部
+     * OPEN、且持久化 CLOSE 恰好解释新鲜账户快照差额的情形，不补造任何成交。
+     */
+    private void requireExactReducedPosition(QuantStrategyHedgeRound round, String legKey,
+            QuantStrategyPositionState state, Long orderId, Long linkedPositionId, boolean openPending,
+            QuantPosition position, BigDecimal allocatedQuantity) {
+        BigDecimal snapshotQuantity = position.getQuantity();
+        BigDecimal cycleOpenQuantity = null;
+        BigDecimal cycleCloseQuantity = null;
+        Number invalidRoleCount = null;
+        boolean unlinkedPending = openPending && linkedPositionId == null;
+        boolean alreadyConsistent = !openPending && position.getId().equals(state.getPositionId())
+            && (linkedPositionId == null || position.getId().equals(linkedPositionId))
+            && state.getPositionQty().compareTo(snapshotQuantity) == 0
+            && state.getInitialPositionQty() != null
+            && state.getInitialPositionQty().compareTo(allocatedQuantity) == 0;
+        if (snapshotQuantity.compareTo(allocatedQuantity) < 0 && (unlinkedPending || alreadyConsistent)
+            && legKey.equals(state.getLegKey())
+            && !Boolean.TRUE.equals(state.getRecoveryRequired()) && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired()) && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()) && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
+            Map<String, Object> cycleFills = fillAllocationMapper.summarizeHedgePositionCycleFills(
+                round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                round.getSymbol().toUpperCase(Locale.ROOT), legKey, state.getPositionCycleKey());
+            if (cycleFills != null) {
+                cycleOpenQuantity = cycleQuantity(cycleFills.get("open_qty"));
+                cycleCloseQuantity = cycleQuantity(cycleFills.get("close_qty"));
+                invalidRoleCount = cycleFills.get("invalid_role_count") instanceof Number count ? count : null;
+                if (invalidRoleCount != null && invalidRoleCount.longValue() == 0
+                    && cycleOpenQuantity != null && cycleOpenQuantity.compareTo(allocatedQuantity) == 0
+                    && cycleCloseQuantity != null && cycleCloseQuantity.signum() > 0
+                    && cycleOpenQuantity.subtract(cycleCloseQuantity).compareTo(snapshotQuantity) == 0) {
+                    return;
+                }
+            }
+        }
+        throw new PositionLinkConflictException(round.getId(), legKey,
+            "账户聚合持仓数量与当前策略腿成交分配数量不一致，且无完整同周期减仓证据，拒绝错误认领"
+                + "; symbol=" + round.getSymbol() + "; orderId=" + orderId
+                + "; positionId=" + position.getId() + "; cycleKey=" + state.getPositionCycleKey()
+                + "; snapshotQty=" + snapshotQuantity.toPlainString()
+                + "; allocatedOpenQty=" + allocatedQuantity.toPlainString()
+                + "; cycleOpenQty=" + cycleOpenQuantity + "; cycleCloseQty=" + cycleCloseQuantity
+                + "; invalidRoleCount=" + invalidRoleCount);
+    }
 
     /**
      * 订单恢复已确认、但当前周期没有绑定持仓ID时，按账户空仓快照收敛已退出的历史开仓腿。

@@ -146,6 +146,104 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void recoversFraxShortOnlyFromItsProvenRemainingQuantityAndKeepsOriginalOpenSize() {
+        var state = prepareReducedFraxShort();
+        when(allocationMapper.summarizeHedgePositionCycleFills(3L, 10L, 2L, "FRAXUSDT", "SHORT", "cycle-short"))
+            .thenReturn(Map.of("open_qty", new BigDecimal("17952"), "close_qty", new BigDecimal("8891.0"),
+                "invalid_role_count", 0L));
+        when(roundMapper.attachShortPosition(eq(1L), eq(102L), eq(277109250L), eq(4), any())).thenReturn(1);
+
+        var confirmed = service.attachConfirmedPosition(1L, "SHORT", 4);
+
+        assertEquals(0, confirmed.orderExecutedQuantity().compareTo(new BigDecimal("17952")));
+        assertEquals(0, confirmed.positionQuantity().compareTo(new BigDecimal("9061")));
+        assertEquals(0, state.getFirstTakeProfitTargetQty().compareTo(new BigDecimal("8976")));
+        assertNull(state.getFirstTakeProfitExecutedQty());
+        verify(hedgeStateService).confirmHedgeLegOpenWithVerifiedRemainder(eq(state), eq("SHORT"),
+            eq("open-short-key"), eq("open-short-client"), eq(277109250L), eq(102L),
+            eq(new BigDecimal("17952")), eq(new BigDecimal("9061.00000000")), eq(new BigDecimal("100")));
+        verify(roundMapper).attachShortPosition(eq(1L), eq(102L), eq(277109250L), eq(4), any());
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"17952,0,0", "17952,8890,0", "17952,8892,0",
+        "17953,8892,0", "17952,8891,1"})
+    void refusesReducedSnapshotWithoutExactCleanCycleProof(String openQty, String closeQty, long invalidRoles) {
+        prepareReducedFraxShort();
+        when(allocationMapper.summarizeHedgePositionCycleFills(3L, 10L, 2L, "FRAXUSDT", "SHORT", "cycle-short"))
+            .thenReturn(Map.of("open_qty", new BigDecimal(openQty), "close_qty", new BigDecimal(closeQty),
+                "invalid_role_count", invalidRoles));
+
+        var error = assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "SHORT", 4));
+
+        assertTrue(error.getMessage().contains("cycleCloseQty=" + closeQty));
+        verifyNoInteractions(hedgeStateService);
+        verify(stateService, never()).save(any());
+        verify(roundMapper, never()).attachShortPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void refusesReducedSnapshotIfAnotherRecoveryStillOwnsTheLeg() {
+        var state = prepareReducedFraxShort();
+        state.setProtectionUnsafeRecovery(true);
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "SHORT", 4));
+
+        verify(allocationMapper, never()).summarizeHedgePositionCycleFills(anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString());
+        verifyNoInteractions(hedgeStateService);
+    }
+
+    @Test
+    void doesNotRewriteFrozenFirstTakeProfitToMakeReducedPositionFit() {
+        var state = prepareReducedFraxShort();
+        state.setFirstTakeProfitTargetQty(new BigDecimal("10000"));
+        when(allocationMapper.summarizeHedgePositionCycleFills(3L, 10L, 2L, "FRAXUSDT", "SHORT", "cycle-short"))
+            .thenReturn(Map.of("open_qty", new BigDecimal("17952"), "close_qty", new BigDecimal("8891"),
+                "invalid_role_count", 0L));
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "SHORT", 4));
+
+        assertEquals(new BigDecimal("10000"), state.getFirstTakeProfitTargetQty());
+        verifyNoInteractions(hedgeStateService);
+    }
+
+    private QuantStrategyPositionState prepareReducedFraxShort() {
+        var round = round();
+        round.setSymbol("FRAXUSDT");
+        round.setShortLegStatus("OPEN");
+        round.setShortOrderId(277109250L);
+        round.setShortIdempotencyKey("open-short-key");
+        round.setShortClientOrderId("open-short-client");
+        var state = state("SHORT", null, "cycle-short");
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-short-key");
+        state.setPendingClientOrderId("open-short-client");
+        state.setVersion(3);
+        var order = order("17952");
+        order.setSymbol("FRAXUSDT");
+        order.setExchangeOrderId(277109250L);
+        order.setClientOrderId("open-short-client");
+        var account = position("SHORT", 102L);
+        account.setSymbol("FRAXUSDT");
+        account.setQuantity(new BigDecimal("9061.00000000"));
+        var allocation = new java.util.HashMap<>(allocation("SHORT", "cycle-short", 277109250L));
+        allocation.put("symbol", "FRAXUSDT");
+        allocation.put("allocated_qty", new BigDecimal("17952"));
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "SHORT")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "FRAXUSDT", 277109250L)).thenReturn(List.of(allocation));
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(positionMapper.selectOne(any())).thenReturn(account);
+        return state;
+    }
+
+    @Test
     void rejectsAllocationWithDifferentCycleOrOwnership() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
