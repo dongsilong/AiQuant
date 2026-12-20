@@ -168,14 +168,27 @@ public class QuantStrategyHedgeCloseFactVerifier {
         if (roundedFirstTakeProfit) {
             BigDecimal firstExecuted = position.getFirstTakeProfitExecutedQty() == null
                 ? BigDecimal.ZERO : position.getFirstTakeProfitExecutedQty();
-            if (!"FIRST_TAKE_PROFIT".equals(position.getPendingAction()) || stopCloseRecovery
-                || position.getFirstTakeProfitTargetQty() == null || firstExecuted.signum() < 0
-                || position.getFirstTakeProfitTargetQty().subtract(firstExecuted).compareTo(execution.getTargetQuantity()) != 0
-                || order.getId() == null || execution.getId() == null
-                || !orderMapper.hasVerifiedCloseStepRounding(order.getId(), execution.getId())) {
+            BigDecimal firstTarget = position.getFirstTakeProfitTargetQty();
+            String unprovenReason = null;
+            if (!"FIRST_TAKE_PROFIT".equals(position.getPendingAction()) || stopCloseRecovery) {
+                unprovenReason = "NOT_LOCAL_FIRST_TAKE_PROFIT";
+            } else if (firstTarget == null || firstExecuted.signum() < 0
+                || firstTarget.subtract(firstExecuted).compareTo(execution.getTargetQuantity()) != 0) {
+                unprovenReason = "FROZEN_FIRST_TAKE_PROFIT_REMAINDER_MISMATCH";
+            } else if (order.getId() == null || execution.getId() == null) {
+                unprovenReason = "LOCAL_ROW_ID_MISSING";
+            } else if (!orderMapper.hasVerifiedCloseStepRounding(order.getId(), execution.getId())) {
+                unprovenReason = "FILLED_MARKET_STEP_PROOF_NOT_FOUND";
+            }
+            if (unprovenReason != null) {
                 throw conflict("平仓目标与原始订单数量不同，且无法证明已全成的首次止盈只是按步长下调"
-                    + "; orderId=" + exchangeOrderId + "; originalQty=" + order.getOriginalQuantity()
-                    + "; targetQty=" + execution.getTargetQuantity());
+                    + "; proofFailure=" + unprovenReason + "; orderId=" + exchangeOrderId
+                    + "; symbol=" + round.getSymbol() + "; pendingAction=" + position.getPendingAction()
+                    + "; firstTakeProfitTargetQty=" + firstTarget + "; firstTakeProfitExecutedQty=" + firstExecuted
+                    + "; orderType=" + order.getOrderType() + "; orderStatus=" + order.getStatus()
+                    + "; executionStatus=" + execution.getExecutionStatus()
+                    + "; originalQty=" + order.getOriginalQuantity() + "; targetQty=" + execution.getTargetQuantity()
+                    + "; executedQty=" + order.getExecutedQuantity());
             }
         }
 

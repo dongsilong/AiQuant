@@ -174,17 +174,23 @@ public class DualHedgeOpenReservationConsumer {
             if (!roundService.abortSignalReady(round.getId())) {
                 throw new QuantStrategyHedgeRoundService.RoundConflictException(round.getId());
             }
+            log.warn("双向开仓信号原始 COMPUTE epoch 已失效，已终止未派发信号 instanceId={} roundId={} frozenEpoch={} currentEpoch={}",
+                round.getInstanceId(), round.getId(), frozen.computeEpoch(), currentComputeEpoch);
         } else if ("OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus())) {
-            openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+            boolean longAbandoned = openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
                 round.getId(), "LONG", frozen.computeEpoch(), currentComputeEpoch);
-            openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+            boolean shortAbandoned = openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
                 round.getId(), "SHORT", frozen.computeEpoch(), currentComputeEpoch);
-            openingCoordinator.abortFailedOpening(round.getId());
+            boolean roundAborted = openingCoordinator.abortFailedOpening(round.getId());
+            if (longAbandoned || shortAbandoned || roundAborted) {
+                log.warn("双向开仓轮次原始 COMPUTE epoch 已失效，已清理旧开仓状态 instanceId={} roundId={} frozenEpoch={} currentEpoch={} longReservedAbandoned={} shortReservedAbandoned={} roundAborted={}",
+                    round.getInstanceId(), round.getId(), frozen.computeEpoch(), currentComputeEpoch,
+                    longAbandoned, shortAbandoned, roundAborted);
+            }
         } else {
             return false;
         }
-        log.warn("双向开仓轮次的原始 COMPUTE epoch 已失效，未发送的 RESERVED 腿已停止派发 instanceId={} roundId={} frozenEpoch={} currentEpoch={}",
-            round.getInstanceId(), round.getId(), frozen.computeEpoch(), currentComputeEpoch);
+        // An old epoch still cannot dispatch, even if no unsent leg was eligible for cleanup.
         return true;
     }
 

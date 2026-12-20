@@ -85,10 +85,16 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             assertEquals(new BigDecimal("19236"), verified.remainingQuantity());
             assertTrue(verified.roundedFirstTakeProfit());
         } else {
-            assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+            var failure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+            org.junit.jupiter.api.Assertions.assertTrue(failure.getMessage().contains("FILLED_MARKET_STEP_PROOF_NOT_FOUND"));
         }
+        position.setFirstTakeProfitExecutedQty(BigDecimal.ONE);
+        var remainderFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        org.junit.jupiter.api.Assertions.assertTrue(remainderFailure.getMessage()
+            .contains("FROZEN_FIRST_TAKE_PROFIT_REMAINDER_MISMATCH"));
         position.setPendingAction("CLOSE");
-        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        var actionFailure = assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG", true));
+        org.junit.jupiter.api.Assertions.assertTrue(actionFailure.getMessage().contains("NOT_LOCAL_FIRST_TAKE_PROFIT"));
     }
 
     @Test

@@ -226,6 +226,38 @@ class DualHedgeOpenReservationConsumerTest {
             anyInt(), anyString(), any(), any(), any(), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void warnsOnlyWhenOldEpochActuallyCleansUpStateWithoutDispatching(boolean abandoned) {
+        var round = round("DEGRADED");
+        round.setShortLegStatus("OPEN");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(opening.abandonUnsentOpenForStaleComputeEpoch(11L, "LONG", 17L, 18L)).thenReturn(abandoned, false);
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(DualHedgeOpenReservationConsumer.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            consumer.consume(11L, context(18L), 3L, preparation());
+            consumer.consume(11L, context(18L), 3L, preparation());
+            var warnings = appender.list.stream()
+                .filter(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN)
+                .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .toList();
+            org.junit.jupiter.api.Assertions.assertEquals(abandoned ? 1 : 0, warnings.size());
+            if (abandoned) {
+                org.junit.jupiter.api.Assertions.assertTrue(warnings.getFirst()
+                    .contains("longReservedAbandoned=true shortReservedAbandoned=false roundAborted=false"));
+            }
+            verifyNoInteractions(execution);
+            verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
+                anyString(), anyString(), anyString());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @Test
     void doesNotResubmitWhenTheExecutionLedgerNoLongerAllowsReservedClaim() {
         when(rounds.findById(11L)).thenReturn(round("OPENING"));
