@@ -179,6 +179,12 @@ class QuantStrategyHedgePositionLinkServiceTest {
             () -> service.attachConfirmedPosition(1L, "SHORT", 4));
 
         assertTrue(error.getMessage().contains("cycleCloseQty=" + closeQty));
+        if (openQty.equals("17952") && invalidRoles == 0 && new BigDecimal(closeQty).intValueExact() < 8891) {
+            assertEquals("cycle-short", error.missingCloseFill().cycleKey());
+            assertEquals(0, error.missingCloseFill().quantity().compareTo(new BigDecimal("8891").subtract(new BigDecimal(closeQty))));
+        } else {
+            assertNull(error.missingCloseFill());
+        }
         verifyNoInteractions(hedgeStateService);
         verify(stateService, never()).save(any());
         verify(roundMapper, never()).attachShortPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());

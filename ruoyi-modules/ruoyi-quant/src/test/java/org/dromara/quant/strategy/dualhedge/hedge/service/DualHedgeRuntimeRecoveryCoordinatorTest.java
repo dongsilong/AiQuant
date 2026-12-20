@@ -40,6 +40,45 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.setExecutionCapability(executionCapability);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void backfillsOnlyTheUniqueExactSameCycleFraxCloseAndRateLimitsRetry(boolean unique) {
+        var closeIntents = mock(org.dromara.quant.execution.StrategyOrderIntentMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(coordinator, "closeIntents", closeIntents);
+        var frax = round("DEGRADED", "CLOSED", "OPEN");
+        frax.setStrategyId(3L);
+        frax.setCredentialId(9L);
+        frax.setSymbol("FRAXUSDT");
+        frax.setShortIdempotencyKey("frax-open");
+        var qty = new java.math.BigDecimal("8891");
+        var gap = new QuantStrategyHedgePositionLinkService.MissingCloseFill("cycle-frax", qty);
+        when(closeIntents.findCloseOrderIdsByCycle(9L, "FRAXUSDT", 7L, "cycle-frax", "SHORT", "BUY", qty))
+            .thenReturn(unique ? List.of(300L) : List.of(300L, 301L));
+
+        if (unique) {
+            var order = new QuantOrder();
+            order.setExchangeOrderId(300L);
+            order.setCredentialId(9L);
+            order.setSymbol("FRAXUSDT");
+            order.setStrategyId(3L);
+            order.setStrategyInstanceId(7L);
+            order.setSide("BUY");
+            order.setPositionSide("SHORT");
+            order.setExecutedQuantity(qty);
+            when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+            when(executionCapability.reconcileOrderFillsForRuntime(9L, "FRAXUSDT", 300L)).thenReturn(2);
+            when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
+        }
+
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.valueOf(unique), org.springframework.test.util.ReflectionTestUtils.<Boolean>invokeMethod(coordinator,
+            "reconcileMissingCloseEvidence", frax, "SHORT", gap));
+        org.junit.jupiter.api.Assertions.assertFalse(org.springframework.test.util.ReflectionTestUtils.<Boolean>invokeMethod(coordinator,
+            "reconcileMissingCloseEvidence", frax, "SHORT", gap));
+        verify(closeIntents).findCloseOrderIdsByCycle(9L, "FRAXUSDT", 7L, "cycle-frax", "SHORT", "BUY", qty);
+        verify(executionCapability, times(unique ? 1 : 0)).reconcileOrderFillsForRuntime(9L, "FRAXUSDT", 300L);
+        verify(executionCapability, times(unique ? 1 : 0)).reconcilePositionsForOpenRecovery(9L);
+    }
+
     @Test
     void startupClearsAnOrphanedOpenPendingOnlyWhenItsExactExecutionIsFailedUnsent() {
         String key = "DHLd5249cee1eb9353fa3565178fa0ccb11";

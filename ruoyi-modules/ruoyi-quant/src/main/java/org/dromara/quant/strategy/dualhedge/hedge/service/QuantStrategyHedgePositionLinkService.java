@@ -35,9 +35,22 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class QuantStrategyHedgePositionLinkService {
 
+    record MissingCloseFill(String cycleKey, BigDecimal quantity) {}
+
     public static final class PositionLinkConflictException extends IllegalStateException {
+        private final MissingCloseFill missingCloseFill;
+
         public PositionLinkConflictException(Long roundId, String legKey, String reason) {
+            this(roundId, legKey, reason, null);
+        }
+
+        PositionLinkConflictException(Long roundId, String legKey, String reason, MissingCloseFill missingCloseFill) {
             super("双向策略持仓腿无法建立精确关联: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason);
+            this.missingCloseFill = missingCloseFill;
+        }
+
+        MissingCloseFill missingCloseFill() {
+            return missingCloseFill;
         }
     }
 
@@ -201,7 +214,8 @@ public class QuantStrategyHedgePositionLinkService {
         BigDecimal cycleOpenQuantity = null;
         BigDecimal cycleCloseQuantity = null;
         Number invalidRoleCount = null;
-        boolean unlinkedPending = openPending && linkedPositionId == null;
+        boolean unlinkedPending = openPending && linkedPositionId == null
+            && (state.getPendingOrderId() == null || orderId.equals(state.getPendingOrderId()));
         boolean alreadyConsistent = !openPending && position.getId().equals(state.getPositionId())
             && (linkedPositionId == null || position.getId().equals(linkedPositionId))
             && state.getPositionQty().compareTo(snapshotQuantity) == 0
@@ -227,6 +241,10 @@ public class QuantStrategyHedgePositionLinkService {
                 }
             }
         }
+        BigDecimal missing = unlinkedPending && invalidRoleCount != null && invalidRoleCount.longValue() == 0
+            && cycleOpenQuantity != null && cycleOpenQuantity.compareTo(allocatedQuantity) == 0
+            && cycleCloseQuantity != null
+            ? cycleOpenQuantity.subtract(cycleCloseQuantity).subtract(snapshotQuantity) : null;
         throw new PositionLinkConflictException(round.getId(), legKey,
             "账户聚合持仓数量与当前策略腿成交分配数量不一致，且无完整同周期减仓证据，拒绝错误认领"
                 + "; symbol=" + round.getSymbol() + "; orderId=" + orderId
@@ -234,7 +252,8 @@ public class QuantStrategyHedgePositionLinkService {
                 + "; snapshotQty=" + snapshotQuantity.toPlainString()
                 + "; allocatedOpenQty=" + allocatedQuantity.toPlainString()
                 + "; cycleOpenQty=" + cycleOpenQuantity + "; cycleCloseQty=" + cycleCloseQuantity
-                + "; invalidRoleCount=" + invalidRoleCount);
+                + "; invalidRoleCount=" + invalidRoleCount,
+            missing != null && missing.signum() > 0 ? new MissingCloseFill(state.getPositionCycleKey(), missing) : null);
     }
 
     /**

@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -47,6 +48,13 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     @Autowired
     private StrategyRuntimeExecutionCapability executionCapability;
+
+    @Autowired
+    private StrategyOrderIntentMapper closeIntents;
+    private final java.util.concurrent.ConcurrentMap<CloseEvidenceKey, java.time.Instant> closeEvidenceRetry =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record CloseEvidenceKey(Long credentialId, Long roundId, String legKey, String cycleKey) {}
 
     public void setExecutionCapability(StrategyRuntimeExecutionCapability capability) {
         this.executionCapability = java.util.Objects.requireNonNull(capability);
@@ -538,7 +546,62 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 round.getId(), legKey, execution.getExchangeOrderId(), ex);
             return;
         }
-        recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);
+        try {
+            recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);
+        } catch (QuantStrategyHedgePositionLinkService.PositionLinkConflictException ex) {
+            if (!reconcileMissingCloseEvidence(round, legKey, ex.missingCloseFill())) {
+                throw ex;
+            }
+            recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);
+        }
+    }
+
+    private boolean reconcileMissingCloseEvidence(QuantStrategyHedgeRound round, String legKey,
+            QuantStrategyHedgePositionLinkService.MissingCloseFill missing) {
+        if (missing == null || closeIntents == null) {
+            return false;
+        }
+        var key = new CloseEvidenceKey(round.getCredentialId(), round.getId(), legKey, missing.cycleKey());
+        java.time.Instant now = java.time.Instant.now();
+        java.time.Instant next = now.plusSeconds(120);
+        closeEvidenceRetry.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+        if (closeEvidenceRetry.size() >= 512 || closeEvidenceRetry.putIfAbsent(key, next) != null) {
+            return false;
+        }
+        Long orderId = null;
+        try {
+            String side = "LONG".equals(legKey) ? "SELL" : "BUY";
+            List<Long> candidates = closeIntents.findCloseOrderIdsByCycle(round.getCredentialId(), round.getSymbol(),
+                round.getInstanceId(), missing.cycleKey(), legKey, side, missing.quantity());
+            if (candidates == null || candidates.size() != 1 || candidates.getFirst() == null) {
+                log.warn("双向策略缺少唯一可补采的同周期减仓订单，保留归属阻断 roundId={} legKey={} cycleKey={} missingCloseQty={} candidateCount={}",
+                    round.getId(), legKey, missing.cycleKey(), missing.quantity(), candidates == null ? 0 : candidates.size());
+                return false;
+            }
+            orderId = candidates.getFirst();
+            var order = orderMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, round.getCredentialId())
+                .eq(QuantOrder::getSymbol, round.getSymbol())
+                .eq(QuantOrder::getExchangeOrderId, orderId));
+            if (order == null || !orderId.equals(order.getExchangeOrderId())
+                || !round.getCredentialId().equals(order.getCredentialId()) || !round.getSymbol().equals(order.getSymbol())
+                || order.getStrategyId() != null && !Objects.equals(round.getStrategyId(), order.getStrategyId())
+                || order.getStrategyInstanceId() != null && !Objects.equals(round.getInstanceId(), order.getStrategyInstanceId())
+                || !side.equals(order.getSide()) || !legKey.equals(order.getPositionSide())
+                || order.getExecutedQuantity() == null || order.getExecutedQuantity().compareTo(missing.quantity()) != 0) {
+                return false;
+            }
+            int count = executionCapability.reconcileOrderFillsForRuntime(round.getCredentialId(), round.getSymbol(), orderId);
+            if (count <= 0) {
+                return false;
+            }
+            // REST receipt alone is insufficient. Retry original allocation and account-quantity checks on a fresh snapshot.
+            return executionCapability.reconcilePositionsForOpenRecovery(round.getCredentialId()) != null;
+        } catch (RuntimeException e) {
+            log.warn("双向策略同周期减仓订单补采未完成，保留原归属阻断 roundId={} legKey={} orderId={}",
+                round.getId(), legKey, orderId, e);
+            return false;
+        }
     }
 
     private void reconcileClosedLinkedLeg(QuantStrategyHedgeRound round, String legKey, Long positionId) {

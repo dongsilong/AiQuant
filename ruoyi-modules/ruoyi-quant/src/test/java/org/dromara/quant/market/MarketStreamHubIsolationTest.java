@@ -443,8 +443,9 @@ class MarketStreamHubIsolationTest {
         }
     }
 
-    @Test
-    void nextPeriodBoundaryClosesDecisionGateUntilFreshKlineAndMarkArrive() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void nextPeriodBoundaryClosesDecisionGateUntilFreshKlineAndMarkArrive(boolean delayedKline) throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         Instant localNow = Instant.now();
@@ -495,8 +496,15 @@ class MarketStreamHubIsolationTest {
             Instant nextOpen = currentOpen.plusSeconds(60);
             Instant nextPeriodTradeTime = nextOpen.plusMillis(500L);
             exchangeOffsetMillis.set(java.time.Duration.between(localNow, nextPeriodTradeTime).toMillis());
-            callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null,
-                nextPeriodTradeTime, 100L, Instant.now(), false));
+            if (delayedKline) {
+                callback.get().accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null,
+                    new ExchangeGateway.Kline(currentOpen, nextOpen.minusMillis(1), BigDecimal.ONE, BigDecimal.ONE,
+                        BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, false),
+                    nextPeriodTradeTime, null, Instant.now(), false));
+            } else {
+                callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null,
+                    nextPeriodTradeTime, 100L, Instant.now(), false));
+            }
             org.junit.jupiter.api.Assertions.assertTrue(gateClosed.await(2, TimeUnit.SECONDS),
                 "decision gate must close as soon as the current KLINE becomes invalid");
 
@@ -682,8 +690,17 @@ class MarketStreamHubIsolationTest {
     @Test
     void downstreamOverflowReplaysFromConsumedInsteadOfReceivedTradeId() throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
-        when(gateway.queryKlines(any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
-        when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
+        Instant now = Instant.now();
+        Instant marketOpen = now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        long offsetMillis = java.time.Duration.between(now, marketOpen.plusSeconds(10)).toMillis();
+        when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(offsetMillis);
+        var candles = java.util.List.of(
+            new ExchangeGateway.Kline(marketOpen.minusSeconds(60), marketOpen.minusMillis(1),
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, true),
+            new ExchangeGateway.Kline(marketOpen, marketOpen.plusSeconds(60).minusMillis(1),
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, false));
+        when(gateway.queryKlines(any(), any(), anyInt())).thenReturn(candles);
+        when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenReturn(candles);
         var scheduler = Executors.newSingleThreadScheduledExecutor();
         var properties = new QuantProperties();
         properties.getMarket().setQueueCapacity(4);
@@ -693,6 +710,7 @@ class MarketStreamHubIsolationTest {
             callback.set(invocation.getArgument(2));
             return mock(ExchangeGateway.MarketStreamSession.class);
         });
+        CountDownLatch ready = new CountDownLatch(1);
         CountDownLatch blocked = new CountDownLatch(1), release = new CountDownLatch(1), recovery = new CountDownLatch(1);
         var fromId = new java.util.concurrent.atomic.AtomicLong();
         when(gateway.queryAggregateTradesFrom(any(), any(), anyLong(), anyInt())).thenAnswer(invocation -> {
@@ -703,6 +721,9 @@ class MarketStreamHubIsolationTest {
         MarketStreamHub hub = new MarketStreamHub(gateway, scheduler, properties);
         try {
             hub.subscribe("BTCUSDT", "1m", event -> {
+                if ("KLINE_READY".equals(event.type())) {
+                    ready.countDown();
+                }
                 if ("TRADE".equals(event.type()) && event.sequenceId() == 10L) {
                     blocked.countDown();
                     try {
@@ -712,10 +733,15 @@ class MarketStreamHubIsolationTest {
                     }
                 }
             });
-            callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), 10L, Instant.now(), false));
+            org.junit.jupiter.api.Assertions.assertTrue(ready.await(5, TimeUnit.SECONDS), "initial Kline history");
+            Instant received = Instant.now();
+            callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null,
+                received.plusMillis(offsetMillis), 10L, received, false));
             org.junit.jupiter.api.Assertions.assertTrue(blocked.await(5, TimeUnit.SECONDS));
             for (long id = 11; id <= 15; id++) {
-                callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), id, Instant.now(), false));
+                received = Instant.now();
+                callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null,
+                    received.plusMillis(offsetMillis), id, received, false));
                 Thread.sleep(30);
             }
             org.junit.jupiter.api.Assertions.assertTrue(recovery.await(5, TimeUnit.SECONDS));

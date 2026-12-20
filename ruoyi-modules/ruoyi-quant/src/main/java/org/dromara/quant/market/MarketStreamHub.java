@@ -986,8 +986,19 @@ public class MarketStreamHub {
                         beginRecovery("上一根K线收盘状态未确认", null);
                         return;
                     }
-                    if (!kline.closed() && !isEventTimeWithinKlinePeriod(event.eventTime(), kline.openTime(), nextOpen(kline.openTime()))) {
-                        beginRecovery("形成中K线与事件周期不一致，校验当前周期", null);
+                    Instant candleEnd = nextOpen(kline.openTime());
+                    if (!kline.closed() && !isEventTimeWithinKlinePeriod(event.eventTime(), kline.openTime(), candleEnd)) {
+                        Instant followingEnd = nextOpen(candleEnd);
+                        if (!event.replay() && !event.stale() && fresh && kline.openTime().equals(lastKlineOpen)
+                            && isEventTimeWithinKlinePeriod(event.eventTime(), candleEnd, followingEnd)
+                            && isEventTimeWithinKlinePeriod(exchangeNow, candleEnd, followingEnd)) {
+                            // A trailing update for the previous candle is not current-period data.
+                            // Drop it without changing the KLINE cursor; the final old candle and
+                            // the real new candle may still arrive in order on this connection.
+                            scheduleBoundaryRecovery(candleEnd);
+                        } else {
+                            beginRecovery("形成中K线与事件周期不一致，校验当前周期", null);
+                        }
                         return;
                     }
                     rememberReference(kline);
