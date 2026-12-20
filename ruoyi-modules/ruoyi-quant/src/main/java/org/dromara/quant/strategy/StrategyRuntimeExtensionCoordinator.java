@@ -105,21 +105,29 @@ public class StrategyRuntimeExtensionCoordinator {
                 context.register(runtimeResourceFactory.get());
             }
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
-            if (accepted && admission.allowNewEntries() && !context.canOpenEntries()
-                && context.markComputeLeaseLossNotified()) {
-                if (!existingContext) {
+            if (accepted && admission.allowNewEntries() && !context.canOpenEntries()) {
+                boolean deferredEntry = extension.supportsDeferredEntryLease();
+                if (!existingContext && !deferredEntry) {
                     throw new IllegalStateException("独立策略扩展首次接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
                         + instance.id());
                 }
-                // 已有上下文可能仍持有未平仓腿、保护单或恢复资源；租约失效只关闭开仓能力，不得清理持仓管理资源。
-                try {
-                    extension.onComputeLeaseLost(instance.id());
-                } catch (RuntimeException ex) {
-                    log.error("通知独立策略进入禁止新开仓模式失败 instanceId={} pluginCode={}",
-                        instance.id(), extension.descriptor().code(), ex);
+                if (deferredEntry && !context.hasEntryLease()) {
+                    // 尚未取得租约不等于丢失租约。保留持仓管理和行情，由下次监督重试申请。
+                    if (!existingContext) {
+                        log.info("独立策略首次接管时 COMPUTE 租约尚未取得，保留持仓管理并禁止新开仓 instanceId={} pluginCode={}",
+                            instance.id(), extension.descriptor().code());
+                    }
+                } else if (context.markComputeLeaseLossNotified()) {
+                    // 已有上下文可能仍持有未平仓腿或保护资源，不能因租约失效清理这些资源。
+                    try {
+                        extension.onComputeLeaseLost(instance.id());
+                    } catch (RuntimeException ex) {
+                        log.error("通知独立策略进入禁止新开仓模式失败 instanceId={} pluginCode={}",
+                            instance.id(), extension.descriptor().code(), ex);
+                    }
+                    log.warn("独立策略Runtime缺少有效COMPUTE租约，保留持仓管理上下文并禁止新开仓 instanceId={} pluginCode={}",
+                        instance.id(), extension.descriptor().code());
                 }
-                log.warn("独立策略已有Runtime缺少有效COMPUTE租约，保留持仓管理上下文并禁止新开仓 instanceId={} pluginCode={}",
-                    instance.id(), extension.descriptor().code());
             }
             if (!accepted) {
                 cleanupRejectedStart(extension, instance.id(), key, context, null);

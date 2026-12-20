@@ -25,6 +25,14 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     }
 
     /**
+     * 是否可在首次申请 COMPUTE 租约尚未就绪时保留持仓管理并等待下一次监督重试。
+     * 实现必须在所有新开仓入口独立校验有效租约，且不得把接管成功当作开仓就绪。
+     */
+    default boolean supportsDeferredEntryLease() {
+        return false;
+    }
+
+    /**
      * 公共 Runtime 已完成账户、策略、交易对和实例准入判断后，将权限边界传递给扩展。
      * 禁止新开仓时，扩展必须显式实现保护模式；默认拒绝，不能回退到普通开仓路径。
      */

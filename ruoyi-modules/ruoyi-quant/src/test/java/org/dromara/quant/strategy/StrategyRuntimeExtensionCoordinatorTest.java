@@ -412,6 +412,25 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void firstEntryAdmissionStillRejectsAnExtensionThatDoesNotSupportDeferredLease() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("strict_startup", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        var coordinator = new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        var instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        var admission = new StrategyRuntimeExtension.RuntimeAdmission(true, true);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> coordinator.ensureRuntime(extension, StrategyRuntimeTestSnapshots.instance(instance),
+                StrategyRuntimeTestSnapshots.definition(new QuantStrategy()), Map.of(), admission));
+
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(extension, 10L));
+        verify(extension).stopInstance(10L);
+    }
+
+    @Test
     void computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks() {
         StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));

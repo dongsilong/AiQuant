@@ -144,6 +144,67 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
+    void firstRuntimeKeepsPositionManagementAndRetriesComputeLeaseBeforeEntryPreparation() {
+        var leases = mock(StrategyRuntimeLeaseService.class);
+        var execution = mock(StrategyRuntimeTradingAccess.class);
+        var bindings = mock(QuantStrategySymbolMapper.class);
+        var symbols = mock(QuantSymbolMapper.class);
+        var signals = mock(DualHedgeSignalSession.class);
+        var positionMonitor = mock(DualHedgePositionMonitorSession.class);
+        when(positionMonitor.hasOpenPositions(11L)).thenReturn(true);
+        when(positionMonitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(true);
+        var recovery = mock(DualHedgeRuntimeRecoveryCoordinator.class);
+        var entryFactory = mock(DualHedgeEntryRoundFactory.class);
+        var reservations = mock(DualHedgeOpenReservationConsumer.class);
+        var lease = mock(StrategyRuntimeLeaseService.ComputeLease.class);
+        when(lease.isValid()).thenReturn(true);
+        when(leases.acquireComputeLease(11L, 22L, 22L, "BTCUSDT", 1L)).thenReturn(null, null, lease);
+        when(execution.requireRuntimeCredential(22L))
+            .thenReturn(new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L));
+        var binding = new QuantStrategySymbol();
+        binding.setStrategyId(22L);
+        binding.setSymbolId(44L);
+        binding.setStatus("0");
+        binding.setIntervalCode("15m");
+        when(bindings.selectById(33L)).thenReturn(binding);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("0");
+        symbol.setExchangeStatus("TRADING");
+        when(symbols.selectById(44L)).thenReturn(symbol);
+        when(execution.requireReadyForRuntime(22L, "BTCUSDT", 10, "ISOLATED"))
+            .thenThrow(new IllegalStateException("账户准备尚未就绪"));
+
+        var plugin = new DualHedgeStrategyRuntimePlugin(leases, execution, bindings, symbols,
+            signals, entryFactory, reservations, positionMonitor, mock(QuantStrategyHedgeRoundService.class),
+            recovery, mock(HedgeProtectionCleanupRecoveryService.class), mock(DualHedgeRuntimeAdmissionFactsService.class));
+        var coordinator = new org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator(
+            new org.dromara.quant.strategy.StrategyPluginRegistry(java.util.List.of(plugin)));
+        var instance = new StrategyRuntimeInstanceSnapshot(11L, 22L, 33L, 22L);
+        var strategy = new StrategyRuntimeDefinitionSnapshot(22L, "dual_hedge_slope", 10, "ISOLATED");
+        var admission = new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true, true);
+
+        assertTrue(coordinator.ensureRuntime(plugin, instance, strategy, Map.of(), admission));
+        assertTrue(coordinator.ensureRuntime(plugin, instance, strategy, Map.of(), admission));
+        assertTrue(coordinator.hasRuntimeContext(plugin, 11L));
+        coordinator.reconcileManagedPositions();
+        verify(recovery).reconcileManagedPositions(11L);
+        var captured = org.mockito.ArgumentCaptor.forClass(StrategyRuntimeInstanceContext.class);
+        verify(signals).start(eq(plugin), captured.capture(), eq(22L), eq("TESTNET"), eq("BTCUSDT"), any(), any(), any());
+        var context = captured.getValue();
+        verify(positionMonitor).start(context, 22L, 22L, "TESTNET", "BTCUSDT");
+        assertFalse(context.canOpenEntries());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, context::requireCurrentEntryLease);
+        verify(execution, org.mockito.Mockito.never()).prepareOpenForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
+
+        assertTrue(coordinator.ensureRuntime(plugin, instance, strategy, Map.of(), admission));
+        assertTrue(context.canOpenEntries());
+        verify(execution).prepareOpenForRuntime(22L, "BTCUSDT", 10, "ISOLATED");
+        org.mockito.Mockito.verifyNoInteractions(entryFactory, reservations);
+        verify(signals, org.mockito.Mockito.never()).stop(context);
+    }
+
+    @Test
     void latestApprovedSignalIsReevaluatedAfterBalancePreparationRecovers() {
         StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
         StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);

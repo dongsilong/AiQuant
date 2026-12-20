@@ -161,6 +161,11 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     }
 
     @Override
+    public boolean supportsDeferredEntryLease() {
+        return true;
+    }
+
+    @Override
     public boolean ensureRuntime(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy,
                                  Map<String, Object> params) {
         throw new IllegalStateException("双向策略必须通过带 RuntimeAdmission 和实例上下文的入口启动");
