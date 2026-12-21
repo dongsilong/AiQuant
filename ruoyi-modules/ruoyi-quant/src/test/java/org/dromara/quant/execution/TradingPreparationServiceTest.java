@@ -230,6 +230,91 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void identicalBackgroundRenewalPreservesInFlightEntryToken() throws Exception {
+        ready();
+        var inFlight = prepareBtc();
+        makeBtcRefreshDue();
+        var renewed = prepareBtc();
+
+        assertNotEquals(inFlight.expiresAtNanos(), renewed.expiresAtNanos());
+        assertDoesNotThrow(() -> service.requireCurrent(1L, "BTCUSDT", inFlight));
+        assertDoesNotThrow(() -> service.requireCurrent(1L, "BTCUSDT", renewed));
+        verify(gateway, times(2)).queryTradingRule(testnet, "BTCUSDT");
+    }
+
+    @Test
+    void ruleChangeRevokesBothExistingTokensEvenIfRuleReturnsToItsOriginalValue() throws Exception {
+        ready();
+        var original = prepareBtc();
+        makeBtcRefreshDue();
+        var renewed = prepareBtc();
+
+        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+                new BigDecimal("0.001"), new BigDecimal("0.002"), BigDecimal.ONE, "TRADING"));
+        makeBtcRefreshDue();
+        var changed = prepareBtc();
+        assertNotEquals(original.rule(), changed.rule());
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", renewed));
+
+        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(original.rule());
+        makeBtcRefreshDue();
+        prepareBtc();
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", original));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", renewed));
+    }
+
+    @Test
+    void accountInvalidationRevokesBothTokensEvenAfterIdenticalPreparation() throws Exception {
+        ready();
+        var original = prepareBtc();
+        makeBtcRefreshDue();
+        var renewed = prepareBtc();
+        service.invalidate(1L);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", original));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", renewed));
+        assertDoesNotThrow(() -> service.requireCurrent(1L, "BTCUSDT", prepareBtc()));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", original));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", renewed));
+    }
+
+    @Test
+    void replacingLeverageDoesNotCarryOverEquivalentRuleTokens() throws Exception {
+        ready();
+        var original = prepareBtc();
+        makeBtcRefreshDue();
+        var renewed = prepareBtc();
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 20));
+        service.request(1L, testnet, "BTCUSDT", 20, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> service.requireReady(1L, "BTCUSDT", 20, "ISOLATED"));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", original));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", renewed));
+    }
+
+    private TradingPreparationService.Prepared prepareBtc() throws Exception {
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        return service.requireReady(1L, "BTCUSDT", 10, "ISOLATED");
+    }
+
+    private void makeBtcRefreshDue() {
+        var states = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(service, "states");
+        org.springframework.test.util.ReflectionTestUtils.setField(
+            states.get("1:BTCUSDT"), "checkedAt", System.nanoTime() - TimeUnit.SECONDS.toNanos(31));
+    }
+
+    @Test
     void positionModeLookupIsSharedAcrossSymbolsForSameAccount() throws Exception {
         ready();
         var first = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);

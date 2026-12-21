@@ -211,19 +211,24 @@ public class TradingPreparationService {
     }
 
     /**
-     * 在轮次创建边界复核准备令牌仍是当前账户交易对配置，防止配置变化后复用旧令牌。
+     * 在创建轮次和派发前复核令牌，防止配置变化或过期后复用旧准备结果。
      */
     public void requireCurrent(Long id, String symbol, Prepared prepared) {
         if (id == null || symbol == null || prepared == null) {
-            throw new OpenCapacityService.CapacityBlockedException("交易准备令牌缺失，拒绝创建双腿入场轮次");
+            throw new OpenCapacityService.CapacityBlockedException("交易准备令牌缺失，拒绝双腿入场");
         }
-        State state = states.get(key(id, symbol));
+        String preparationKey = key(id, symbol);
+        State state = states.get(preparationKey);
         if (state == null) {
-            throw new OpenCapacityService.CapacityBlockedException("交易准备状态已失效，拒绝创建双腿入场轮次");
+            throw new OpenCapacityService.CapacityBlockedException("交易准备状态已失效，拒绝双腿入场");
         }
         synchronized (state) {
-            if (!prepared.equals(state.prepared) || System.nanoTime() >= prepared.expiresAtNanos()) {
-                throw new OpenCapacityService.CapacityBlockedException("交易准备令牌已失效或配置已变化，拒绝创建双腿入场轮次");
+            long now = System.nanoTime();
+            Prepared current = state.prepared;
+            if (states.get(preparationKey) != state || current == null
+                || now >= current.expiresAtNanos() || now >= prepared.expiresAtNanos()
+                || !(prepared.equals(current) || prepared.equals(state.previousEquivalentPreparation))) {
+                throw new OpenCapacityService.CapacityBlockedException("交易准备令牌已失效或配置已变化，拒绝双腿入场");
             }
         }
     }
@@ -482,6 +487,13 @@ public class TradingPreparationService {
                                 state.configured = true;
                                 state.liveFailures = null;
                                 state.checkedAt = System.nanoTime();
+                                Prepared previous = state.prepared;
+                                // 同一账户交易对配置的等价续期不让并发读者提前失效；
+                                // 旧令牌仍使用自身期限，任何状态破坏或事实变化都不继承它。
+                                state.previousEquivalentPreparation = previous != null
+                                    && state.checkedAt < previous.expiresAtNanos()
+                                    && mode.equals(previous.positionMode()) && rule.equals(previous.rule())
+                                    ? previous : null;
                                 state.prepared = new Prepared(mode, rule, state.checkedAt + TimeUnit.SECONDS.toNanos(60));
                                 state.lastSuccessAt = Instant.now();
                                 state.lastFailureAt = null;
@@ -508,7 +520,7 @@ public class TradingPreparationService {
                         ? dispatchFailure.diagnosticDetail() : safeFailureDetail(ex);
                     boolean shouldLogFailure;
                     synchronized (state) {
-                        state.prepared = null;
+                        state.clearPrepared();
                         if (states.get(key) == state && revision == state.revision) {
                             state.liveFailures = ex instanceof LiveTradingGate.LiveTradingBlockedException blocked ? blocked.getFailures() : null;
                             state.lastFailureAt = Instant.now();
@@ -550,7 +562,7 @@ public class TradingPreparationService {
         positionModes.remove(id);
         states.values().stream().filter(state -> state.id.equals(id)).forEach(state -> {
             synchronized (state) {
-                state.prepared = null;
+                state.clearPrepared();
                 state.liveFailures = null;
                 state.configured = false;
                 state.revision++;
@@ -604,7 +616,7 @@ public class TradingPreparationService {
             CompletableFuture<Void> loading;
             synchronized (state) {
                 state.revision++;
-                state.prepared = null;
+                state.clearPrepared();
                 loading = state.loading;
             }
             if (loading != null) {
@@ -718,6 +730,7 @@ public class TradingPreparationService {
         private final ExecutionSafetyContext safety;
         private volatile boolean configured;
         private Prepared prepared;
+        private Prepared previousEquivalentPreparation;
         private java.util.List<String> liveFailures;
         private long revision;
         private long checkedAt;
@@ -733,6 +746,11 @@ public class TradingPreparationService {
         private CompletableFuture<Void> loading;
         private String loadingStage;
         private long loadingStartedAtNanos;
+
+        private void clearPrepared() {
+            prepared = null;
+            previousEquivalentPreparation = null;
+        }
 
         private State(Long id, ExchangeGateway.Credential credential, String symbol, int leverage, String marginMode, ExecutionSafetyContext safety) {
             this.id = id;
