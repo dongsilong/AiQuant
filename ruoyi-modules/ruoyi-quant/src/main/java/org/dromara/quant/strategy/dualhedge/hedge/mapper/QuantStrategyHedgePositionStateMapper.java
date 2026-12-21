@@ -30,6 +30,12 @@ public interface QuantStrategyHedgePositionStateMapper {
                                      @Param("firstTakeProfitTriggered") boolean firstTakeProfitTriggered,
                                      @Param("now") LocalDateTime now);
 
+    int completeRoundedNativeFirstTakeProfit(@Param("id") Long id, @Param("instanceId") Long instanceId,
+        @Param("legKey") String legKey, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("version") Integer version, @Param("quantity") BigDecimal quantity,
+        @Param("frozenTarget") BigDecimal frozenTarget, @Param("accounted") BigDecimal accounted,
+        @Param("now") LocalDateTime now);
+
     /** 只在保护子单成交量与账户剩余持仓精确匹配后，恢复 OPEN/CLOSED/未派发 EXIT_PENDING 状态。 */
     int reconcileProtectionTriggeredClose(@Param("id") Long id, @Param("instanceId") Long instanceId,
                                      @Param("legKey") String legKey, @Param("positionId") Long positionId,

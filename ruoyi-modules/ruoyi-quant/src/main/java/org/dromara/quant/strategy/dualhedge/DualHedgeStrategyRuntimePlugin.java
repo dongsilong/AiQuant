@@ -59,6 +59,13 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private final HedgeProtectionCleanupRecoveryService protectionCleanupRecoveryService;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     private final Map<Long, RuntimeHandle> runtimes = new ConcurrentHashMap<>();
+    private org.springframework.core.task.TaskExecutor entryExecutor = new org.springframework.core.task.SyncTaskExecutor();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEntryExecutor(
+        @org.springframework.beans.factory.annotation.Qualifier("quantHedgeEntryExecutor") org.springframework.core.task.TaskExecutor executor) {
+        this.entryExecutor = executor;
+    }
 
     @Override
     public StrategyDescriptor descriptor() {
@@ -414,9 +421,31 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             if ("SIGNAL_READY".equals(round.getStatus())) {
                 signalReadyRoundIds.add(round.getId());
             }
-            consumeRound(handle, round, prepared);
+            scheduleRoundDispatch(handle, round, prepared);
         }
         handle.signalReadyRetryGates.keySet().retainAll(signalReadyRoundIds);
+    }
+
+    private void scheduleRoundDispatch(RuntimeHandle handle, QuantStrategyHedgeRound round,
+                                       RuntimeTradingPreparationSnapshot prepared) {
+        if (!handle.allowNewEntries || !handle.dispatchInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            entryExecutor.execute(() -> {
+                try {
+                    if (handle.allowNewEntries && !handle.context.isClosed()) {
+                        consumeRound(handle, round, prepared);
+                    }
+                } finally {
+                    handle.dispatchInFlight.set(false);
+                }
+            });
+        } catch (RuntimeException ex) {
+            handle.dispatchInFlight.set(false);
+            log.debug("双向策略派发线程繁忙，保留已记录信号供监督核验 instanceId={} roundId={}",
+                handle.instance.id(), round.getId());
+        }
     }
 
     private void consumeRound(RuntimeHandle handle, QuantStrategyHedgeRound round,
@@ -539,9 +568,15 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 currentPreparation, evaluated, computeEpoch, handle.params);
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
-            log.info("******  双向策略实时开仓 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
+            log.info("双向策略新入场信号已记录，等待双腿派发 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
                 handle.instance.id(), snapshot.symbol(), evaluated.evaluation().currentPrice(),
                 evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
+        } catch (QuantStrategyHedgeRoundService.ExistingSignalException ex) {
+            handle.lastProcessedKline = klineOpenTime;
+            handle.latestEvaluatedSnapshot = null;
+            log.debug("双向策略当前K线已记录入场信号，忽略重放 instanceId={} symbol={} klineOpenTime={} roundId={} status={}",
+                handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
+            return;
         } catch (QuantStrategyHedgeRoundService.ActiveRoundExistsException ex) {
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
@@ -557,7 +592,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex);
             return;
         }
-        consumeRound(handle, round, currentPreparation);
+        scheduleRoundDispatch(handle, round, currentPreparation);
     }
 
     private static int strategyLeverage(StrategyRuntimeDefinitionSnapshot strategy) {
@@ -747,7 +782,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile boolean positionMonitorStarted;
         private volatile long nextPreparationRequestAtNanos;
         private volatile RenewableComputeLease computeLease;
-        private final Map<Long, SignalReadyRetryGate> signalReadyRetryGates = new LinkedHashMap<>();
+        private final Map<Long, SignalReadyRetryGate> signalReadyRetryGates = new ConcurrentHashMap<>();
+        private final java.util.concurrent.atomic.AtomicBoolean dispatchInFlight = new java.util.concurrent.atomic.AtomicBoolean();
 
         private RuntimeHandle(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeInstanceContext context) {
             this.instance = instance;

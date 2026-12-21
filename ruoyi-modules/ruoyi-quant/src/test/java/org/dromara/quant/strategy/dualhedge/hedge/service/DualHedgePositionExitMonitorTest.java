@@ -28,7 +28,7 @@ class DualHedgePositionExitMonitorTest {
     }
 
     @Test
-    void submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity() {
+    void monitorsTheSameMarkWithoutSendingASecondMarketFirstProfit() {
         QuantStrategyPositionState state = openLong();
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
         when(positions.updateMaximumReturnRate(eq(7L), eq("LONG"), eq(31L), eq("cycle-long"), any()))
@@ -38,12 +38,11 @@ class DualHedgePositionExitMonitorTest {
 
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
-        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
-            eq(new BigDecimal("0.5")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
+        verifyNoInteractions(closes);
     }
 
     @Test
-    void firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget() {
+    void partialFirstProfitDoesNotEnableADuplicateLocalMarketClose() {
         QuantStrategyPositionState state = openLong();
         state.setPositionQty(new BigDecimal("0.6"));
         state.setFirstTakeProfitExecutedQty(new BigDecimal("0.4"));
@@ -54,12 +53,11 @@ class DualHedgePositionExitMonitorTest {
 
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
-        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
-            eq(new BigDecimal("0.1")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
+        verifyNoInteractions(closes);
     }
 
     @Test
-    void repeatedFirstTakeProfitUsesRemainingTargetAndFreshExecutionIdentity() {
+    void repeatedCrossesDoNotCreateLocalMarketReservationsAlongsideExchangeFirstProfit() {
         QuantStrategyPositionState state = openLong();
         state.setMaximumReturnRate(new BigDecimal("60"));
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
@@ -70,17 +68,7 @@ class DualHedgePositionExitMonitorTest {
         state.setFirstTakeProfitExecutedQty(new BigDecimal("0.4"));
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
-        org.mockito.ArgumentCaptor<BigDecimal> quantities = org.mockito.ArgumentCaptor.forClass(BigDecimal.class);
-        org.mockito.ArgumentCaptor<String> idempotencyKeys = org.mockito.ArgumentCaptor.forClass(String.class);
-        org.mockito.ArgumentCaptor<String> clientOrderIds = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(closes, times(2)).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
-            quantities.capture(), idempotencyKeys.capture(), clientOrderIds.capture(), eq("FIRST_TAKE_PROFIT"));
-        org.junit.jupiter.api.Assertions.assertEquals(List.of(new BigDecimal("0.5"), new BigDecimal("0.1")),
-            quantities.getAllValues());
-        org.junit.jupiter.api.Assertions.assertNotEquals(idempotencyKeys.getAllValues().get(0),
-            idempotencyKeys.getAllValues().get(1));
-        org.junit.jupiter.api.Assertions.assertNotEquals(clientOrderIds.getAllValues().get(0),
-            clientOrderIds.getAllValues().get(1));
+        verifyNoInteractions(closes);
     }
 
     @Test

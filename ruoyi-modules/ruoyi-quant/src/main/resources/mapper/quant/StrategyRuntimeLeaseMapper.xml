@@ -26,8 +26,14 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   )]]></update>
     <select id="countRunningInstance" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_instance
 WHERE id=#{instanceId} AND strategy_id=#{strategyId} AND credential_id=#{credentialId} AND status='RUNNING']]></select>
-    <select id="countActiveInstance" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_runtime_lease
-WHERE instance_id=#{instanceId} AND lease_until>DATE_ADD(NOW(), INTERVAL 2 SECOND)]]></select>
+    <select id="findActiveInstanceIds" resultType="java.lang.Long" timeout="3">
+        SELECT DISTINCT instance_id FROM quant_strategy_runtime_lease
+        WHERE instance_id IN
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        AND lease_until&gt;DATE_ADD(NOW(), INTERVAL 2 SECOND)
+    </select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
 SET lease_until=DATE_SUB(NOW(), INTERVAL 1 SECOND), update_time=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}

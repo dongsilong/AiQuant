@@ -20,7 +20,15 @@ import java.util.Set;
  */
 @Service
 @RequiredArgsConstructor
-public class QuantStrategyHedgeCloseService {
+public class QuantStrategyHedgeCloseService implements org.springframework.context.ApplicationEventPublisherAware {
+    record HedgeCloseReserved(Long instanceId, Long roundId) { }
+
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Override
+    public void setApplicationEventPublisher(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.events = publisher;
+    }
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final DualHedgePositionStateService hedgePositionStateService;
@@ -145,6 +153,9 @@ public class QuantStrategyHedgeCloseService {
         if (closing == null || !"CLOSING".equals(closing.getStatus())
             || !("CLOSING".equals(isLong ? closing.getLongLegStatus() : closing.getShortLegStatus()))) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+        if (events != null) {
+            events.publishEvent(new HedgeCloseReserved(closing.getInstanceId(), closing.getId()));
         }
         return closing;
     }

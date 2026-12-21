@@ -775,6 +775,56 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway, never()).placeOrder(any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void reservedCloseUsesProtectionRecheckOnlyForDefinitiveReduceOnlyRejection(boolean rejected) {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var reserved = new QuantExecutionRecord();
+        reserved.setId(91L);
+        reserved.setCredentialId(1L);
+        reserved.setStrategyId(2L);
+        reserved.setStrategyInstanceId(3L);
+        reserved.setOperationType("CLOSE");
+        reserved.setSymbol("BTCUSDT");
+        reserved.setIdempotencyKey("testnet-manual-close");
+        reserved.setClientOrderId("venue-close");
+        reserved.setTargetQuantity(BigDecimal.ONE);
+        reserved.setExecutionStatus("RESERVED");
+        reserved.setClaimToken("claim-token");
+        when(records.findById(91L)).thenReturn(reserved);
+        when(records.promoteReservedManualClose(eq(reserved), eq("claim-token"), any())).thenAnswer(call -> {
+            reserved.setExecutionStatus("PENDING");
+            return true;
+        });
+        RuntimeException failure = rejected
+            ? new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2022, "reduce-only rejected")
+            : new IllegalStateException("timeout", new java.net.SocketTimeoutException());
+        when(gateway.placeOrder(any())).thenThrow(failure);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
+            balanceCache(), preparation(gateway));
+        service.setRuntimeLease(validLease());
+        var dispatcher = configureTestnetDispatch(service);
+        var command = new ClosePositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
+            "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "LONG", "testnet-manual-close", "TESTNET", rule, null, 1L, 91L, "claim-token");
+
+        org.junit.jupiter.api.Assertions.assertSame(failure, assertThrows(RuntimeException.class, () -> service.close(command)));
+
+        if (rejected) {
+            verify(records).failed(eq(reserved), startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX));
+            verify(records, never()).markUnknown(any(), any());
+            verify(dispatcher).notSent(any());
+        } else {
+            verify(records).markUnknown(eq(reserved), any());
+            verify(records, never()).failed(any(), any());
+            verify(dispatcher).unknown(any());
+        }
+    }
+
     @Test
     void testnetReservedCloseRechecksRuntimeLeaseAtFinalDispatchBoundary() {
         var gateway = mock(ExchangeGateway.class);

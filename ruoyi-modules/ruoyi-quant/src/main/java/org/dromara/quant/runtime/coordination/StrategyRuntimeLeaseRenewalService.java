@@ -26,7 +26,7 @@ public class StrategyRuntimeLeaseRenewalService {
     public void renew(Collection<ActiveRuntime> activeRuntimes) {
         runtimeExtensionCoordinator.renewActiveRuntimeLeases();
         for (ActiveRuntime runtime : activeRuntimes) {
-            if (runtime == null || runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+            if (runtime == null || runtime.isClosed() || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                 || !runtime.tryBeginLeaseRenewal()) {
                 continue;
             }
@@ -36,17 +36,17 @@ public class StrategyRuntimeLeaseRenewalService {
                         StrategyRuntimeLeaseService.LeaseSnapshot snapshot = null;
                         runtime.leaseOperationLock.lock();
                         try {
-                            if (!runtime.closed) snapshot = leaseService.acquireOrRenewSnapshot(
+                            if (!runtime.isClosed()) snapshot = leaseService.acquireOrRenewSnapshot(
                                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                                 runtime.credential.getCredentialRuntimeVersion());
                             synchronized (runtime) {
-                                if (runtime.closed) runtime.updateLeaseSnapshot(null);
+                                if (runtime.isClosed()) runtime.updateLeaseSnapshot(null);
                                 else if (snapshot != null) runtime.updateLeaseSnapshot(snapshot);
                             }
                         } finally {
                             runtime.leaseOperationLock.unlock();
                         }
-                        if (snapshot == null && !runtime.closed) {
+                        if (snapshot == null && !runtime.isClosed()) {
                             log.error("策略运行租约续期未能确认 epoch，缓存仅保持至原有效期 instanceId={} credentialId={} symbol={}",
                                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
                         }

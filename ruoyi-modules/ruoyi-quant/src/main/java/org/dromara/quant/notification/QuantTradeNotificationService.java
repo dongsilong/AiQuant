@@ -77,6 +77,10 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     private final ExchangeGateway gateway;
     private final TaskExecutor notificationExecutor;
     @Autowired
+    @Qualifier("quantMailExecutor")
+    private TaskExecutor mailExecutor;
+    private final Set<Long> queuedDeliveryIds = ConcurrentHashMap.newKeySet();
+    @Autowired
     private QuantCredentialMapper credentialMapper;
     @Autowired
     private QuantNotificationEventRecorder notificationEventRecorder;
@@ -166,7 +170,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 return;
             }
             if (notification.getId() != null) {
-                dispatchNotification(notification.getId());
+                dispatchNotification(notification.getId(), notification.getChannel());
             }
         } catch (RuntimeException ex) {
             // 通知故障不得覆盖已完成的同步结果或原始同步异常。
@@ -2072,7 +2076,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             if (inserted != 1) {
                 persisted = false;
             } else if (systemNotification.getId() != null) {
-                dispatchNotification(systemNotification.getId());
+                dispatchNotification(systemNotification.getId(), systemNotification.getChannel());
             }
         } catch (org.springframework.dao.DuplicateKeyException duplicate) {
             log.debug("量化交易站内通知已存在，忽略重复事件 credentialId={} eventKey={}", credentialId, eventKey);
@@ -2109,7 +2113,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 if (inserted != 1) {
                     persisted = false;
                 } else if (notification.getId() != null) {
-                    dispatchNotification(notification.getId());
+                    dispatchNotification(notification.getId(), notification.getChannel());
                 }
                 // 邮件网络请求在独立线程执行；定时任务负责失败重试和异常恢复。
             } catch (org.springframework.dao.DuplicateKeyException duplicate) {
@@ -2196,21 +2200,44 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             "/quant/terminal/index"));
     }
 
-    private void dispatchNotification(Long notificationId) {
+    @org.springframework.transaction.event.TransactionalEventListener(fallbackExecution = true)
+    public void onOutboxReady(QuantNotificationEventOutboxConverter.OutboxReady event) {
+        submitNotification(event.id(), event.channel());
+    }
+
+    private void dispatchNotification(Long notificationId, String channel) {
+        org.dromara.quant.util.QuantTransactionCallbacks.afterCommit(() -> submitNotification(notificationId, channel));
+    }
+
+    private void submitNotification(Long notificationId, String channel) {
+        if (notificationId == null || !queuedDeliveryIds.add(notificationId)) {
+            return;
+        }
         try {
-            notificationExecutor.execute(() -> {
-                QuantNotification notification = notificationMapper.selectById(notificationId);
-                if (notification != null) {
-                    claimAndDeliver(notification);
+            boolean email = "EMAIL".equalsIgnoreCase(channel);
+            TaskExecutor executor = email && mailExecutor != null ? mailExecutor : notificationExecutor;
+            executor.execute(() -> {
+                try {
+                    QuantNotification notification = notificationMapper.selectById(notificationId);
+                    if (notification != null && channel != null && channel.equalsIgnoreCase(notification.getChannel())) {
+                        claimAndDeliver(notification);
+                    }
+                } finally {
+                    queuedDeliveryIds.remove(notificationId);
                 }
             });
         } catch (RuntimeException ex) {
+            queuedDeliveryIds.remove(notificationId);
             // 保留 PENDING 状态，由定时 Outbox 扫描任务补发。
             log.warn("通知异步投递任务提交失败，等待后台重试 notificationId={}", notificationId, ex);
         }
     }
 
     private void dispatchPendingOpenFact(Long notificationId) {
+        org.dromara.quant.util.QuantTransactionCallbacks.afterCommit(() -> submitPendingOpenFact(notificationId));
+    }
+
+    private void submitPendingOpenFact(Long notificationId) {
         try {
             notificationExecutor.execute(() -> {
                 QuantNotification task = notificationMapper.selectById(notificationId);
@@ -2318,7 +2345,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             .orderByAsc(QuantNotification::getCreatedAt).last("LIMIT 50"));
         for (QuantNotification notification : pending) {
             if (notification.getId() != null) {
-                dispatchNotification(notification.getId());
+                dispatchNotification(notification.getId(), notification.getChannel());
             }
         }
     }
@@ -2351,7 +2378,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                     publishSystemMessageToUser(userId, notification.getSubject(), notification.getContent());
                 }
             } else {
+                long started = System.nanoTime();
+                long beforeSmtpMs = notification.getCreatedAt() == null ? -1
+                    : Math.max(0L, java.time.Duration.between(notification.getCreatedAt(), LocalDateTime.now()).toMillis());
                 MailBuilder.of().to(notification.getRecipient()).subject(notification.getSubject()).text(notification.getContent()).send();
+                log.info("量化邮件已获 SMTP 接收 notificationId={} outboxToSmtpMs={} smtpMs={} retries={}",
+                    notification.getId(), beforeSmtpMs,
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), notification.getRetryCount());
             }
             notification.setStatus("SENT");
             notification.setNextRetryAt(null);

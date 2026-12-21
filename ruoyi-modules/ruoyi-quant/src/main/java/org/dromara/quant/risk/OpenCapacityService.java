@@ -63,7 +63,7 @@ public class OpenCapacityService {
 
     private static boolean isTrue(Object value) {
         return Boolean.TRUE.equals(value) || value instanceof Number number && number.intValue() != 0
-            || "true".equalsIgnoreCase(Objects.toString(value, ""));
+            || "1".equals(Objects.toString(value, "")) || "true".equalsIgnoreCase(Objects.toString(value, ""));
     }
 
     private static String key(Object symbol, Object side) {

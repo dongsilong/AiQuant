@@ -18,6 +18,10 @@ public interface QuantProtectionOrderMapper extends BaseMapperPlus<QuantProtecti
     int bindCycleOwner(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey,
                        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId);
 
+    String ownerPlugin(@Param("id") Long id);
+
+    int countOpenDualHedgeOwner(@Param("id") Long id);
+
     /** 按精确持仓周期追溯尚未绑定来源的历史保护单，不使用交易对猜测归属。 */
     long countUnresolvedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,
                                                   @Param("statuses") List<String> statuses);

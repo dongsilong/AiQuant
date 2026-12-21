@@ -78,6 +78,24 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void creditsOnlyTheFirstProfitPartOfVerifiedExchangeReduction() {
+        var round = round("OPEN", "OPEN", "CLOSED", "LONG", 11L);
+        var state = state("OPEN", new BigDecimal("2"), null, null);
+        var remaining = new BigDecimal("1");
+        prepare(round, state, List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", remaining,
+            BigDecimal.TEN, BigDecimal.TEN, null, null, null, 10, null, null)), BigDecimal.ONE);
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), any()))
+            .thenReturn(new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
+                BigDecimal.ONE, BigDecimal.TEN, java.time.Instant.now(), List.of(91L, 92L), new BigDecimal("0.5")));
+
+        service.reconcile(7L);
+
+        verify(hedgeStates).reconcileProtectionTriggeredClose(7L, "LONG", 11L, "long-cycle", "OPEN", new BigDecimal("2"), 3,
+            null, null, null, remaining, new BigDecimal("0.5"));
+        verify(rounds).reconcileProtectionTriggeredLeg(51L, "LONG", 11L, "OPEN", 8);
+    }
+
+    @Test
     void settlesConfirmedLocalOrderBeforeBindingTriggeredProtectionChild() {
         var round = round("CLOSING", "CLOSING", "CLOSED", "LONG", 11L);
         var state = state("EXIT_PENDING", new BigDecimal("2"), "FIRST_TAKE_PROFIT", "long-local");
@@ -128,6 +146,39 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         verify(execution).reconcileOrderFillsForRuntime(3L, "BTCUSDT", 902L);
         verifyNoInteractions(hedgeStates);
         verify(rounds, never()).findByIdForUpdate(anyLong());
+    }
+
+    @Test
+    void alreadyRejectedLocalCloseCanSettleOnlyFromExactProtectionFill() {
+        var round = round("CLOSING", "CLOSING", "OPEN", "LONG", 11L);
+        var state = state("EXIT_PENDING", new BigDecimal("2"), "CLOSE", "long-close");
+        prepare(round, state, List.of(), new BigDecimal("2"));
+        var record = new QuantExecutionRecord();
+        record.setId(133L);
+        record.setCredentialId(3L);
+        record.setStrategyId(4L);
+        record.setStrategyInstanceId(7L);
+        record.setSymbol("BTCUSDT");
+        record.setPositionId(11L);
+        record.setPositionCycleKey("long-cycle");
+        record.setIdempotencyKey("long-close");
+        record.setClientOrderId(state.getPendingClientOrderId());
+        record.setOperationType("CLOSE");
+        record.setTargetQuantity(new BigDecimal("2"));
+        record.setErrorMessage(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "venue rejected");
+        record.setExecutionStatus("UNKNOWN");
+        when(executions.findForUpdate(3L, "long-close")).thenReturn(record);
+
+        service.reconcile(7L);
+        verifyNoInteractions(hedgeStates);
+
+        record.setExecutionStatus("FAILED");
+        service.reconcile(7L);
+
+        verify(hedgeStates).reconcileProtectionTriggeredClose(7L, "LONG", 11L, "long-cycle",
+            "EXIT_PENDING", new BigDecimal("2"), 3, "CLOSE", "long-close", "local-client", BigDecimal.ZERO);
+        verify(rounds).reconcileProtectionTriggeredLeg(51L, "LONG", 11L, "CLOSED", 8);
+        verify(executions, never()).failReservedManualCloseAfterProtectionFill(any(), anyString());
     }
 
     @Test

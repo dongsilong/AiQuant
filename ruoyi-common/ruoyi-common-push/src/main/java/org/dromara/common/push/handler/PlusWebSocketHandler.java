@@ -17,6 +17,7 @@ import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.io.IOException;
+import java.nio.channels.ClosedChannelException;
 import java.util.List;
 
 /**
@@ -118,14 +119,20 @@ public class PlusWebSocketHandler extends AbstractWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        log.error("[transport error] sessionId: {}, exception:{}", session.getId(), exception.getMessage(), exception);
+        boolean closedChannel = exception instanceof ClosedChannelException;
+        CloseStatus status = closedChannel ? CloseStatus.NORMAL : CloseStatus.SERVER_ERROR;
+        if (closedChannel) {
+            log.debug("[transport closed] sessionId: {}", session.getId());
+        } else {
+            log.error("[transport error] sessionId: {}, exception:{}", session.getId(), exception.getMessage(), exception);
+        }
         LoginUser loginUser = (LoginUser) session.getAttributes().get(MessageConstants.LOGIN_USER_KEY);
         String token = (String) session.getAttributes().get(MessageConstants.LOGIN_TOKEN_KEY);
         if (ObjectUtil.hasNull(loginUser, token)) {
-            webSocketSessionManager.closeSession(session, CloseStatus.SERVER_ERROR);
+            webSocketSessionManager.closeSession(session, status);
             return;
         }
-        webSocketSessionManager.disconnect(loginUser.getUserId(), token, CloseStatus.SERVER_ERROR);
+        webSocketSessionManager.disconnectSession(loginUser.getUserId(), token, session.getId(), status);
     }
 
     /**
@@ -143,7 +150,7 @@ public class PlusWebSocketHandler extends AbstractWebSocketHandler {
         }
 
         // 从会话管理器中移除连接
-        webSocketSessionManager.disconnect(loginUser.getUserId(), token);
+        webSocketSessionManager.disconnectSession(loginUser.getUserId(), token, session.getId(), status);
         log.info("[disconnect] sessionId: {}, userId:{}, token:***{}", session.getId(), loginUser.getUserId(), StringUtils.right(token, 8));
     }
 

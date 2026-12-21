@@ -26,7 +26,11 @@ public class ProtectionOrderJournalService {
     private final QuantOrderMapper orders;
     private final StrategyOrderIntentService intents;
 
-    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime, List<Long> orderIds) {
+    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
+                                          List<Long> orderIds, BigDecimal firstTakeProfitQuantity) {
+        public ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime, List<Long> orderIds) {
+            this(quantity, averagePrice, eventTime, orderIds, BigDecimal.ZERO);
+        }
     }
 
     /**
@@ -50,6 +54,7 @@ public class ProtectionOrderJournalService {
             .eq(QuantProtectionOrder::getStatus, "FINISHED"));
         BigDecimal totalQuantity = BigDecimal.ZERO;
         BigDecimal totalNotional = BigDecimal.ZERO;
+        BigDecimal firstTakeProfitQuantity = BigDecimal.ZERO;
         java.time.Instant latestFillTime = null;
         Set<Long> childOrderIds = new java.util.HashSet<>();
         List<Long> matchedOrderIds = new java.util.ArrayList<>();
@@ -96,6 +101,9 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             totalQuantity = totalQuantity.add(child.getExecutedQuantity());
+            if ("FIRST_TP".equals(protection.getProtectionType()) && "TAKE_PROFIT_MARKET".equals(protection.getOrderType())) {
+                firstTakeProfitQuantity = firstTakeProfitQuantity.add(child.getExecutedQuantity());
+            }
             totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
             matchedOrderIds.add(child.getExchangeOrderId());
             if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
@@ -106,7 +114,7 @@ public class ProtectionOrderJournalService {
             return null;
         }
         return new ConfirmedProtectionFill(totalQuantity,
-            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime, List.copyOf(matchedOrderIds));
+            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime, List.copyOf(matchedOrderIds), firstTakeProfitQuantity);
     }
 
     /**

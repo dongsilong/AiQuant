@@ -270,4 +270,63 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(new BigDecimal("0.5"), command.getValue().quantity());
         assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> service.requireSymbol("BTCUSDT"));
     }
+
+    @Test
+    void runtimeCompatibilityOverloadsKeepOriginalDefaults() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentials = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var symbols = (QuantSymbolMapper) ReflectionTestUtils.getField(service, "symbolMapper");
+        var risks = (QuantRiskConfigMapper) ReflectionTestUtils.getField(service, "riskMapper");
+        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
+        var execution = (TradeExecutionPort) ReflectionTestUtils.getField(service, "executionPort");
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        credential.setStatus("0");
+        when(credentials.selectById(3L)).thenReturn(credential);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("0");
+        symbol.setPricePrecision(2);
+        symbol.setQuantityPrecision(3);
+        when(symbols.selectOne(any())).thenReturn(symbol);
+        when(risks.selectOne(any())).thenReturn(new QuantRiskConfig());
+        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+
+        BigDecimal quantity = new BigDecimal("0.25");
+        BigDecimal price = new BigDecimal("100");
+        java.time.Instant eventTime = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        service.openByRuntime(3L, 2L, 1L, "BTCUSDT", "BUY", "LONG", quantity, price, 10, "ISOLATED", "open");
+        service.openByRuntime(3L, 2L, 1L, "BTCUSDT", "BUY", "LONG", quantity, price, 10, "ISOLATED", "open", eventTime);
+        service.openByRuntime(3L, 2L, 1L, "BTCUSDT", "BUY", "LONG", quantity, price, 10, "ISOLATED", "open", eventTime, 7L);
+        var opens = org.mockito.ArgumentCaptor.forClass(OpenPositionCommand.class);
+        verify(execution, org.mockito.Mockito.times(3)).open(opens.capture());
+        assertEquals(Arrays.asList(null, eventTime, eventTime), opens.getAllValues().stream().map(OpenPositionCommand::signalEventTime).toList());
+        assertEquals(Arrays.asList(null, null, 7L), opens.getAllValues().stream().map(OpenPositionCommand::credentialRuntimeVersion).toList());
+        opens.getAllValues().forEach(command -> {
+            assertEquals(null, command.computeEpoch());
+            assertEquals("open", command.idempotencyKey());
+            assertEquals(quantity, command.quantity());
+        });
+
+        service.closeByRuntime(3L, 2L, 1L, "BTCUSDT", "SELL", "LONG", quantity, "close");
+        service.closeByRuntime(3L, 2L, 1L, "BTCUSDT", "SELL", "LONG", quantity, "close", 7L);
+        service.closeByRuntime(3L, 2L, 1L, "BTCUSDT", "SELL", "LONG", quantity, "close", 7L, price);
+        service.closeByRuntime(3L, 2L, 1L, "BTCUSDT", "SELL", "LONG", quantity, "close", 7L, price, 44L);
+        var closes = org.mockito.ArgumentCaptor.forClass(ClosePositionCommand.class);
+        verify(execution, org.mockito.Mockito.times(4)).close(closes.capture());
+        assertEquals(Arrays.asList(null, 7L, 7L, 7L), closes.getAllValues().stream().map(ClosePositionCommand::credentialRuntimeVersion).toList());
+        assertEquals(Arrays.asList(null, null, price, price), closes.getAllValues().stream().map(ClosePositionCommand::paperClosePrice).toList());
+        assertEquals(Arrays.asList(null, null, null, 44L), closes.getAllValues().stream().map(ClosePositionCommand::paperPositionId).toList());
+        closes.getAllValues().forEach(command -> {
+            assertEquals(null, command.positionId());
+            assertEquals(null, command.positionCycleKey());
+            assertEquals("close", command.idempotencyKey());
+            assertEquals(quantity, command.quantity());
+        });
+    }
 }

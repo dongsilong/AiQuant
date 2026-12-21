@@ -33,18 +33,12 @@ public class StrategyEntryMarketDataService {
             boolean required = requirement.requiresData();
             runtime.decision.entryMaEnabled = required;
             if (!required) {
-                if (runtime.entryMaSubscription != null) {
-                    try {
-                        runtime.entryMaSubscription.close();
-                    } catch (Exception ignored) {
-                    }
-                    runtime.entryMaSubscription = null;
-                }
+                runtime.closeEntryMaSubscription();
                 runtime.entryMa.clear();
                 return;
             }
-            if (runtime.entryMaSubscription == null) {
-                runtime.entryMaSubscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), requirement.interval(),
+            if (!runtime.hasEntryMaSubscription()) {
+                runtime.registerEntryMaSubscription(marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), requirement.interval(),
                     event -> onEntryMaMarketEvent(runtime, event, readinessRestored), ready -> {
                         // Hub 仅在历史恢复完成且当前K线与MARK通过新鲜度校验后才报告健康；
                         // 该握手也可补足订阅队列中被旧连接代次丢弃的KLINE_READY通知。
@@ -54,14 +48,14 @@ public class StrategyEntryMarketDataService {
                     }, event -> event != null && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
                         || "KLINE_READY".equals(event.type()) || "CONNECTED".equals(event.type())
                         || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
-                        || "ERROR".equals(event.type())));
+                        || "ERROR".equals(event.type()))));
             }
         }
     }
 
     public void onEntryMaMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event,
                                     java.util.function.Consumer<ActiveRuntime> readinessRestored) {
-        if (runtime == null || event == null || runtime.closed || !runtime.decision.entryMaEnabled) return;
+        if (runtime == null || event == null || runtime.isClosed() || !runtime.decision.entryMaEnabled) return;
         if (readinessService.marketEventFreshnessFailure(runtime, event) != null) {
             return;
         }
@@ -136,8 +130,8 @@ public class StrategyEntryMarketDataService {
             if (snapshot.ready()) {
                 return;
             }
-            synchronized (runtime.slopeTelemetryLock) {
-                telemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, snapshot);
+            synchronized (runtime.telemetry.lock()) {
+                telemetryService.publishSlopeTelemetry(runtime, runtime.telemetry.latestContext(), snapshot);
             }
         }
     }

@@ -192,8 +192,8 @@ public class StrategyRuntimeDecisionService {
     private record RestProtectionMarket(String runMode, String symbol, boolean mark) { }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
-        return runtime != null && !runtime.closed && runtime.position != null && runtime.state != null
-            && runtime.isPositionFactsReady() && !runtime.positionReconciling && !runtime.stateRefreshRequired
+        return runtime != null && !runtime.isClosed() && runtime.position != null && runtime.state != null
+            && runtime.isPositionFactsReady() && !runtime.isPositionReconciling() && !runtime.isStateRefreshRequired()
             && !runtime.hasPendingAction() && !runtime.isExitCoordinating() && runtime.ensureEventLease();
     }
 
@@ -202,7 +202,7 @@ public class StrategyRuntimeDecisionService {
     }
 
     private boolean isMarketPriceStale(ActiveRuntime runtime, Instant localNow, long maxAgeMillis) {
-        if (!runtime.marketHealthy || !runtime.marketStreamReady) {
+        if (!runtime.decision.isMarketReadyForDecision()) {
             return true;
         }
         final boolean markPolicy;
@@ -217,7 +217,7 @@ public class StrategyRuntimeDecisionService {
                 localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())), maxAgeMillis);
         }
         Instant latestTradeEventAt = runtime.market.latestTradeEventAt();
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || latestTradeEventAt == null) {
+        if (!runtime.decision.isMarketReadyForDecision() || latestTradeEventAt == null) {
             return true;
         }
         Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
@@ -265,13 +265,13 @@ public class StrategyRuntimeDecisionService {
      */
     public void scheduleEntryMaRecoveryEvaluation(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime) {
         if (runtime == null || !StrategyRuntimeContextService.requiresEntryMarketData(runtime.plugin, runtime.params)
-            || runtime.closed || !runtime.decision.entryMaEnabled) {
+            || runtime.isClosed() || !runtime.decision.entryMaEnabled) {
             return;
         }
         ExchangeGateway.MarketEvent candidate;
         synchronized (runtime) {
             candidate = runtime.decision.latestMaBlockedEntryEvent;
-            if (candidate == null || candidate.replay() || !runtime.marketHealthy || !runtime.marketStreamReady
+            if (candidate == null || candidate.replay() || !runtime.decision.isMarketReadyForDecision()
                 || !("TRADE".equalsIgnoreCase(candidate.type()) || "KLINE".equalsIgnoreCase(candidate.type()))
                 || candidate != runtime.decision.latestDecisionMarketEvent
                 || runtime.decision.lastEntryMaRecoveryEvaluationEvent == candidate
@@ -283,7 +283,7 @@ public class StrategyRuntimeDecisionService {
         Thread.ofVirtual().name("quant-entry-ma-recovery").start(() -> {
             try {
                 synchronized (runtime) {
-                    if (!runtime.closed && runtime.decision.latestDecisionMarketEvent == candidate) {
+                    if (!runtime.isClosed() && runtime.decision.latestDecisionMarketEvent == candidate) {
                         onMarketEvent(callbacks, runtime, candidate);
                         if (runtime.decision.latestMaBlockedEntryEvent == candidate
                             && marketDataReadinessService.marketEventFreshnessFailure(runtime, candidate) == null) {
@@ -320,7 +320,7 @@ public class StrategyRuntimeDecisionService {
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
-                if (runtime.closed) {
+                if (runtime.isClosed()) {
                     return;
                 }
                 String lockFreshnessFailure = marketDataReadinessService.marketEventFreshnessFailure(runtime, event);
@@ -331,7 +331,7 @@ public class StrategyRuntimeDecisionService {
                 }
                 if ("CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
                     || "ERROR".equals(event.type()) || "CONNECTED".equals(event.type())) {
-                    runtime.marketStreamStatus = event.type();
+                    runtime.decision.marketStreamStatus = event.type();
                 }
                 if (!runtime.ensureEventLease()) {
                     // 租约失效继续阻断策略事件，只发布状态，不更新交易决策输入。
@@ -341,20 +341,20 @@ public class StrategyRuntimeDecisionService {
                 if ("CONNECTING".equals(event.type())) {
                     // 包括K线换周期后的REST校验；WS仍可能保持连接，不能报告为断线。
                     // 必须保留交易门控，直到MarketStreamHub重新确认行情就绪。
-                    runtime.marketHealthy = false;
+                    runtime.decision.marketHealthy = false;
                     runtime.market.clearLivePrices();
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
                 if ("DISCONNECTED".equals(event.type()) || "ERROR".equals(event.type())) {
                     log.warn("策略行情流断开 instanceId={} symbol={} status={}", runtime.instance.getId(), runtime.symbol.getSymbol(), event.type());
-                    runtime.marketHealthy = false;
+                    runtime.decision.marketHealthy = false;
                     runtime.market.clearLivePrices();
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
                 if ("CONNECTED".equals(event.type())) {
-                    runtime.marketHealthy = true;
+                    runtime.decision.marketHealthy = true;
                     // CONNECTED 只证明流已恢复；仍需等待首条通过新鲜度门禁的实时 TRADE/KLINE。
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
@@ -362,16 +362,15 @@ public class StrategyRuntimeDecisionService {
                 // CONNECTED may have reached this runtime while its strategy lease was temporarily
                 // fenced. Once the hub reports ready, the next fresh live data event is also a safe
                 // recovery signal; otherwise this runtime could remain marketHealthy=false forever.
-                if (shouldRestoreMarketHealth(runtime.marketStreamReady, event.replay(), event.type())) {
-                    if (!runtime.marketHealthy) {
+                if (shouldRestoreMarketHealth(runtime.decision.marketStreamReady, event.replay(), event.type())) {
+                    if (!runtime.decision.marketHealthy) {
                         log.info("策略行情健康门控随实时行情恢复 instanceId={} mode={} symbol={} eventType={}",
                             runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), event.type());
                     }
-                    runtime.marketHealthy = true;
+                    runtime.decision.marketHealthy = true;
                 }
                 if (event.kline() != null) {
                     runtime.updateKline(event.kline(), event.eventTime());
-                    runtime.lastEvaluatedKlineOpenTime = event.kline().openTime();
                     // 下一周期成交可能先到并暂时关闭行情门禁。保留已通过新鲜度校验的收盘事实，派单仍需通过门禁。
                     var window = runtime.market.crossover();
                     if (window != null && !event.replay() && event.kline().closed() && runtime.state != null
@@ -385,12 +384,12 @@ public class StrategyRuntimeDecisionService {
                     if (!runtime.market.recordMarkEvent(event)) {
                         return;
                     }
-                    if (runtime.marketHealthy && runtime.marketStreamReady && runtimeTelemetryService.supports(runtime.plugin)) {
+                    if (runtime.decision.isMarketReadyForDecision() && runtimeTelemetryService.supports(runtime.plugin)) {
                         // MARK 仅刷新面板展示快照；决策斜率仍保留最近一次 TRADE/KLINE 输入。
                         SlopeContextSnapshot displaySnapshot = new SlopeContextSnapshot(
                             contextService.buildContext(runtime, event.price(), event), event.receivedAt(), "MARK", "MARK");
-                        synchronized (runtime.slopeTelemetryLock) {
-                            runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
+                        synchronized (runtime.telemetry.lock()) {
+                            runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.telemetry.latestContext(), runtime.entryMa.snapshot(), displaySnapshot);
                         }
                     }
                     if (runtime.position != null && (!runtime.isExitCoordinating() || runtime.market.crossover() != null)) {
@@ -458,15 +457,15 @@ public class StrategyRuntimeDecisionService {
         if (event.replay()) {
             return "REPLAY_EVENT";
         }
-        if (!runtime.marketStreamReady) {
-            return switch (runtime.marketStreamStatus == null ? "" : runtime.marketStreamStatus) {
+        if (!runtime.decision.marketStreamReady) {
+            return switch (runtime.decision.marketStreamStatus == null ? "" : runtime.decision.marketStreamStatus) {
                 case "DISCONNECTED" -> "STREAM_DISCONNECTED";
                 case "ERROR" -> "STREAM_TERMINAL_ERROR";
                 case "CONNECTING" -> "STREAM_CONNECTING_OR_RECOVERING";
                 default -> "STREAM_READINESS_NOT_CONFIRMED";
             };
         }
-        if (!runtime.marketHealthy) {
+        if (!runtime.decision.marketHealthy) {
             return "RUNTIME_HEALTH_NOT_RESTORED";
         }
         return "MARKET_UNREADY";
@@ -507,22 +506,22 @@ public class StrategyRuntimeDecisionService {
         long nowMillis = System.currentTimeMillis();
         long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
         if (!event.replay()) {
-            if (runtime.marketHealthy && runtime.marketStreamReady) {
+            if (runtime.decision.isMarketReadyForDecision()) {
                 runtime.decision.marketUnreadySinceAt = 0;
             } else if (runtime.decision.marketUnreadySinceAt == 0) {
                 runtime.decision.marketUnreadySinceAt = nowMillis;
             }
         }
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || event.replay()) {
+        if (!runtime.decision.isMarketReadyForDecision() || event.replay()) {
             String marketBlockReason = marketDecisionBlockReason(runtime, event);
             // 只发布阻断原因，不携带价格/角度，避免把未通过行情门禁的数据展示成决策输入。
             if (!event.replay()) {
                 runtimeTelemetryService.publishSlopeUnavailable(runtime, marketBlockReason, event.eventTime(), event.receivedAt());
                 logUnavailableEntry(runtime, event, marketBlockReason,
                     "行情尚未就绪，暂停策略决策；阻断原因=" + marketBlockReason
-                        + "；streamStatus=" + runtime.marketStreamStatus
-                        + "；marketHealthy=" + runtime.marketHealthy
-                        + "；marketStreamReady=" + runtime.marketStreamReady);
+                        + "；streamStatus=" + runtime.decision.marketStreamStatus
+                        + "；marketHealthy=" + runtime.decision.marketHealthy
+                        + "；marketStreamReady=" + runtime.decision.marketStreamReady);
             }
             // 所有交易环境共用该门控；斜率遥测可更新不代表行情已满足交易决策条件。
             long unreadyGraceMillis = Math.max(1, properties.getMarket().getIdleTimeoutSeconds()) * 1_000L;
@@ -535,14 +534,14 @@ public class StrategyRuntimeDecisionService {
                         Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()))).toMillis();
                 log.warn("策略行情门控持续未就绪 instanceId={} mode={} symbol={} eventType={} blockReason={} streamStatus={} marketHealthy={} marketStreamReady={} unreadyDurationMillis={} lastTradeEventAt={} lastTradeAgeMillis={} maxEventAgeMillis={} eventTime={}",
                     runtime.instance.getId(), runtime.credential.getRunMode(), runtime.symbol.getSymbol(), event.type(), marketBlockReason,
-                    runtime.marketStreamStatus, runtime.marketHealthy, runtime.marketStreamReady,
+                    runtime.decision.marketStreamStatus, runtime.decision.marketHealthy, runtime.decision.marketStreamReady,
                     nowMillis - runtime.decision.marketUnreadySinceAt, lastTradeAt, lastTradeAgeMillis, maxEventAgeMillis, event.eventTime());
             }
             // 限频输出行情未就绪的调试信息，避免高频行情事件刷屏。
             if (log.isDebugEnabled() && System.currentTimeMillis() >= runtime.decision.nextLatencyLogAt) {
                 runtime.decision.nextLatencyLogAt = System.currentTimeMillis() + 5_000L;
                 log.debug("evaluate 早退[MARKET_UNREADY] instanceId={} symbol={} marketHealthy={} marketStreamReady={} replay={} eventType={}", runtime.instance.getId(),
-                 runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, event.replay(), event.type());
+                 runtime.symbol.getSymbol(), runtime.decision.marketHealthy, runtime.decision.marketStreamReady, event.replay(), event.type());
             }
             return;
         }
@@ -592,7 +591,7 @@ public class StrategyRuntimeDecisionService {
                 runtime.decision.nextProtectionSyncAt = 0L;
             }
         }
-        if (runtime.stateRefreshRequired) {
+        if (runtime.isStateRefreshRequired()) {
             runtimeTelemetryService.publishSlopeUnavailable(runtime, "STRATEGY_STATE_REFRESH_REQUIRED", event.eventTime(), event.receivedAt());
             return;
         }
@@ -618,7 +617,7 @@ public class StrategyRuntimeDecisionService {
         }
         if (decisionLogs != null && runtimeTelemetryService.supports(runtime.plugin)) {
             if (decisionSlope == null || !decisionSlope.entryApproved()) {
-                runtime.decisionLogCursor.reset();
+                runtime.decision.resetDecisionLogCursor();
             }
         }
         if (log.isDebugEnabled() && System.currentTimeMillis() >= runtime.decision.nextLatencyLogAt) {
@@ -637,7 +636,7 @@ public class StrategyRuntimeDecisionService {
                     protectionService.recordFullExit(runtime, exits.getFirst(), event.eventTime());
                 }
             }
-            if (runtime.hasPendingAction() && !runtime.positionReconciling) {
+            if (runtime.hasPendingAction() && !runtime.isPositionReconciling()) {
                 callbacks.reconcile(runtime);
             }
             logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复");
@@ -654,19 +653,19 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         if (runtime.position == null) {
-            if (runtime.positionReconciling && !runtime.isPositionFactsReady()) {
+            if (runtime.isPositionReconciling() && !runtime.isPositionFactsReady()) {
                 logEntryDecision(runtime, context, "POSITION_RECONCILING", "正在核实交易所持仓");
                 long now = System.currentTimeMillis();
                 if (now >= runtime.decision.nextPositionReconcilingLogAt) {
                     runtime.decision.nextPositionReconcilingLogAt = now + 30_000L;
                     log.warn("开仓暂停：正在核实交易所持仓 instanceId={} credentialId={} symbol={} runMode={} reason={} reconcileRequested={} nextRetryAt={}",
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
-                        runtime.positionReconciliationBlockReason, runtime.isReconciliationRequested(), runtime.nextReconcileAt);
+                        runtime.positionReconciliationBlockReason(), runtime.isReconciliationRequested(), runtime.nextReconcileAt());
                 }
                 return;
             }
             if (!runtime.isPositionFactsReady()) {
-                if (!runtime.positionReconciling) {
+                if (!runtime.isPositionReconciling()) {
                     callbacks.reconcile(runtime);
                 }
                 logEntryDecision(runtime, context, "POSITION_FACTS_UNVERIFIED", "账户持仓事实核验未完成，已请求重新核实账户持仓");
@@ -704,7 +703,7 @@ public class StrategyRuntimeDecisionService {
                     ? "持仓已确认关闭，旧周期保护单尚未完成交易所核验和清理"
                     : "遗留订单或持仓状态尚未完成恢复核实";
                 logEntryDecision(runtime, context, recoveryBlockCode, recoveryMessage);
-                if (shouldRequestEntryRecoveryVerification(runtime.state, runtime.positionReconciling)) {
+                if (shouldRequestEntryRecoveryVerification(runtime.state, runtime.isPositionReconciling())) {
                     callbacks.reconcile(runtime);
                 }
                 long now = System.currentTimeMillis();
@@ -718,7 +717,7 @@ public class StrategyRuntimeDecisionService {
                         runtime.state.getOtherRecoveryRequired(), runtime.state.getOtherUnsafeRecovery(),
                         runtime.state.getProtectionRecoveryRequired(), runtime.state.getProtectionUnsafeRecovery(),
                         runtime.protectionCleanupPending, runtime.protectionDegraded, runtime.isPositionFactsReady(),
-                        runtime.positionReconciliationBlockReason);
+                        runtime.positionReconciliationBlockReason());
                 }
                 return;
             }
@@ -752,14 +751,14 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         positionSettlementService.blockCloseCandle(runtime, context.klineOpenTime());
-        runtime.nextReconcileAt = 0L;
+        runtime.clearReconciliationBackoff();
         callbacks.reconcile(runtime);
     }
 
     private void reportExpiredMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, String reason, String stage, long callbackStartedNanos,
                                           long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos) {
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.isClosed()) {
                 return;
             }
             if (shouldInvalidateSlopeForExpiredEvent(event.type())) {
@@ -781,7 +780,7 @@ public class StrategyRuntimeDecisionService {
         Long preEvaluateMillis = runtimeLockAcquiredNanos < 0 ? null
             : java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(observedNanos - runtimeLockAcquiredNanos);
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.isClosed()) {
                 return;
             }
             logUnavailableEntry(runtime, event, "STALE_MARKET", "行情事件过期或时间异常，已丢弃本次决策；原因=" + reason);
@@ -840,17 +839,17 @@ public class StrategyRuntimeDecisionService {
     private void evaluateEntryLocked(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      StrategySlopeEvaluation decisionSlope, EntrySignal crossing) {
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
+        if (!runtime.isRuntimeEnabled() || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
             return;
         }
-        if (runtime.protectionOnly || runtime.entrySetupBlocked) {
+        if (runtime.isProtectionOnly() || runtime.isEntrySetupBlocked()) {
             logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
             return;
         }
         String recoveryBlockCode = entryRecoveryBlockCode(runtime.state);
         if (runtime.hasPendingAction() || recoveryBlockCode != null) {
-            if (!runtime.positionReconciling) {
+            if (!runtime.isPositionReconciling()) {
                 callbacks.reconcile(runtime);
             }
             String reason = runtime.hasPendingAction() ? "PENDING_ACTION" : recoveryBlockCode;
@@ -862,7 +861,7 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         if (runtime.protection.isSyncing() || runtime.protectionCleanupPending) {
-            if (runtime.protectionCleanupPending && !runtime.positionReconciling) {
+            if (runtime.protectionCleanupPending && !runtime.isPositionReconciling()) {
                 callbacks.reconcile(runtime);
             }
             logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
@@ -1066,11 +1065,11 @@ public class StrategyRuntimeDecisionService {
         // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
         long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
         Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
+        if (!runtime.decision.isMarketReadyForDecision() || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
             properties.getMarket().getMaxEventAgeMillis())) {
             logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
             log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
-             runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
+             runtime.symbol.getSymbol(), runtime.decision.marketHealthy, runtime.decision.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
             return;
         }
         // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
@@ -1097,17 +1096,17 @@ public class StrategyRuntimeDecisionService {
                 return;
             }
             if (latestBinding == null || Boolean.FALSE.equals(latestBinding.getRuntimeEnabled())) {
-                runtime.runtimeEnabled = false;
+                runtime.setRuntimeEnabled(false);
                 runtime.strategySymbol.setRuntimeEnabled(false);
                 logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在");
                 return;
             }
-            runtime.runtimeEnabled = true;
+            runtime.setRuntimeEnabled(true);
             runtime.strategySymbol.setRuntimeEnabled(latestBinding.getRuntimeEnabled());
         }
 
         // 查单和读取绑定可能跨过收盘边界，不能把上一根的信号派到下一根。
-        if (crossing != null && (!runtime.marketStreamReady || !runtime.marketHealthy
+        if (crossing != null && (!runtime.decision.marketStreamReady || !runtime.decision.marketHealthy
             || !runtime.market.inCurrentCandle(Instant.now().plusMillis(exchangeOffsetMillis)))) {
             logEntryDecision(runtime, context, "CROSS_EXPIRED", "交叉所属周期已结束或行情未就绪");
             return;
@@ -1211,10 +1210,10 @@ public class StrategyRuntimeDecisionService {
         try {
             var slope = runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
             if (slope == null || !slope.entryApproved()) {
-                runtime.decisionLogCursor.reset();
+                runtime.decision.resetDecisionLogCursor();
                 return;
             }
-            decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context).eventKey(runtime.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
+            decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context).eventKey(runtime.decision.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
              ".\\d+)?", "#"))).recordType("EVALUATION").operation("OPEN").direction(slope.rawDegrees() > 0 ? "LONG" : "SHORT").status("BLOCKED").reasonCode(code).reason(reason).build());
         } catch (RuntimeException ignored) { /* 日志不能影响策略。 */ }
     }

@@ -134,6 +134,24 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
     }
 
     @Test
+    void reduceOnlyConflictCannotReopenFromFailedLedgerWhenVenueLegIsFlat() {
+        var round = recoveryRound("LONG");
+        var execution = failedClose();
+        var state = pendingState("LONG");
+        execution.setErrorMessage(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "venue rejected");
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+        when(positions.findByInstance(30L, "LONG")).thenReturn(state);
+        when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
+
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG", execution.getId(), BigDecimal.ZERO));
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG", 9999L, state.getPositionQty()));
+        assertTrue(coordinator.recoverDefinitelyFailed(7L, "LONG", execution.getId(), state.getPositionQty()));
+        verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
+    }
+
+    @Test
     void unknownCloseIsNeverReleased() {
         var round = recoveryRound("LONG");
         var execution = failedClose();

@@ -67,9 +67,9 @@ public class StrategyRuntimeTelemetryService {
         if (!supports(runtime.plugin)) {
             return;
         }
-        synchronized (runtime.slopeTelemetryLock) {
+        synchronized (runtime.telemetry.slopeTelemetryLock) {
             SlopeContextSnapshot current = new SlopeContextSnapshot(context, receivedAt, "TRADE_KLINE", eventType);
-            runtime.latestSlopeContext = current;
+            runtime.telemetry.latestSlopeContext = current;
             publishSlopeTelemetry(runtime, current, maSnapshot, evaluation);
         }
     }
@@ -191,7 +191,7 @@ public class StrategyRuntimeTelemetryService {
         BigDecimal ma5 = maReady ? maSnapshot.ma5() : null;
         BigDecimal ma7 = maReady ? maSnapshot.ma7() : null;
         String maTrend = maReady ? org.dromara.quant.market.OneMinuteMovingAverage.trend(ma5, ma7) : null;
-        synchronized (runtime.slopeTelemetryLock) {
+        synchronized (runtime.telemetry.slopeTelemetryLock) {
             runtime.telemetry.lastSlopeUnavailableReason = null;
             slopeTelemetryHub.publish(new StrategySlopeTelemetry(
             runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
@@ -236,7 +236,7 @@ public class StrategyRuntimeTelemetryService {
      * 该快照不携带价格/角度，不进入策略计算或交易流程。
      */
     public void publishSlopeUnavailable(ActiveRuntime runtime, String reason, Instant eventTime, Instant receivedAt) {
-        if (runtime == null || runtime.closed || !supports(runtime.plugin)) {
+        if (runtime == null || runtime.isClosed() || !supports(runtime.plugin)) {
             return;
         }
         String unavailableReason = reason == null ? "MARKET_UNREADY" : reason;
@@ -265,8 +265,8 @@ public class StrategyRuntimeTelemetryService {
         boolean maReady = maBlockReason == null;
         BigDecimal ma5 = maReady ? maSnapshot.ma5() : null;
         BigDecimal ma7 = maReady ? maSnapshot.ma7() : null;
-        synchronized (runtime.slopeTelemetryLock) {
-            if (runtime.closed || Objects.equals(runtime.telemetry.lastSlopeUnavailableReason, unavailableReason)) {
+        synchronized (runtime.telemetry.slopeTelemetryLock) {
+            if (runtime.isClosed() || Objects.equals(runtime.telemetry.lastSlopeUnavailableReason, unavailableReason)) {
                 return;
             }
             runtime.telemetry.lastSlopeUnavailableReason = unavailableReason;

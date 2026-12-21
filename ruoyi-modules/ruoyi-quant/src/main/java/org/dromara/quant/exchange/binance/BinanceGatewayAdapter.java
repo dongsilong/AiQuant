@@ -1171,12 +1171,18 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     private <T> T signedRead(Credential credential, RestRequestScheduler.Kind kind, Function<DerivativesTradingUsdsFuturesRestApi, T> request) {
         String runMode = credential == null ? "LIVE" : credential.runMode();
         String baseUrl = "TESTNET".equalsIgnoreCase(runMode) ? properties.getBinance().getTestnetUrl() : properties.getBinance().getBaseUrl();
-        ClockOffset usedOffset = clockOffsets.get(baseUrl);
-        long usedOffsetUpdatedAt = usedOffset == null ? Long.MIN_VALUE : usedOffset.updatedAt();
+        var usedOffsetUpdatedAt = new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
         boolean clockRetried = false;
         while (true) {
             try {
-                return executeWithNetworkRetries(() -> request.apply(api(credential, kind)), kind, runMode);
+                return executeWithNetworkRetries(() -> {
+                    if (credential == null) {
+                        return request.apply(api(null, kind, 0L));
+                    }
+                    ClockOffset offset = clockOffsetSnapshot(baseUrl);
+                    usedOffsetUpdatedAt.set(offset.updatedAt());
+                    return request.apply(api(credential, kind, offset.value()));
+                }, kind, runMode);
             } catch (RuntimeException ex) {
                 var error = apiError(ex);
                 if (clockRetried || error == null || !Integer.valueOf(-1021).equals(errorCode(error))) {
@@ -1187,7 +1193,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 if (timing != null) {
                     timing.clockRetryCount++;
                 }
-                refreshClockOffset(baseUrl, usedOffsetUpdatedAt);
+                refreshClockOffset(baseUrl, usedOffsetUpdatedAt.get());
                 log.warn("Binance 只读请求因时间戳被拒绝，已刷新服务器时间并重试一次: kind={}, runMode={}, binanceCode=-1021", kind, runMode);
             }
         }
@@ -1761,6 +1767,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 if (!isProtectionOrderAbsent(ex)) {
                     throw ex;
                 }
+                ProtectionOrderSnapshot active = queryActiveProtectionByIdentity(credential, orderId, clientOrderId, symbol);
+                if (active != null) {
+                    return active;
+                }
                 String responseMessage = null;
                 try {
                     JsonObject error = com.google.gson.JsonParser.parseString(ex.getResponseBody()).getAsJsonObject();
@@ -1780,8 +1790,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             }
             timing.exactQueryNanos += System.nanoTime() - exactStartedAt;
             if (data == null) {
-                // 成功响应也可能没有 data；先查有限时间范围的算法单历史，再由上层决定是否仍未知。
-                return queryProtectionOrderHistoryTimed(credential, orderId, clientOrderId, symbol, intentCreatedAtEpochMillis, timing);
+                ProtectionOrderSnapshot active = queryActiveProtectionByIdentity(credential, orderId, clientOrderId, symbol);
+                return active != null ? active
+                    : queryProtectionOrderHistoryTimed(credential, orderId, clientOrderId, symbol, intentCreatedAtEpochMillis, timing);
             }
             String status = normalizeAlgoStatus(string(data, "getAlgoStatus"));
             return new ProtectionOrderSnapshot(string(data, "getSymbol"), number(data, "getAlgoId"), string(data, "getClientAlgoId"), status, string(data, "getSide"), string(data,
@@ -1808,6 +1819,26 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 protectionQueryTiming.set(previousTiming);
             }
         }
+    }
+
+    private ProtectionOrderSnapshot queryActiveProtectionByIdentity(Credential credential, Long orderId, String clientOrderId,
+                                                                     String symbol) {
+        if (orderId == null || orderId <= 0 || clientOrderId == null || clientOrderId.isBlank()
+            || symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        try {
+            List<ProtectionOrderSnapshot> exact = queryProtectionOrders(credential, symbol.trim().toUpperCase(Locale.ROOT)).stream()
+                .filter(item -> hasExactOrderIdentity(symbol, orderId, clientOrderId, item.algoId(), item.clientAlgoId(), item.symbol()))
+                .toList();
+            if (exact.size() == 1 && Set.of("NEW", "WORKING", "ACCEPTED").contains(exact.getFirst().status())) {
+                return exact.getFirst();
+            }
+        } catch (RuntimeException ex) {
+            log.debug("Binance 条件单活动列表暂不可核验，继续查询历史 symbol={} orderId={} errorType={}",
+                symbol, orderId, ex.getClass().getSimpleName());
+        }
+        return null;
     }
 
     private ProtectionOrderSnapshot awaitProtectionQuery(java.util.concurrent.CompletableFuture<ProtectionOrderSnapshot> future) {
@@ -2005,6 +2036,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 code = error.get("code").getAsInt();
                 message = error.get("msg").getAsString();
             } catch (RuntimeException ignored) {
+            }
+            if (request.reduceOnly() && ex.getCode() == 400 && Integer.valueOf(-2022).equals(code)) {
+                throw new OrderRejectedException(code, message);
             }
             // 只分类已知参数拒绝；503、网络超时及不明确响应仍交给UNKNOWN恢复。
             if (ex.getCode() == 400 && code != null && Set.of(-4023, -4004, -4005, -1111, -4164).contains(code)) {
@@ -2465,6 +2499,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     private DerivativesTradingUsdsFuturesRestApi api(Credential credential, RestRequestScheduler.Kind kind) {
+        return api(credential, kind, null);
+    }
+
+    private DerivativesTradingUsdsFuturesRestApi api(Credential credential, RestRequestScheduler.Kind kind, Long signedReadOffset) {
         boolean testnet = credential != null && "TESTNET".equalsIgnoreCase(credential.runMode());
         ClientConfiguration config = restConfiguration(testnet ? properties.getBinance().getTestnetUrl() : properties.getBinance().getBaseUrl(), kind);
         if (credential != null) {
@@ -2472,7 +2510,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             signature.setApiKey(credential.apiKey());
             signature.setSecretKey(credential.secretKey());
             config.setSignatureConfiguration(signature);
-            long offset = clockOffset(config.getUrl());
+            long offset = signedReadOffset == null ? clockOffset(config.getUrl()) : signedReadOffset;
             ApiClient client = new ApiClient(config, new OffsetAuthenticationFactory(offset));
             return new DerivativesTradingUsdsFuturesRestApi(kind == RestRequestScheduler.Kind.ACCOUNT || kind == RestRequestScheduler.Kind.POSITION_VERIFY || kind == RestRequestScheduler.Kind.PROTECTION_VERIFY
                 ? accountRestClient(client, kind) : restClient(client, kind));
@@ -2525,16 +2563,20 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * 使中点偏向过去，并可能导致签名时间戳仍然超前于 Binance 服务器。
      */
     private long clockOffset(String baseUrl) {
+        return clockOffsetSnapshot(baseUrl).value();
+    }
+
+    private ClockOffset clockOffsetSnapshot(String baseUrl) {
         long now = System.currentTimeMillis();
         ClockOffset cached = clockOffsets.get(baseUrl);
         if (cached != null && now - cached.updatedAt() < CLOCK_OFFSET_REFRESH_MILLIS) {
-            return cached.value();
+            return cached;
         }
         synchronized (clockOffsetRefreshLocks.computeIfAbsent(baseUrl, ignored -> new Object())) {
             // 等待中的线程必须再次检查缓存，不能重复发起同一轮刷新。
             cached = clockOffsets.get(baseUrl);
             if (cached != null && System.currentTimeMillis() - cached.updatedAt() < CLOCK_OFFSET_REFRESH_MILLIS) {
-                return cached.value();
+                return cached;
             }
             long refreshStartedAt = System.currentTimeMillis();
             ClockSyncResult sync = synchronizeClock(baseUrl);
@@ -2544,7 +2586,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             log.info("Binance 服务端时间偏移已刷新: baseUrl={}, offsetMillis={}, recvWindowMillis={}, syncElapsedMillis={}, schedulerQueueMillis={}, requestElapsedMillis={}",
                 baseUrl, effective.value(), RECV_WINDOW_MILLIS, sync.responseReceivedAtMillis() - refreshStartedAt,
                 sync.schedulerQueueMillis(), sync.responseReceivedAtMillis() - sync.requestStartedAtMillis());
-            return effective.value();
+            return effective;
         }
     }
 

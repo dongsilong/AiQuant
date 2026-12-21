@@ -30,7 +30,10 @@ class TestnetOpenNotExecutedRecoverySqlContractTest {
         assertTrue(update.contains("exchange_order_id IS NULL"));
         assertTrue(update.contains("idempotency_key=#{key}"));
         assertTrue(update.contains("client_order_id=#{clientOrderId}"));
-        assertTrue(update.contains("strategy_instance_id=#{instanceId}"));
+        assertTrue(update.contains("id=#{id}"));
+        assertTrue(update.contains("credential_id=#{credentialId}"));
+        assertTrue(update.contains("LEFT(error_message, 25) = 'VERIFIED_ABSENCE_PENDING:'"));
+        assertTrue(update.contains("updated_at <= DATE_SUB(#{now}, INTERVAL 1 MINUTE)"));
     }
 
     @Test
@@ -80,7 +83,8 @@ class TestnetOpenNotExecutedRecoverySqlContractTest {
         int end = sql.indexOf("</update>", start);
         String update = sql.substring(start, end);
         assertTrue(update.contains("dispatch_status='VERIFIED_NOT_EXECUTED'"));
-        assertTrue(update.contains("dispatch_status='UNKNOWN'"));
+        assertTrue(update.contains("dispatch_status IN ('UNKNOWN','DISPATCHING')"));
+        assertTrue(update.contains("strategy_instance_id=#{instanceId}"));
         assertTrue(update.contains("operation_type='OPEN'"));
         assertTrue(update.contains("exchange_order_id IS NULL"));
         assertTrue(update.contains("active_dispatch_key=#{key}"));

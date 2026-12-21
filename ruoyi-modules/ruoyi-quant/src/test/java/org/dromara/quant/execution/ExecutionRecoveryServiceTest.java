@@ -29,6 +29,42 @@ class ExecutionRecoveryServiceTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "execution-recovery-test"), QuantExecutionRecord.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"LONG", "SHORT"})
+    void fastRecheckOnlyPromotesTheExactFilledHedgeOrder(String returnedSide) {
+        var mapper = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var service = new ExecutionRecoveryService(mapper, credentials, gateway, records, ledger, new QuantProperties());
+        var entry = new QuantExecutionRecord();
+        entry.setCredentialId(8L);
+        entry.setStrategyInstanceId(7L);
+        entry.setIdempotencyKey("entry");
+        entry.setClientOrderId("client-entry");
+        entry.setSymbol("BTCUSDT");
+        entry.setOperationType("OPEN");
+        entry.setExecutionStatus("CONFIRMED");
+        entry.setExchangeOrderStatus("FILLED");
+        entry.setExchangeOrderId(91L);
+        entry.setTargetQuantity(BigDecimal.ONE);
+        when(records.find(8L, "entry")).thenReturn(entry);
+        var credential = new QuantCredential();
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(8L)).thenReturn(credential);
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "client-entry", "BUY", "MARKET", "FILLED",
+            BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN, returnedSide,
+            false, Instant.now(), false);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"))).thenReturn(exact);
+
+        service.recheckFilledHedgeOpen(8L, 7L, "BTCUSDT", "LONG", "entry", 91L);
+
+        verify(records, times("LONG".equals(returnedSide) ? 1 : 0)).markRecovered(entry, 91L, "FILLED");
+        verify(ledger, times("LONG".equals(returnedSide) ? 1 : 0)).syncSnapshot(8L, exact);
+        verifyNoInteractions(mapper);
+    }
+
     @Test
     void scansUnresolvedOrdersWithoutDiscardingThoseOlderThanOneDay() {
         var records = mock(QuantExecutionRecordMapper.class);

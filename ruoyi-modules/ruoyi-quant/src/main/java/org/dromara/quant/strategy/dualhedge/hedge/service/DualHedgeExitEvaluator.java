@@ -9,7 +9,7 @@ import java.util.Objects;
 public final class DualHedgeExitEvaluator {
 
     private static final BigDecimal HARD_STOP_ROI = new BigDecimal("-3");
-    private static final BigDecimal FIRST_TAKE_PROFIT_ROI = new BigDecimal("5");
+    static final BigDecimal FIRST_TAKE_PROFIT_ROI = new BigDecimal("5");
     private static final BigDecimal TEN = BigDecimal.TEN;
 
     public enum Action {

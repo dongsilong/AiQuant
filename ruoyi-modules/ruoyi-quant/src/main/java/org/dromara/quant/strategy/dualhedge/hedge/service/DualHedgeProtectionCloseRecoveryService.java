@@ -74,10 +74,19 @@ public class DualHedgeProtectionCloseRecoveryService {
      * 在本地 CLOSE RESERVED 被领取前，优先收敛已经由保护 Algo 完成的减仓事实。
      */
     public void reconcile(Long instanceId) {
+        reconcile(instanceId, null);
+    }
+
+    void reconcile(Long instanceId, Long roundId) {
         if (instanceId == null) {
             return;
         }
-        List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
+        var exact = roundId == null ? null : roundService.findById(roundId);
+        if (roundId != null && (exact == null || !instanceId.equals(exact.getInstanceId()))) {
+            return;
+        }
+        List<QuantStrategyHedgeRound> rounds = roundId == null
+            ? roundService.findUnfinishedByInstance(instanceId) : List.of(exact);
         QuantStrategyHedgeRound first = rounds.stream()
             .filter(round -> round != null && round.getCredentialId() != null)
             .findFirst().orElse(null);
@@ -95,7 +104,9 @@ public class DualHedgeProtectionCloseRecoveryService {
             || !RUN_MODES.contains(credential.runMode().toUpperCase(java.util.Locale.ROOT))) {
             return;
         }
-        List<ExchangeGateway.PositionSnapshot> snapshots = executionService.queryPositionsForRuntime(credentialId);
+        List<ExchangeGateway.PositionSnapshot> snapshots = roundId == null
+            ? executionService.queryPositionsForRuntime(credentialId)
+            : executionService.queryClosePositionsForRuntime(credentialId, first.getSymbol());
         if (snapshots == null) {
             return;
         }
@@ -258,7 +269,7 @@ public class DualHedgeProtectionCloseRecoveryService {
             state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
             state.getPendingAction(),
             state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
-            fill.orderIds());
+            fill.orderIds(), fill.firstTakeProfitQuantity());
     }
 
     private boolean hasAllocatedLocalTakeProfit(QuantStrategyHedgeRound round, String legKey,
@@ -301,7 +312,7 @@ public class DualHedgeProtectionCloseRecoveryService {
         if ("EXIT_PENDING".equals(candidate.stateStatus())) {
             reservedClose = executionRecordService.findForUpdate(
                 candidate.credentialId(), candidate.pendingIdempotencyKey());
-            if (!matchesUnsentReservedClose(reservedClose, candidate)) {
+            if (!matchesPendingClose(reservedClose, candidate)) {
                 return false;
             }
         }
@@ -336,15 +347,24 @@ public class DualHedgeProtectionCloseRecoveryService {
             throw new IllegalStateException("保护成交恢复时策略持仓状态已并发变化，回滚本地持仓数量更新");
         }
 
-        if (reservedClose != null && !executionRecordService.failReservedManualCloseAfterProtectionFill(
+        if (reservedClose != null && "RESERVED".equals(reservedClose.getExecutionStatus())
+            && !executionRecordService.failReservedManualCloseAfterProtectionFill(
             reservedClose, "保护子订单已确认成交，尚未派发的本地平仓预留已终止")) {
             throw new IllegalStateException("保护成交恢复无法原子终止未派发的本地平仓预留");
         }
 
-        hedgePositionStateService.reconcileProtectionTriggeredClose(
-            candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
-            state.getStatus(), state.getPositionQty(), state.getVersion(), state.getPendingAction(),
-            state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), candidate.remainingQuantity());
+        if (candidate.firstTakeProfitQuantity().signum() > 0) {
+            hedgePositionStateService.reconcileProtectionTriggeredClose(
+                candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
+                state.getStatus(), state.getPositionQty(), state.getVersion(), state.getPendingAction(),
+                state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), candidate.remainingQuantity(),
+                candidate.firstTakeProfitQuantity());
+        } else {
+            hedgePositionStateService.reconcileProtectionTriggeredClose(
+                candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
+                state.getStatus(), state.getPositionQty(), state.getVersion(), state.getPendingAction(),
+                state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), candidate.remainingQuantity());
+        }
         roundService.reconcileProtectionTriggeredLeg(
             candidate.roundId(), candidate.legKey(), candidate.positionId(),
             candidate.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN", round.getVersion());
@@ -400,7 +420,7 @@ public class DualHedgeProtectionCloseRecoveryService {
             && Objects.equals(candidate.pendingClientOrderId(), state.getPendingClientOrderId());
     }
 
-    private static boolean matchesUnsentReservedClose(QuantExecutionRecord execution, Candidate candidate) {
+    private static boolean matchesPendingClose(QuantExecutionRecord execution, Candidate candidate) {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         return execution != null && Objects.equals(candidate.credentialId(), execution.getCredentialId())
             && Objects.equals(candidate.strategyId(), execution.getStrategyId())
@@ -411,12 +431,14 @@ public class DualHedgeProtectionCloseRecoveryService {
             && Objects.equals(candidate.pendingIdempotencyKey(), execution.getIdempotencyKey())
             && Objects.equals(candidate.pendingClientOrderId(), execution.getClientOrderId())
             && "CLOSE".equalsIgnoreCase(execution.getOperationType())
-            && "RESERVED".equalsIgnoreCase(execution.getExecutionStatus())
             && execution.getTargetQuantity() != null && execution.getTargetQuantity().signum() > 0
             && execution.getExchangeOrderId() == null
             && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
-            && (execution.getClaimToken() == null
-                || execution.getClaimUntil() != null && !execution.getClaimUntil().isAfter(now));
+            && (ExecutionRecordService.requiresProtectionRecheck(execution)
+                ? execution.getClaimToken() == null && execution.getClaimUntil() == null
+                : "RESERVED".equalsIgnoreCase(execution.getExecutionStatus())
+                    && (execution.getClaimToken() == null
+                        || execution.getClaimUntil() != null && !execution.getClaimUntil().isAfter(now)));
     }
 
     private static boolean samePositionCycleClose(QuantExecutionRecord execution, Candidate candidate) {
@@ -429,6 +451,6 @@ public class DualHedgeProtectionCloseRecoveryService {
                              String symbol, String legKey, Long positionId, String cycleKey,
                              Integer stateVersion, String stateStatus, BigDecimal statePositionQty,
                              BigDecimal localPositionQty, String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
-                             BigDecimal remainingQuantity, List<Long> protectionOrderIds) {
+                             BigDecimal remainingQuantity, List<Long> protectionOrderIds, BigDecimal firstTakeProfitQuantity) {
     }
 }

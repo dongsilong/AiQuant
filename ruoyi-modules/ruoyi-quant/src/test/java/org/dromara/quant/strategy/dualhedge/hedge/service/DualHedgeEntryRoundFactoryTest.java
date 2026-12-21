@@ -39,7 +39,7 @@ class DualHedgeEntryRoundFactoryTest {
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() throws Exception {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
-        when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
+        when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
 
         var evaluatedSnapshot = signal();
         QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
@@ -71,14 +71,14 @@ class DualHedgeEntryRoundFactoryTest {
         assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
         verify(balances, times(2)).requireSnapshotView(3L);
         verify(tradingAccess, times(2)).requireCurrentPreparationForRuntime(eq(3L), eq("BTCUSDT"), any());
-        verify(rounds).create(any());
+        verify(rounds).createNewSignal(any());
     }
 
     @Test
     void sameInstanceSymbolAndKlineProduceStableRoundIdentity() {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
-        when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
+        when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
 
         var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
         var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
@@ -88,7 +88,7 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals(first.getShortIdempotencyKey(), second.getShortIdempotencyKey());
         assertEquals(first.getLongClientOrderId(), second.getLongClientOrderId());
         assertEquals(first.getShortClientOrderId(), second.getShortClientOrderId());
-        verify(rounds, times(2)).create(any());
+        verify(rounds, times(2)).createNewSignal(any());
     }
 
     @Test

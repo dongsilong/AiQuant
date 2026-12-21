@@ -100,6 +100,11 @@ public class QuantStrategyHedgeOpeningCoordinator {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
 
+        // Reclaim verified closed slots before overwriting the previous leg state.
+        // Capacity, both new leg states and the round CAS still share the same transaction.
+        openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional,
+            freshPositions, balance, preparation);
+
         positionStateService.prepareHedgeLegOpen(round.getInstanceId(), "LONG",
             longCommand.idempotencyKey(), round.getLongClientOrderId(), longCommand.quantity(),
             round.getReferencePrice(), round.getLeverage(), round.getTargetMarginPerLeg(),
@@ -109,8 +114,6 @@ public class QuantStrategyHedgeOpeningCoordinator {
             round.getReferencePrice(), round.getLeverage(), round.getTargetMarginPerLeg(),
             round.getStrategyParamsSnapshot());
 
-        openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional,
-            freshPositions, balance, preparation);
         roundService.beginOpeningDispatch(roundId, expectedVersion);
     }
 
@@ -166,6 +169,23 @@ public class QuantStrategyHedgeOpeningCoordinator {
             throw new IllegalArgumentException("旧 COMPUTE epoch 开仓腿终止参数无效");
         }
         QuantStrategyHedgeRound round = roundService.findByIdForUpdate(roundId);
+        return failUnsentOpen(round, legKey, "原始 COMPUTE epoch 已失效，确认该预留未向交易所发送");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abandonUnsentOpenForExpiredSignal(Long roundId, String legKey, java.time.Instant cutoff) {
+        if (roundId == null || cutoff == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("过期开仓腿终止参数无效");
+        }
+        QuantStrategyHedgeRound round = roundService.findByIdForUpdate(roundId);
+        if (round == null || round.getSignalEventTime() == null
+            || round.getSignalEventTime().toInstant(ZoneOffset.UTC).isAfter(cutoff)) {
+            return false;
+        }
+        return failUnsentOpen(round, legKey, "原始开仓信号已过期，确认该预留未向交易所发送");
+    }
+
+    private boolean failUnsentOpen(QuantStrategyHedgeRound round, String legKey, String reason) {
         if (round == null || !("OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus()))) {
             return false;
         }
@@ -192,14 +212,13 @@ public class QuantStrategyHedgeOpeningCoordinator {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         String claimToken = UUID.randomUUID().toString();
         if (!executionRecordService.claimReservedOpen(reservation, claimToken, now, now.plusSeconds(30))
-            || !executionRecordService.failReservedOpen(reservation, claimToken,
-                "原始 COMPUTE epoch 已失效，执行账本仍为 RESERVED，确认未向交易所发送")) {
+            || !executionRecordService.failReservedOpen(reservation, claimToken, reason)) {
             return false;
         }
         openCapacityService.releaseFailed(round.getCredentialId(), idempotencyKey);
         positionStateService.failUnexecutedHedgeLegOpen(round.getInstanceId(), legKey,
             idempotencyKey, clientOrderId);
-        roundService.updateLegStatus(roundId, legKey, "FAILED", round.getVersion());
+        roundService.updateLegStatus(round.getId(), legKey, "FAILED", round.getVersion());
         return true;
     }
 

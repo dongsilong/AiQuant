@@ -83,11 +83,59 @@ LIMIT #{limit}]]></select>
 WHERE credential_id=#{credentialId} AND attribution_status!='ATTRIBUTED']]></select>
     <select id="countUnresolvedBySymbol" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_fill_journal
 WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND attribution_status!='ATTRIBUTED']]></select>
-    <select id="countUnresolvedForHedgeClose" resultType="long" timeout="3"><![CDATA[
-SELECT COUNT(*) FROM quant_strategy_fill_journal
+    <select id="findPendingPriorProtectionChildren" resultType="long" timeout="3"><![CDATA[
+SELECT DISTINCT j.exchange_order_id
+FROM quant_strategy_fill_journal j
+JOIN quant_order q ON q.credential_id=j.credential_id AND q.symbol=j.symbol
+ AND q.exchange_order_id=j.exchange_order_id
+JOIN quant_strategy_order_intent i ON i.credential_id=q.credential_id AND i.symbol=q.symbol
+ AND i.exchange_order_id=q.exchange_order_id AND i.client_order_id=q.client_order_id
+JOIN quant_protection_order p ON p.credential_id=q.credential_id AND p.symbol=q.symbol
+ AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+WHERE j.credential_id=#{credentialId} AND j.symbol=#{symbol}
+ AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS')
+ AND j.exchange_order_id<>#{closeOrderId}
+ AND j.position_side=#{leg} AND j.side=#{side}
+ AND j.trade_time>=#{cycleStart} AND j.trade_time<#{closeCreatedAt}
+ AND j.trade_time>=q.exchange_created_at AND j.quantity>0 AND j.quantity<=q.executed_quantity
+ AND p.position_side=#{leg}
+ AND p.strategy_id=#{strategyId} AND p.strategy_instance_id=#{instanceId}
+ AND ((p.position_id=#{positionId} AND p.position_cycle_key=#{cycle})
+   OR (p.position_cycle_key<>#{cycle} AND j.trade_time<#{currentSignalAt} AND EXISTS (
+       SELECT 1 FROM quant_strategy_hedge_round prior
+       JOIN quant_strategy_order_intent opening
+         ON opening.credential_id=prior.credential_id AND opening.symbol=prior.symbol
+        AND opening.exchange_order_id=CASE WHEN #{leg}='LONG' THEN prior.long_order_id ELSE prior.short_order_id END
+        AND opening.strategy_id=prior.strategy_id AND opening.strategy_instance_id=prior.instance_id
+       WHERE prior.id<>#{currentRoundId} AND prior.credential_id=p.credential_id AND prior.symbol=p.symbol
+         AND prior.strategy_id=p.strategy_id AND prior.instance_id=p.strategy_instance_id
+         AND prior.status='CLOSED' AND prior.signal_event_time<=j.trade_time
+         AND ((#{leg}='LONG' AND prior.long_leg_status='CLOSED' AND prior.long_position_id=p.position_id)
+           OR (#{leg}='SHORT' AND prior.short_leg_status='CLOSED' AND prior.short_position_id=p.position_id))
+         AND opening.position_cycle_key=p.position_cycle_key AND opening.position_side=#{leg} AND opening.fill_role='OPEN'
+         AND opening.exchange_side=CASE WHEN #{leg}='LONG' THEN 'BUY' ELSE 'SELL' END
+   )))
+ AND p.status='FINISHED' AND p.executed_quantity=q.executed_quantity AND p.executed_quantity>0
+ AND q.strategy_id=#{strategyId} AND q.strategy_instance_id=#{instanceId}
+ AND q.position_side=#{leg} AND q.side=#{side}
+ AND q.status IN ('FILLED','CANCELED','EXPIRED')
+ AND i.strategy_id=#{strategyId} AND i.strategy_instance_id=#{instanceId}
+ AND i.position_cycle_key=p.position_cycle_key AND i.position_side=#{leg} AND i.exchange_side=#{side} AND i.fill_role='CLOSE'
+LIMIT 2
+]]></select>
+    <sql id="unresolvedHedgeCloseScope"><![CDATA[
 WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND attribution_status!='ATTRIBUTED'
   AND (attribution_status='CONFLICT' OR exchange_order_id=#{orderId}
        OR position_side IS NULL OR UPPER(position_side) NOT IN ('LONG','SHORT') OR trade_time IS NULL
        OR (UPPER(position_side)=#{legKey} AND trade_time>=#{cycleNotBefore}))
-]]></select>
+]]></sql>
+    <select id="countUnresolvedForHedgeClose" resultType="long" timeout="3">
+        SELECT COUNT(*) FROM quant_strategy_fill_journal
+        <include refid="unresolvedHedgeCloseScope"/>
+    </select>
+    <select id="findFirstUnresolvedForHedgeClose" resultMap="strategyFillJournal" timeout="3">
+        SELECT * FROM quant_strategy_fill_journal
+        <include refid="unresolvedHedgeCloseScope"/>
+        ORDER BY id LIMIT 1
+    </select>
 </mapper>

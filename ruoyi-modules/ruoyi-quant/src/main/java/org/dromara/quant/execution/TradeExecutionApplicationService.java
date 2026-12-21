@@ -76,6 +76,8 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     @Autowired(required = false)
     private org.dromara.quant.reconcile.TradingReconciliationService tradingReconciliation;
     @Autowired
+    private ExecutionRecoveryService executionRecoveryService;
+    @Autowired
     private org.dromara.quant.decision.spi.StrategyDecisionLogCapability decisionLogs;
     @Autowired
     private AccountPositionCache positionCache;
@@ -188,32 +190,6 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             idempotencyKey, credential.getRunMode()));
     }
 
-    /**
-     * 由策略 Runtime 发起统一平仓执行。
-     */
-    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                          String idempotencyKey) {
-        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, idempotencyKey, null);
-    }
-
-    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                          String idempotencyKey, Long credentialRuntimeVersion) {
-        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, idempotencyKey,
-            credentialRuntimeVersion, null);
-    }
-
-    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice) {
-        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
-            idempotencyKey, credentialRuntimeVersion, paperClosePrice, null);
-    }
-
-    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId) {
-        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
-            idempotencyKey, credentialRuntimeVersion, paperClosePrice, paperPositionId, null, null);
-    }
-
     /** 双腿策略平仓必须显式携带本地持仓ID和持仓周期键，禁止按交易对或时间推断归属。 */
     @Override
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
@@ -309,11 +285,23 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
+    public java.time.Instant openSignalExpiryCutoffForRuntime(String runMode) {
+        return java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runMode))
+            .minusMillis(Math.max(1L, properties.getMarket().getMaxEventAgeMillis()));
+    }
+
+    @Override
     public int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId) {
         if (tradingReconciliation == null) {
             throw new IllegalStateException("成交事实补偿服务尚未就绪");
         }
         return tradingReconciliation.reconcileOrderFills(requireCredential(credentialId), symbol, exchangeOrderId);
+    }
+
+    @Override
+    public void recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+                                               String idempotencyKey, Long exchangeOrderId) {
+        executionRecoveryService.recheckFilledHedgeOpen(credentialId, instanceId, symbol, leg, idempotencyKey, exchangeOrderId);
     }
 
     private ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
@@ -349,30 +337,6 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         return siblingIdempotencyKey == null
             ? executionPort.openReserved(command, reservation, claimToken)
             : executionPort.openPreapprovedHedgeLeg(command, reservation, claimToken, siblingIdempotencyKey);
-    }
-
-    /**
-     * 由策略 Runtime 发起统一开仓执行。
-     */
-    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey) {
-        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage, marginMode, idempotencyKey, null);
-    }
-
-    /**
-     * 运行时信号带上截止时间，REST 等待后不得按过期点位追单。
-     */
-    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime) {
-        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage, marginMode, idempotencyKey,
-            eventTime, null);
-    }
-
-    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
-                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
-                                         Long credentialRuntimeVersion) {
-        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage,
-            marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, null);
     }
 
     /** 独立策略开仓必须携带实例持有的原始 COMPUTE epoch，不能在派发时重新获取代次。 */
@@ -497,6 +461,14 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     public java.util.List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId) {
         QuantCredential credential = requireCredential(credentialId);
         return accountPositionSnapshotQuery.query(credential.getId(), toCredential(credential));
+    }
+
+    @Override
+    public java.util.List<ExchangeGateway.PositionSnapshot> queryClosePositionsForRuntime(Long credentialId, String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("平仓派发前必须指定交易对");
+        }
+        return java.util.List.copyOf(gateway.queryPositions(toCredential(requireCredential(credentialId)), symbol));
     }
 
     @Override

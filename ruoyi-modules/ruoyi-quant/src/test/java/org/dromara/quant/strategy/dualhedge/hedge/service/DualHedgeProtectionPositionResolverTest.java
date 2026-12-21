@@ -138,6 +138,26 @@ class DualHedgeProtectionPositionResolverTest {
     }
 
     @Test
+    void settledFirstTakeProfitQuantityMismatchRequiresFreshSnapshotWithoutAcceptingStalePosition() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        var state = state("LONG", 101L, "long-cycle");
+        state.setFirstTakeProfitTriggered(true);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        var stale = position("LONG");
+        stale.setQuantity(state.getPositionQty().multiply(BigDecimal.valueOf(2)));
+        when(positionMapper.selectById(101L)).thenReturn(stale);
+
+        var pending = assertThrows(DualHedgeProtectionPositionResolver.RemainingQuantityNotConfirmedException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+        assertEquals(state.getPositionQty(), pending.expectedQuantity());
+        assertEquals(101L, pending.positionId());
+        assertEquals("long-cycle", pending.positionCycleKey());
+        stale.setCredentialId(999L);
+        assertThrowsExactly(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+    }
+
+    @Test
     void rejectsProtectionWhenLocalPositionQuantityHasNotCaughtUpWithSettledLegQuantity() {
         when(roundMapper.selectById(1L)).thenReturn(round());
         when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "long-cycle"));

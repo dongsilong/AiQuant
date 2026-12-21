@@ -72,33 +72,51 @@ class BinanceGatewayTradingRuleTest {
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var calls = new AtomicInteger();
-        var gateway = new BinanceGatewayAdapter(new QuantProperties()) {
-            @Override
-            public ExchangeGateway.AccountSnapshot queryAccountFresh(ExchangeGateway.Credential credential) {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String body;
+            if (exchange.getRequestURI().getPath().endsWith("/time")) {
+                body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+            } else {
                 calls.incrementAndGet();
                 entered.countDown();
                 try {
-                    assertTrue(release.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                    assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 } catch (InterruptedException ex) {
-                    throw new IllegalStateException(ex);
+                    Thread.currentThread().interrupt();
+                    throw new java.io.IOException(ex);
                 }
-                return new ExchangeGateway.AccountSnapshot(BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO);
+                body = "{\"totalWalletBalance\":\"10\",\"availableBalance\":\"10\",\"totalMarginBalance\":\"10\",\"totalUnrealizedProfit\":\"0\"}";
             }
-        };
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        var properties = new QuantProperties();
+        properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        var gateway = new BinanceGatewayAdapter(properties);
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
             var first = executor.submit(() -> gateway.queryAccount(credential));
-            assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-            var second = executor.submit(() -> gateway.queryAccount(credential));
-            Thread.sleep(50);
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var second = new java.util.concurrent.FutureTask<>(() -> gateway.queryAccount(credential));
+            Thread secondThread = Thread.ofVirtual().start(second);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (secondThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(Thread.State.TIMED_WAITING, secondThread.getState());
             release.countDown();
-            assertSame(first.get(2, java.util.concurrent.TimeUnit.SECONDS), second.get(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertSame(first.get(5, java.util.concurrent.TimeUnit.SECONDS), second.get(5, java.util.concurrent.TimeUnit.SECONDS));
             assertEquals(1, calls.get());
             gateway.queryAccountFresh(credential);
             assertEquals(2, calls.get());
         } finally {
             release.countDown();
+            server.stop(0);
             executor.shutdownNow();
         }
     }

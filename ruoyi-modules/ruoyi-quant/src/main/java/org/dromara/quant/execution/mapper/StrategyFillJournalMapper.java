@@ -31,6 +31,17 @@ public interface StrategyFillJournalMapper {
 
     long countUnresolvedBySymbol(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
+    List<Long> findPendingPriorProtectionChildren(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+        @Param("cycle") String cycle, @Param("leg") String leg, @Param("side") String side,
+        @Param("cycleStart") LocalDateTime cycleStart, @Param("closeOrderId") Long closeOrderId,
+        @Param("closeCreatedAt") LocalDateTime closeCreatedAt, @Param("currentRoundId") Long currentRoundId,
+        @Param("currentSignalAt") LocalDateTime currentSignalAt);
+
+    StrategyFillJournalRecord findFirstUnresolvedForHedgeClose(@Param("credentialId") Long credentialId,
+        @Param("symbol") String symbol, @Param("legKey") String legKey,
+        @Param("cycleNotBefore") LocalDateTime cycleNotBefore, @Param("orderId") Long orderId);
+
     long countUnresolvedForHedgeClose(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                      @Param("legKey") String legKey, @Param("cycleNotBefore") LocalDateTime cycleNotBefore,
                                      @Param("orderId") Long orderId);

@@ -84,6 +84,8 @@ public class TradingReconciliationService {
      * 成交 Mapper。
      */
     private final QuantTradeMapper tradeMapper;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.dromara.quant.execution.LedgerChangeHub ledgerChanges;
     /**
      * 保护单 Mapper。
      */
@@ -1209,8 +1211,14 @@ public class TradingReconciliationService {
         }
     }
 
+    public static final class OrderFillFactsPendingException extends IllegalStateException {
+        public OrderFillFactsPendingException(Long exchangeOrderId, String detail) {
+            super("交易所订单成交事实尚未完整可查 orderId=" + exchangeOrderId + " detail=" + detail);
+        }
+    }
+
     /**
-     * 对尚未完成策略持仓关联的单笔开仓订单补查精确成交，并复用现有成交账本与归属流水。
+     * 对尚未完成策略持仓关联或平仓结算的单笔订单补查精确成交，并复用现有成交账本与归属流水。
      * 网络查询在数据库事务外执行；只有订单成交数量与交易所成交明细完全相等时才落账。
      */
     public int reconcileOrderFills(QuantCredential credential, String symbol, Long exchangeOrderId) {
@@ -1233,7 +1241,10 @@ public class TradingReconciliationService {
         }
         ExchangeGateway.OrderSnapshot exchangeOrder = gateway.queryOrder(exchangeCredential, symbol, exchangeOrderId,
             requestedClientOrderId);
-        if (exchangeOrder == null || !exchangeOrderId.equals(exchangeOrder.orderId())
+        if (exchangeOrder == null) {
+            throw new OrderFillFactsPendingException(exchangeOrderId, "精确订单查询暂未返回记录");
+        }
+        if (!exchangeOrderId.equals(exchangeOrder.orderId())
             || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
             || requestedClientOrderId != null && !requestedClientOrderId.equals(exchangeOrder.clientOrderId())
             || exchangeOrder.createTime() == null
@@ -1241,9 +1252,9 @@ public class TradingReconciliationService {
             || exchangeOrder.executedQuantity().compareTo(order.getExecutedQuantity()) < 0) {
             throw new IllegalStateException("Binance 精确订单事实与本地成交订单身份、创建时间或累计成交数量不一致，暂缓成交补偿 orderId="
                 + exchangeOrderId + " localClientOrderId=" + order.getClientOrderId()
-                + " exchangeClientOrderId=" + (exchangeOrder == null ? null : exchangeOrder.clientOrderId())
+                + " exchangeClientOrderId=" + exchangeOrder.clientOrderId()
                 + " localExecutedQuantity=" + order.getExecutedQuantity()
-                + " exchangeExecutedQuantity=" + (exchangeOrder == null ? null : exchangeOrder.executedQuantity()));
+                + " exchangeExecutedQuantity=" + exchangeOrder.executedQuantity());
         }
         Instant from = exchangeOrder.createTime();
         Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
@@ -1276,7 +1287,10 @@ public class TradingReconciliationService {
             }
             total = total.add(fill.quantity());
         }
-        if (total.compareTo(exchangeOrder.executedQuantity()) != 0) {
+        if (total.compareTo(exchangeOrder.executedQuantity()) < 0) {
+            throw new OrderFillFactsPendingException(exchangeOrderId, "成交明细 " + total + " 尚未覆盖累计成交 " + exchangeOrder.executedQuantity());
+        }
+        if (total.compareTo(exchangeOrder.executedQuantity()) > 0) {
             throw new IllegalStateException("交易所成交明细合计与 Binance 精确订单累计成交数量不一致");
         }
         transaction.executeWithoutResult(status -> {
@@ -1531,6 +1545,7 @@ public class TradingReconciliationService {
      * 同步交易所订单事实。
      */
     private void syncOrders(QuantCredential credential, List<ExchangeGateway.OrderSnapshot> snapshots) {
+        boolean ledgerChanged = false;
         Set<String> projectionDirtySymbols = new HashSet<>();
         for (ExchangeGateway.OrderSnapshot s : snapshots) {
             String clientOrderId = s.clientOrderId() == null ? "EXCHANGE:" + s.orderId() : s.clientOrderId();
@@ -1593,6 +1608,8 @@ public class TradingReconciliationService {
                 || s.closePosition() != null && !s.closePosition().equals(entity.getClosePosition())
                 || s.executedQuantity() != null && (entity.getExecutedQuantity() == null
                     || entity.getExecutedQuantity().compareTo(s.executedQuantity()) != 0);
+            boolean visibleChanged = sourceFactsChanged || !Objects.equals(s.status(), entity.getStatus())
+                || !sameDecimal(s.averagePrice(), entity.getAveragePrice());
             if (entity == null) {
                 entity = new QuantOrder();
                 entity.setCredentialId(credential.getId());
@@ -1633,9 +1650,13 @@ public class TradingReconciliationService {
                 // 不能用 updateById 把已成交数量或终态回滚；返回 0 表示事实冲突/过期，保留现有账本。
                 persisted = orderMapper.mergeExchangeFactIfMonotonic(entity);
             }
+            ledgerChanged |= persisted == 1 && visibleChanged;
             if (persisted == 1 && sourceFactsChanged) {
                 projectionDirtySymbols.add(s.symbol().toUpperCase(Locale.ROOT));
             }
+        }
+        if (ledgerChanged && ledgerChanges != null) {
+            ledgerChanges.committed(org.dromara.quant.execution.LedgerChangeHub.Kind.ORDER, credential.getId());
         }
         if (tradeCycleProjectionService != null) {
             projectionDirtySymbols.forEach(symbol -> tradeCycleProjectionService.markDirty(credential.getId(), symbol));
@@ -1847,6 +1868,9 @@ public class TradingReconciliationService {
                 recentFilledOrders.merge(sourceOrder.getId(), new RecentFilledOrder(sourceOrder, s.time()),
                     (current, incoming) -> incoming.fillTime().isAfter(current.fillTime()) ? incoming : current);
             }
+        }
+        if (projectionDirty && ledgerChanges != null) {
+            ledgerChanges.committed(org.dromara.quant.execution.LedgerChangeHub.Kind.TRADE, credential.getId());
         }
         if (!recentFilledOrders.isEmpty()) {
             RecentFilledOrder latestFill = recentFilledOrders.values().stream()

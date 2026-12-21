@@ -80,7 +80,9 @@ class MySqlLiveCapacityRaceTest {
             jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-                "DATETIME, pending_action VARCHAR(32)) ENGINE=InnoDB");
+                "DATETIME, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1), " +
+                "leg_key VARCHAR(8) DEFAULT 'SINGLE', position_id BIGINT, position_cycle_key VARCHAR(36)) ENGINE=InnoDB");
+            jdbc.execute("CREATE TABLE quant_strategy_hedge_round (id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), long_idempotency_key VARCHAR(160), short_idempotency_key VARCHAR(160), long_leg_status VARCHAR(32), short_leg_status VARCHAR(32), long_position_id BIGINT, short_position_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR" +
                 "(32)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +

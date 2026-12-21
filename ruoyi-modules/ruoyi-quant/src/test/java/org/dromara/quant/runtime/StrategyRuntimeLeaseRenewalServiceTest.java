@@ -71,7 +71,7 @@ class StrategyRuntimeLeaseRenewalServiceTest {
 
         ActiveRuntime paper = runtime("PAPER");
         ActiveRuntime closed = runtime("LIVE");
-        closed.closed = true;
+        closed.markClosed();
 
         service.renew(List.of(paper, closed));
 

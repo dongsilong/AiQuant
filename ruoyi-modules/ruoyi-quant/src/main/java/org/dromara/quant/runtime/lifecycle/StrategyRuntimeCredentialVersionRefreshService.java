@@ -29,7 +29,7 @@ public class StrategyRuntimeCredentialVersionRefreshService {
         runtimeExtensionCoordinator.refreshCredentialVersions();
         Map<Long, Set<Long>> runtimeVersions = new HashMap<>();
         for (ActiveRuntime runtime : activeRuntimes) {
-            if (runtime != null && !runtime.closed && runtime.credential.getId() != null) {
+            if (runtime != null && !runtime.isClosed() && runtime.credential.getId() != null) {
                 runtimeVersions.computeIfAbsent(runtime.credential.getId(), ignored -> new HashSet<>())
                     .add(runtime.credential.getCredentialRuntimeVersion());
             }

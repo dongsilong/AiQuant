@@ -130,7 +130,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (command.validUntil() != null) {
             long offsetMillis = gateway.exchangeTimeOffsetMillis(command.runMode());
             if (!java.time.Instant.now().plusMillis(offsetMillis).isBefore(command.validUntil())) {
-                throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("开仓信号已过期，禁止按旧点位追单");
+                throw new org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.OpenSignalExpiredException();
             }
         }
     }
@@ -816,9 +816,16 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
+                var hedgeSendAt = preapprovedHedgeLeg ? java.time.Instant.now() : null;
                 exchangeResult = gateway.placeOrder(request);
-                log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol,
-                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
+                long exchangeElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted);
+                if (preapprovedHedgeLeg) {
+                    log.info("双向开仓交易所派发计时 instanceId={} symbol={} legKey={} runMode={} signalAt={} requestAt={} responseAt={} requestMs={} orderId={} status={}",
+                        strategyInstanceId, symbol, request.positionSide(), runMode, openCommand.signalEventTime(), hedgeSendAt,
+                        java.time.Instant.now(), exchangeElapsedMs, exchangeResult.orderId(), exchangeResult.status());
+                } else {
+                    log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol, exchangeElapsedMs);
+                }
             }
             if ("PAPER".equalsIgnoreCase(runMode) && "CLOSE".equalsIgnoreCase(operationType)) {
                 executionRecordService.acceptedPaperClose(reservation.record(), paperClosePrice, paperPositionId,
@@ -889,7 +896,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     && "RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
                     executionRecordService.failReservedOpen(reservedRecord, reservationClaimToken, ex.getMessage());
                 } else {
-                    executionRecordService.failed(reservation.record(), ex.getMessage());
+                    boolean reduceOnlyConflict = reservedRecord != null && "CLOSE".equals(operationType)
+                        && ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejection
+                        && Integer.valueOf(-2022).equals(rejection.code());
+                    executionRecordService.failed(reservation.record(), reduceOnlyConflict
+                        ? ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + ex.getMessage() : ex.getMessage());
                 }
                 if (openCommand != null) {
                     openCapacityService.releaseFailed(credentialId, idempotencyKey);

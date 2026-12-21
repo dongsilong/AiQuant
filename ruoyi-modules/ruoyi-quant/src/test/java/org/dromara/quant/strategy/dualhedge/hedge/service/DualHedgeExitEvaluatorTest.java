@@ -50,12 +50,12 @@ class DualHedgeExitEvaluatorTest {
 
     @Test
     void trailingFloorAdvancesInTenPointStepsAndContinuesAboveSeventy() {
-        assertEquals(new BigDecimal("10"), evaluator.evaluate(new BigDecimal("10"),
-            new BigDecimal("19.99"), true, QTY, HALF).triggerRoi());
-        assertEquals(new BigDecimal("70"), evaluator.evaluate(new BigDecimal("70"),
-            new BigDecimal("79.99"), true, QTY, HALF).triggerRoi());
-        assertEquals(new BigDecimal("80"), evaluator.evaluate(new BigDecimal("80"),
-            new BigDecimal("89.99"), true, QTY, HALF).triggerRoi());
+        assertEquals(0, new BigDecimal("10").compareTo(evaluator.evaluate(new BigDecimal("10"),
+            new BigDecimal("19.99"), true, QTY, HALF).triggerRoi()));
+        assertEquals(0, new BigDecimal("70").compareTo(evaluator.evaluate(new BigDecimal("70"),
+            new BigDecimal("79.99"), true, QTY, HALF).triggerRoi()));
+        assertEquals(0, new BigDecimal("80").compareTo(evaluator.evaluate(new BigDecimal("80"),
+            new BigDecimal("89.99"), true, QTY, HALF).triggerRoi()));
     }
 
     @Test
@@ -91,7 +91,7 @@ class DualHedgeExitEvaluatorTest {
         assertEquals(1, evaluator.highestStep(new BigDecimal("9.99")));
         assertEquals(2, evaluator.highestStep(new BigDecimal("19.99")));
         assertEquals(3, evaluator.highestStep(new BigDecimal("20")));
-        assertEquals(new BigDecimal("10"), evaluator.protectionRoi(new BigDecimal("19.99"), true));
+        assertEquals(0, new BigDecimal("10").compareTo(evaluator.protectionRoi(new BigDecimal("19.99"), true)));
         assertEquals(new BigDecimal("5"), evaluator.protectionRoi(new BigDecimal("9.99"), true));
         assertNull(evaluator.protectionRoi(new BigDecimal("9.99"), false));
         assertEquals(new BigDecimal("102.040816326531"), evaluator.protectionPrice(

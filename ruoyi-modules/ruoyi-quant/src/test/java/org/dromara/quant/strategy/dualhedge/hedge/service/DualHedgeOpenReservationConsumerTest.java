@@ -110,8 +110,11 @@ class DualHedgeOpenReservationConsumerTest {
             anyString(), anyString(), anyString());
     }
 
-    @Test
-    void dispatchesBothClaimedLegsWithTheOriginalComputeEpochAndFrozenRule() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ACCEPTED", "FILLED"})
+    void dispatchesBothClaimedLegsWithTheOriginalComputeEpochAndFrozenRule(String status) {
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        consumer.setApplicationEventPublisher(events);
         QuantStrategyHedgeRound round = round("OPENING");
         when(rounds.findById(11L)).thenReturn(round, round, round, round, round);
         RuntimeCredentialSnapshot credential = credential();
@@ -121,7 +124,7 @@ class DualHedgeOpenReservationConsumerTest {
             any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
             .thenAnswer(invocation -> {
                 String side = invocation.getArgument(1);
-                return new ExecutionResult(true, "ACCEPTED",
+                return new ExecutionResult(true, status,
                     "LONG".equals(side) ? 991L : 992L,
                     "LONG".equals(side) ? "long-open" : "short-open");
             });
@@ -145,6 +148,54 @@ class DualHedgeOpenReservationConsumerTest {
         verify(rounds).attachExecutionOrder(11L, "SHORT", 992L, "short-open", "short-open");
         verify(rounds, times(2)).updateLegStatus(eq(11L), anyString(), eq("ACCEPTED"), eq(4));
         verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(events, times("FILLED".equals(status) ? 1 : 0)).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FAILED", "UNKNOWN"})
+    void testnetSuccessfulLegWakesProtectionWhileOtherLegStillAwaitsItsResult(String outcome) throws Exception {
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        consumer.setApplicationEventPublisher(events);
+        var round = round("OPENING");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        when(opening.claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "long-open", "long-open"))
+            .thenReturn(claim("LONG", "long-open", "long-token"));
+        when(opening.claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "short-open", "short-open"))
+            .thenReturn(claim("SHORT", "short-open", "short-token"));
+        var shortSent = new java.util.concurrent.CountDownLatch(1);
+        var longProtectionSignaled = new java.util.concurrent.CountDownLatch(1);
+        var overlapped = new java.util.concurrent.atomic.AtomicBoolean();
+        var protectedBeforeShortFinished = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(call -> { longProtectionSignaled.countDown(); return null; })
+            .when(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+        when(executionRecords.find(8L, "short-open")).thenReturn(executionRecord("short-open", outcome));
+        when(opening.clearFailedUnsentOpenPending(eq(7L), eq("SHORT"), any())).thenReturn(true);
+        when(execution.openPreapprovedHedgeLegByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(), anyString(),
+            any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
+            any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
+            .thenAnswer(call -> {
+                if ("SHORT".equals(call.getArgument(1))) {
+                    shortSent.countDown();
+                    protectedBeforeShortFinished.set(longProtectionSignaled.await(3, TimeUnit.SECONDS));
+                    throw new IllegalStateException("synthetic " + outcome);
+                }
+                overlapped.set(shortSent.await(3, TimeUnit.SECONDS));
+                return new ExecutionResult(true, "FILLED", 991L, "long-open");
+            });
+
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            consumer.setTestnetLegExecutor(worker::execute);
+            consumer.consume(11L, context(17L), 3L, preparation());
+        }
+
+        org.junit.jupiter.api.Assertions.assertTrue(overlapped.get(), "LONG cannot wait for SHORT response");
+        org.junit.jupiter.api.Assertions.assertTrue(protectedBeforeShortFinished.get(), "LONG must wake recovery independently");
+        verify(rounds).attachExecutionOrder(11L, "LONG", 991L, "long-open", "long-open");
+        verify(rounds).updateLegStatus(11L, "SHORT", outcome, 4);
+        verify(opening, times("FAILED".equals(outcome) ? 1 : 0)).clearFailedUnsentOpenPending(eq(7L), eq("SHORT"), any());
+        verify(opening).claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "short-open", "short-open");
+        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
     }
 
     @Test
@@ -193,6 +244,66 @@ class DualHedgeOpenReservationConsumerTest {
         record.setClientOrderId(idempotencyKey);
         return record;
     }
+
+    @Test
+    void expiredSignalAbortsBeforeBalancePreparationOrReservation() {
+        var round = round("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        when(execution.openSignalExpiryCutoffForRuntime("TESTNET"))
+            .thenReturn(round.getSignalEventTime().toInstant(java.time.ZoneOffset.UTC));
+        when(rounds.abortSignalReady(11L)).thenReturn(true);
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(rounds).abortSignalReady(11L);
+        verifyNoInteractions(opening);
+        verify(execution, never()).requireCurrentPreparationForRuntime(any(), any(), any());
+    }
+
+    @Test
+    void expiredOpeningRoundNeverClaimsEitherLegAndOnlyRequestsSafeCleanup() {
+        var round = round("OPENING");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        var cutoff = round.getSignalEventTime().toInstant(java.time.ZoneOffset.UTC).plusMillis(1);
+        when(execution.openSignalExpiryCutoffForRuntime("TESTNET")).thenReturn(cutoff);
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(opening).abandonUnsentOpenForExpiredSignal(11L, "LONG", cutoff);
+        verify(opening).abandonUnsentOpenForExpiredSignal(11L, "SHORT", cutoff);
+        verify(opening).abortFailedOpening(11L);
+        verify(opening, never()).claimReservedOpenForDispatch(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void expiryBetweenLegsSkipsTheShortDispatchAndPreservesTheFilledWake() {
+        var round = round("OPENING");
+        when(rounds.findById(11L)).thenReturn(round);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        var expires = round.getSignalEventTime().toInstant(java.time.ZoneOffset.UTC);
+        var fresh = expires.minusMillis(1);
+        when(execution.openSignalExpiryCutoffForRuntime("TESTNET"))
+            .thenReturn(fresh, fresh, fresh, expires);
+        when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
+            eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
+        when(execution.openPreapprovedHedgeLegByRuntime(any(QuantExecutionRecord.class), eq("LONG"), anyString(), anyString(),
+            any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
+            any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
+            .thenReturn(new ExecutionResult(true, "FILLED", 991L, "long-open"));
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        consumer.setApplicationEventPublisher(events);
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(opening, never()).claimReservedOpenForDispatch(any(), any(), any(), any(), eq("short-open"), eq("short-open"));
+        verify(opening).abandonUnsentOpenForExpiredSignal(11L, "SHORT", expires);
+        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L));
+    }
+
 
     @Test
     void abortsSignalReadyRoundWhenItsOriginalComputeEpochIsNoLongerCurrent() {

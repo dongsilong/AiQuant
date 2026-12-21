@@ -113,6 +113,7 @@ public class StrategyOrderIntentService {
             throw new IllegalStateException("恢复订单与预派发意图的账户、交易对或客户端订单号冲突");
         }
 
+        boolean protectionChild = order.getIdempotencyKey() != null && order.getIdempotencyKey().startsWith("PROTECTION_CHILD:");
         String role = text(pre == null ? intent.get("fill_role") : pre.get("operation_type"));
         String positionSide = text(pre == null ? intent.get("position_side") : pre.get("position_side"));
         String exchangeSide = text(pre == null ? intent.get("exchange_side") : pre.get("exchange_side"));
@@ -129,7 +130,7 @@ public class StrategyOrderIntentService {
             || order.getStrategyInstanceId() != null && !instanceId.equals(order.getStrategyInstanceId())
             || order.getPositionSide() != null && !("BOTH".equalsIgnoreCase(order.getPositionSide())
                 || positionSide.equalsIgnoreCase(order.getPositionSide()))
-            || order.getReduceOnly() != null && order.getReduceOnly() != "CLOSE".equals(role)
+            || !protectionChild && order.getReduceOnly() != null && order.getReduceOnly() != "CLOSE".equals(role)
             || !expectedExchangeSide(positionSide, role).equals(side)) {
             throw new IllegalStateException("恢复订单与不可变策略意图的策略、方向、角色或持仓周期冲突");
         }
@@ -159,6 +160,16 @@ public class StrategyOrderIntentService {
             || !Objects.equals(stringValue(intent.get("client_order_id")), order.getClientOrderId())
             || !Objects.equals(stringValue(intent.get("position_cycle_key")), cycleKey)) {
             throw new IllegalStateException("恢复订单的不可变策略订单意图与预派发来源冲突");
+        }
+
+        if (protectionChild) {
+            // An exact hedge-side BUY/SHORT or SELL/LONG child can legitimately carry Binance reduceOnly=false.
+            // Do not rewrite the venue flag or bypass the durable algo-to-child binding.
+            if (pre != null || !Objects.equals(order.getCredentialId(), credentialId) || !"CLOSE".equals(role)
+                || mapper.countVerifiedTerminalProtectionChild(order.getId()) != 1) {
+                throw new IllegalStateException("保护子订单缺少已核实的终态 Algo 绑定，不得恢复成交归属");
+            }
+            return true;
         }
 
         boolean reduceOnly = "CLOSE".equals(role);

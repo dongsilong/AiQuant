@@ -93,12 +93,12 @@ public class StrategyRuntimeExecutionRecoveryService {
      */
     public void requestReconciliation(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, boolean immediate) {
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.isClosed()) {
                 return;
             }
             if (immediate) {
-                runtime.nextReconcileAt = 0L;
-            } else if (System.currentTimeMillis() < runtime.nextReconcileAt) {
+                runtime.clearReconciliationBackoff();
+            } else if (System.currentTimeMillis() < runtime.nextReconcileAt()) {
                 return;
             }
             runtime.requestReconciliation();
@@ -112,10 +112,10 @@ public class StrategyRuntimeExecutionRecoveryService {
                     do {
                         runtime.clearReconciliationRequest();
                         reconcilePosition(callbacks, runtime);
-                    } while (!runtime.closed && runtime.isReconciliationRequested() && System.currentTimeMillis() >= runtime.nextReconcileAt);
+                    } while (!runtime.isClosed() && runtime.isReconciliationRequested() && System.currentTimeMillis() >= runtime.nextReconcileAt());
                 } finally {
                     runtime.finishReconciliation();
-                    if (!runtime.closed && runtime.isReconciliationRequested()) {
+                    if (!runtime.isClosed() && runtime.isReconciliationRequested()) {
                         requestReconciliation(callbacks, runtime);
                     }
                 }
@@ -125,9 +125,9 @@ public class StrategyRuntimeExecutionRecoveryService {
             // Executor 已关闭时不在这里递归重试，保留请求标志供存活期监督/事件恢复。
             runtime.finishReconciliation();
             synchronized (runtime) {
-                if (!runtime.closed) {
+                if (!runtime.isClosed()) {
                     runtime.requestReconciliation();
-                    runtime.nextReconcileAt = Math.max(runtime.nextReconcileAt, System.currentTimeMillis() + 5_000L);
+                    runtime.scheduleReconciliationAt(Math.max(runtime.nextReconcileAt(), System.currentTimeMillis() + 5_000L));
                 }
             }
             log.warn("策略对账任务未能提交，已释放对账占用标志 instanceId={} credentialId={} symbol={} executorShutdown={}",
@@ -144,26 +144,26 @@ public class StrategyRuntimeExecutionRecoveryService {
         long now = System.currentTimeMillis();
         long retryAt;
         synchronized (runtime) {
-            if (runtime.closed || runtime.isExitCoordinating()) {
+            if (runtime.isClosed() || runtime.isExitCoordinating()) {
                 return;
             }
-            if (runtime.nextReconcileAt <= now) {
-                runtime.nextReconcileAt = now + 5_000L;
+            if (runtime.nextReconcileAt() <= now) {
+                runtime.scheduleReconciliationAt(now + 5_000L);
             }
-            retryAt = runtime.nextReconcileAt;
+            retryAt = runtime.nextReconcileAt();
         }
         // Add a small margin so the callback cannot run before requestReconciliation's throttle expires.
         long delayMillis = Math.max(1L, retryAt - now) + 25L;
         log.debug("策略持仓核验/恢复尚未解除开仓阻断，安排自动重试 instanceId={} credentialId={} symbol={} runMode={} reason={} retryAfterMillis={}",
             runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(),
-            runtime.positionReconciliationBlockReason, delayMillis);
+            runtime.positionReconciliationBlockReason(), delayMillis);
         try {
             // 定时等待使用默认延迟调度器；到期后再由 requestReconciliation 提交到 callbacks.executor()。
             // 若直接把 callbacks.executor() 作为 delayedExecutor 的目标，目标执行器在延迟期间关闭时，
             // 拒绝发生在异步触发阶段，外层 try/catch 捕获不到。
             java.util.concurrent.CompletableFuture.delayedExecutor(delayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
                 .execute(() -> {
-                    if (!runtime.closed) {
+                    if (!runtime.isClosed()) {
                         requestReconciliation(callbacks, runtime);
                     }
                 });
@@ -191,11 +191,10 @@ public class StrategyRuntimeExecutionRecoveryService {
         long finalLeaseCheckMs = 0L;
         long phaseStartedAt;
         synchronized (runtime) {
-            if (runtime.closed || runtime.isExitCoordinating()) {
+            if (runtime.isClosed() || runtime.isExitCoordinating()) {
                 return;
             }
-            runtime.positionReconciling = true;
-            runtime.positionReconciliationBlockReason = "IN_PROGRESS";
+            runtime.beginPositionReconciliation();
         }
         try {
             phaseStartedAt = System.nanoTime();
@@ -203,16 +202,16 @@ public class StrategyRuntimeExecutionRecoveryService {
             pendingExecutionMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             if (pendingExecution) {
                 synchronized (runtime) {
-                    runtime.positionReconciliationBlockReason = "PENDING_EXECUTION";
-                    if (!runtime.closed && runtime.position != null) {
+                    runtime.recordReconciliationBlockReason("PENDING_EXECUTION");
+                    if (!runtime.isClosed() && runtime.position != null) {
                         protectionService.ensureHardStop(callbacks, runtime);
                     }
                     // UNKNOWN 长时间未决时逐步拉长只读核查间隔，降低 REST 限流压力；
                     // 最长 30 秒仍持续核查，期间继续保留开仓阻断和已有持仓保护。
-                    if (!runtime.closed) {
+                    if (!runtime.isClosed()) {
                         int confirmations = runtime.state == null || runtime.state.getPendingNotFoundConfirmations() == null
                             ? 0 : runtime.state.getPendingNotFoundConfirmations();
-                        runtime.nextReconcileAt = System.currentTimeMillis() + pendingExecutionRetryDelayMillis(confirmations);
+                        runtime.scheduleReconciliationAt(System.currentTimeMillis() + pendingExecutionRetryDelayMillis(confirmations));
                     }
                 }
                 return;
@@ -221,7 +220,7 @@ public class StrategyRuntimeExecutionRecoveryService {
             boolean protectionCleanupPending = protectionService.retryProtectionCleanupIfNeeded(callbacks, runtime);
             protectionCleanupMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             if (protectionCleanupPending) {
-                runtime.positionReconciliationBlockReason = "PROTECTION_CLEANUP_PENDING";
+                runtime.recordReconciliationBlockReason("PROTECTION_CLEANUP_PENDING");
                 return;
             }
             QuantStrategyPositionState expectedState;
@@ -230,12 +229,12 @@ public class StrategyRuntimeExecutionRecoveryService {
             QuantPosition expectedPosition;
             BigDecimal expectedQuantity;
             synchronized (runtime) {
-                if (runtime.closed) {
+                if (runtime.isClosed()) {
                     return;
                 }
                 if (runtime.hasPendingAction()) {
-                    runtime.positionReconciliationBlockReason = "PENDING_ACTION";
-                    runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                    runtime.recordReconciliationBlockReason("PENDING_ACTION");
+                    runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                     runtime.requestReconciliation();
                     return;
                 }
@@ -249,8 +248,8 @@ public class StrategyRuntimeExecutionRecoveryService {
             boolean leaseAcquired = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
             leaseAcquireMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             if (!leaseAcquired) {
-                runtime.positionReconciliationBlockReason = "STRATEGY_LEASE_NOT_HELD";
-                runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                runtime.recordReconciliationBlockReason("STRATEGY_LEASE_NOT_HELD");
+                runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                 log.warn("策略持仓核验因租约未确认而延期 instanceId={} credentialId={} symbol={} retryAfterSeconds=5",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
                 return;
@@ -265,11 +264,11 @@ public class StrategyRuntimeExecutionRecoveryService {
                     .filter(snapshot -> snapshot != null && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())).toList();
             accountSnapshotMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             synchronized (runtime) {
-                if (runtime.closed) {
+                if (runtime.isClosed()) {
                     return;
                 }
                 if (runtime.isExitCoordinating() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : PendingExecutionSnapshot.from(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
-                    runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
+                    runtime.recordReconciliationBlockReason("RUNTIME_STATE_CHANGED_DURING_SNAPSHOT");
                     runtime.requestReconciliation();
                     return;
                 }
@@ -279,14 +278,14 @@ public class StrategyRuntimeExecutionRecoveryService {
             stateQueryMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             if (positionService.hasStateVersionChanged(expectedState, latestState)) {
                 synchronized (runtime) {
-                    if (!runtime.closed) {
+                    if (!runtime.isClosed()) {
                         if (runtime.state == expectedState) {
                             positionService.replaceRuntimeStatePreservingExtrema(runtime, latestState);
                         }
-                        runtime.stateRefreshRequired = true;
-                        runtime.positionReconciliationBlockReason = "STATE_CHANGED_DURING_RECONCILIATION";
+                        runtime.requireStateRefresh();
+                        runtime.recordReconciliationBlockReason("STATE_CHANGED_DURING_RECONCILIATION");
                         // 持久化状态在本次核验期间发生变化；退避后重新读取，避免连续发起快照请求。
-                        runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                        runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                         runtime.requestReconciliation();
                     }
                 }
@@ -295,8 +294,8 @@ public class StrategyRuntimeExecutionRecoveryService {
             QuantPosition refreshed = positionFactsReader.loadReconciledPosition(runtime.credential.getRunMode(), runtime.credential.getId(), runtime.symbol.getSymbol(), baseline);
             if (StrategyRuntimePositionService.isExternalPosition(runtime, refreshed)) {
                 runtime.invalidatePositionFacts();
-                runtime.positionReconciliationBlockReason = "EXTERNAL_SYMBOL_POSITION";
-                runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                runtime.recordReconciliationBlockReason("EXTERNAL_SYMBOL_POSITION");
+                runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                 return;
             }
             BigDecimal firstExecuted = null;
@@ -318,16 +317,16 @@ public class StrategyRuntimeExecutionRecoveryService {
             finalLeaseCheckMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
             synchronized (runtime) {
                 if (runtime.isExitCoordinating() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ? null : PendingExecutionSnapshot.from(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
-                    runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_SNAPSHOT";
+                    runtime.recordReconciliationBlockReason("RUNTIME_STATE_CHANGED_DURING_SNAPSHOT");
                     runtime.requestReconciliation();
                     return;
                 }
-                if (runtime.closed) {
+                if (runtime.isClosed()) {
                     return;
                 }
                 if (!leaseHeld) {
-                    runtime.positionReconciliationBlockReason = "STRATEGY_LEASE_LOST_AFTER_SNAPSHOT";
-                    runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                    runtime.recordReconciliationBlockReason("STRATEGY_LEASE_LOST_AFTER_SNAPSHOT");
+                    runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                     log.warn("策略持仓核验快照完成后租约未确认，保持开仓阻断 instanceId={} credentialId={} symbol={} retryAfterSeconds=5",
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
                     return;
@@ -380,15 +379,15 @@ public class StrategyRuntimeExecutionRecoveryService {
                     // 清理失败时改用 protectionCleanupPending 独立阻断开新仓，不再锁住 state。
                     // 先持久化本次确认空仓所在 K 线的封锁，再清理保护单或释放恢复状态。
                     // 全账户快照可能已把状态标记为待封锁，而运行时本地尚无旧持仓对象。
-                    positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                    positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
                     boolean flatPositionConfirmed = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                         || snapshots != null && snapshots.stream().allMatch(snapshot -> snapshot != null
                             && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
                             && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                     if (!flatPositionConfirmed) {
                         runtime.protectionCleanupPending = true;
-                        runtime.positionReconciliationBlockReason = "EXCHANGE_FLAT_SNAPSHOT_INCOMPLETE";
-                        runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                        runtime.recordReconciliationBlockReason("EXCHANGE_FLAT_SNAPSHOT_INCOMPLETE");
+                        runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                         log.warn("交易所空仓快照不完整，保留策略恢复状态并等待重试 instanceId={} symbol={} state={}",
                             runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getStatus());
                         return;
@@ -481,33 +480,33 @@ public class StrategyRuntimeExecutionRecoveryService {
                     || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                     || "PROTECTION_CLEANUP".equals(runtime.state.getStatus())
                     || runtime.protectionCleanupPending);
-            runtime.nextReconcileAt = recoveryStillRequired ? System.currentTimeMillis() + 5_000L : 0L;
+            runtime.scheduleReconciliationAt(recoveryStillRequired ? System.currentTimeMillis() + 5_000L : 0L);
             if (runtime.instance.getLastError() != null && runtime.instance.getLastError().startsWith("Binance REST 请求排队")) {
                 runtime.instance.setLastError("");
                 instanceMapper.updateById(runtime.instance);
             }
-            runtime.positionReconciliationBlockReason = recoveryStillRequired ? "RECOVERY_OR_PROTECTION_STILL_REQUIRED" : "COMPLETE";
+            runtime.recordReconciliationBlockReason(recoveryStillRequired ? "RECOVERY_OR_PROTECTION_STILL_REQUIRED" : "COMPLETE");
             reconciliationCompleted = true;
         } catch (TradingReconciliationService.SnapshotSupersededException ex) {
-            runtime.positionReconciliationBlockReason = "SNAPSHOT_SUPERSEDED";
-            runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+            runtime.recordReconciliationBlockReason("SNAPSHOT_SUPERSEDED");
+            runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
             log.debug("较早发起的交易对持仓快照已被新快照取代，等待后续对账 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
         } catch (ProtectionExecutionPendingException ex) {
             // Binance 已报告保护单正在触发或成交尚未完成；这是等待成交/持仓事实收敛的暂态，不记作运行错误。
             runtime.invalidatePositionFacts();
-            runtime.positionReconciliationBlockReason = "PROTECTION_EXECUTION_PENDING";
-            runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+            runtime.recordReconciliationBlockReason("PROTECTION_EXECUTION_PENDING");
+            runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
             log.debug("保护单执行事实尚未收敛，保持决策阻断并等待重核 instanceId={} symbol={} runMode={} retryAfterSeconds=5", runtime.instance.getId(),
                 runtime.symbol.getSymbol(), runtime.credential.getRunMode());
         } catch (RuntimeException ex) {
-            runtime.positionReconciliationBlockReason = "RECONCILIATION_ERROR:" + ex.getClass().getSimpleName();
+            runtime.recordReconciliationBlockReason("RECONCILIATION_ERROR:" + ex.getClass().getSimpleName());
             boolean stateConflict = containsMessage(ex, "策略持仓状态乐观锁冲突");
             log.warn("策略持仓事实核实失败 instanceId={} credentialId={} symbol={} runMode={} elapsedMs={} error={}", runtime.instance.getId(), runtime.credential.getId(),
                 runtime.symbol.getSymbol(), runtime.credential.getRunMode(), java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - reconcileStartedAt), ex.getMessage());
             if (stateConflict) {
                 QuantStrategyPositionState latestState = stateService.findByInstance(runtime.instance.getId());
                 synchronized (runtime) {
-                    if (!runtime.closed) {
+                    if (!runtime.isClosed()) {
                         if (latestState != null) {
                             positionService.replaceRuntimeStatePreservingExtrema(runtime, latestState);
                         } else if (runtime.state != null) {
@@ -518,14 +517,14 @@ public class StrategyRuntimeExecutionRecoveryService {
                             runtime.state.setUnsafeRecovery(true);
                         }
                         // 先刷新持久化状态，再退避重试，避免乐观锁冲突时在同一工作线程内热循环。
-                        runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+                        runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                         runtime.requestReconciliation();
                     }
                 }
             }
             if (!stateConflict) {
                 long exchangeRetryDelay = exchangeRetryAfterMillis(ex);
-                runtime.nextReconcileAt = System.currentTimeMillis() + Math.max(5_000L, exchangeRetryDelay);
+                runtime.scheduleReconciliationAt(System.currentTimeMillis() + Math.max(5_000L, exchangeRetryDelay));
             }
             positionService.recordError(runtime.instance, ex);
         } finally {
@@ -533,11 +532,11 @@ public class StrategyRuntimeExecutionRecoveryService {
                 boolean positionFactsStillCurrent = positionFactsInvalidationGeneration == runtime.positionFactsGeneration();
                 if (reconciliationCompleted && !positionFactsStillCurrent) {
                     reconciliationCompleted = false;
-                    runtime.positionReconciliationBlockReason = "POSITION_FACTS_INVALIDATED_DURING_RECONCILIATION";
+                    runtime.recordReconciliationBlockReason("POSITION_FACTS_INVALIDATED_DURING_RECONCILIATION");
                 }
-                runtime.positionReconciling = false;
+                runtime.finishPositionReconciliation();
                 if (reconciliationCompleted) {
-                    runtime.stateRefreshRequired = false;
+                    runtime.completeStateRefresh();
                     runtime.markPositionFactsVerified();
                     String entryReadiness;
                     if (runtime.position != null) {
@@ -561,13 +560,13 @@ public class StrategyRuntimeExecutionRecoveryService {
                 log.warn("策略持仓核实阶段耗时偏高 instanceId={} credentialId={} symbol={} runMode={} totalMs={} pendingExecutionMs={} protectionCleanupMs={} leaseAcquireMs={} baselineQueryMs={} accountSnapshotMs={} stateQueryMs={} firstTakeProfitQueryMs={} finalLeaseCheckMs={} completed={} blockReason={} positionFactsReady={}",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getRunMode(), totalElapsedMs,
                     pendingExecutionMs, protectionCleanupMs, leaseAcquireMs, baselineQueryMs, accountSnapshotMs, stateQueryMs,
-                    firstTakeProfitQueryMs, finalLeaseCheckMs, reconciliationCompleted, runtime.positionReconciliationBlockReason, runtime.isPositionFactsReady());
+                    firstTakeProfitQueryMs, finalLeaseCheckMs, reconciliationCompleted, runtime.positionReconciliationBlockReason(), runtime.isPositionFactsReady());
             }
             if (reconciliationCompleted) {
                 schedulePositionFactsRefresh(callbacks, runtime, runtime.positionFactsVerifiedAt());
                 protectionService.warmEntryProtectionCleanupIfReady(callbacks, runtime);
             }
-            if (!reconciliationCompleted || "RECOVERY_OR_PROTECTION_STILL_REQUIRED".equals(runtime.positionReconciliationBlockReason)) {
+            if (!reconciliationCompleted || "RECOVERY_OR_PROTECTION_STILL_REQUIRED".equals(runtime.positionReconciliationBlockReason())) {
                 scheduleReconciliationRetry(callbacks, runtime);
             }
         }
@@ -582,7 +581,7 @@ public class StrategyRuntimeExecutionRecoveryService {
         long refreshAfterMillis = Math.max(1_000L, maxAgeMillis - Math.min(10_000L, maxAgeMillis / 4));
         java.util.concurrent.CompletableFuture.delayedExecutor(refreshAfterMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
             .execute(() -> {
-                if (!runtime.closed && runtime.isPositionFactsReady() && runtime.positionFactsVerifiedAt() == verifiedAt) {
+                if (!runtime.isClosed() && runtime.isPositionFactsReady() && runtime.positionFactsVerifiedAt() == verifiedAt) {
                     log.debug("策略账户持仓事实即将过期，提前触发核验 instanceId={} credentialId={} symbol={}",
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
                     requestReconciliation(callbacks, runtime);
@@ -639,7 +638,7 @@ public class StrategyRuntimeExecutionRecoveryService {
         PendingExecutionSnapshot expectedPending;
         String expectedDirection;
         synchronized (runtime) {
-            if (runtime.closed || !runtime.hasPendingAction()) {
+            if (runtime.isClosed() || !runtime.hasPendingAction()) {
                 return false;
             }
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
@@ -751,7 +750,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 && StrategyPendingOrderFacts.hasExactOrderIdentity(order, runtime.symbol.getSymbol(), orderId, clientOrderId)) {
                 boolean leaseAcquired;
                 synchronized (runtime) {
-                    if (runtime.closed || runtime.state != expectedState
+                    if (runtime.isClosed() || runtime.state != expectedState
                         || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))
                         || cancelPartialOpen && !StrategyRuntimeProtectionService.shouldRecoverUnprotectedPartialOpen(runtime)) {
                         runtime.requestReconciliation();
@@ -1052,7 +1051,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 }
             }
             synchronized (runtime) {
-                if (runtime.closed || runtime.state != expectedState || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))) {
+                if (runtime.isClosed() || runtime.state != expectedState || !Objects.equals(expectedPending, PendingExecutionSnapshot.from(runtime.state))) {
                     runtime.requestReconciliation();
                     return true;
                 }
@@ -1341,7 +1340,7 @@ public class StrategyRuntimeExecutionRecoveryService {
         if ("OPEN".equals(runtime.state.getPendingAction())) {
             if (closedOpenProven) {
                 // 成交归属已确认，保护单清理失败时只保留保护恢复来源。
-                positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
                 positionService.updateOtherRecoveryState(runtime.state, false, false);
                 if (protectionCleanupService.cancelStaleProtection(runtime)) {
                     stateService.markClosedClearingOtherRecovery(runtime.state);
@@ -1637,7 +1636,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 concurrentProtectionFill = closeFill.concurrentProtectionFill();
             }
             if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
             }
         } else {
             if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {

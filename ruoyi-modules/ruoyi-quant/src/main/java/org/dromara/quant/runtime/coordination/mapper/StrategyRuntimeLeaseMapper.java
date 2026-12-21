@@ -3,6 +3,8 @@ package org.dromara.quant.runtime.coordination.mapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * MySQL 原子策略租约。TRADE 按账户+交易对互斥，COMPUTE 按账户+策略+交易对互斥。
  */
@@ -24,7 +26,7 @@ public interface StrategyRuntimeLeaseMapper {
                       @Param("scopeStrategyId") Long scopeStrategyId, @Param("ownerToken") String ownerToken,
                       @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
 
-    Long countActiveInstance(@Param("instanceId") Long instanceId);
+    List<Long> findActiveInstanceIds(@Param("instanceIds") List<Long> instanceIds);
 
     Long countRunningInstance(@Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,
                               @Param("credentialId") Long credentialId);

@@ -12,6 +12,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -197,6 +198,7 @@ class OpenCapacityServiceTest {
     void openingCoordinatorRollsBackCapacityWhenRealRoundCasRejectsDispatch() throws Exception {
         Fixture f = fixture(2, 2);
         var source = Objects.requireNonNull(f.jdbc.getDataSource());
+        f.jdbc.execute("DROP TABLE quant_strategy_hedge_round");
         f.jdbc.execute("""
             CREATE TABLE quant_strategy_hedge_round (
                 id BIGINT PRIMARY KEY,
@@ -660,6 +662,125 @@ class OpenCapacityServiceTest {
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='retry'", String.class));
     }
 
+    @Test
+    void newHedgeSignalReusesCapacityOnlyAfterBothPreviousLegsAreProvenClosed() {
+        Fixture f = fixture(2, 2);
+        reserveOldHedgeRound(f, "0", "CLOSED");
+
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "fresh-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "fresh-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RELEASED'", Integer.class));
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
+    @Test
+    void closedLongCannotReleaseTheShortReservationWhileShortRecoveryIsPending() {
+        Fixture f = fixture(2, 2);
+        reserveOldHedgeRound(f, "1", "CLOSED");
+        f.first.releaseClosedForInstance(1L, 100L, "BTCUSDT", List.of());
+
+        assertEquals("RELEASED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='old-long'", String.class));
+        assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='old-short'", String.class));
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "fresh-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "fresh-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+        assertTrue(blocked.signalInvalid());
+    }
+
+    @Test
+    void terminalShortExecutionCannotBorrowClosedFactsFromAnotherRound() {
+        Fixture f = fixture(2, 2);
+        reserveOldHedgeRound(f, "0", "CLOSED");
+        f.jdbc.update("UPDATE quant_strategy_hedge_round SET short_idempotency_key='another-short' WHERE id=20");
+        f.first.releaseClosedForInstance(1L, 100L, "BTCUSDT", List.of());
+
+        assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='old-short'", String.class));
+    }
+
+    private void reserveOldHedgeRound(Fixture f, String shortRecovery, String shortLegStatus) {
+        f.jdbc.update("UPDATE quant_strategy SET plugin_code='dual_hedge_slope' WHERE id=10");
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "old-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "old-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'old-long','CONFIRMED','FILLED'),(1,'old-short','RECOVERED','FILLED')");
+        f.jdbc.update("INSERT INTO quant_strategy_instance VALUES(100,10,1,1000)");
+        f.jdbc.update("INSERT INTO quant_strategy_hedge_round VALUES(20,1,10,100,'BTCUSDT','old-long','old-short','CLOSED',?,501,502)", shortLegStatus);
+        f.jdbc.update("""
+            INSERT INTO quant_strategy_position_state
+                (instance_id,status,position_qty,direction,updated_at,recovery_required,unsafe_recovery,leg_key,position_id,position_cycle_key)
+            VALUES (100,'CLOSED',0,'LONG',TIMESTAMPADD(SECOND,1,CURRENT_TIMESTAMP),'0','0','LONG',501,'previous-long'),
+                   (100,'CLOSED',0,'SHORT',TIMESTAMPADD(SECOND,1,CURRENT_TIMESTAMP),?,'0','SHORT',502,'previous-short')
+            """, shortRecovery);
+    }
+
+    @Test
+    void hedgeCoordinatorReleasesPreviousSlotsBeforeReplacingClosedStates() {
+        Fixture f = fixture(2, 2);
+        reserveOldHedgeRound(f, "0", "CLOSED");
+        var round = new org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound();
+        round.setId(21L);
+        round.setCredentialId(1L);
+        round.setStrategyId(10L);
+        round.setInstanceId(100L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        round.setLongIdempotencyKey("fresh-long");
+        round.setShortIdempotencyKey("fresh-short");
+        round.setLongClientOrderId("fresh-long");
+        round.setShortClientOrderId("fresh-short");
+        round.setVersion(4);
+        round.setReferencePrice(BigDecimal.TEN);
+        round.setLeverage(1);
+        round.setTargetMarginPerLeg(BigDecimal.TEN);
+        round.setStrategyParamsSnapshot("{}");
+
+        var rounds = mock(org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService.class);
+        var positions = mock(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionStateService.class);
+        var executions = mock(org.dromara.quant.execution.ExecutionRecordService.class);
+        org.mockito.Mockito.when(rounds.findByIdForUpdate(21L)).thenReturn(round);
+        org.mockito.Mockito.when(executions.tryCreateReservedOpen(
+            org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(10L), org.mockito.ArgumentMatchers.eq(100L),
+            org.mockito.ArgumentMatchers.eq("BTCUSDT"), org.mockito.ArgumentMatchers.any(BigDecimal.class),
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+            .thenAnswer(call -> new org.dromara.quant.execution.domain.QuantExecutionRecord());
+
+        org.mockito.Mockito.doAnswer(call -> {
+            String leg = call.getArgument(1);
+            f.jdbc.update("UPDATE quant_strategy_position_state SET status='OPEN_PENDING' WHERE instance_id=100 AND leg_key=?", leg);
+            return null;
+        }).when(positions).prepareHedgeLegOpen(
+            org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any(BigDecimal.class), org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.ArgumentMatchers.eq(1), org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.ArgumentMatchers.eq("{}"));
+        var coordinator = new org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, executions, rounds, positions);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
+        var preparation = prepared(true);
+        transaction.executeWithoutResult(status -> coordinator.reserveAndBeginDispatch(21L, 4,
+            frozenHedgeCommand("BUY", "LONG", "fresh-long", preparation.rule()), BigDecimal.TEN,
+            frozenHedgeCommand("SELL", "SHORT", "fresh-short", preparation.rule()), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), preparation));
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RELEASED'", Integer.class));
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_state WHERE status='OPEN_PENDING'", Integer.class));
+        org.mockito.Mockito.verify(rounds).beginOpeningDispatch(21L, 4);
+    }
+
+    private static OpenPositionCommand frozenHedgeCommand(String side, String direction, String id, ExchangeGateway.SymbolRule rule) {
+        return new OpenPositionCommand(1L, 10L, 100L, null, "BTCUSDT", side, "MARKET", BigDecimal.ONE,
+            BigDecimal.TEN, direction, id, "TESTNET", rule, 1, "ISOLATED", null, BigDecimal.TEN,
+            Instant.now().plusSeconds(60), Instant.now(), null, null,
+            new OpenPositionCommand.ExecutionRuleSnapshot(rule.marketStepSize(), rule.marketMinQuantity(),
+                rule.marketMaxQuantity(), rule.minNotional()));
+    }
+
     private Fixture fixture(int accountLimit, int strategyLimit) {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
@@ -671,7 +792,9 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-            "TIMESTAMP, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1))");
+            "TIMESTAMP, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1), " +
+            "leg_key VARCHAR(8) DEFAULT 'SINGLE', position_id BIGINT, position_cycle_key VARCHAR(36))");
+        jdbc.execute("CREATE TABLE quant_strategy_hedge_round (id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), long_idempotency_key VARCHAR(160), short_idempotency_key VARCHAR(160), long_leg_status VARCHAR(32), short_leg_status VARCHAR(32), long_position_id BIGINT, short_position_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
             "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at TIMESTAMP, updated_at TIMESTAMP, PRIMARY KEY(credential_id,idempotency_key)" +

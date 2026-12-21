@@ -1,7 +1,6 @@
 package org.dromara.quant.runtime.internal;
 
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.decision.DecisionLogCursor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -11,7 +10,6 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.market.RuntimeDecisionState;
 import org.dromara.quant.runtime.protection.RuntimeProtectionState;
 import org.dromara.quant.runtime.telemetry.RuntimeTelemetryState;
-import org.dromara.quant.runtime.telemetry.SlopeContextSnapshot;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -28,7 +26,6 @@ import java.util.concurrent.locks.ReentrantLock;
  * 仅供 runtime 内部服务共享，状态所有权及同步方式由原运行时编排流程维护。
  */
 public final class ActiveRuntime {
-    public final DecisionLogCursor decisionLogCursor = new DecisionLogCursor();
     public final RuntimeDecisionState decision = new RuntimeDecisionState();
     public final RuntimeProtectionState protection = new RuntimeProtectionState();
     public final RuntimeTelemetryState telemetry = new RuntimeTelemetryState();
@@ -59,15 +56,15 @@ public final class ActiveRuntime {
     /** 串行化交易对暂停操作与完整开仓决策/派单流程。 */
     public final Object entryDispatchLock = new Object();
     /** 单个交易对运行开关；关闭时只禁止新开仓，不停止已有持仓管理。 */
-    public volatile boolean runtimeEnabled = true;
+    private volatile boolean runtimeEnabled = true;
     /** 仅保存经数据库核验的租约 epoch 和保守有效期；行情路径只读该快照。 */
     private volatile StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot;
     /**
      * FIXED: 仅保护模式；策略/凭证/交易对停用但仍有未平仓持仓时为 true。
      */
-    public volatile boolean protectionOnly;
+    private volatile boolean protectionOnly;
     /** 开仓专用初始化失败时保留持仓管理，待下次监督成功准备后解除开仓阻断。 */
-    public volatile boolean entrySetupBlocked;
+    private volatile boolean entrySetupBlocked;
     /**
      * 当前策略运行实例定义。
      */
@@ -99,12 +96,11 @@ public final class ActiveRuntime {
     /**
      * 当前 Runtime 持有的行情订阅句柄。
      */
-    public volatile AutoCloseable subscription;
-    public volatile AutoCloseable entryMaSubscription;
-    public volatile AutoCloseable userSubscription;
-    public volatile java.util.concurrent.Future<?> protectionTask;
-    public volatile java.util.concurrent.Future<?> manualCloseTask;
-    public volatile java.util.concurrent.Future<?> exitTask;
+    private volatile AutoCloseable subscription;
+    private volatile AutoCloseable entryMaSubscription;
+    private volatile AutoCloseable userSubscription;
+    private volatile java.util.concurrent.Future<?> manualCloseTask;
+    private volatile java.util.concurrent.Future<?> exitTask;
     public ExchangeGateway.SymbolRule protectionRule;
     private BigDecimal exitWindowHigh;
     private BigDecimal exitWindowLow;
@@ -113,35 +109,26 @@ public final class ActiveRuntime {
     public boolean maximumReturnRatePersistencePending;
     public boolean extremaPriceEventPending;
     /** 状态版本竞争后的重载屏障；行情仍接收，核实完成前不得按旧状态决策。 */
-    public volatile boolean stateRefreshRequired;
-    public volatile boolean positionReconciling;
+    private volatile boolean stateRefreshRequired;
+    private volatile boolean positionReconciling;
     private volatile boolean positionFactsReady;
     /** Invalidates an in-flight reconciliation when a newer private-stream or state-conflict fact arrives. */
     private final java.util.concurrent.atomic.AtomicLong positionFactsInvalidationGeneration = new java.util.concurrent.atomic.AtomicLong();
     /** 最近一次未完成的持仓核验阶段，用于解释开仓门控并安排独立重试。 */
-    public volatile String positionReconciliationBlockReason = "NOT_STARTED";
+    private volatile String positionReconciliationBlockReason = "NOT_STARTED";
     private volatile long positionFactsVerifiedAt;
     public volatile boolean protectionDegraded;
     public boolean partialOpenProtectionVerified;
-    public final Object slopeTelemetryLock = new Object();
-    public volatile SlopeContextSnapshot latestSlopeContext;
-    // 健康回调直接关闭决策，不能等待普通行情队列的断线通知。
-    public volatile boolean marketStreamReady;
-    /** 最近收到的共享行情流状态事件，仅用于解释决策门禁，不参与健康判定。 */
-    public volatile String marketStreamStatus = "UNKNOWN";
-    public volatile long nextReconcileAt;
+    private volatile long nextReconcileAt;
+
     /**
      * 最近一次参与开仓判断的 K 线开始时间。
      */
-    public volatile Instant lastEvaluatedKlineOpenTime;
-    /**
-     * 当前行情流是否健康。
-     */
-    public volatile boolean marketHealthy;
+    private volatile Instant lastEvaluatedKlineOpenTime;
     /**
      * 组件/Runtime 是否已经关闭。
      */
-    public volatile boolean closed;
+    private volatile boolean closed;
 
 
     /**
@@ -181,6 +168,9 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
     public void updateKline(ExchangeGateway.Kline kline, Instant eventTime) {
         market.updateKline(kline);
         market.lastKlineEventAt = eventTime;
+        if (kline != null) {
+            lastEvaluatedKlineOpenTime = kline.openTime();
+        }
     }
 
     /**
@@ -222,6 +212,123 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
         leaseRenewing.set(false);
     }
 
+    public boolean isClosed() {
+        return closed;
+    }
+
+    public void markClosed() {
+        closed = true;
+    }
+
+    public boolean isRuntimeEnabled() {
+        return runtimeEnabled;
+    }
+
+    public void setRuntimeEnabled(boolean enabled) {
+        runtimeEnabled = enabled;
+    }
+
+    public boolean isProtectionOnly() {
+        return protectionOnly;
+    }
+
+    public void setProtectionOnly(boolean enabled) {
+        protectionOnly = enabled;
+    }
+
+    public void enterProtectionOnlyMode() {
+        runtimeEnabled = false;
+        protectionOnly = true;
+    }
+
+    public boolean isEntrySetupBlocked() {
+        return entrySetupBlocked;
+    }
+
+    public void markEntrySetupReady() {
+        entrySetupBlocked = false;
+    }
+
+    public void blockEntrySetup() {
+        entrySetupBlocked = true;
+    }
+
+    public long nextReconcileAt() {
+        return nextReconcileAt;
+    }
+
+    public void clearReconciliationBackoff() {
+        nextReconcileAt = 0L;
+    }
+
+    public void scheduleReconciliationAt(long retryAt) {
+        nextReconcileAt = retryAt;
+    }
+
+    public void beginPositionReconciliation() {
+        positionReconciling = true;
+        positionReconciliationBlockReason = "IN_PROGRESS";
+    }
+
+    public void finishPositionReconciliation() {
+        positionReconciling = false;
+    }
+
+    public boolean isPositionReconciling() {
+        return positionReconciling;
+    }
+
+    public void recordReconciliationBlockReason(String reason) {
+        positionReconciliationBlockReason = reason;
+    }
+
+    public String positionReconciliationBlockReason() {
+        return positionReconciliationBlockReason;
+    }
+
+    public Instant lastEvaluatedKlineOpenTime() {
+        return lastEvaluatedKlineOpenTime;
+    }
+
+    public void registerMarketSubscription(AutoCloseable handle) {
+        subscription = handle;
+    }
+
+    public void registerUserSubscription(AutoCloseable handle) {
+        userSubscription = handle;
+    }
+
+    public void registerEntryMaSubscription(AutoCloseable handle) {
+        entryMaSubscription = handle;
+    }
+
+    public boolean hasEntryMaSubscription() {
+        return entryMaSubscription != null;
+    }
+
+    // The caller holds the runtime monitor, as for subscription registration.
+    public void closeEntryMaSubscription() {
+        closeSubscription(entryMaSubscription);
+        entryMaSubscription = null;
+    }
+
+    public void closeSubscriptions() {
+        closeSubscription(subscription);
+        subscription = null;
+        closeEntryMaSubscription();
+        closeSubscription(userSubscription);
+        userSubscription = null;
+    }
+
+    private static void closeSubscription(AutoCloseable handle) {
+        if (handle != null) {
+            try {
+                handle.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     public boolean isExitCoordinating() {
         return exitCoordinating.get();
     }
@@ -232,6 +339,34 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
 
     public void finishExit() {
         exitCoordinating.set(false);
+    }
+
+    public java.util.concurrent.Future<?> manualCloseTask() {
+        return manualCloseTask;
+    }
+
+    public void publishManualCloseTask(java.util.concurrent.Future<?> task) {
+        manualCloseTask = task;
+    }
+
+    public java.util.concurrent.Future<?> exitTask() {
+        return exitTask;
+    }
+
+    public void publishExitTask(java.util.concurrent.Future<?> task) {
+        exitTask = task;
+    }
+
+    public boolean isStateRefreshRequired() {
+        return stateRefreshRequired;
+    }
+
+    public void requireStateRefresh() {
+        stateRefreshRequired = true;
+    }
+
+    public void completeStateRefresh() {
+        stateRefreshRequired = false;
     }
 
     public boolean tryBeginReconciliation() {

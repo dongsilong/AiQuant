@@ -95,9 +95,6 @@ public record ConfirmedCloseExecution(
         } else {
             throw new IllegalArgumentException("未知平仓事实来源");
         }
-        if (source != Source.EXTERNAL_POSITION_SNAPSHOT && "PAPER".equalsIgnoreCase(runMode) != (source == Source.PAPER_SETTLEMENT)) {
-            throw new IllegalArgumentException("平仓事实来源与运行模式不匹配");
-        }
     }
 
     public enum Source {

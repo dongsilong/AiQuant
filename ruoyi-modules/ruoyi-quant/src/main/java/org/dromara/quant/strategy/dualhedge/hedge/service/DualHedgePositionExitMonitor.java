@@ -103,7 +103,8 @@ public class DualHedgePositionExitMonitor {
         }
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
             roi, maximum, firstTakeProfitTriggered, state.getPositionQty(), remainingFirstTakeProfitQty);
-        if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
+        // First TP belongs to the exchange Algo; only a proven immediate-trigger rejection may enqueue the local fallback.
+        if (decision.action() != DualHedgeExitEvaluator.Action.CLOSE_ALL) {
             return;
         }
         BigDecimal trailingProtectionRoi = exitEvaluator.protectionRoi(maximum, firstTakeProfitTriggered);
@@ -124,8 +125,7 @@ public class DualHedgePositionExitMonitor {
         if (round == null) {
             return;
         }
-        String action = decision.action() == DualHedgeExitEvaluator.Action.CLOSE_HALF
-            ? "FIRST_TAKE_PROFIT" : "CLOSE";
+        String action = "CLOSE";
         String identity = "dh-exit:" + UUID.randomUUID();
         try {
             closeService.beginLegClose(round.getId(), legKey, state.getPositionId(),

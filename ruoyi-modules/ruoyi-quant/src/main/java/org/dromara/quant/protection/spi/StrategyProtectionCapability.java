@@ -42,6 +42,8 @@ public interface StrategyProtectionCapability {
 
     boolean isHardStopWorking(Long credentialId, QuantPosition position);
 
+    boolean isStrategyProtectionWorking(Long credentialId, QuantPosition position, String protectionType, boolean live);
+
     /** 清理并核实重复的活动硬止损；未确认唯一安全状态时返回 false。 */
     boolean reconcileDuplicateHardStops(Long credentialId, QuantPosition position, boolean live);
 
@@ -59,7 +61,18 @@ public interface StrategyProtectionCapability {
 
     boolean quiesceCycleProtections(Long credentialId, QuantPosition position);
 
+    /** 仅撤销已绑定到精准双向持仓、方向和周期的本系统保护委托。 */
+    boolean quiesceHedgeStopCloseProtections(Long credentialId, Long positionId, String cycleKey, String symbol, String positionSide);
+
+    enum HedgeFirstProfitQuiescence { NONE, QUIESCED, PENDING }
+
+    HedgeFirstProfitQuiescence quiesceHedgeFirstTakeProfit(Long credentialId, Long positionId, String cycleKey, String symbol, String positionSide);
+
     BigDecimal firstTakeProfitExecutedQuantity(Long credentialId, QuantPosition position);
+
+    /** Verify already-accounted native TESTNET fills cover the exchange-normalized target exactly. */
+    boolean provesRoundedNativeHedgeFirstTakeProfit(Long credentialId, QuantPosition position,
+        LocalDateTime openedAt, BigDecimal initialQuantity, BigDecimal frozenTarget, BigDecimal accounted);
 
     boolean isFirstTakeProfitFilled(Long credentialId, QuantPosition position, BigDecimal initialQuantity);
 

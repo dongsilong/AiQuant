@@ -107,4 +107,20 @@ WHERE p.strategy_id IS NULL
             AND owner.strategy_id <> #{strategyId}
       )
   )]]></select>
+    <select id="ownerPlugin" resultType="string" timeout="3"><![CDATA[
+SELECT s.plugin_code FROM quant_protection_order p JOIN quant_strategy s ON s.id=p.strategy_id WHERE p.id=#{id}
+]]></select>
+    <select id="countOpenDualHedgeOwner" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_protection_order p
+JOIN quant_strategy_instance i ON i.id=p.strategy_instance_id AND i.strategy_id=p.strategy_id AND i.credential_id=p.credential_id
+JOIN quant_strategy_position_state ps ON ps.instance_id=i.id AND ps.position_id=p.position_id
+  AND ps.position_cycle_key=p.position_cycle_key AND ps.leg_key=p.position_side AND ps.direction=p.position_side
+JOIN quant_position q ON q.id=p.position_id AND q.credential_id=p.credential_id AND q.symbol=p.symbol AND q.position_side=p.position_side
+WHERE p.id=#{id} AND ps.status='OPEN' AND ps.pending_action IS NULL
+  AND ps.first_take_profit_triggered='0' AND ps.position_qty=ABS(q.quantity)
+  AND ps.position_qty>=p.quantity AND p.quantity>0
+  AND ps.other_recovery_required='0' AND ps.other_unsafe_recovery='0'
+  AND ps.unsafe_recovery='0' AND ps.protection_unsafe_recovery='0'
+  AND (ps.recovery_required='0' OR ps.protection_recovery_required='1')
+]]></select>
 </mapper>

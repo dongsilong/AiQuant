@@ -282,6 +282,35 @@ class DualHedgePositionStateServiceTest {
     }
 
     @Test
+    void addsOnlyExactExchangeFirstProfitToPreviouslySettledLocalFirstProfit() {
+        var state = new QuantStrategyPositionState();
+        state.setId(15L);
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(95L);
+        state.setPositionCycleKey("long-cycle");
+        state.setStatus("OPEN");
+        state.setVersion(8);
+        state.setInitialPositionQty(new BigDecimal("2"));
+        state.setPositionQty(new BigDecimal("1.8"));
+        state.setFirstTakeProfitTargetQty(BigDecimal.ONE);
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.2"));
+        state.setFirstTakeProfitLocalExecutedQty(new BigDecimal("0.2"));
+        when(commonStateService.findByInstanceForUpdate(7L, "LONG")).thenReturn(state);
+        when(mapper.reconcileProtectionTriggeredClose(eq(15L), eq(7L), eq("LONG"), eq(95L), eq("long-cycle"), eq(8),
+            eq("OPEN"), eq(new BigDecimal("1.8")), isNull(), isNull(), isNull(), eq(BigDecimal.ONE),
+            eq(new BigDecimal("1.0")), eq(true), any())).thenReturn(1);
+
+        var recovered = service.reconcileProtectionTriggeredClose(7L, "LONG", 95L, "long-cycle", "OPEN",
+            new BigDecimal("1.8"), 8, null, null, null, BigDecimal.ONE, new BigDecimal("0.8"));
+
+        assertEquals(new BigDecimal("1.0"), recovered.getFirstTakeProfitExecutedQty());
+        assertEquals(new BigDecimal("0.2"), recovered.getFirstTakeProfitLocalExecutedQty());
+        assertTrue(recovered.getFirstTakeProfitTriggered());
+    }
+
+    @Test
     void rejectsProtectionTriggeredCloseWhenAnotherRecoverySourceIsActive() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setId(15L);

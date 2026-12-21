@@ -25,6 +25,24 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class QuantTradeNotificationServiceTest {
     @Test
+    void emailBacklogDoesNotQueueSystemDeliveryAndDuplicateWakeDoesNotEnqueueAgain() {
+        var mapper = mock(QuantNotificationMapper.class);
+        var system = mock(TaskExecutor.class);
+        var mail = mock(TaskExecutor.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), system);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "mailExecutor", mail);
+        var email = new QuantNotificationEventOutboxConverter.OutboxReady(101L, "EMAIL");
+        service.onOutboxReady(email);
+        service.onOutboxReady(email);
+        verify(mail).execute(any(Runnable.class));
+        verifyNoInteractions(system);
+        service.onOutboxReady(new QuantNotificationEventOutboxConverter.OutboxReady(102L, "SYSTEM"));
+        verify(system).execute(any(Runnable.class));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void strategyCloseFactTaskReusesStableExecutionEventKeyOnReplay() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-close-idempotency-test"), QuantNotification.class);
@@ -104,7 +122,16 @@ class QuantTradeNotificationServiceTest {
         when(mapper.claim(anyLong(), anyString(), any())).thenReturn(1);
         when(mapper.claim(eq((long) "EMAIL".hashCode()), anyString(), any())).thenReturn(0);
 
-        service.notifyOpen(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, 5, BigDecimal.ONE, "test");
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.notifyOpen(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, 5, BigDecimal.ONE, "test");
+            verify(mapper, times(2)).insert(any(QuantNotification.class));
+            verifyNoInteractions(executor);
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, times(2)).insert(rows.capture());

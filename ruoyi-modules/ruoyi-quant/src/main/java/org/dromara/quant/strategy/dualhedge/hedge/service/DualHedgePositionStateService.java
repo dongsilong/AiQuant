@@ -24,6 +24,24 @@ public class DualHedgePositionStateService {
     private final StrategyPositionStateService positionStateService;
     private final QuantStrategyHedgePositionStateMapper mapper;
 
+    /** Trusted caller verifies the exact native child and exchange quantity rule before this CAS. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean completeRoundedNativeFirstTakeProfit(QuantStrategyPositionState state) {
+        if (state == null || state.getId() == null || state.getInstanceId() == null || state.getPositionId() == null
+            || state.getVersion() == null || !("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getFirstTakeProfitExecutedQty() == null || state.getFirstTakeProfitExecutedQty().signum() <= 0
+            || state.getFirstTakeProfitTargetQty() == null
+            || state.getFirstTakeProfitTargetQty().compareTo(state.getFirstTakeProfitExecutedQty()) <= 0) {
+            return false;
+        }
+        return mapper.completeRoundedNativeFirstTakeProfit(state.getId(), state.getInstanceId(), state.getLegKey(),
+            state.getPositionId(), state.getPositionCycleKey(), state.getVersion(), state.getPositionQty(),
+            state.getFirstTakeProfitTargetQty(), state.getFirstTakeProfitExecutedQty(),
+            LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) == 1;
+    }
+
     private static String normalizeLegKey(String legKey) {
         if (!"LONG".equals(legKey) && !"SHORT".equals(legKey)) {
             throw new IllegalArgumentException("不支持的双腿持仓身份: " + legKey);
@@ -88,6 +106,7 @@ public class DualHedgePositionStateService {
         state.setFrozenSymbolStopLossRatio(null);
         state.setFirstTakeProfitTargetQty(null);
         state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
+        state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
         state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
         state.setStatus("OPEN_PENDING");
         state.setDirection(normalizedLegKey);
@@ -273,8 +292,18 @@ public class DualHedgePositionStateService {
             Long positionId, String cycleKey, String expectedStatus, BigDecimal expectedPositionQty,
             Integer expectedVersion, String pendingAction, String pendingIdempotencyKey,
             String pendingClientOrderId, BigDecimal remainingQuantity) {
+        return reconcileProtectionTriggeredClose(instanceId, legKey, positionId, cycleKey, expectedStatus, expectedPositionQty,
+            expectedVersion, pendingAction, pendingIdempotencyKey, pendingClientOrderId, remainingQuantity, BigDecimal.ZERO);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState reconcileProtectionTriggeredClose(Long instanceId, String legKey,
+            Long positionId, String cycleKey, String expectedStatus, BigDecimal expectedPositionQty,
+            Integer expectedVersion, String pendingAction, String pendingIdempotencyKey,
+            String pendingClientOrderId, BigDecimal remainingQuantity, BigDecimal exchangeFirstTakeProfitQuantity) {
         String normalizedLegKey = normalizeLegKey(legKey);
-        if (instanceId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+        if (exchangeFirstTakeProfitQuantity == null || exchangeFirstTakeProfitQuantity.signum() < 0
+            || instanceId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
             || !java.util.Set.of("OPEN", "CLOSED", "EXIT_PENDING").contains(expectedStatus)
             || expectedPositionQty == null || expectedPositionQty.signum() < 0 || expectedVersion == null
             || remainingQuantity == null || remainingQuantity.signum() < 0
@@ -306,6 +335,19 @@ public class DualHedgePositionStateService {
         }
         BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
             ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+        // Legacy hedge cycles stored only local TP; freeze that amount before adding native Algo fills.
+        BigDecimal localFirst = state.getFirstTakeProfitLocalExecutedQty() == null
+            ? firstTakeProfitExecuted : state.getFirstTakeProfitLocalExecutedQty();
+        if (exchangeFirstTakeProfitQuantity.signum() > 0) {
+            BigDecimal proven = localFirst.add(exchangeFirstTakeProfitQuantity);
+            if (localFirst.signum() < 0 || proven.compareTo(firstTakeProfitExecuted) < 0
+                || state.getFirstTakeProfitTargetQty() == null || proven.compareTo(state.getFirstTakeProfitTargetQty()) > 0
+                || state.getInitialPositionQty() == null
+                || proven.compareTo(state.getInitialPositionQty().subtract(remainingQuantity)) > 0) {
+                throw new IllegalStateException("交易所首次止盈成交不能与本地首止盈及剩余数量精确匹配");
+            }
+            firstTakeProfitExecuted = proven;
+        }
         boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
             || state.getFirstTakeProfitTargetQty() != null
                 && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
@@ -319,6 +361,7 @@ public class DualHedgePositionStateService {
         state.setStatus(remainingQuantity.signum() == 0 ? "CLOSED" : "OPEN");
         state.setPositionQty(remainingQuantity);
         state.setFirstTakeProfitExecutedQty(firstTakeProfitExecuted);
+        state.setFirstTakeProfitLocalExecutedQty(localFirst);
         state.setFirstTakeProfitTriggered(firstTakeProfitTriggered);
         state.setPendingAction(null);
         state.setPendingIdempotencyKey(null);

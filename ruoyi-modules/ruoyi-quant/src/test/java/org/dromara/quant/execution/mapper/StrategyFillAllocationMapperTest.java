@@ -30,7 +30,7 @@ class StrategyFillAllocationMapperTest {
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
               position_side VARCHAR(8), fill_role VARCHAR(8), position_cycle_key VARCHAR(64),
-              allocated_qty DECIMAL(20,10) NOT NULL
+              allocated_qty DECIMAL(20,10) NOT NULL, exchange_order_id BIGINT
             )
             """);
         jdbc.update("""
@@ -69,7 +69,7 @@ class StrategyFillAllocationMapperTest {
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
               position_side VARCHAR(8), fill_role VARCHAR(8), position_cycle_key VARCHAR(64),
-              allocated_qty DECIMAL(20,10) NOT NULL
+              allocated_qty DECIMAL(20,10) NOT NULL, exchange_order_id BIGINT
             )
             """);
         jdbc.update("""
@@ -82,6 +82,10 @@ class StrategyFillAllocationMapperTest {
               (1,'BTCUSDT',2,3,'LONG','OPEN','cycle-b',100),
               (1,'BTCUSDT',2,3,'SHORT','OPEN','cycle-a',200)
             """);
+        jdbc.execute("""
+            CREATE TABLE quant_order (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, idempotency_key VARCHAR(160))
+            """);
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET exchange_order_id=42 WHERE fill_role='CLOSE'");
 
         var configuration = new Configuration();
         configuration.addMapper(StrategyFillAllocationMapper.class);

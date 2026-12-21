@@ -97,7 +97,7 @@ public class StrategyRuntimeExecutionService {
         String claimToken = UUID.randomUUID().toString();
         QuantExecutionRecord record;
         synchronized (runtime) {
-            if (runtime.closed || runtime.stateRefreshRequired || runtime.positionReconciling
+            if (runtime.isClosed() || runtime.isStateRefreshRequired() || runtime.isPositionReconciling()
                 || runtime.protection.isSyncing() || !runtime.isPositionFactsReady() || runtime.position == null || runtime.state == null
                 || !runtime.tryBeginExit()) {
                 return false;
@@ -128,7 +128,7 @@ public class StrategyRuntimeExecutionService {
             try {
                 // Keep submission and Future publication under the Runtime monitor.
                 // runtime shutdown must observe and drain this task before releasing its lease.
-                runtime.manualCloseTask = callbacks.executor().submit(() -> executeReservedManualClose(callbacks, runtime, record, claimToken));
+                runtime.publishManualCloseTask(callbacks.executor().submit(() -> executeReservedManualClose(callbacks, runtime, record, claimToken)));
                 return true;
             } catch (java.util.concurrent.RejectedExecutionException ex) {
                 runtime.finishExit();
@@ -174,7 +174,7 @@ public class StrategyRuntimeExecutionService {
             QuantPosition reservedPosition;
             QuantStrategyPositionState reservedState;
             synchronized (runtime) {
-                if (runtime.closed || runtime.state == null || runtime.position == null
+                if (runtime.isClosed() || runtime.state == null || runtime.position == null
                     || !Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
                     || !Objects.equals(runtime.state.getPositionId(), record.getPositionId())
                     || !Objects.equals(runtime.state.getPendingIdempotencyKey(), record.getIdempotencyKey())
@@ -245,7 +245,7 @@ public class StrategyRuntimeExecutionService {
                 && executionRecordService.failReservedManualClose(latest, claimToken,
                     "人工平仓派发前核验失败，命令未发送: " + ex.getClass().getSimpleName());
             synchronized (runtime) {
-                if (!runtime.closed && runtime.state != null
+                if (!runtime.isClosed() && runtime.state != null
                     && Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
                     && Objects.equals(runtime.state.getPendingIdempotencyKey(), record.getIdempotencyKey())) {
                     if (latest != null && "FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
@@ -312,7 +312,7 @@ public class StrategyRuntimeExecutionService {
                 context == null ? null : context.currentPrice());
             decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context).eventKey(org.dromara.quant.decision.TradeDecisionLogRepository.executionKey(runtime.credential.getId(),
  executionKey)).recordType("EXECUTION").operation(operation).direction(direction).quantity(quantity).margin(margin).status(paperFill ? "FILLED" : status).reasonCode(reasonCode).reason(logReason).idempotencyKey(executionKey).orderId(result == null ? null : result.orderId()).clientOrderId(result == null ? null : result.clientOrderId()).tradeTime(paperFill ? Instant.now() : null).build());
-            runtime.decisionLogCursor.reset();
+            runtime.decision.resetDecisionLogCursor();
         } catch (RuntimeException ignored) { /* 日志不能影响交易。 */ }
     }
 
@@ -355,7 +355,7 @@ public class StrategyRuntimeExecutionService {
                     context.direction(), context.currentPrice(), context.eventTime(), Instant.now(), evaluated.getFirst().reason());
             }
             String cycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
-            runtime.exitTask = callbacks.executor().submit(() -> {
+            runtime.publishExitTask(callbacks.executor().submit(() -> {
                 var finished = new java.util.concurrent.CountDownLatch(1);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
                 Thread heartbeat = Thread.ofVirtual().name("quant-exit-lease").start(() -> {
@@ -377,7 +377,7 @@ public class StrategyRuntimeExecutionService {
                         && !"HARD_STOP_LOSS".equals(evaluated.getFirst().type())) {
                         Thread.sleep(Math.max(0, properties.getProtection().getConfirmationWaitMillis()));
                     }
-                    java.util.concurrent.Future<?> inFlightProtection = runtime.protectionTask;
+                    java.util.concurrent.Future<?> inFlightProtection = runtime.protection.currentTask();
                     // 紧急整仓退出不等待保护同步任务；进入本路径前已确认保护同步不在执行中，或由明确触发/拒绝事实接管。
                     if (inFlightProtection != null && !forceHardStop) {
                         try {
@@ -388,7 +388,7 @@ public class StrategyRuntimeExecutionService {
                         }
                     }
                     synchronized (runtime) {
-                        if (runtime.closed || runtime.state == null || !Objects.equals(cycle, runtime.state.getPositionCycleKey()) || runtime.hasPendingAction() || runtime.position == null) {
+                        if (runtime.isClosed() || runtime.state == null || !Objects.equals(cycle, runtime.state.getPositionCycleKey()) || runtime.hasPendingAction() || runtime.position == null) {
                             return;
                         }
                     }
@@ -403,7 +403,7 @@ public class StrategyRuntimeExecutionService {
                     String pendingAction = null;
                     Long pendingOrderId = null;
                     synchronized (runtime) {
-                        if (!runtime.closed && runtime.state != null) {
+                        if (!runtime.isClosed() && runtime.state != null) {
                             runtime.state.setOtherRecoveryRequired(true);
                             runtime.state.setRecoveryRequired(true);
                             stateService.save(runtime.state);
@@ -418,7 +418,7 @@ public class StrategyRuntimeExecutionService {
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingAction, pendingOrderId, ex.getMessage());
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
-                        if (!runtime.closed && runtime.state != null) {
+                        if (!runtime.isClosed() && runtime.state != null) {
                             runtime.state.setOtherRecoveryRequired(true);
                             runtime.state.setRecoveryRequired(true);
                             // 普通订单结果未知由执行路径保留 unsafe；等待保护核实或明确未发送的失败不能否定持仓归属。
@@ -454,13 +454,13 @@ public class StrategyRuntimeExecutionService {
                         }
                         runtime.clearExitWindow();
                         runtime.finishExit();
-                        if (!runtime.closed && runtime.position != null && !runtime.hasPendingAction()) {
+                        if (!runtime.isClosed() && runtime.position != null && !runtime.hasPendingAction()) {
                             protectionService.requestProtectionSync(callbacks, runtime, true);
                         }
                     }
                     callbacks.reconcile(runtime);
                 }
-            });
+            }));
         }
     }
 

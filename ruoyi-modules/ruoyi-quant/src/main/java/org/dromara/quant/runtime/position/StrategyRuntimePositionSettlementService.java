@@ -81,7 +81,7 @@ public class StrategyRuntimePositionSettlementService {
         if (before == null || closedQuantity == null || closedQuantity.signum() <= 0) {
             return;
         }
-        blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+        blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
         if (decisionLogs == null) {
             return;
         }
@@ -94,7 +94,7 @@ public class StrategyRuntimePositionSettlementService {
 
     /** 持仓减少已由交易所事实确认后，持久化封锁发生减少的账户/交易对 K 线。 */
     public void blockCloseCandle(ActiveRuntime runtime, Instant klineOpenTime) {
-        Instant candle = klineOpenTime == null ? runtime.lastEvaluatedKlineOpenTime : klineOpenTime;
+        Instant candle = klineOpenTime == null ? runtime.lastEvaluatedKlineOpenTime() : klineOpenTime;
         if (candle == null) {
             throw new IllegalStateException("无法确认平仓所属 K 线，禁止解除账户交易对开仓封锁");
         }
@@ -104,7 +104,7 @@ public class StrategyRuntimePositionSettlementService {
     public void blockCloseCandleAtExchangeTime(ActiveRuntime runtime, Instant exchangeTime) {
         Instant candleOpen = StrategyRuntimeCalculations.klineOpenAt(exchangeTime, runtime.strategySymbol.getIntervalCode());
         if (candleOpen == null) {
-            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
             log.warn("成交时间或策略K线周期无法映射到所属K线，已封锁最近已观察K线 instanceId={} symbol={} exchangeTime={} interval={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
                 exchangeTime, runtime.strategySymbol.getIntervalCode());
             return;
@@ -128,8 +128,8 @@ public class StrategyRuntimePositionSettlementService {
             }
         }
         blockCloseCandle(runtime, fallbackKlineOpen);
-        if (!Objects.equals(fallbackKlineOpen, runtime.lastEvaluatedKlineOpenTime)) {
-            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+        if (!Objects.equals(fallbackKlineOpen, runtime.lastEvaluatedKlineOpenTime())) {
+            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
         }
     }
 }

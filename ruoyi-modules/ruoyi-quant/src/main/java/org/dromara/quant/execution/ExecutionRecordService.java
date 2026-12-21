@@ -16,6 +16,7 @@ import java.time.ZoneOffset;
 @RequiredArgsConstructor
 @Service
 public class ExecutionRecordService {
+    public static final String CLOSE_PROTECTION_RECHECK_PREFIX = "CLOSE_PROTECTION_RECHECK:";
     private static final String VERIFIED_ABSENCE_PREFIX = "VERIFIED_ABSENCE_PENDING:";
     private static final String VERIFIED_CLOSE_ABSENCE_PREFIX = "VERIFIED_CLOSE_ABSENCE:";
 
@@ -562,6 +563,11 @@ public class ExecutionRecordService {
             entity.setErrorMessage(reason);
             entity.setUpdatedAt(now);
         }
+    }
+
+    public static boolean requiresProtectionRecheck(QuantExecutionRecord record) {
+        return record != null && "CLOSE".equals(record.getOperationType()) && "FAILED".equals(record.getExecutionStatus())
+            && record.getErrorMessage() != null && record.getErrorMessage().startsWith(CLOSE_PROTECTION_RECHECK_PREFIX);
     }
 
     /**

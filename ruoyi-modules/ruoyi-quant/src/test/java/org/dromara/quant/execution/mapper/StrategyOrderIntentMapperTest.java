@@ -90,6 +90,7 @@ class StrategyOrderIntentMapperTest {
             "jdbc:h2:mem:strategy_order_intent_recovery_" + UUID.randomUUID()
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.LiveOrderDispatcherTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_order (
               id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT,

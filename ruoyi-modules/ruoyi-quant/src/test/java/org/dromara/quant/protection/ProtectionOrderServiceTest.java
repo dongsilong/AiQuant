@@ -25,6 +25,25 @@ import static org.mockito.Mockito.*;
 
 @org.junit.jupiter.api.Tag("dev")
 class ProtectionOrderServiceTest {
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"SELL,99,0,true", "BUY,101,0,true", "SELL,101,0,false", "SELL,99,2500,false",
+        "SELL,99,-500,false"})
+    void hardStopPreflightRequiresFreshMarkCrossingInTheCorrectDirection(String side, String mark, long ageMs, boolean crossed) {
+        var request = new ExchangeGateway.ProtectionOrderRequest(
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"), "BTCUSDT", side,
+            "BUY".equals(side) ? "SHORT" : "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("100"), "id", true, "MARK_PRICE");
+        when(gateway.queryMarkPriceForProtection("TESTNET", "BTCUSDT")).thenReturn(new ExchangeGateway.PriceSnapshot(
+            "BTCUSDT", new BigDecimal("123"), new BigDecimal(mark), java.time.Instant.now().minusMillis(ageMs)));
+        if (crossed) {
+            assertThrows(ProtectionOrderService.HardStopAlreadyCrossedException.class,
+                () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "verifyHardStopNotAlreadyCrossed", request));
+        } else {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "verifyHardStopNotAlreadyCrossed", request));
+        }
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantProtectionOrderMapper mapper = mock(QuantProtectionOrderMapper.class);
     private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
@@ -66,6 +85,33 @@ class ProtectionOrderServiceTest {
         }).when(mapper).insert(any(QuantProtectionOrder.class));
         when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
         when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(1);
+    }
+
+    @Test
+    void roundedNativeHedgeFirstTakeProfitRejectsWrongMarketStepOrMissingChildProof() {
+        var testnet = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        when(execution.requireExchangeCredential(1L)).thenReturn(testnet);
+        position.setCredentialId(1L);
+        position.setProtectionCycleKey("exact-cycle");
+        position.setQuantity(new BigDecimal("21033"));
+        var opened = java.time.LocalDateTime.of(2026, 12, 21, 20, 50);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "tradingRuleCache", null);
+        when(gateway.queryTradingRule(testnet, "BTCUSDT")).thenReturn(
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
+                new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
+        assertFalse(service.provesRoundedNativeHedgeFirstTakeProfit(1L, position, opened, new BigDecimal("42065"),
+            new BigDecimal("21032.5"), new BigDecimal("21032")));
+        verifyNoInteractions(journal);
+
+        when(gateway.queryTradingRule(testnet, "BTCUSDT")).thenReturn(
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ONE, "TRADING"));
+        assertFalse(service.provesRoundedNativeHedgeFirstTakeProfit(1L, position, opened, new BigDecimal("42065"),
+            new BigDecimal("21032.5"), new BigDecimal("21032")));
+        verify(journal).confirmedFillSince(1L, 10L, "exact-cycle", "BTCUSDT", "LONG", opened, new BigDecimal("21032"));
+        verify(gateway, never()).placeProtectionOrder(any());
     }
 
     @Test

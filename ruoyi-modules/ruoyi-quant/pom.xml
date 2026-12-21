@@ -227,6 +227,7 @@
                                 <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
                                 <testInclude>**/ExecutionStatusTransitionTest.java</testInclude>
                                 <testInclude>**/OrderLedgerMonotonicTest.java</testInclude>
+                                <testInclude>**/LedgerChangeHubTest.java</testInclude>
                                 <testInclude>**/LiveOrderDispatcherTest.java</testInclude>
                                 <testInclude>**/LivePreDispatchIntentTest.java</testInclude>
                                 <testInclude>**/StrategyOrderAcceptanceJournalTest.java</testInclude>
@@ -243,6 +244,7 @@
                                 <testInclude>**/ConfirmedCloseExecutionTest.java</testInclude>
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
+                                <testInclude>**/QuantNotificationEventOutboxConverterTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeServiceDeletionGuardTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeRetryDelayTest.java</testInclude>

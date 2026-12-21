@@ -130,6 +130,8 @@ class ProtectionOrderJournalServiceTest {
     @Test
     void confirmedFillIncludesTerminalPartialChildExecutionButNotAnActivePartialChild() {
         var protection = local();
+        protection.setProtectionType("FIRST_TP");
+        protection.setOrderType("TAKE_PROFIT_MARKET");
         protection.setStatus("FINISHED");
         protection.setExecutedQuantity(new BigDecimal("0.4"));
         protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
@@ -157,6 +159,7 @@ class ProtectionOrderJournalServiceTest {
 
         assertNotNull(fill);
         assertEquals(0, fill.quantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(0, fill.firstTakeProfitQuantity().compareTo(new BigDecimal("0.4")));
         assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
         assertEquals(List.of(91L), fill.orderIds());
 

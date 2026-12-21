@@ -454,6 +454,40 @@ class QuantStrategyHedgeRoundServiceTest {
         assertFalse(recoverShortSql.contains("THEN 'OPEN'"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"CLOSED", "ABORTED", "SIGNAL_READY"})
+    void alreadyRecordedKlineDoesNotAttemptAnInsert(String phase) {
+        var previous = validRound();
+        previous.setId(99L);
+        previous.setStatus(phase);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(previous);
+
+        var replay = assertThrows(QuantStrategyHedgeRoundService.ExistingSignalException.class,
+            () -> service.createNewSignal(validRound()));
+
+        assertEquals(99L, replay.getRoundId());
+        assertEquals(phase, replay.getStatus());
+        verify(mapper, never()).insert(any(QuantStrategyHedgeRound.class));
+        verify(mapper, never()).selectByHedgeRoundKeyForUpdate(anyString());
+    }
+
+    @Test
+    void concurrentWinnerDoesNotReturnAsANewSignal() {
+        var requested = validRound();
+        var existing = validRound();
+        existing.setId(99L);
+        existing.setStatus("SIGNAL_READY");
+        when(mapper.selectByHedgeRoundKeyForUpdate("round-key")).thenReturn(existing);
+        doThrow(new DuplicateKeyException("concurrent insert")).when(mapper).insert(requested);
+
+        var replay = assertThrows(QuantStrategyHedgeRoundService.ExistingSignalException.class,
+            () -> service.createNewSignal(requested));
+
+        assertEquals(99L, replay.getRoundId());
+        verify(mapper).selectByHedgeRoundKey("round-key");
+        verify(mapper).selectByHedgeRoundKeyForUpdate("round-key");
+    }
+
     @Test
     void duplicateRoundKeyWithIdenticalRequestReturnsExistingRound() {
         var requested = validRound();
@@ -464,10 +498,11 @@ class QuantStrategyHedgeRoundServiceTest {
         existing.setVersion(1);
 
         doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
-        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+        when(mapper.selectByHedgeRoundKeyForUpdate("round-key")).thenReturn(existing);
 
         assertSame(existing, service.create(requested));
         verify(mapper).selectByHedgeRoundKey("round-key");
+        verify(mapper).selectByHedgeRoundKeyForUpdate("round-key");
     }
 
     @Test
@@ -488,7 +523,7 @@ class QuantStrategyHedgeRoundServiceTest {
         existing.setStrategyParamsSnapshot("stored-signal-snapshot");
 
         doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
-        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+        when(mapper.selectByHedgeRoundKeyForUpdate("round-key")).thenReturn(existing);
 
         assertSame(existing, service.create(requested));
         assertEquals("OPENING", existing.getStatus());
@@ -506,7 +541,7 @@ class QuantStrategyHedgeRoundServiceTest {
         existing.setStrategyId(88L);
 
         doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
-        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+        when(mapper.selectByHedgeRoundKeyForUpdate("round-key")).thenReturn(existing);
 
         assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
             () -> service.create(requested));
@@ -521,14 +556,14 @@ class QuantStrategyHedgeRoundServiceTest {
         active.setStatus("OPEN");
         doThrow(new DuplicateKeyException("duplicate")).when(mapper).insert(requested);
         when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(null);
-        when(mapper.findActiveByScope(2L, "BTCUSDT")).thenReturn(active);
+        when(mapper.findActiveByScopeForUpdate(2L, "BTCUSDT")).thenReturn(active);
 
         var exception = assertThrows(QuantStrategyHedgeRoundService.ActiveRoundExistsException.class,
             () -> service.create(requested));
 
         assertEquals(99L, exception.getRoundId());
         assertEquals("OPEN", exception.getStatus());
-        verify(mapper).findActiveByScope(2L, "BTCUSDT");
+        verify(mapper).findActiveByScopeForUpdate(2L, "BTCUSDT");
     }
 
     @Test

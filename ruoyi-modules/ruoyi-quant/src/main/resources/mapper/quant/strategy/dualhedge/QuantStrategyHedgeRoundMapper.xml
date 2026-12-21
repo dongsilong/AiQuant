@@ -131,6 +131,14 @@ UPDATE quant_strategy_hedge_round
     <select id="selectByHedgeRoundKey" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
 SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
 ]]></select>
+    <select id="selectByHedgeRoundKeyForUpdate" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
+SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey} FOR UPDATE
+]]></select>
+    <select id="findActiveByScopeForUpdate" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
+SELECT * FROM quant_strategy_hedge_round
+        WHERE active_scope_key = CONCAT(#{instanceId}, ':', UPPER(#{symbol}))
+        LIMIT 1 FOR UPDATE
+]]></select>
     <update id="transitionStatus"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET status = #{newStatus}, version = version + 1, updated_at = #{updatedAt}

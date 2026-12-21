@@ -148,7 +148,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     public boolean updateRuntimeExtrema(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, BigDecimal price) {
         if (runtime.state == null || runtime.position == null || price == null || price.signum() <= 0) {
-            return !runtime.stateRefreshRequired;
+            return !runtime.isStateRefreshRequired();
         }
         boolean changed = false;
         boolean priceExtremaChanged = false;
@@ -176,7 +176,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             runtime.extremaPersistencePending = true;
         }
         runtime.extremaPriceEventPending |= priceExtremaChanged;
-        if (runtime.stateRefreshRequired) {
+        if (runtime.isStateRefreshRequired()) {
             return false;
         }
         if (runtime.extremaPersistencePending) {
@@ -184,9 +184,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 stateService.save(runtime.state);
             } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
                 // 状态竞争不属于行情传输故障：保留本周期极值，暂停决策并由已有恢复线程重新取证。
-                runtime.stateRefreshRequired = true;
+                runtime.requireStateRefresh();
                 runtime.invalidatePositionFacts();
-                runtime.nextReconcileAt = 0L;
+                runtime.clearReconciliationBackoff();
                 log.warn("持仓极值保存遇到状态版本冲突，保留行情连接并等待持仓重核 instanceId={} symbol={} version={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getVersion());
                 callbacks.reconcile(runtime);

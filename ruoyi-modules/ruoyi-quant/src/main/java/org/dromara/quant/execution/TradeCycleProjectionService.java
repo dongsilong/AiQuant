@@ -30,6 +30,8 @@ public class TradeCycleProjectionService {
     private static final int SOURCE_FILL_PAGE_SIZE = 200;
     private static final int BUILD_LEASE_SECONDS = 180;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private LedgerChangeHub ledgerChanges;
     private final TradeCycleMapper mapper;
     private final TransactionTemplate transaction;
 
@@ -144,9 +146,15 @@ public class TradeCycleProjectionService {
             }
 
             Summary summary = session.finish();
-            int completed = transaction.execute(status -> mapper.completeGenerationProjection(
-                lease.credentialId(), lease.symbol(), lease.generation(), lease.dirtyVersion(), lease.token(),
-                summary.incompleteCount(), summary.inferredCount()));
+            int completed = transaction.execute(status -> {
+                int updated = mapper.completeGenerationProjection(
+                    lease.credentialId(), lease.symbol(), lease.generation(), lease.dirtyVersion(), lease.token(),
+                    summary.incompleteCount(), summary.inferredCount());
+                if (updated == 1 && ledgerChanges != null) {
+                    ledgerChanges.committed(LedgerChangeHub.Kind.HISTORY, lease.credentialId());
+                }
+                return updated;
+            });
             if (completed != 1) {
                 throw new IllegalStateException("交易周期 staging 代未能通过版本和租约 fencing，活动代保持不变");
             }

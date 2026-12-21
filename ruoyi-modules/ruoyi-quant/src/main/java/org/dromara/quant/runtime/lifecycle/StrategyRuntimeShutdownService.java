@@ -30,32 +30,15 @@ public class StrategyRuntimeShutdownService {
         java.util.concurrent.Future<?> exitTask;
         java.util.concurrent.Future<?> manualCloseTask;
         synchronized (runtime) {
-            runtime.closed = true;
+            runtime.markClosed();
             if (runtimeTelemetryService.supports(runtime.plugin)) {
                 slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
             }
-            protectionTask = runtime.protectionTask;
-            exitTask = runtime.exitTask;
-            manualCloseTask = runtime.manualCloseTask;
-            if (runtime.subscription != null) {
-                try {
-                    runtime.subscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.subscription = null;
-            }
-            if (runtime.entryMaSubscription != null) {
-                try { runtime.entryMaSubscription.close(); } catch (Exception ignored) { }
-                runtime.entryMaSubscription = null;
-            }
-            if (runtime.userSubscription != null) {
-                try {
-                    runtime.userSubscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.userSubscription = null;
-            }
+            protectionTask = runtime.protection.currentTask();
+            exitTask = runtime.exitTask();
+            manualCloseTask = runtime.manualCloseTask();
+            runtime.closeSubscriptions();
         }
         // Drain in-flight protection/exit work without the market lock. Keep renewing the
         // lease while waiting so another node cannot take over a still-running task.

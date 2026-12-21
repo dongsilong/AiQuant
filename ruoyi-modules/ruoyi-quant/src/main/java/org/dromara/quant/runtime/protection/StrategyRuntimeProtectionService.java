@@ -56,7 +56,7 @@ public class StrategyRuntimeProtectionService {
             return;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.protectionOnly || runtime.entrySetupBlocked || runtime.position != null || runtime.hasPendingAction()
+            if (runtime.isClosed() || runtime.isProtectionOnly() || runtime.isEntrySetupBlocked() || runtime.position != null || runtime.hasPendingAction()
                 || !runtime.isPositionFactsReady() || runtime.protectionCleanupPending || runtime.protectionDegraded
                 || runtime.state != null && (!"CLOSED".equals(runtime.state.getStatus())
                     || Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
@@ -78,7 +78,7 @@ public class StrategyRuntimeProtectionService {
             return true;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.isPositionFactsReady()) {
+            if (runtime.isClosed() || runtime.position != null || runtime.hasPendingAction() || !runtime.isPositionFactsReady()) {
                 return false;
             }
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot();
@@ -118,7 +118,7 @@ public class StrategyRuntimeProtectionService {
                     long epoch = cleanupLeaseSnapshot.epoch();
                     cleanupEpoch = epoch;
                     synchronized (runtime) {
-                        if (!runtime.closed) runtime.updateLeaseSnapshot(cleanupLeaseSnapshot);
+                        if (!runtime.isClosed()) runtime.updateLeaseSnapshot(cleanupLeaseSnapshot);
                     }
                     cleanupStartedAt = System.nanoTime();
                     cleaned = protectionOrderService.prepareEntryProtectionCleanup(runtime.credential.getId(), runtime.symbol.getSymbol(),
@@ -131,7 +131,7 @@ public class StrategyRuntimeProtectionService {
                     synchronized (runtime) {
                         currentGeneration = runtime.protection.entryProtectionCleanupGeneration.get();
                         currentCycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
-                        proofFailureReason = entryProtectionProofStateFailureReason(runtime.closed, runtime.position != null,
+                        proofFailureReason = entryProtectionProofStateFailureReason(runtime.isClosed(), runtime.position != null,
                             runtime.hasPendingAction(), runtime.isPositionFactsReady(), generation, currentGeneration, cycle, currentCycle);
                         if (proofFailureReason == null) {
                             try {
@@ -225,7 +225,7 @@ public class StrategyRuntimeProtectionService {
     /** 返回历史保护清理门禁的具体阻塞原因；仅读取本地状态，不触发 REST 或状态变更。 */
     public String entryProtectionBlockReason(ActiveRuntime runtime, StrategyContext context) {
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.isClosed()) {
                 return "RUNTIME_CLOSED";
             }
             if (runtime.position != null) {
@@ -414,7 +414,7 @@ public class StrategyRuntimeProtectionService {
      */
     public void requestProtectionSync(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, boolean dynamic) {
         synchronized (runtime) {
-            if (runtime.closed || runtime.stateRefreshRequired || runtime.position == null || runtime.isExitCoordinating()
+            if (runtime.isClosed() || runtime.isStateRefreshRequired() || runtime.position == null || runtime.isExitCoordinating()
                 || !contextService.hasFrozenProtectionFacts(runtime) && !(runtime.partialOpenProtectionVerified && runtime.state != null && "OPEN".equals(runtime.state.getPendingAction()))) {
                 return;
             }
@@ -428,11 +428,11 @@ public class StrategyRuntimeProtectionService {
             }
         }
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.isClosed()) {
                 runtime.protection.protectionSyncing.set(false);
                 return;
             }
-            runtime.protectionTask = callbacks.executor().submit(() -> {
+            runtime.protection.protectionTask = callbacks.executor().submit(() -> {
                 Thread heartbeat = null;
                 var finished = new java.util.concurrent.CountDownLatch(1);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
@@ -442,7 +442,7 @@ public class StrategyRuntimeProtectionService {
                         runtime.protection.protectionRequested.set(false);
                         ProtectionWork work;
                         synchronized (runtime) {
-                            if (runtime.closed || runtime.position == null) {
+                            if (runtime.isClosed() || runtime.position == null) {
                                 break;
                             }
                             QuantPosition snapshot = new QuantPosition();
@@ -470,9 +470,9 @@ public class StrategyRuntimeProtectionService {
                                     } catch (RuntimeException ex) {
                                         // 冻结落库未确认时不能派发，也不能把内存值当成已持久化；先重载以处理提交结果不明。
                                         runtime.state.setStopLossPrice(null);
-                                        runtime.stateRefreshRequired = true;
+                                        runtime.requireStateRefresh();
                                         runtime.invalidatePositionFacts();
-                                        runtime.nextReconcileAt = 0L;
+                                        runtime.clearReconciliationBackoff();
                                         callbacks.reconcile(runtime);
                                         throw ex;
                                     }
@@ -497,11 +497,11 @@ public class StrategyRuntimeProtectionService {
                             work = new ProtectionWork(runtime.credential.getId(), snapshot, runtime.state, hardStopRatio, runtime.state == null ? snapshot.getQuantity() :
                              runtime.state.getInitialPositionQty(), signals, includeDynamic, !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()), signalFailure);
                         }
-                        if (runtime.closed || !leaseHeld.get()) {
+                        if (runtime.isClosed() || !leaseHeld.get()) {
                             break;
                         }
                         if (!leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
-                            runtime.marketHealthy = false;
+                            runtime.decision.markMarketUnhealthy();
                             // The generation change did not fulfill any protection target.
                             if (work.dynamic()) runtime.protection.dynamicProtectionRequested.set(true);
                             runtime.protection.protectionRequested.set(false);
@@ -513,7 +513,7 @@ public class StrategyRuntimeProtectionService {
                                     while (!finished.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
                                         if (!leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
                                             leaseHeld.set(false);
-                                            runtime.marketHealthy = false;
+                                            runtime.decision.markMarketUnhealthy();
                                             break;
                                         }
                                     }
@@ -521,7 +521,7 @@ public class StrategyRuntimeProtectionService {
                                     Thread.currentThread().interrupt();
                                 } catch (RuntimeException ex) {
                                     leaseHeld.set(false);
-                                    runtime.marketHealthy = false;
+                                    runtime.decision.markMarketUnhealthy();
                                 }
                             });
                         }
@@ -555,7 +555,7 @@ public class StrategyRuntimeProtectionService {
                                 if (work.signalFailure() != null) {
                                     throw work.signalFailure();
                                 }
-                                if (work.dynamic() && !runtime.closed && leaseHeld.get() && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(),
+                                if (work.dynamic() && !runtime.isClosed() && leaseHeld.get() && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(),
                                  work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
                                     // 硬止损价可能已冻结；跨类型覆盖必须由保护服务精确核实实际委托，不能用重算价格提前过滤。
                                     List<ProtectionSignal> exchangeSignals = StrategyRuntimeProtectionCalculations.deduplicateExchangeProtectionSignals(work.signals(), work.position(), work.initialQuantity(),
@@ -588,7 +588,7 @@ public class StrategyRuntimeProtectionService {
                             }
                         }
                         if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
-                            runtime.marketHealthy = false;
+                            runtime.decision.markMarketUnhealthy();
                             runtime.protection.protectionRequested.set(false);
                             break;
                         }
@@ -597,8 +597,8 @@ public class StrategyRuntimeProtectionService {
                             obsolete =
                              runtime.position == null || !Objects.equals(runtime.position.getId(), work.position().getId()) || runtime.state == null || !Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey());
                             boolean current =
-                             !runtime.closed && !obsolete && runtime.state == work.state() && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
-                            if (!runtime.closed && !obsolete && work.dynamic() && (!dynamicConfirmed || failure != null || !current)) {
+                             !runtime.isClosed() && !obsolete && runtime.state == work.state() && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
+                            if (!runtime.isClosed() && !obsolete && work.dynamic() && (!dynamicConfirmed || failure != null || !current)) {
                                 // Retry through the existing reconciliation/backoff path. Do not spin the worker
                                 // or attempt dynamic exchange orders before a hard stop has been confirmed.
                                 runtime.protection.dynamicProtectionRequested.set(true);
@@ -639,7 +639,7 @@ public class StrategyRuntimeProtectionService {
                                     runtime.protectionDegraded = false;
                                     clearProtectionErrorAfterConfirmedSync(runtime);
                                 }
-                            } else if (!runtime.closed && !obsolete) {
+                            } else if (!runtime.isClosed() && !obsolete) {
                                 // 同一持仓数量改变：下一轮先挂正确保护再撤旧，不能清空全部保护。
                                 runtime.protection.protectionRequested.set(true);
                             }
@@ -650,7 +650,7 @@ public class StrategyRuntimeProtectionService {
                         if (protectionAlreadyTriggered && !obsolete) {
                             StrategyContext emergencyContext = null;
                             synchronized (runtime) {
-                                if (!runtime.closed && runtime.state != null && runtime.state == work.state() && runtime.position != null
+                                if (!runtime.isClosed() && runtime.state != null && runtime.state == work.state() && runtime.position != null
                                     && Objects.equals(runtime.position.getId(), work.position().getId())
                                     && Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey())
                                     && !runtime.hasPendingAction()) {
@@ -692,8 +692,8 @@ public class StrategyRuntimeProtectionService {
                             synchronized (runtime) {
                                 runtime.protectionCleanupPending = !cleaned;
                                 // 防止异步期间状态/持仓被另一条执行路径更新：仅处理同一状态对象且仍确认本地无持仓的情况。
-                                if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState && cleanupState != null && !runtime.hasPendingAction()) {
-                                    positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                                if (exchangeFlat && !runtime.isClosed() && runtime.position == null && runtime.state == cleanupState && cleanupState != null && !runtime.hasPendingAction()) {
+                                    positionSettlementService.blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime());
                                     stateService.markClosedPreservingRecovery(cleanupState);
                                     if (cleaned) {
                                         // 仅清除本次已完成的保护恢复来源，不能连带清除普通成交/持仓核实门禁。
@@ -724,10 +724,10 @@ public class StrategyRuntimeProtectionService {
                             }
                             callbacks.reconcile(runtime);
                         }
-                    } while (!runtime.closed && !runtime.isExitCoordinating() && runtime.protection.protectionRequested.get());
+                    } while (!runtime.isClosed() && !runtime.isExitCoordinating() && runtime.protection.protectionRequested.get());
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
-                        if (!runtime.closed) {
+                        if (!runtime.isClosed()) {
                             markProtectionDegraded(runtime, "异步保护恢复失败", ex);
                         }
                     }
@@ -749,12 +749,12 @@ public class StrategyRuntimeProtectionService {
                         }
                     }
                     runtime.protection.protectionSyncing.set(false);
-                    if (!runtime.closed && protectionSyncFailed.get()) {
+                    if (!runtime.isClosed() && protectionSyncFailed.get()) {
                         // 保护同步失败后立即触发一次账户事实核验；核验完成后沿用既有节流重试，
                         // 由 requestProtectionSync 复用原保护意图/客户端 ID 恢复 Binance 保护。
                         callbacks.reconcile(runtime);
                     }
-                    if (!runtime.closed && runtime.protection.protectionRequested.get()) {
+                    if (!runtime.isClosed() && runtime.protection.protectionRequested.get()) {
                         requestProtectionSync(callbacks, runtime, runtime.protection.dynamicProtectionRequested.get());
                     }
                 }
@@ -783,7 +783,7 @@ public class StrategyRuntimeProtectionService {
     private void scheduleHardStopFailureExit(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, QuantPosition position, QuantStrategyPositionState state) {
         long delay;
         synchronized (runtime) {
-            if (runtime.closed || runtime.position == null || runtime.state != state
+            if (runtime.isClosed() || runtime.position == null || runtime.state != state
                 || !Objects.equals(runtime.position.getId(), position.getId())
                 || !Objects.equals(runtime.state.getPositionCycleKey(), position.getProtectionCycleKey())
                 || runtime.protection.hardStopConfirmed) {
@@ -814,7 +814,7 @@ public class StrategyRuntimeProtectionService {
         boolean retryVerification = false;
         boolean reconcilePartialOpen = false;
         synchronized (runtime) {
-            if (runtime.closed || runtime.state != expectedState || runtime.position == null
+            if (runtime.isClosed() || runtime.state != expectedState || runtime.position == null
                 || !Objects.equals(runtime.position.getId(), positionId)
                 || !Objects.equals(runtime.state.getPositionCycleKey(), cycleKey) || runtime.protection.hardStopConfirmed) {
                 return;
@@ -858,7 +858,7 @@ public class StrategyRuntimeProtectionService {
         final QuantStrategyPositionState expectedState;
         final Long positionId;
         synchronized (runtime) {
-            if (runtime.closed || !runtime.protectionCleanupPending || runtime.position != null || runtime.state == null || runtime.state.getPositionId() == null || runtime.hasPendingAction()) {
+            if (runtime.isClosed() || !runtime.protectionCleanupPending || runtime.position != null || runtime.state == null || runtime.state.getPositionId() == null || runtime.hasPendingAction()) {
                 return false;
             }
             expectedState = runtime.state;
@@ -878,7 +878,7 @@ public class StrategyRuntimeProtectionService {
             return false;
         }
         synchronized (runtime) {
-            if (runtime.state == expectedState && runtime.position == null && !runtime.closed) {
+            if (runtime.state == expectedState && runtime.position == null && !runtime.isClosed()) {
                 runtime.protectionCleanupPending = !cleaned;
                 if (cleaned) {
                     runtime.state.setProtectionRecoveryRequired(false);
@@ -904,10 +904,10 @@ public class StrategyRuntimeProtectionService {
                         } else if (latestState != null) {
                             positionService.replaceRuntimeStatePreservingExtrema(runtime, latestState);
                         }
-                        runtime.stateRefreshRequired = true;
+                        runtime.requireStateRefresh();
                         runtime.invalidatePositionFacts();
                         runtime.protectionCleanupPending = true;
-                        runtime.nextReconcileAt = System.currentTimeMillis() + 1_000L;
+                        runtime.scheduleReconciliationAt(System.currentTimeMillis() + 1_000L);
                         runtime.requestReconciliation();
                         log.warn("残留保护清理状态遇到并发更新，保留开仓阻断并重新核实 instanceId={} positionId={} latestVersion={}",
                             runtime.instance.getId(), positionId, latestState == null ? null : latestState.getVersion());

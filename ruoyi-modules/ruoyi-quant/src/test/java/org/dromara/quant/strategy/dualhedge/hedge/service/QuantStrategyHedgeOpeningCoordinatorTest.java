@@ -83,6 +83,22 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
         verifyNoInteractions(executions, positions);
     }
 
+    @Test
+    void expiredSignalDoesNotModifyAnUnknownOrderEvenWithItsOriginalIdentity() {
+        var round = round();
+        round.setSignalEventTime(LocalDateTime.of(2026, 12, 21, 8, 30));
+        var record = reservedOpen();
+        record.setExecutionStatus("UNKNOWN");
+        when(rounds.findByIdForUpdate(11L)).thenReturn(round);
+        when(executions.findForUpdate(8L, "long-open")).thenReturn(record);
+
+        assertFalse(coordinator.abandonUnsentOpenForExpiredSignal(11L, "LONG",
+            round.getSignalEventTime().toInstant(java.time.ZoneOffset.UTC)));
+
+        verify(executions, never()).claimReservedOpen(any(), anyString(), any(), any());
+        verifyNoInteractions(capacity, positions);
+    }
+
     private static QuantExecutionRecord failedOpen() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(21L);

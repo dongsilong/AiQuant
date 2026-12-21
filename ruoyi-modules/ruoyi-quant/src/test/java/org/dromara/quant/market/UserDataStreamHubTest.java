@@ -46,6 +46,7 @@ class UserDataStreamHubTest {
         when(execution.toCredential(credential)).thenReturn(exchange);
         when(gateway.subscribeUserData(eq(exchange), any())).thenReturn(session);
         when(session.isConnected()).thenReturn(true);
+        when(session.startedAt()).thenReturn(Instant.now());
         doThrow(keepAliveFailure).when(session).keepAlive();
         var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
         try {
@@ -308,11 +309,14 @@ class UserDataStreamHubTest {
         var secondSession = mock(ExchangeGateway.UserDataStreamSession.class);
         when(firstSession.isConnected()).thenReturn(true);
         when(secondSession.isConnected()).thenReturn(true);
+        when(firstSession.startedAt()).thenReturn(Instant.now());
+        when(secondSession.startedAt()).thenReturn(Instant.now());
         when(gateway.subscribeUserData(eq(exchange), any())).thenReturn(firstSession, secondSession);
 
-        var ownerChecks = new java.util.concurrent.atomic.AtomicInteger();
+        var oldOwner = new java.util.concurrent.atomic.AtomicBoolean(true);
         var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
-        when(lease.owns(77L, 1L)).thenAnswer(invocation -> ownerChecks.incrementAndGet() != 3);
+        when(lease.owns(77L, 1L)).thenAnswer(invocation -> oldOwner.get());
+        when(lease.owns(77L, 2L)).thenReturn(true);
         var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
         org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
         var cleanupStarted = new java.util.concurrent.CountDownLatch(1);
@@ -329,8 +333,10 @@ class UserDataStreamHubTest {
             hub.registerLeaseOwner(77L, 1L);
             hub.subscribe(credential, ignored -> { });
 
+            oldOwner.set(false);
             var healthCheck = executor.submit(hub::healthCheck);
             assertTrue(cleanupStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            hub.registerLeaseOwner(77L, 2L);
             var replacementSubscription = executor.submit(() -> hub.subscribe(credential, ignored -> { }));
             Thread.sleep(100);
             assertFalse(replacementSubscription.isDone(),
@@ -348,7 +354,8 @@ class UserDataStreamHubTest {
             ordered.verify(balances).remove(77L);
             ordered.verify(positions).begin(eq(77L), eq(exchange), any());
             ordered.verify(balances).begin(eq(77L), eq(exchange), any());
-            ordered.verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
+            ordered.verify(gateway).subscribeUserData(eq(exchange), any());
+            verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
             verify(firstSession).close();
             verify(secondSession, never()).close();
         } finally {
@@ -444,11 +451,19 @@ class UserDataStreamHubTest {
         var newEventReceived = new CountDownLatch(1);
         try {
             hub.registerLeaseOwner(78L, 1L);
-            hub.subscribe(credential, ignored -> oldEvents.incrementAndGet());
+            hub.subscribe(credential, event -> {
+                if ("ACCOUNT_UPDATE".equals(event.eventType())) {
+                    oldEvents.incrementAndGet();
+                }
+            });
 
             hub.unregisterLeaseOwner(78L, 1L);
             hub.registerLeaseOwner(78L, 2L);
-            hub.subscribe(credential, ignored -> newEvents.incrementAndGet());
+            hub.subscribe(credential, event -> {
+                if ("ACCOUNT_UPDATE".equals(event.eventType())) {
+                    newEventReceived.countDown();
+                }
+            });
 
             var staleEvent = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{\"old\":true}");
             oldCallback.get().accept(staleEvent);
@@ -505,7 +520,7 @@ class UserDataStreamHubTest {
         org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
         var listenerEntered = new CountDownLatch(1);
         var releaseListener = new CountDownLatch(1);
-        var newEvents = new java.util.concurrent.atomic.AtomicInteger();
+        var newEventReceived = new CountDownLatch(1);
         try {
             hub.registerLeaseOwner(80L, 1L);
             hub.subscribe(credential, event -> {
@@ -553,7 +568,7 @@ class UserDataStreamHubTest {
             verify(newSession, never()).close();
 
             newCallback.get().accept(new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
-            assertEquals(1, newEvents.get());
+            assertTrue(newEventReceived.await(2, TimeUnit.SECONDS));
         } finally {
             releaseListener.countDown();
             hub.destroy();

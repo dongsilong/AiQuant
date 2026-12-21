@@ -25,7 +25,14 @@ import java.util.List;
  */
 @RequiredArgsConstructor
 @Service
-public class QuantNotificationEventRecorder {
+public class QuantNotificationEventRecorder implements org.springframework.context.ApplicationEventPublisherAware {
+    record Recorded(Long id) { }
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Override
+    public void setApplicationEventPublisher(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.events = publisher;
+    }
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
 
     private final QuantNotificationEventMapper eventMapper;
@@ -71,6 +78,9 @@ public class QuantNotificationEventRecorder {
         try {
             if (eventMapper.insert(event) != 1) {
                 throw new IllegalStateException("交易通知事件事实写入失败");
+            }
+            if (events != null && event.getId() != null) {
+                events.publishEvent(new Recorded(event.getId()));
             }
         } catch (DuplicateKeyException duplicate) {
             QuantNotificationEvent duplicateEvent = find(snapshot);

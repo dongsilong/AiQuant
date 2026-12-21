@@ -84,6 +84,27 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void closingSubscriptionsContinuesAfterOneHandleFailsAndDoesNotCloseTwice() {
+        ActiveRuntime runtime = new ActiveRuntime(mock(QuantStrategyInstance.class), mock(QuantStrategy.class),
+            mock(QuantStrategySymbol.class), mock(QuantCredential.class), mock(QuantSymbol.class),
+            mock(StrategyPlugin.class), Map.of(), new MarketRuntime());
+        List<String> closed = new ArrayList<>();
+        synchronized (runtime) {
+            runtime.registerMarketSubscription(() -> {
+                closed.add("market");
+                throw new IllegalStateException("market handle failed");
+            });
+            runtime.registerEntryMaSubscription(() -> closed.add("entry-ma"));
+            runtime.registerUserSubscription(() -> closed.add("user"));
+
+            runtime.closeSubscriptions();
+            runtime.closeSubscriptions();
+        }
+        assertEquals(List.of("market", "entry-ma", "user"), closed);
+        assertFalse(runtime.hasEntryMaSubscription());
+    }
+
+    @Test
     void protectionDegradedClearsOnlyAfterClosedPositionAndRecoveryCleanupAreConfirmed() {
         ActiveRuntime runtime = new ActiveRuntime(
             mock(QuantStrategyInstance.class),
@@ -571,11 +592,11 @@ class StrategyRuntimeSafetyTest {
             var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             var runtime = (ActiveRuntime) f.runtime;
             runtime.instance.setStatus("STOPPED");
-            runtime.protectionOnly = true;
-            runtime.runtimeEnabled = false;
+            runtime.setProtectionOnly(true);
+            runtime.setRuntimeEnabled(false);
             runtime.strategySymbol.setRuntimeEnabled(false);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", false);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", false);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", false);
             ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).market, "latestTradeEventAt", null);
             ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "nextRestProtectionPollAt", 0L);
             var priceFetched = new java.util.concurrent.atomic.AtomicBoolean();
@@ -606,8 +627,8 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var runtime = (ActiveRuntime) f.runtime;
-            runtime.marketHealthy = true;
-            runtime.marketStreamReady = true;
+            ReflectionTestUtils.setField(runtime.decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", true);
             when(((StrategyProtectionPolicy) f.plugin).usesMarkPriceProtection(anyMap())).thenReturn(true);
             var now = Instant.now();
             var trade = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("103"), null, now);
@@ -635,8 +656,8 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var runtime = (ActiveRuntime) f.runtime;
-            runtime.marketHealthy = false;
-            runtime.marketStreamReady = false;
+            ReflectionTestUtils.setField(runtime.decision, "marketHealthy", false);
+            ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", false);
             runtime.position.setMarkPrice(new BigDecimal("85")); // Stale account snapshot is not a market observation.
             when(((StrategyProtectionPolicy) f.plugin).usesMarkPriceProtection(anyMap())).thenReturn(true);
             var gateway = f.dependencies.get(ExchangeGateway.class);
@@ -659,11 +680,11 @@ class StrategyRuntimeSafetyTest {
         try {
             var runtime = (ActiveRuntime) f.runtime;
             runtime.instance.setStatus("STOPPED");
-            runtime.protectionOnly = true;
-            runtime.runtimeEnabled = false;
+            runtime.setProtectionOnly(true);
+            runtime.setRuntimeEnabled(false);
             runtime.strategySymbol.setRuntimeEnabled(false);
-            runtime.marketHealthy = true;
-            runtime.marketStreamReady = true;
+            ReflectionTestUtils.setField(runtime.decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", true);
             ReflectionTestUtils.setField(runtime.decision, "nextProtectionSyncAt", Long.MAX_VALUE);
             var gateway = f.dependencies.get(ExchangeGateway.class);
             var decision = f.dependencies.get(StrategyRuntimeDecisionService.class);
@@ -675,7 +696,7 @@ class StrategyRuntimeSafetyTest {
             verify(gateway).exchangeTimeOffsetMillis("LIVE");
             verify(f.plugin).evaluateExit(any(), anyMap());
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
-            runtime.marketHealthy = false;
+            ReflectionTestUtils.setField(runtime.decision, "marketHealthy", false);
             ReflectionTestUtils.invokeMethod(decision, "evaluate", f.callbacks(), runtime, event, start, start, start);
             verify(gateway).exchangeTimeOffsetMillis("LIVE");
             verify(f.plugin).evaluateExit(any(), anyMap());
@@ -876,8 +897,8 @@ class StrategyRuntimeSafetyTest {
         runtime.state.setInstanceId(runtime.instance.getId());
         runtime.state.setPositionId(runtime.position.getId());
         runtime.state.setPositionCycleKey("cycle-" + credentialId);
-        runtime.marketHealthy = false;
-        runtime.marketStreamReady = false;
+        ReflectionTestUtils.setField(runtime.decision, "marketHealthy", false);
+        ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", false);
         ReflectionTestUtils.setField(runtime.market, "latestTradeEventAt", null);
         ReflectionTestUtils.setField(runtime.decision, "nextRestProtectionPollAt", 0L);
         return runtime;
@@ -961,7 +982,7 @@ class StrategyRuntimeSafetyTest {
             when(instances.selectByIds(List.of(8L))).thenThrow(new IllegalStateException("database unavailable"));
 
             assertThrows(IllegalStateException.class, f.service::supervise);
-            assertFalse(runtime.closed);
+            assertFalse(runtime.isClosed());
             verify(extension, never()).retainOnly(anySet());
         } finally {
             f.service.destroy();
@@ -981,7 +1002,7 @@ class StrategyRuntimeSafetyTest {
             f.service.supervise();
             f.service.checkStaleMarketProtectionPrices();
 
-            assertTrue(runtime.closed);
+            assertTrue(runtime.isClosed());
             assertEquals("OPEN", runtime.state.getStatus());
             verify(extensionCoordinator).stopAll();
             verify(gateway, never()).queryLastTradePrice(anyString(), anyString());
@@ -1032,9 +1053,9 @@ class StrategyRuntimeSafetyTest {
 
             f.service.supervise();
 
-            assertTrue(runtime.entrySetupBlocked);
-            assertFalse(runtime.protectionOnly);
-            assertFalse(runtime.closed);
+            assertTrue(runtime.isEntrySetupBlocked());
+            assertFalse(runtime.isProtectionOnly());
+            assertFalse(runtime.isClosed());
             assertEquals("OPEN", runtime.state.getStatus());
             var gateway = f.dependencies.get(ExchangeGateway.class);
             when(gateway.queryLastTradePrice("LIVE", "BTCUSDT")).thenAnswer(call ->
@@ -1045,9 +1066,9 @@ class StrategyRuntimeSafetyTest {
 
             f.service.supervise();
 
-            assertFalse(runtime.entrySetupBlocked);
-            assertFalse(runtime.protectionOnly);
-            assertFalse(runtime.closed);
+            assertFalse(runtime.isEntrySetupBlocked());
+            assertFalse(runtime.isProtectionOnly());
+            assertFalse(runtime.isClosed());
             assertTrue(runtime.ensureEventLease());
         } finally {
             f.service.destroy();
@@ -1078,7 +1099,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ActiveRuntime runtime = (ActiveRuntime) f.runtime;
-            runtime.entrySetupBlocked = true;
+            runtime.blockEntrySetup();
             runtime.position = null;
             runtime.state.setStatus("CLOSED");
             runtime.state.setPositionQty(BigDecimal.ZERO);
@@ -1149,18 +1170,18 @@ class StrategyRuntimeSafetyTest {
             var disconnected = new ExchangeGateway.MarketEvent("DISCONNECTED", "BTCUSDT", "1m", null, null, Instant.now());
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, connected);
-            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
+            assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
             // CONNECTING also means Kline REST recovery while WS remains open.
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, recovering);
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketStreamReady"));
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, disconnected);
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, connected);
-            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
+            assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
             // CONNECTED event alone is insufficient: the independent hub health callback must also approve trading.
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketStreamReady"));
         } finally {
             f.service.destroy();
         }
@@ -1182,8 +1203,8 @@ class StrategyRuntimeSafetyTest {
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, Instant.now());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, event);
             assertEquals(new BigDecimal("102"), ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).market, "latestTradePrice"));
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketStreamReady"));
             var telemetry = f.dependencies.get(StrategySlopeTelemetryHub.class);
             verify(telemetry, atLeastOnce()).publish(any());
         } finally {
@@ -1207,8 +1228,8 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(market, "currentKline", new ExchangeGateway.Kline(open, open.plusSeconds(60), new BigDecimal("100"), new BigDecimal("103"),
                 new BigDecimal("99"), new BigDecimal("101"), BigDecimal.ONE, false));
             ReflectionTestUtils.setField(market, "previousKlineOpen", new BigDecimal("100"));
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.empty());
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
@@ -1239,8 +1260,8 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(market, "currentKline", new ExchangeGateway.Kline(open, open.plusSeconds(60), new BigDecimal("100"), new BigDecimal("103"),
                 new BigDecimal("99"), new BigDecimal("101"), BigDecimal.ONE, false));
             ReflectionTestUtils.setField(market, "previousKlineOpen", new BigDecimal("100"));
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(
                 Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")),
                 Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test-entry")));
@@ -1360,8 +1381,8 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(market, "currentKline", new ExchangeGateway.Kline(open, open.plusSeconds(60), new BigDecimal("100"), new BigDecimal("103"),
                 new BigDecimal("99"), new BigDecimal("101"), BigDecimal.ONE, false));
             ReflectionTestUtils.setField(market, "previousKlineOpen", new BigDecimal("100"));
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null,
                 Instant.now()));
@@ -1452,8 +1473,8 @@ class StrategyRuntimeSafetyTest {
         try {
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode(mode);
             ReflectionTestUtils.setField(f.runtime, "position", null);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).market, "latestTradePrice", new BigDecimal("90"));
             Instant receivedAt = Instant.now();
             var staleTrade = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("102"), null, receivedAt.minusSeconds(120), 25L, receivedAt, false);
@@ -1478,8 +1499,8 @@ class StrategyRuntimeSafetyTest {
             when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(-2_979L);
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode("LIVE");
             ReflectionTestUtils.setField(f.runtime, "position", null);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
@@ -1525,8 +1546,8 @@ class StrategyRuntimeSafetyTest {
     void newlyCreatedRuntimeMustNotAssumeMarketStreamIsReady() throws Exception {
         Fixture f = fixture();
         try {
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketStreamReady"), "LIVE and TESTNET must wait for an explicit healthy market-stream callback");
-            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"), "No trading decision is allowed before live market readiness");
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketStreamReady"), "LIVE and TESTNET must wait for an explicit healthy market-stream callback");
+            assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"), "No trading decision is allowed before live market readiness");
         } finally {
             f.service.destroy();
         }
@@ -1555,7 +1576,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var lease = f.dependencies.get(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
             when(lease.acquireOrRenewSnapshot(any(), any(), any(), any())).thenReturn(null);
 
             ((ActiveRuntime) f.runtime).updateLeaseSnapshot(null);
@@ -1567,7 +1588,7 @@ class StrategyRuntimeSafetyTest {
             }
 
             assertNull(((ActiveRuntime) f.runtime).leaseSnapshot(), "failed renewal cannot create an ownership proof");
-            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"),
+            assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"),
                 "lease renewal failure must not poison the independent public-market health state");
             assertFalse((boolean) ((ActiveRuntime) f.runtime).ensureEventLease());
             verify(lease, atLeastOnce()).acquireOrRenewSnapshot(any(), any(), any(), any());
@@ -1660,13 +1681,13 @@ class StrategyRuntimeSafetyTest {
             when(protectionTask.get(anyLong(), any(java.util.concurrent.TimeUnit.class)))
                 .thenThrow(new java.util.concurrent.TimeoutException("still running"))
                 .thenReturn(null);
-            ReflectionTestUtils.setField(f.runtime, "protectionTask", protectionTask);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).protection, "protectionTask", protectionTask);
 
             closeRuntime(f);
 
             verify(lease).acquireOrRenew(1L, 3L, "BTCUSDT", 1L);
             verify(lease).release(1L, 3L, "BTCUSDT");
-            assertTrue(((ActiveRuntime) f.runtime).closed);
+            assertTrue(((ActiveRuntime) f.runtime).isClosed());
         } finally {
             f.service.destroy();
         }
@@ -1726,12 +1747,12 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             var states = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).when(states).save(state);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             var event = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("120"), null, Instant.now());
             assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, event));
-            assertEquals(true, ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
+            assertEquals(true, ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
             assertEquals(true, ReflectionTestUtils.getField(f.runtime, "stateRefreshRequired"));
             assertEquals(false, ReflectionTestUtils.getField(f.runtime, "positionFactsReady"));
             assertEquals(new BigDecimal("120"), state.getHighestPriceSinceEntry());
@@ -1849,7 +1870,7 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
             release.countDown();
 
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
+            ((ActiveRuntime) f.runtime).protection.currentTask()
                 .get(10, java.util.concurrent.TimeUnit.SECONDS);
 
             assertTrue(quantities.size() >= 2, "数量变化后必须再次同步保护");
@@ -2152,7 +2173,7 @@ class StrategyRuntimeSafetyTest {
         when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenThrow(new IllegalStateException("timeout"));
         ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
         assertEquals("RUNNING", f.instance.getStatus(), "must retain protection supervision");
-        ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+        ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
         ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
         ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("90"), null,
             Instant.now()));
@@ -2235,7 +2256,7 @@ class StrategyRuntimeSafetyTest {
         when(execution.closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "PARTIALLY_FILLED"
             , 55L, "close"));
         when(f.plugin.evaluateExit(any(), anyMap())).thenReturn(List.of(new ExitSignal("FIRST_TAKE_PROFIT", new BigDecimal("0.5"), "test", true)));
-        ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+        ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
         ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
         ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("101"), null,
             Instant.now()));
@@ -3051,8 +3072,8 @@ class StrategyRuntimeSafetyTest {
         try {
             ActiveRuntime runtime = (ActiveRuntime) f.runtime;
             runtime.instance.setStatus("STOPPED");
-            runtime.protectionOnly = true;
-            runtime.entrySetupBlocked = true;
+            runtime.setProtectionOnly(true);
+            runtime.blockEntrySetup();
             runtime.tryBeginReconciliation();
             var persisted = new QuantStrategyPositionState();
             org.springframework.beans.BeanUtils.copyProperties(runtime.state, persisted);
@@ -3093,7 +3114,7 @@ class StrategyRuntimeSafetyTest {
 
             assertTrue(f.service.dispatchReservedManualClose(1L, 91L));
             verify(execution, timeout(2_000)).closeReservedByRuntime(eq(reservation), eq("LONG"), anyString(), eq(1L), isNull());
-            runtime.manualCloseTask.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            runtime.manualCloseTask().get(10, java.util.concurrent.TimeUnit.SECONDS);
             assertEquals("EXIT_PENDING", runtime.state.getStatus());
             assertEquals("MANUAL_CLOSE", runtime.state.getPendingAction());
             assertEquals(55L, runtime.state.getPendingOrderId());
@@ -3144,7 +3165,7 @@ class StrategyRuntimeSafetyTest {
     void staleTradePriceCannotOverrideFreshKline() throws Exception {
         Fixture f = fixture();
         try {
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             // 只设置旧价格缓存，避免过期事件触发异步持仓对账干扰本测试。
             ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).market, "latestTradePrice", new BigDecimal("90"));
@@ -3164,7 +3185,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", false);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("110"), null,
                 Instant.now()));
             verify(f.plugin, never()).evaluateExit(any(), anyMap());
@@ -3184,7 +3205,7 @@ class StrategyRuntimeSafetyTest {
             var gateway = (ExchangeGateway) f.dependencies.get(org.dromara.quant.exchange.ExchangeGateway.class);
             var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(any(), any())).thenAnswer(i -> {
-                ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
+                ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", false);
                 return BigDecimal.TEN;
             });
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, Instant.now(), false, Instant.now(), BigDecimal.ZERO,
@@ -3217,8 +3238,8 @@ class StrategyRuntimeSafetyTest {
             state.setPositionQty(BigDecimal.ZERO);
             ((QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol")).setOpenRatio(new BigDecimal("0.1"));
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
-            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             var capacity = f.dependencies.get(org.dromara.quant.risk.OpenCapacityService.class);
             when(capacity.availableBalance(any(), any())).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test slope")));
@@ -3240,8 +3261,8 @@ class StrategyRuntimeSafetyTest {
             when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(order);
             var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
             f.dependencies.replace("decisionLogs", logs);
-            ((ActiveRuntime) f.runtime).marketHealthy = true;
-            ((ActiveRuntime) f.runtime).marketStreamReady = true;
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
@@ -3320,7 +3341,7 @@ class StrategyRuntimeSafetyTest {
                 state.setPendingAction(null);
                 return null;
             }).when(states).markClosedClearingOtherRecovery(state);
-            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, Instant.now(), false, Instant.now(), BigDecimal.ZERO,
                 BigDecimal.ZERO);
@@ -3329,7 +3350,7 @@ class StrategyRuntimeSafetyTest {
             var order = inOrder(execution);
             order.verify(execution).releaseClosedOpenReservationsForRuntime(any(), any(), any(), any());
             order.verify(execution).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), any());
-            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"));
+            assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).decision, "marketHealthy"));
             assertEquals(unknown ? "OPEN_PENDING" : "CLOSED", state.getStatus());
             if (unknown) {
                 assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()));
@@ -3445,7 +3466,7 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setPendingAction("OPEN");
             state.setPendingOrderTime(System.currentTimeMillis());
-            ((ActiveRuntime) f.runtime).marketStreamReady = true;
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             var hub = f.dependencies.get(StrategySlopeTelemetryHub.class);
             var now = Instant.now();
             var candle = new ExchangeGateway.Kline(now.minusSeconds(60), now, new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"),
@@ -4310,7 +4331,7 @@ class StrategyRuntimeSafetyTest {
                 syncing.set(false);
                 return null;
             });
-            ReflectionTestUtils.setField(f.runtime, "protectionTask", protection);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).protection, "protectionTask", protection);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
@@ -4338,8 +4359,8 @@ class StrategyRuntimeSafetyTest {
             if (stopped) {
                 var runtime = (ActiveRuntime) f.runtime;
                 runtime.instance.setStatus("STOPPED");
-                runtime.protectionOnly = true;
-                runtime.runtimeEnabled = false;
+                runtime.setProtectionOnly(true);
+                runtime.setRuntimeEnabled(false);
                 runtime.strategySymbol.setRuntimeEnabled(false);
             }
             ((QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential")).setRunMode(mode);
@@ -4347,7 +4368,7 @@ class StrategyRuntimeSafetyTest {
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             doThrow(new IllegalStateException("take profit rejected")).when(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(7, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).protection, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -4379,7 +4400,7 @@ class StrategyRuntimeSafetyTest {
                 (ignored, context, forceHardStop) -> forced.add(forceHardStop));
             var service = f.dependencies.get(StrategyRuntimeProtectionService.class);
             ReflectionTestUtils.invokeMethod(service, "requestProtectionSync", callbacks, runtime, true);
-            runtime.protectionTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+            runtime.protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             assertEquals(List.of(hardStopRejected), forced);
         } finally {
             f.service.destroy();
@@ -4456,7 +4477,7 @@ class StrategyRuntimeSafetyTest {
                 .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
+            ((ActiveRuntime) f.runtime).protection.currentTask()
                 .get(7, java.util.concurrent.TimeUnit.SECONDS);
 
             assertFalse(state.getProtectionRecoveryRequired());
@@ -4479,7 +4500,7 @@ class StrategyRuntimeSafetyTest {
             when(((StrategyProtectionPolicy) f.plugin).evaluateProtection(any(), anyMap())).thenThrow(new IllegalStateException("invalid protection parameter"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(7, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).protection, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
@@ -4497,7 +4518,7 @@ class StrategyRuntimeSafetyTest {
         try {
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(7, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
 
             assertTrue((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).protection, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -4523,7 +4544,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             doThrow(new IllegalStateException("hard stop rejected")).when(f.protection).ensureMarginHardStop(any(), any(), any(), anyBoolean());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(7, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection, never()).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             assertFalse((boolean) ReflectionTestUtils.getField(((ActiveRuntime) f.runtime).protection, "hardStopConfirmed"));
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
@@ -4557,7 +4578,7 @@ class StrategyRuntimeSafetyTest {
                 syncing.set(false);
                 return null;
             });
-            ReflectionTestUtils.setField(f.runtime, "protectionTask", protection);
+            ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).protection, "protectionTask", protection);
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
             var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null, Instant.now(), false, Instant.now(), BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
@@ -4954,7 +4975,7 @@ class StrategyRuntimeSafetyTest {
 
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "ensureHardStop", f.callbacks(), f.runtime);
-            var task = (java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask");
+            var task = ((ActiveRuntime) f.runtime).protection.currentTask();
             assertNotNull(task, "已确认部分成交必须请求硬止损");
             task.get(7, java.util.concurrent.TimeUnit.SECONDS);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class), "reconcilePendingExecution", f.callbacks(), f.runtime);
@@ -5168,7 +5189,7 @@ class StrategyRuntimeSafetyTest {
             ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
             when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, true);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(7, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
             assertFalse(state.getProtectionRecoveryRequired());
             assertTrue(state.getOtherRecoveryRequired());
@@ -5338,7 +5359,7 @@ class StrategyRuntimeSafetyTest {
             var stateService = f.dependencies.get(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
             doThrow(new org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException(1L)).doNothing().when(stateService).save(state);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeProtectionService.class), "requestProtectionSync", f.callbacks(), f.runtime, false);
-            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask")).get(3, java.util.concurrent.TimeUnit.SECONDS);
+            ((ActiveRuntime) f.runtime).protection.currentTask().get(3, java.util.concurrent.TimeUnit.SECONDS);
             assertNull(state.getStopLossPrice());
             verify(f.protection, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
         } finally {
@@ -5809,8 +5830,8 @@ class StrategyRuntimeSafetyTest {
             runtime.credential.setRunMode("PAPER");
             runtime.strategySymbol.setIntervalCode("15m");
             runtime.strategySymbol.setOpenRatio(new BigDecimal("0.1"));
-            runtime.marketHealthy = true;
-            runtime.marketStreamReady = true;
+            ReflectionTestUtils.setField(runtime.decision, "marketHealthy", true);
+            ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", true);
             QuantPosition fill = runtime.position;
             runtime.position = null;
             runtime.state.setStatus("CLOSED");
@@ -5858,11 +5879,11 @@ class StrategyRuntimeSafetyTest {
                 var bar = new ExchangeGateway.Kline(open, open.plusMillis(899999), base, fill.getEntryPrice(), down, down, BigDecimal.ONE, closed);
                 decisions.onMarketEvent(f.callbacks(), runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m", null, bar, Instant.now()));
                 if (!closed) {
-                    assertNull(runtime.exitTask);
+                    assertNull(runtime.exitTask());
                 }
             }
-            assertNotNull(runtime.exitTask);
-            runtime.exitTask.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(runtime.exitTask());
+            runtime.exitTask().get(15, java.util.concurrent.TimeUnit.SECONDS);
             verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"),
                 argThat(q -> BigDecimal.ONE.compareTo(q) == 0), any(), any(), any(), eq(4L));
             assertNull(runtime.position);
@@ -5920,7 +5941,7 @@ class StrategyRuntimeSafetyTest {
             external.setId(5L);
             external.setPositionSide("LONG");
             assertTrue(StrategyRuntimePositionService.isExternalPosition(runtime, external));
-            runtime.marketStreamReady = false;
+            ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", false);
             Instant now = Instant.now();
             Instant open = now.minusSeconds(3600);
             var base = BigDecimal.valueOf(100);
@@ -5931,7 +5952,7 @@ class StrategyRuntimeSafetyTest {
             var bar = new ExchangeGateway.Kline(open, now.minusMillis(1), base, base, down, down, BigDecimal.ONE, true);
             var decisions = f.dependencies.get(StrategyRuntimeDecisionService.class);
             decisions.onMarketEvent(f.callbacks(), runtime, new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1h", null, bar, now));
-            assertNull(runtime.exitTask);
+            assertNull(runtime.exitTask());
             assertEquals("FIRST_TAKE_PROFIT", runtime.state.getPendingAction());
             assertEquals(73L, runtime.state.getPendingOrderId());
             runtime.state.setPendingAction(null);
@@ -5968,8 +5989,8 @@ class StrategyRuntimeSafetyTest {
         ReflectionTestUtils.setField(runtime, "plugin", plugin);
         ReflectionTestUtils.setField(runtime.market, "crossover", plugin.newWindow("15m"));
         runtime.strategySymbol.setIntervalCode("15m");
-        runtime.marketHealthy = true;
-        runtime.marketStreamReady = true;
+        ReflectionTestUtils.setField(runtime.decision, "marketHealthy", true);
+        ReflectionTestUtils.setField(runtime.decision, "marketStreamReady", true);
         runtime.state.setFrozenStopLossRatio(new BigDecimal("0.05"));
         runtime.state.setStrategyParamsSnapshot(StrategyRuntimeContextService.writeParams(plugin.snapshotPositionParams(Map.of())));
         return runtime;
@@ -6021,7 +6042,7 @@ class StrategyRuntimeSafetyTest {
             runtime.state.setHighestStep(1);
             runtime.state.setPendingAction("FIRST_TAKE_PROFIT");
             runtime.state.setPendingOrderId(73L);
-            runtime.positionReconciling = true;
+            ReflectionTestUtils.setField(runtime, "positionReconciling", true);
             runtime.tryBeginExit();
             Instant now = Instant.now();
             BigDecimal base = BigDecimal.valueOf(100);
@@ -6033,7 +6054,7 @@ class StrategyRuntimeSafetyTest {
             }
             verify(stateService).updateMaximumReturnRate(eq(1L), eq(4L), eq("cycle"), argThat(rate ->
                 rate.compareTo(BigDecimal.valueOf(35)) > 0 && rate.compareTo(BigDecimal.valueOf(36)) < 0));
-            assertNull(runtime.exitTask);
+            assertNull(runtime.exitTask());
             assertEquals(73L, runtime.state.getPendingOrderId());
             // 重建运行态，仅保留该周期持久化的峰值及退出信号。
             var saved = new QuantStrategyPositionState();
@@ -6147,7 +6168,7 @@ class StrategyRuntimeSafetyTest {
                 BigDecimal.valueOf(105), null, Instant.now(), 1L, Instant.now(), false));
             verify(paper, never()).updateMarkPrice(any(), any());
             assertEquals(0, runtime.state.getHighestStep());
-            assertNull(runtime.exitTask);
+            assertNull(runtime.exitTask());
         } finally {
             f.service.destroy();
         }
@@ -6167,7 +6188,7 @@ class StrategyRuntimeSafetyTest {
             var callbacks = mock(StrategyRuntimeCallbacks.class);
             when(callbacks.executor()).thenReturn(f.callbacks().executor());
             execution.evaluateExit(callbacks, runtime, contexts.recoveryContext(runtime));
-            runtime.exitTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+            runtime.exitTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection).quiesceCycleProtections(eq(3L), any());
             verify(f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class), never())
                 .closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
@@ -6213,7 +6234,7 @@ class StrategyRuntimeSafetyTest {
             var context = f.dependencies.get(StrategyRuntimeContextService.class).recoveryContext(runtime);
             var protection = f.dependencies.get(StrategyRuntimeProtectionService.class);
             assertTrue(protection.protectionExits(runtime, context).getFirst().markFirstTakeProfitTriggered());
-            runtime.protectionTask = barrier;
+            ReflectionTestUtils.setField(runtime.protection, "protectionTask", barrier);
             var callbacks = mock(StrategyRuntimeCallbacks.class);
             when(callbacks.executor()).thenReturn(f.callbacks().executor());
             var orders = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
@@ -6228,7 +6249,7 @@ class StrategyRuntimeSafetyTest {
             assertTrue(runtime.isExitCoordinating());
             protection.recordFullExit(runtime, new ExitSignal("MA60_EXIT", BigDecimal.ONE, "趋势失效"), Instant.now());
             barrier.complete(null);
-            runtime.exitTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+            runtime.exitTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(orders, times(1)).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"),
                 argThat(q -> q.compareTo(BigDecimal.ONE) == 0), any(), any(), any(), eq(4L));
             assertNull(runtime.position);
@@ -6261,7 +6282,7 @@ class StrategyRuntimeSafetyTest {
             assertEquals(half, runtime.state.getPositionQty());
             assertNull(runtime.state.getFirstTakeProfitTargetQty());
             assertEquals("OPEN", runtime.state.getPendingAction());
-            runtime.protectionTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+            runtime.protection.currentTask().get(7, java.util.concurrent.TimeUnit.SECONDS);
             verify(f.protection).ensureMarginHardStop(eq(3L), argThat(p -> p.getQuantity().compareTo(half) == 0), any(), eq(true));
         } finally {
             f.service.destroy();

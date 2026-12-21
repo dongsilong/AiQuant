@@ -40,6 +40,12 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean recoverDefinitelyFailed(Long roundId, String legKey) {
+        return recoverDefinitelyFailed(roundId, legKey, null, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public boolean recoverDefinitelyFailed(Long roundId, String legKey, Long verifiedExecutionId,
+                                           java.math.BigDecimal verifiedRemaining) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             return false;
         }
@@ -90,7 +96,11 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             || Boolean.TRUE.equals(state.getRecoveryRequired())
                 && (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
                     || execution.getTargetQuantity().compareTo(state.getPositionQty()) != 0)
-            || execution.getTargetQuantity().compareTo(state.getPositionQty()) > 0) {
+            || execution.getTargetQuantity().compareTo(state.getPositionQty()) > 0
+            // For a possible competing venue close, never reopen the leg from a failed row alone.
+            || ExecutionRecordService.requiresProtectionRecheck(execution)
+                && (!execution.getId().equals(verifiedExecutionId) || verifiedRemaining == null
+                    || state.getPositionQty().compareTo(verifiedRemaining) != 0)) {
             return false;
         }
 

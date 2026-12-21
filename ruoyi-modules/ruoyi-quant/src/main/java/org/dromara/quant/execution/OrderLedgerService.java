@@ -25,6 +25,12 @@ public class OrderLedgerService {
     private final QuantOrderMapper mapper;
     @Autowired
     private TradeDecisionLogService decisionLogs;
+    @Autowired
+    private LedgerChangeHub ledgerChanges;
+
+    private void changed(QuantOrder order) {
+        if (ledgerChanges != null) ledgerChanges.committed(LedgerChangeHub.Kind.ORDER, order.getCredentialId());
+    }
 
     /**
      * 同步对应业务事实。
@@ -157,6 +163,7 @@ public class OrderLedgerService {
                 if (mapper.insert(entity) != 1) {
                     throw new IllegalStateException("无法持久化新的交易所订单事实");
                 }
+                changed(entity);
                 return entity;
             } catch (DuplicateKeyException race) {
                 QuantOrder current = entity.getExchangeOrderId() == null ? null :
@@ -177,6 +184,7 @@ public class OrderLedgerService {
             }
         }
         if (mapper.mergeExchangeFactIfMonotonic(entity) == 1) {
+            changed(entity);
             return entity;
         }
         QuantOrder current = mapper.selectById(entity.getId());

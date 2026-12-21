@@ -402,8 +402,7 @@ public class StrategyRuntimeService {
                 if (latestCredential != null) {
                     runtime.credential = latestCredential;
                 }
-                runtime.runtimeEnabled = false;
-                runtime.protectionOnly = true;
+                runtime.enterProtectionOnlyMode();
                 retainForRecovery = runtime.position != null || runtime.hasPendingAction()
                     || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                         || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
@@ -463,8 +462,7 @@ public class StrategyRuntimeService {
         boolean retainForRecovery;
         synchronized (runtime.entryDispatchLock) {
             synchronized (runtime) {
-                runtime.runtimeEnabled = false;
-                runtime.protectionOnly = true;
+                runtime.enterProtectionOnlyMode();
                 retainForRecovery = runtime.position != null || runtime.hasPendingAction()
                     || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                         || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
@@ -627,10 +625,10 @@ public class StrategyRuntimeService {
                 current.instance = instance;
                 current.strategy = strategy;
                 current.strategySymbol = strategySymbol;
-                current.runtimeEnabled = !Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled());
+                current.setRuntimeEnabled(!Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()));
                 current.credential = credential;
                 current.params = refreshed;
-                current.protectionOnly = protectionOnly;
+                current.setProtectionOnly(protectionOnly);
                     current.updateLeaseSnapshot(leaseSnapshot);
             }
             if (configureEntryMaMarket(current)) {
@@ -654,7 +652,7 @@ public class StrategyRuntimeService {
             plugin instanceof RealtimeCrossoverPolicy policy ? policy : null);
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
             initialMarket);
-        runtime.protectionOnly = protectionOnly;
+        runtime.setProtectionOnly(protectionOnly);
         runtime.updateLeaseSnapshot(leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
             tradingRuleCache.get(credential.getRunMode(), ExchangeCredentialFactory.from(credential), symbol.getSymbol());
@@ -708,23 +706,20 @@ public class StrategyRuntimeService {
                 if (runtime.position != null) {
                     protectionService.ensureHardStop(callbacks, runtime);
                 }
-                runtime.subscription = marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), event -> decisionService.onMarketEvent(callbacks, runtime,
+                runtime.registerMarketSubscription(marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), event -> decisionService.onMarketEvent(callbacks, runtime,
             event), ready -> {
-                runtime.marketStreamReady = ready;
-                if (!ready && "CONNECTED".equals(runtime.marketStreamStatus)) {
-                    runtime.marketStreamStatus = "CONNECTING";
-                }
-            });
+                runtime.decision.onMarketStreamReadinessChanged(ready);
+            }));
                 entryMarketConfigured = configureEntryMaMarket(runtime);
                 if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
-                    runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
+                    runtime.registerUserSubscription(userDataStreamHub.subscribe(credential, event -> {
                         if (event != null && recoveryService.affectsRuntimePositionFacts(runtime, event)) {
                             runtime.invalidatePositionFacts();
                             protectionService.invalidateEntryProtectionCleanup(runtime);
                             reconciliationService.invalidateRuntimePositionSnapshot(credential.getId());
                             recoveryService.requestReconciliation(callbacks, runtime, "ORDER_TRADE_UPDATE".equalsIgnoreCase(event.eventType()));
                         }
-                    });
+                    }));
                 }
             }
             if (entryMarketConfigured) {
@@ -754,7 +749,7 @@ public class StrategyRuntimeService {
     private void resumeRecoveryIfNeeded(ActiveRuntime runtime) {
         boolean recoveryNeeded;
         synchronized (runtime) {
-            if (runtime.closed || runtime.state == null) {
+            if (runtime.isClosed() || runtime.state == null) {
                 return;
             }
             // Runtime 重建后从持久化来源恢复保护降级标志，确保保护同步成功时能够清除本来源门禁。
@@ -779,7 +774,7 @@ public class StrategyRuntimeService {
      */
     private void prepareTrading(ActiveRuntime runtime) {
         // FIXED: 保护模式不准备新交易设置。
-        if (runtime.protectionOnly) {
+        if (runtime.isProtectionOnly()) {
             return;
         }
         if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
@@ -791,7 +786,7 @@ public class StrategyRuntimeService {
                 return;
             }
         }
-        runtime.entrySetupBlocked = false;
+        runtime.markEntrySetupReady();
     }
 
     private static boolean hasPositionManagementFacts(QuantStrategyPositionState state) {
@@ -805,7 +800,7 @@ public class StrategyRuntimeService {
             if (runtime.position == null && !hasPositionManagementFacts(runtime.state)) {
                 throw failure;
             }
-            runtime.entrySetupBlocked = true;
+            runtime.blockEntrySetup();
         }
         log.warn("开仓准备暂不可用，保留持仓保护和恢复，等待下一轮监督 instanceId={} credentialId={} symbol={} errorType={}",
             runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), failure.getClass().getSimpleName());

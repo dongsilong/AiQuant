@@ -350,6 +350,47 @@ public class ExecutionRecoveryService {
         recoverStrandedFinalizedDispatches();
     }
 
+    /**
+     * The placement result is only a wake-up hint. Confirm the exact exchange order
+     * against the durable OPEN command before exposing it to position recovery.
+     */
+    public void recheckFilledHedgeOpen(Long credentialId, Long instanceId, String symbol, String leg,
+                                      String idempotencyKey, Long exchangeOrderId) {
+        if (!properties.getReconcile().isEnabled() || credentialId == null || instanceId == null
+            || symbol == null || idempotencyKey == null || exchangeOrderId == null || exchangeOrderId <= 0
+            || !("LONG".equals(leg) || "SHORT".equals(leg))) {
+            return;
+        }
+        var record = recordService.find(credentialId, idempotencyKey);
+        if (record == null || !java.util.Objects.equals(credentialId, record.getCredentialId())
+            || !java.util.Objects.equals(instanceId, record.getStrategyInstanceId())
+            || !symbol.equals(record.getSymbol()) || !idempotencyKey.equals(record.getIdempotencyKey())
+            || !"OPEN".equals(record.getOperationType()) || !"CONFIRMED".equals(record.getExecutionStatus())
+            || !"FILLED".equals(record.getExchangeOrderStatus()) || !exchangeOrderId.equals(record.getExchangeOrderId())
+            || record.getClientOrderId() == null || record.getTargetQuantity() == null
+            || record.getTargetQuantity().signum() <= 0) {
+            return;
+        }
+        var credential = credentialMapper.selectById(credentialId);
+        if (credential == null || !("LIVE".equalsIgnoreCase(credential.getRunMode())
+            || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
+            return;
+        }
+        var exchange = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
+            credential.getSignatureType(), credential.getRunMode());
+        var exact = gateway.queryOrder(exchange, symbol, exchangeOrderId, record.getClientOrderId());
+        if (exact == null || !exchangeOrderId.equals(exact.orderId()) || !symbol.equalsIgnoreCase(exact.symbol())
+            || !record.getClientOrderId().equals(exact.clientOrderId()) || !"FILLED".equalsIgnoreCase(exact.status())
+            || !leg.equalsIgnoreCase(exact.positionSide()) || !("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(exact.side())
+            || exact.executedQuantity() == null || exact.executedQuantity().compareTo(record.getTargetQuantity()) != 0
+            || Boolean.TRUE.equals(exact.reduceOnly()) || Boolean.TRUE.equals(exact.closePosition())) {
+            return;
+        }
+        syncExchangeWithProvenance(credential, record, exact);
+        recordService.markRecovered(record, exact.orderId(), exact.status());
+        releaseRecoveredTicket(credential, record, exact);
+    }
+
     private Instant exchangeNowFor(QuantExecutionRecord record, QuantCredential credential) {
         return Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
     }

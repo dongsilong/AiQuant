@@ -3,6 +3,7 @@ package org.dromara.quant.decision;
 import org.dromara.common.core.domain.PageResult;
 import org.dromara.quant.decision.mapper.TradeDecisionLogMapper;
 import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.execution.LedgerChangeHub;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,8 @@ import java.util.*;
 @Repository
 @Slf4j
 public class TradeDecisionLogRepository {
+    @Autowired
+    private LedgerChangeHub ledgerChanges;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final ZoneId STORAGE_ZONE = ZoneId.of("Asia/Shanghai");
     private final TradeDecisionLogMapper mapper;
@@ -176,7 +179,7 @@ public class TradeDecisionLogRepository {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void writeBatch(List<DecisionLogEvent> batch) {
         Map<List<Object>, List<Map<String, Object>>> lookupCache = new HashMap<>();
-        writeEvaluations(batch);
+        boolean written = writeEvaluations(batch);
         for (DecisionLogEvent original : batch) {
             if ("EVALUATION".equals(original.recordType())) {
                 continue;
@@ -196,10 +199,14 @@ public class TradeDecisionLogRepository {
                 write(event, enriched.existingRows());
                 migrateOrderFacts(event);
             }
+            written = true;
+        }
+        if (written && ledgerChanges != null) {
+            ledgerChanges.committed(LedgerChangeHub.Kind.DECISION, null);
         }
     }
 
-    private void writeEvaluations(List<DecisionLogEvent> batch) {
+    private boolean writeEvaluations(List<DecisionLogEvent> batch) {
         Map<String, Map<String, Object>> groups = new LinkedHashMap<>();
         for (DecisionLogEvent e : batch) {
             if (!"EVALUATION".equals(e.recordType())) {
@@ -211,10 +218,7 @@ public class TradeDecisionLogRepository {
             values.put("firstTime", previous == null ? values.get("eventTime") : previous.get("firstTime"));
             groups.put(e.eventKey(), values);
         }
-        if (groups.isEmpty()) {
-            return;
-        }
-        mapper.insertEvaluations(new ArrayList<>(groups.values()));
+        return !groups.isEmpty() && mapper.insertEvaluations(new ArrayList<>(groups.values())) > 0;
     }
 
     private DecisionLogEvent privateEvent(DecisionLogEvent original) {

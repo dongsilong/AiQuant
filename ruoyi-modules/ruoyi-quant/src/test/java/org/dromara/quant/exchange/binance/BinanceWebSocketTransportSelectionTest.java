@@ -27,8 +27,9 @@ class BinanceWebSocketTransportSelectionTest {
     }
 
     @Test
-    void rawTransportIsDefaultAndInvalidSdkProxySwitchPreservesExistingLiveStreams() {
+    void invalidSdkProxySwitchPreservesExistingRawStreams() {
         var config = new QuantProperties();
+        config.getBinance().setWebsocketTransport("RAW_OKHTTP");
         var gateway = new BinanceGatewayAdapter(config);
         assertFalse(gateway.sdkStreamsEnabled());
         assertEquals("RAW_OKHTTP", gateway.websocketTransport());
@@ -41,7 +42,7 @@ class BinanceWebSocketTransportSelectionTest {
     }
 
     @Test
-    void sdkBootstrapFailureDowngradesNodeAndNotifiesExistingStreams() {
+    void sdkBootstrapFailureDowngradesNewConnectionsAndPreservesExistingStreams() {
         var config = new QuantProperties();
         config.getBinance().setWebsocketTransport("BINANCE_SDK");
         var gateway = new BinanceGatewayAdapter(config);
@@ -55,8 +56,8 @@ class BinanceWebSocketTransportSelectionTest {
 
         assertEquals("RAW_OKHTTP", gateway.websocketTransport());
         assertFalse(gateway.sdkStreamsEnabled());
-        assertEquals(1, closed.get(), "existing SDK stream must be closed before the hub replays");
-        assertEquals(1, notified.get(), "existing stream owner must receive a disconnect event");
+        assertEquals(0, closed.get(), "healthy streams remain connected until natural reconnect");
+        assertEquals(0, notified.get(), "healthy stream owners must not receive a spurious disconnect");
     }
 
     @Test

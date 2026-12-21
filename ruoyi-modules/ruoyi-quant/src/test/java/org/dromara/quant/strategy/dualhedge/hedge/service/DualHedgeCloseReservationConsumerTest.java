@@ -31,6 +31,69 @@ class DualHedgeCloseReservationConsumerTest {
     private final DualHedgeCloseReservationConsumer consumer = new DualHedgeCloseReservationConsumer(
         executions, rounds, positionStates, leases, execution, protection);
 
+    @org.junit.jupiter.api.BeforeEach
+    void noFirstProfitUnlessSpecified() {
+        when(positionStates.findByInstance(7L, "LONG")).thenReturn(positionState());
+        when(protection.quiesceHedgeFirstTakeProfit(anyLong(), anyLong(), anyString(), anyString(), anyString()))
+            .thenReturn(StrategyProtectionCapability.HedgeFirstProfitQuiescence.NONE);
+    }
+
+    @Test
+    void hardStopWinsBetweenLocalSignalAndFinalDispatch() {
+        var record = reservation();
+        record.setClaimToken("claim-token");
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L));
+        when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
+        // The opposite leg is still open; the live LONG quantity is zero.
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("2"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
+        when(executions.failReservedManualClose(eq(record), eq("claim-token"),
+            startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX))).thenReturn(true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(consumer.dispatch(List.of(
+            new DualHedgeCloseReservationConsumer.ClaimedClose(record, "LONG", "claim-token", new BigDecimal("2")))));
+
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
+    void definiteReduceOnlyRejectRequestsReconciliationWithoutResending() {
+        var record = reservation();
+        record.setClaimToken("claim-token");
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L));
+        when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
+        when(execution.closeReservedByRuntime(record, "LONG", "claim-token", 4L, null)).thenThrow(
+            new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2022, "ReduceOnly Order is rejected."));
+
+        org.junit.jupiter.api.Assertions.assertTrue(consumer.dispatch(List.of(
+            new DualHedgeCloseReservationConsumer.ClaimedClose(record, "LONG", "claim-token", new BigDecimal("2")))));
+
+        verify(execution).closeReservedByRuntime(record, "LONG", "claim-token", 4L, null);
+        verify(executions, never()).failReservedManualClose(any(), anyString(), anyString());
+    }
+
+    @Test
+    void pendingExchangeFirstTakeProfitBlocksLocalCloseDispatch() {
+        var record = reservation();
+        record.setClaimToken("claim-token");
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L));
+        when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
+        when(protection.quiesceHedgeFirstTakeProfit(eq(8L), anyLong(), eq("cycle-long"), eq("BTCUSDT"), eq("LONG")))
+            .thenReturn(StrategyProtectionCapability.HedgeFirstProfitQuiescence.PENDING);
+
+        consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(
+            record, "LONG", "claim-token", new BigDecimal("2"))));
+
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), anyLong(), any());
+    }
+
     @Test
     void claimsOnlyTheExactClosingLegAndPositionCycle() {
         QuantStrategyHedgeRound round = round();
@@ -65,7 +128,7 @@ class DualHedgeCloseReservationConsumerTest {
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L);
         when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2.00"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
@@ -82,7 +145,7 @@ class DualHedgeCloseReservationConsumerTest {
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L);
         when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("1.99"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
@@ -119,6 +182,57 @@ class DualHedgeCloseReservationConsumerTest {
 
         consumer.dispatch(claimed);
 
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void immediateTriggerCloseQuiescesOnlyTheReservedLegThenRechecksExchangePosition() {
+        var claimed = claimStopClose(false);
+        stubShortExchangePosition();
+        when(protection.hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT"))
+            .thenReturn(true, false);
+        when(protection.quiesceHedgeStopCloseProtections(8L, 502L, "cycle-short", "BTCUSDT", "SHORT"))
+            .thenReturn(true);
+
+        consumer.dispatch(claimed);
+
+        var order = inOrder(execution, protection);
+        order.verify(execution).queryPositionsForRuntime(8L);
+        order.verify(protection).hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT");
+        order.verify(protection).quiesceHedgeStopCloseProtections(8L, 502L, "cycle-short", "BTCUSDT", "SHORT");
+        order.verify(protection).hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT");
+        order.verify(execution).queryClosePositionsForRuntime(8L, "BTCUSDT");
+        order.verify(execution).closeReservedByRuntime(claimed.getFirst().record(), "SHORT", claimed.getFirst().claimToken(), 4L, null);
+    }
+
+    @Test
+    void noCloseIfTheOtherProtectionRemainsActiveAfterScopedCancellation() {
+        var claimed = claimStopClose(false);
+        stubShortExchangePosition();
+        when(protection.hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT")).thenReturn(true);
+        when(protection.quiesceHedgeStopCloseProtections(8L, 502L, "cycle-short", "BTCUSDT", "SHORT"))
+            .thenReturn(true);
+
+        consumer.dispatch(claimed);
+
+        verify(protection, times(2)).hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT");
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void noCloseWhenExistingProtectionFillsDuringCancellation() {
+        var claimed = claimStopClose(false);
+        stubShortExchangePosition();
+        var opening = new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("2.00"),
+            BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null);
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(List.of());
+        when(protection.hasActiveProtectionOrdersForPositionSide(8L, "BTCUSDT", "SHORT")).thenReturn(true, false);
+        when(protection.quiesceHedgeStopCloseProtections(8L, 502L, "cycle-short", "BTCUSDT", "SHORT"))
+            .thenReturn(true);
+
+        consumer.dispatch(claimed);
+
+        verify(execution).queryClosePositionsForRuntime(8L, "BTCUSDT");
         verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
     }
 
@@ -181,9 +295,10 @@ class DualHedgeCloseReservationConsumerTest {
     private void stubShortExchangePosition() {
         when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L));
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
-            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("2.00"),
-                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
+        var snapshots = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("2.00"),
+            BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null));
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(snapshots);
+        when(execution.queryClosePositionsForRuntime(8L, "BTCUSDT")).thenReturn(snapshots);
     }
 
     private static QuantStrategyHedgeRound round() {

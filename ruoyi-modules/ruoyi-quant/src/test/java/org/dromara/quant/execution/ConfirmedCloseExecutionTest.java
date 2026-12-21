@@ -69,6 +69,11 @@ class ConfirmedCloseExecutionTest {
             new BigDecimal("91000"), BigDecimal.ZERO, null, null, CONFIRMED_AT,
             null, null, ConfirmedCloseExecution.Source.PAPER_SETTLEMENT));
         assertThrows(IllegalArgumentException.class, () -> new ConfirmedCloseExecution(
+            1L, null, null, 4L, "CLOSE:4", "BTCUSDT", "LONG", "PAPER",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("90000"),
+            null, null, BigDecimal.ONE, null, CONFIRMED_AT,
+            100L, "close-100", ConfirmedCloseExecution.Source.EXCHANGE_ORDER_FILL));
+        assertThrows(IllegalArgumentException.class, () -> new ConfirmedCloseExecution(
             1L, null, null, 4L, "POSITION_CHANGE:4:0", "BTCUSDT", "LONG", "TESTNET",
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("90000"),
             new BigDecimal("91000"), null, null, null, CONFIRMED_AT,

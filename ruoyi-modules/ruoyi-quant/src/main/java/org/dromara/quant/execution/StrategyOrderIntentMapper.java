@@ -50,6 +50,8 @@ public interface StrategyOrderIntentMapper {
                                   @Param("credentialId") long credentialId, @Param("symbol") String symbol,
                                   @Param("orderId") long orderId, @Param("clientOrderId") String clientOrderId);
 
+    int countVerifiedTerminalProtectionChild(@Param("localId") long localId);
+
     int bindRecoveredOrder(@Param("localId") long localId, @Param("credentialId") long credentialId,
                            @Param("symbol") String symbol, @Param("orderId") long orderId,
                            @Param("clientOrderId") String clientOrderId, @Param("strategyId") long strategyId,

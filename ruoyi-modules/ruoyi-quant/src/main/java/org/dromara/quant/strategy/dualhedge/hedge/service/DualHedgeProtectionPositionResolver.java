@@ -28,7 +28,7 @@ public class DualHedgeProtectionPositionResolver {
         }
     }
 
-    public static final class PositionConflictException extends IllegalStateException {
+    public static class PositionConflictException extends IllegalStateException {
         private final Long credentialId;
         private final Long positionId;
         private final String symbol;
@@ -60,6 +60,26 @@ public class DualHedgeProtectionPositionResolver {
 
         public String symbol() {
             return symbol;
+        }
+    }
+
+    static final class RemainingQuantityNotConfirmedException extends PositionConflictException {
+        private final String positionCycleKey;
+        private final BigDecimal expectedQuantity;
+
+        RemainingQuantityNotConfirmedException(Long roundId, String legKey, Long credentialId, Long positionId,
+                                               String symbol, String positionCycleKey, BigDecimal expectedQuantity) {
+            super(roundId, legKey, credentialId, positionId, symbol, "首次止盈后账户持仓快照未确认剩余数量");
+            this.positionCycleKey = positionCycleKey;
+            this.expectedQuantity = expectedQuantity;
+        }
+
+        String positionCycleKey() {
+            return positionCycleKey;
+        }
+
+        BigDecimal expectedQuantity() {
+            return expectedQuantity;
         }
     }
 
@@ -152,10 +172,21 @@ public class DualHedgeProtectionPositionResolver {
         }
         if (position == null || !roundPositionId.equals(position.getId()) || !round.getCredentialId().equals(position.getCredentialId())
             || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
-            || !legKey.equals(position.getPositionSide())
-            || position.getQuantity() == null || position.getQuantity().signum() <= 0
-            || state.getPositionQty().compareTo(position.getQuantity()) != 0
-            || position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
+            || !legKey.equals(position.getPositionSide())) {
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "本地持仓与轮次凭证、交易对或方向不匹配");
+        }
+        if (position.getQuantity() == null || state.getPositionQty().compareTo(position.getQuantity()) != 0) {
+            // Only an already-settled first TP allows a targeted snapshot refresh, never an identity relaxation.
+            if (allowProtectionRecovery && Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+                && state.getPendingAction() == null) {
+                throw new RemainingQuantityNotConfirmedException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                    round.getSymbol(), state.getPositionCycleKey(), state.getPositionQty());
+            }
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "账户持仓数量与策略已结算数量不一致");
+        }
+        if (position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
             throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
                 round.getSymbol(), "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
         }

@@ -139,7 +139,8 @@ public class QuantAdminController {
         if (strategyIds != null && strategyIds.isEmpty()) {
             return R.ok(emptyPage());
         }
-        LambdaQueryWrapper<QuantStrategySymbol> symbolQuery = new LambdaQueryWrapper<QuantStrategySymbol>().eq(QuantStrategySymbol::getStatus, "0");
+        LambdaQueryWrapper<QuantStrategySymbol> symbolQuery = new LambdaQueryWrapper<QuantStrategySymbol>()
+            .select(QuantStrategySymbol::getId).eq(QuantStrategySymbol::getStatus, "0");
         symbolQuery.in(strategyIds != null, QuantStrategySymbol::getStrategyId, strategyIds);
         List<Long> activeStrategySymbolIds = strategySymbolMapper.selectList(symbolQuery).stream().map(QuantStrategySymbol::getId).toList();
         if (activeStrategySymbolIds.isEmpty()) {
@@ -147,10 +148,19 @@ public class QuantAdminController {
         }
         Page<QuantStrategyInstance> page = instanceMapper.selectPage(query.build(), new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getCredentialId,
             ids).in(strategyIds != null, QuantStrategyInstance::getStrategyId, strategyIds).in(QuantStrategyInstance::getStrategySymbolId, activeStrategySymbolIds).eq(status != null && !status.isBlank(), QuantStrategyInstance::getStatus, status).orderByDesc(QuantStrategyInstance::getStrategyId, QuantStrategyInstance::getCredentialId, QuantStrategyInstance::getStatus, QuantStrategyInstance::getStrategySymbolId, QuantStrategyInstance::getLastSignalAt));
-        Map<Long, QuantCredential> credentials = credentials(ids);
-        Map<Long, QuantStrategy> strategies = strategies(page.getRecords().stream().map(QuantStrategyInstance::getStrategyId).toList());
-        Map<Long, QuantStrategySymbol> strategySymbols = strategySymbols(page.getRecords().stream().map(QuantStrategyInstance::getStrategySymbolId).toList());
-        Map<Long, QuantSymbol> symbols = symbols(strategySymbols.values().stream().map(QuantStrategySymbol::getSymbolId).toList());
+        Map<Long, QuantCredential> credentials = credentials(page.getRecords().stream().map(QuantStrategyInstance::getCredentialId).distinct().toList());
+        Map<Long, QuantStrategy> strategies = strategies(page.getRecords().stream().map(QuantStrategyInstance::getStrategyId).distinct().toList());
+        Map<Long, QuantStrategySymbol> strategySymbols = strategySymbols(page.getRecords().stream().map(QuantStrategyInstance::getStrategySymbolId).distinct().toList());
+        Map<Long, QuantSymbol> symbols = symbols(strategySymbols.values().stream().map(QuantStrategySymbol::getSymbolId).distinct().toList());
+        List<Long> eligibleRuntimeIds = page.getRecords().stream()
+            .filter(item -> "RUNNING".equals(item.getStatus()))
+            .filter(item -> {
+                QuantStrategy strategy = strategies.get(item.getStrategyId());
+                return strategy != null && "1".equals(strategy.getStatus());
+            })
+            .map(QuantStrategyInstance::getId).distinct().toList();
+        Set<Long> activeRuntimeIds = eligibleRuntimeIds.isEmpty() ? Set.of()
+            : new HashSet<>(runtimeLeaseMapper.findActiveInstanceIds(eligibleRuntimeIds));
         List<Map<String, Object>> rows = page.getRecords().stream().map(item -> {
             Map<String, Object> row = map();
             row.put("id", item.getId());
@@ -164,7 +174,7 @@ public class QuantAdminController {
             row.put("runtimeEnabled", binding == null || !Boolean.FALSE.equals(binding.getRuntimeEnabled()));
             boolean strategyEnabled = strategies.get(item.getStrategyId()) != null && "1".equals(strategies.get(item.getStrategyId()).getStatus());
             row.put("strategyEnabled", strategyEnabled);
-            row.put("runtimeActive", strategyEnabled && "RUNNING".equals(item.getStatus()) && runtimeLeaseMapper.countActiveInstance(item.getId()) > 0);
+            row.put("runtimeActive", activeRuntimeIds.contains(item.getId()));
             row.put("status", item.getStatus());
             row.put("lastSignalAt", item.getLastSignalAt());
             row.put("lastError", item.getLastError());
@@ -189,13 +199,19 @@ public class QuantAdminController {
             return R.ok(emptyPage());
         }
         List<QuantStrategyInstance> instances =
-            instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getCredentialId, ids).in(strategyIds != null,
-                QuantStrategyInstance::getStrategyId, strategyIds));
+            instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>()
+                .select(QuantStrategyInstance::getId, QuantStrategyInstance::getStrategyId, QuantStrategyInstance::getStrategySymbolId,
+                    QuantStrategyInstance::getCredentialId)
+                .in(QuantStrategyInstance::getCredentialId, ids).in(strategyIds != null, QuantStrategyInstance::getStrategyId, strategyIds));
         if (instances.isEmpty()) {
             return R.ok(emptyPage());
         }
         List<Long> activePositionIds =
-            positionMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.position.domain.QuantPosition>().in(org.dromara.quant.position.domain.QuantPosition::getCredentialId, ids).gt(org.dromara.quant.position.domain.QuantPosition::getQuantity, java.math.BigDecimal.ZERO)).stream().map(org.dromara.quant.position.domain.QuantPosition::getId).toList();
+            positionMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.position.domain.QuantPosition>()
+                .select(org.dromara.quant.position.domain.QuantPosition::getId)
+                .in(org.dromara.quant.position.domain.QuantPosition::getCredentialId, ids)
+                .gt(org.dromara.quant.position.domain.QuantPosition::getQuantity, java.math.BigDecimal.ZERO))
+                .stream().map(org.dromara.quant.position.domain.QuantPosition::getId).toList();
         if (activePositionIds.isEmpty()) {
             return R.ok(emptyPage());
         }
@@ -204,9 +220,11 @@ public class QuantAdminController {
             new LambdaQueryWrapper<QuantStrategyPositionState>().in(QuantStrategyPositionState::getInstanceId, instanceMap.keySet()).in(QuantStrategyPositionState::getPositionId
                 , activePositionIds).eq(status != null && !status.isBlank(), QuantStrategyPositionState::getStatus, status).in(status == null || status.isBlank(),
                 QuantStrategyPositionState::getStatus, List.of("OPEN", "OPEN_PENDING", "EXIT_PENDING")).orderByDesc(QuantStrategyPositionState::getUpdatedAt));
-        Map<Long, QuantStrategy> strategyMap = strategies(instanceMap.values().stream().map(QuantStrategyInstance::getStrategyId).toList());
-        Map<Long, QuantStrategySymbol> strategySymbolMap = strategySymbols(instanceMap.values().stream().map(QuantStrategyInstance::getStrategySymbolId).toList());
-        Map<Long, QuantSymbol> positionSymbols = symbols(strategySymbolMap.values().stream().map(QuantStrategySymbol::getSymbolId).toList());
+        List<QuantStrategyInstance> pageInstances = page.getRecords().stream().map(QuantStrategyPositionState::getInstanceId)
+            .distinct().map(instanceMap::get).filter(Objects::nonNull).toList();
+        Map<Long, QuantStrategy> strategyMap = strategies(pageInstances.stream().map(QuantStrategyInstance::getStrategyId).distinct().toList());
+        Map<Long, QuantStrategySymbol> strategySymbolMap = strategySymbols(pageInstances.stream().map(QuantStrategyInstance::getStrategySymbolId).distinct().toList());
+        Map<Long, QuantSymbol> positionSymbols = symbols(strategySymbolMap.values().stream().map(QuantStrategySymbol::getSymbolId).distinct().toList());
         List<Map<String, Object>> rows = page.getRecords().stream().map(item -> {
             Map<String, Object> row = map();
             QuantStrategyInstance instance = instanceMap.get(item.getInstanceId());
@@ -289,7 +307,7 @@ public class QuantAdminController {
                 QuantExecutionRecord::getExecutionStatus, executionStatus).eq(symbol != null && !symbol.isBlank(), QuantExecutionRecord::getSymbol, symbol == null ? null :
                 symbol.trim().toUpperCase(Locale.ROOT)).eq(exchangeOrderStatus != null && !exchangeOrderStatus.isBlank(), QuantExecutionRecord::getExchangeOrderStatus,
                 exchangeOrderStatus == null ? null : exchangeOrderStatus.trim().toUpperCase(Locale.ROOT)).ge(QuantExecutionRecord::getCreatedAt, from).le(QuantExecutionRecord::getCreatedAt, until).orderByDesc(QuantExecutionRecord::getCreatedAt));
-        Map<Long, QuantCredential> credentialMap = credentials(ids);
+        Map<Long, QuantCredential> credentialMap = credentials(page.getRecords().stream().map(QuantExecutionRecord::getCredentialId).distinct().toList());
         List<Map<String, Object>> rows = page.getRecords().stream().map(item -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", item.getId());
@@ -312,10 +330,11 @@ public class QuantAdminController {
 
     private List<Long> accessibleCredentialIds() {
         Long userId = LoginHelper.getUserId();
-        if (LoginHelper.isSuperAdmin(userId)) {
-            return credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>()).stream().map(QuantCredential::getId).toList();
+        var query = new LambdaQueryWrapper<QuantCredential>().select(QuantCredential::getId);
+        if (!LoginHelper.isSuperAdmin(userId)) {
+            query.eq(QuantCredential::getUserId, userId);
         }
-        return credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>().eq(QuantCredential::getUserId, userId)).stream().map(QuantCredential::getId).toList();
+        return credentialMapper.selectList(query).stream().map(QuantCredential::getId).toList();
     }
 
     private List<Long> scopedIds(Long credentialId) {
@@ -333,7 +352,9 @@ public class QuantAdminController {
         if (ids.isEmpty()) {
             return Collections.emptyMap();
         }
-        return credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>().in(QuantCredential::getId, ids)).stream().collect(java.util.stream.Collectors.toMap(QuantCredential::getId, v -> v));
+        return credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>()
+            .select(QuantCredential::getId, QuantCredential::getAccountName).in(QuantCredential::getId, ids))
+            .stream().collect(java.util.stream.Collectors.toMap(QuantCredential::getId, v -> v));
     }
 
     private Map<Long, QuantStrategy> strategies(List<Long> ids) {

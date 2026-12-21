@@ -232,7 +232,7 @@ class BinanceGatewayAccountQueryTest {
                 body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
             } else {
                 rawQuery.set(exchange.getRequestURI().getRawQuery());
-                body = "[{\"symbol\":\"牛来USDT\",\"leverage\":\"5\",\"isolated\":true}]";
+                body = "[{\"symbol\":\"牛来USDT\",\"leverage\":\"5\",\"marginType\":\"ISOLATED\"}]";
             }
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, bytes.length);

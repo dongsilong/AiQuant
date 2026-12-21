@@ -194,7 +194,7 @@ public class DualHedgeEntryRoundFactory {
         if (!isMarketSnapshotFresh(snapshot)) {
             throw new IllegalStateException("双向策略创建入场轮次期间MARK行情超过允许年龄，拒绝保存轮次");
         }
-        return roundService.create(round);
+        return roundService.createNewSignal(round);
     }
 
     private boolean isMarketSnapshotFresh(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {

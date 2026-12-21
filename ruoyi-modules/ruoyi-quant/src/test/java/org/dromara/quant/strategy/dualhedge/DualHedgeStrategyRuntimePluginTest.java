@@ -298,7 +298,12 @@ class DualHedgeStrategyRuntimePluginTest {
         verify(entryRoundFactory, org.mockito.Mockito.never()).create(any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
 
+        var dispatchTasks = new java.util.ArrayList<Runnable>();
+        plugin.setEntryExecutor(dispatchTasks::add);
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(), admission, context));
+        org.junit.jupiter.api.Assertions.assertEquals(1, dispatchTasks.size());
+        verify(openReservationConsumer, org.mockito.Mockito.never()).consume(any(), any(), any(), any());
+        dispatchTasks.removeFirst().run();
         verify(entryRoundFactory).create(any(), any(), any(), eq(prepared), eq(evaluated),
             org.mockito.ArgumentMatchers.eq(7L), any());
         verify(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
@@ -323,12 +328,39 @@ class DualHedgeStrategyRuntimePluginTest {
         verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
 
+        // A recovered/closed round on a new Runtime has no in-memory K-line guard yet.
+        when(roundService.findActiveByScope(11L, "BTCUSDT")).thenReturn(null);
+        var closed = new org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound();
+        closed.setId(120L);
+        closed.setStatus("CLOSED");
+        when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+            .thenThrow(new QuantStrategyHedgeRoundService.ExistingSignalException(closed));
+        var replayAt = java.time.Instant.now();
+        var replayBar = nextKlineOpenTime.plusSeconds(1);
+        var replaySnapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT", "15m", replayBar,
+            new java.math.BigDecimal("101"), new java.math.BigDecimal("102"),
+            replayAt, replayAt, false, false);
+        var replayEvaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(replayBar,
+            new java.math.BigDecimal("102"), new java.math.BigDecimal("101"),
+            new java.math.BigDecimal("1"), new java.math.BigDecimal("45"),
+            new java.math.BigDecimal("45"), true);
+        var replay = new DualHedgeSignalSession.EvaluatedSnapshot(replaySnapshot, replayEvaluation);
+        callback.getValue().accept(replay);
+        callback.getValue().accept(replay);
+        verify(entryRoundFactory, org.mockito.Mockito.times(2)).create(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.anyLong(), any());
+        verify(openReservationConsumer, org.mockito.Mockito.never()).consume(eq(120L), any(), any(), any());
+
         context.close();
     }
 
     @Test
     void springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
         try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
+            applicationContext.registerBean("quantHedgeEntryExecutor", org.springframework.core.task.TaskExecutor.class,
+                org.springframework.core.task.SyncTaskExecutor::new);
+            applicationContext.registerBean("quantHedgeProtectionExecutor", org.springframework.core.task.TaskExecutor.class,
+                org.springframework.core.task.SyncTaskExecutor::new);
             applicationContext.registerBean(StrategyRuntimeLeaseService.class,
                 () -> mock(StrategyRuntimeLeaseService.class));
             applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",

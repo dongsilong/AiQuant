@@ -25,11 +25,15 @@ import static org.mockito.Mockito.*;
 class TradeCycleProjectionServiceTest {
     private final TradeCycleMapper mapper = mock(TradeCycleMapper.class);
 
+    private final LedgerChangeHub ledger = new LedgerChangeHub();
+
     private TradeCycleProjectionService service() {
         var source = new DriverManagerDataSource(
             "jdbc:h2:mem:trade_cycle_projection_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1",
             "sa", "");
-        return new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(source));
+        var service = new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(source));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "ledgerChanges", ledger);
+        return service;
     }
 
     private TradeCycleSourceFill sourceFill() {
@@ -77,6 +81,30 @@ class TradeCycleProjectionServiceTest {
                 assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
                 return calls.getAndIncrement() == 0 ? List.of(fill) : List.of();
             });
+    }
+
+    @Test
+    void historyRefreshRequiresSuccessfulGenerationSwitch() {
+        stubClaimedScope();
+        when(mapper.selectSourceFillsPage(eq(1L), eq("BTCUSDT"), any(), any(), any(), eq(200)))
+            .thenReturn(List.of());
+        var signals = new AtomicInteger();
+        ledger.subscribe(LedgerChangeHub.Kind.HISTORY, java.util.Set.of(1L), signals::incrementAndGet);
+        when(mapper.completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0)))
+            .thenAnswer(call -> {
+                assertEquals(0, signals.get());
+                return 0;
+            })
+            .thenAnswer(call -> {
+                assertEquals(0, signals.get());
+                return 1;
+            });
+        var service = service();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.projectNow(1L, "BTCUSDT"));
+        assertEquals(0, signals.get());
+        service.projectNow(1L, "BTCUSDT");
+        assertEquals(1, signals.get());
     }
 
     @Test

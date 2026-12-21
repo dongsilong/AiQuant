@@ -575,6 +575,58 @@ class BinanceGatewayAdapterTest {
     }
 
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void resolvesAcceptedAlgoFromSymbolScopedOpenOrdersOnlyWithFullIdentity(boolean exactMatch) throws Exception {
+        var historyRequests = new java.util.concurrent.atomic.AtomicInteger();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/fapi/v1/time", e -> respondJson(e, 200,
+            "{\"serverTime\":" + System.currentTimeMillis() + "}"));
+        server.createContext("/fapi/v1/algoOrder", e -> respondJson(e, 400,
+            "{\"code\":-2013,\"msg\":\"Order does not exist.\"}"));
+        server.createContext("/fapi/v1/openAlgoOrders", e -> {
+            assertTrue(e.getRequestURI().getQuery().contains("symbol=FRAXUSDT"));
+            respondJson(e, 200, """
+                [{"algoId":987,"clientAlgoId":"%s","algoStatus":"NEW","symbol":"FRAXUSDT","side":"SELL",
+                  "positionSide":"LONG","orderType":"STOP_MARKET","quantity":"19330","triggerPrice":"0.4031",
+                  "workingType":"MARK_PRICE","closePosition":false,"reduceOnly":false}]
+                """.formatted(exactMatch ? "QHARD_exact" : "QHARD_other"));
+        });
+        server.createContext("/fapi/v1/allAlgoOrders", e -> {
+            historyRequests.incrementAndGet();
+            respondJson(e, 200, "[]");
+        });
+        server.start();
+        try {
+            var properties = new org.dromara.quant.config.QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
+            var actual = adapter.queryProtectionOrder(credential, 987L, "QHARD_exact", "FRAXUSDT");
+            if (exactMatch) {
+                assertNotNull(actual);
+                assertEquals(987L, actual.algoId());
+                assertEquals("LONG", actual.positionSide());
+                assertEquals("MARK_PRICE", actual.workingType());
+                assertEquals(0, historyRequests.get());
+            } else {
+                assertNull(actual);
+                assertEquals(2, historyRequests.get());
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void respondJson(com.sun.net.httpserver.HttpExchange exchange, int status, String payload) throws java.io.IOException {
+        try (exchange) {
+            byte[] body = payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length);
+            exchange.getResponseBody().write(body);
+        }
+    }
+
     @Test
     void protectionMarkQueryUsesExchangeTimestampAndRejectsMissingOrWrongIdentity() throws Exception {
         var response = new java.util.concurrent.atomic.AtomicReference<>(

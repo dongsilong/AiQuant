@@ -35,7 +35,27 @@ import java.util.Set;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class DualHedgeOpenReservationConsumer {
+public class DualHedgeOpenReservationConsumer implements org.springframework.context.ApplicationEventPublisherAware {
+
+    record FilledHedgeOpen(Long instanceId, Long roundId, boolean perLeg) {
+        FilledHedgeOpen(Long instanceId, Long roundId) {
+            this(instanceId, roundId, false);
+        }
+    }
+    private org.springframework.core.task.TaskExecutor testnetLegExecutor;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTestnetLegExecutor(
+            @org.springframework.beans.factory.annotation.Qualifier("quantTestnetHedgeLegExecutor")
+            org.springframework.core.task.TaskExecutor executor) {
+        this.testnetLegExecutor = executor;
+    }
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Override
+    public void setApplicationEventPublisher(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.events = publisher;
+    }
 
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
@@ -78,6 +98,9 @@ public class DualHedgeOpenReservationConsumer {
             return;
         }
         RuntimeCredentialSnapshot credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+        if (discardExpiredSignal(round, credential.runMode())) {
+            return;
+        }
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
             || round.getSignalEventTime() == null
@@ -113,6 +136,9 @@ public class DualHedgeOpenReservationConsumer {
                 throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝预留");
             }
             requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+            if (discardExpiredSignal(round, credential.runMode())) {
+                return;
+            }
             try {
                 openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
                     longCommand, quantity.multiply(round.getReferencePrice()),
@@ -138,10 +164,92 @@ public class DualHedgeOpenReservationConsumer {
 
         boolean requiresTradeLease = "LIVE".equalsIgnoreCase(credential.runMode())
             || "TESTNET".equalsIgnoreCase(credential.runMode());
-        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
-            "LONG", round.getLongIdempotencyKey());
-        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
-            "SHORT", round.getShortIdempotencyKey());
+        if (discardExpiredSignal(round, credential.runMode())) {
+            return;
+        }
+        if ("TESTNET".equalsIgnoreCase(credential.runMode()) && testnetLegExecutor != null
+            && "OPENING".equals(round.getStatus()) && "DISPATCHING".equals(round.getLongLegStatus())
+            && "DISPATCHING".equals(round.getShortLegStatus())
+            && dispatchTestnetPair(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen)) {
+            discardExpiredSignal(round, credential.runMode());
+            return;
+        }
+        boolean longFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
+            "LONG", round.getLongIdempotencyKey(), null);
+        boolean shortFilled = false;
+        try {
+            if (!discardExpiredSignal(round, credential.runMode())) {
+                shortFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
+                    "SHORT", round.getShortIdempotencyKey(), null);
+                discardExpiredSignal(round, credential.runMode());
+            }
+        } finally {
+            if (longFilled || shortFilled) {
+                publishFilled(round, false);
+            }
+        }
+    }
+
+    /** Parallel network paths still use separate durable claims, tickets and exchange-order identities. */
+    private boolean dispatchTestnetPair(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
+            Long runtimeVersion, long epoch, FrozenExecutionSnapshot frozen) {
+        java.util.concurrent.CompletableFuture<Void> shortLeg;
+        try {
+            shortLeg = java.util.concurrent.CompletableFuture.runAsync(
+                () -> dispatchTestnetLeg(round, context, runtimeVersion, epoch, frozen, "SHORT",
+                    round.getShortIdempotencyKey()), testnetLegExecutor);
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            // No auxiliary work has been accepted. Continue through the original sequential path.
+            log.debug("TESTNET 双腿派发线程繁忙，保留顺序派发 roundId={}", round.getId());
+            return false;
+        }
+        try {
+            dispatchTestnetLeg(round, context, runtimeVersion, epoch, frozen, "LONG", round.getLongIdempotencyKey());
+        } finally {
+            // Keep the instance's in-flight guard until both tasks leave the execution path.
+            // A timeout must never be interpreted as definitely unsent or trigger fallback sending.
+            shortLeg.join();
+        }
+        return true;
+    }
+
+    private void dispatchTestnetLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
+            Long runtimeVersion, long epoch, FrozenExecutionSnapshot frozen, String leg, String key) {
+        if (dispatchLeg(round, context, runtimeVersion, epoch, frozen, true, leg, key, "TESTNET")) {
+            publishFilled(round, true);
+        }
+    }
+
+    private void publishFilled(QuantStrategyHedgeRound round, boolean perLeg) {
+        if (events == null) return;
+        try {
+            events.publishEvent(new FilledHedgeOpen(round.getInstanceId(), round.getId(), perLeg));
+        } catch (RuntimeException ex) {
+            log.warn("双向开仓确认唤醒失败，保留定期核验 instanceId={} roundId={}",
+                round.getInstanceId(), round.getId(), ex);
+        }
+    }
+
+    private boolean discardExpiredSignal(QuantStrategyHedgeRound round, String runMode) {
+        var cutoff = executionService.openSignalExpiryCutoffForRuntime(runMode);
+        if (cutoff == null || round.getSignalEventTime() == null
+            || round.getSignalEventTime().toInstant(ZoneOffset.UTC).isAfter(cutoff)) {
+            return false;
+        }
+        if ("SIGNAL_READY".equals(round.getStatus())) {
+            if (roundService.abortSignalReady(round.getId())) {
+                log.info("双向开仓信号已过期，未创建预留 instanceId={} roundId={}", round.getInstanceId(), round.getId());
+            }
+        } else {
+            boolean longEnded = openingCoordinator.abandonUnsentOpenForExpiredSignal(round.getId(), "LONG", cutoff);
+            boolean shortEnded = openingCoordinator.abandonUnsentOpenForExpiredSignal(round.getId(), "SHORT", cutoff);
+            boolean aborted = openingCoordinator.abortFailedOpening(round.getId());
+            if (longEnded || shortEnded || aborted) {
+                log.info("双向开仓信号已过期，终止可证明未发送的预留 instanceId={} roundId={} longEnded={} shortEnded={} roundAborted={}",
+                    round.getInstanceId(), round.getId(), longEnded, shortEnded, aborted);
+            }
+        }
+        return true;
     }
 
     /**
@@ -194,13 +302,13 @@ public class DualHedgeOpenReservationConsumer {
         return true;
     }
 
-    private void dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
+    private boolean dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
                              Long expectedCredentialRuntimeVersion, long computeEpoch,
                              FrozenExecutionSnapshot frozen, boolean requiresTradeLease, String positionSide,
-                             String idempotencyKey) {
+                             String idempotencyKey, String requiredRunMode) {
         String legStatus = "LONG".equals(positionSide) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!"DISPATCHING".equals(legStatus)) {
-            return;
+            return false;
         }
         if (!"OPENING".equals(round.getStatus())) {
             // DEGRADED 轮次只终止可证明尚未发送的预留；其余情况只同步执行事实。
@@ -208,11 +316,12 @@ public class DualHedgeOpenReservationConsumer {
                 && openingCoordinator.abandonUnsentOpenForDegradedRound(round.getId(), positionSide)) {
                 log.warn("双向策略降级轮次已终止未发送开仓腿 instanceId={} symbol={} legKey={} idempotencyKey={}",
                     round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey);
-                return;
+                return false;
             }
             syncLegFromExecutionFact(round, positionSide, idempotencyKey);
-            return;
+            return false;
         }
+        boolean knownTestnetFill = false;
         try {
             context.requireCurrentEntryLease();
             long currentEpoch = context.requireCurrentComputeEpoch();
@@ -223,7 +332,13 @@ public class DualHedgeOpenReservationConsumer {
                 round.getSymbol(), expectedCredentialRuntimeVersion)) {
                 throw new IllegalStateException("无法取得当前交易租约，保留开仓预留等待恢复");
             }
-            requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+            var credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+            if (requiredRunMode != null && !requiredRunMode.equalsIgnoreCase(credential.runMode())) {
+                throw new IllegalStateException("TESTNET 双腿派发期间凭证模式改变，拒绝发送");
+            }
+            if (discardExpiredSignal(round, credential.runMode())) {
+                return false;
+            }
             var claimed = openingCoordinator.claimReservedOpenForDispatch(
                 round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
                 round.getSymbol(), idempotencyKey, idempotencyKey);
@@ -256,12 +371,13 @@ public class DualHedgeOpenReservationConsumer {
                 log.warn("双向策略开仓执行入口未接受命令 instanceId={} symbol={} legKey={} idempotencyKey={} status={}",
                     round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey,
                     result == null ? "EMPTY_RESULT" : result.status());
-                return;
+                return false;
             }
             if (result.orderId() == null || result.orderId() <= 0
                 || !Objects.equals(idempotencyKey, result.clientOrderId())) {
                 throw new IllegalStateException("统一开仓执行结果缺少精确交易所订单身份，保留恢复事实");
             }
+            knownTestnetFill = requiredRunMode != null && "FILLED".equalsIgnoreCase(result.status());
             QuantStrategyHedgeRound current = roundService.findById(round.getId());
             if (current == null || !Set.of("OPENING", "DEGRADED").contains(current.getStatus())) {
                 throw new IllegalStateException("统一开仓已接受但轮次不再处于 OPENING，等待事实恢复");
@@ -285,6 +401,7 @@ public class DualHedgeOpenReservationConsumer {
             }
             log.info("双向策略开仓订单已关联轮次腿 instanceId={} symbol={} legKey={} orderId={} status={}",
                 round.getInstanceId(), round.getSymbol(), positionSide, result.orderId(), result.status());
+            return "FILLED".equalsIgnoreCase(result.status());
         } catch (RuntimeException ex) {
             try {
                 syncLegFromExecutionFact(round, positionSide, idempotencyKey);
@@ -295,11 +412,17 @@ public class DualHedgeOpenReservationConsumer {
                 // 轮次在读取快照后被其他执行推进属于正常并发结果；禁止基于旧快照重派。
                 log.debug("双向策略开仓轮次已推进，跳过过期预留派发 instanceId={} symbol={} legKey={} idempotencyKey={}",
                     round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey);
-                return;
+                return knownTestnetFill;
+            }
+            if (ex instanceof StrategyRuntimeExecutionCapability.OpenSignalExpiredException) {
+                log.debug("双向策略开仓信号派发前已过期 instanceId={} symbol={} legKey={}",
+                    round.getInstanceId(), round.getSymbol(), positionSide);
+                return false;
             }
             // 仍为 RESERVED 的命令待领取租约过期后重试；FAILED/UNKNOWN/已接受事实推进到对应腿状态。
             log.warn("双向策略单腿开仓预留暂未能派发，保留执行账本事实 instanceId={} symbol={} legKey={} idempotencyKey={}",
                 round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey, ex);
+            return knownTestnetFill;
         }
     }
 

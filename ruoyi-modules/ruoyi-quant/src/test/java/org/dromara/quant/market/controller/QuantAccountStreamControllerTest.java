@@ -19,7 +19,7 @@ class QuantAccountStreamControllerTest {
 
     @Test
     void skipsExchangeRestQueriesForInitialSnapshot() {
-        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, null, null);
+        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, new org.dromara.quant.config.QuantProperties(), null, null);
         AtomicReference<Map<String, Object>> payload = new AtomicReference<>();
         QuantCredential credential = new QuantCredential();
         credential.setId(1L);
@@ -38,7 +38,7 @@ class QuantAccountStreamControllerTest {
 
     @Test
     void forwardsAlgoUpdatesWithoutRestQueries() {
-        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, null, null);
+        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, new org.dromara.quant.config.QuantProperties(), null, null);
         AtomicReference<Map<String, Object>> payload = new AtomicReference<>();
         QuantCredential credential = new QuantCredential();
         credential.setId(1L);

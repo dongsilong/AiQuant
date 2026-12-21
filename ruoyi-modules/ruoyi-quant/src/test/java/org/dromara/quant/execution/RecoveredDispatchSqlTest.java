@@ -27,7 +27,7 @@ class RecoveredDispatchSqlTest {
               id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32),
               idempotency_key VARCHAR(160), client_order_id VARCHAR(80),
               exchange_order_id BIGINT, operation_type VARCHAR(16),
-              execution_status VARCHAR(24))
+              execution_status VARCHAR(24), strategy_id BIGINT, strategy_instance_id BIGINT)
             """);
         db.execute("""
             CREATE TABLE quant_live_dispatch_guard (
@@ -41,7 +41,7 @@ class RecoveredDispatchSqlTest {
               operation_type VARCHAR(16), dispatch_status VARCHAR(24))
             """);
         db.update("""
-            INSERT INTO quant_execution_record VALUES
+            INSERT INTO quant_execution_record (id,credential_id,symbol,idempotency_key,client_order_id,exchange_order_id,operation_type,execution_status) VALUES
               (1,11,'BTCUSDT','key1','cid1',9007199254740993,'OPEN','RECOVERED'),
               (2,11,'ETHUSDT','key2','cid2',55,'OPEN','RECOVERED'),
               (3,12,'BTCUSDT','key3','cid3',56,'CANCEL','RECOVERED'),
@@ -66,6 +66,7 @@ class RecoveredDispatchSqlTest {
         var factory = new SqlSessionFactoryBean();
         factory.setConfiguration(cfg);
         factory.setDataSource(data);
+        factory.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/QuantExecutionRecordMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(QuantExecutionRecordMapper.class);
         var records = mapper.strandedRecoveredDispatches();
         assertEquals(1, records.size());

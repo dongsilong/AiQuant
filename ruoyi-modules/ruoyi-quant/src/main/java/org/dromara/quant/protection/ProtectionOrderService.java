@@ -1193,6 +1193,16 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             // The durable dispatch guard and target lease are separate safety fences.
             // Recheck target ownership after reserving the account-symbol slot and before REST.
             checkTargetLease();
+            if (("FIRST_TP".equals(local.getProtectionType()) || "HARD_STOP".equals(local.getProtectionType()))
+                && "dual_hedge_slope".equals(mapper.ownerPlugin(local.getId()))) {
+                if ("FIRST_TP".equals(local.getProtectionType()) && mapper.countOpenDualHedgeOwner(local.getId()) != 1) {
+                    throw new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("双向首次止盈的持仓周期已变化或有平仓在途，保护单未发送");
+                }
+                if ("HARD_STOP".equals(local.getProtectionType()) && "MARK_PRICE".equals(request.workingType())) {
+                    verifyHardStopNotAlreadyCrossed(request);
+                    checkTargetLease();
+                }
+            }
             attempted = true;
             var result = gateway.placeProtectionOrder(request);
             if (result == null || result.orderId() == null || result.orderId() <= 0 || !local.getClientOrderId().equals(result.clientOrderId())) {
@@ -1222,6 +1232,45 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 throw new ProtectionOrderNotSentException("保护目标租约失效，保护单未发送", ex);
             }
             throw ex;
+        }
+    }
+
+    private void verifyHardStopNotAlreadyCrossed(ExchangeGateway.ProtectionOrderRequest request) {
+        BigDecimal mark;
+        try {
+            String mode = request.credential().runMode();
+            var now = java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(mode));
+            var stream = marketStreamHub == null ? null : marketStreamHub.protectionPriceAt(mode, request.symbol(), now);
+            if (stream != null && freshProtectionMark(stream.markPrice(), stream.markPriceTime(), now)) {
+                mark = stream.markPrice();
+            } else {
+                var rest = gateway.queryMarkPriceForProtection(mode, request.symbol());
+                now = java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(mode));
+                if (rest == null || !request.symbol().equalsIgnoreCase(rest.symbol())
+                    || !freshProtectionMark(rest.markPrice(), rest.observedAt(), now)) {
+                    return;
+                }
+                mark = rest.markPrice();
+            }
+        } catch (RuntimeException unavailable) {
+            // A missing quote is not evidence of a stop crossing; leave the exchange's rejection guard intact.
+            log.debug("硬止损提交前标记价不可用，仍由交易所核验 symbol={}", request.symbol());
+            return;
+        }
+        int comparison = mark.compareTo(request.stopPrice());
+        if (("SELL".equals(request.side()) && comparison <= 0) || ("BUY".equals(request.side()) && comparison >= 0)) {
+            throw new HardStopAlreadyCrossedException();
+        }
+    }
+
+    private static boolean freshProtectionMark(BigDecimal mark, java.time.Instant observed, java.time.Instant now) {
+        return mark != null && mark.signum() > 0 && observed != null && !observed.isAfter(now)
+            && !observed.isBefore(now.minusMillis(1000L));
+    }
+
+    public static final class HardStopAlreadyCrossedException extends org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException {
+        public HardStopAlreadyCrossedException() {
+            super("提交前的新鲜标记价已越过硬止损线，未发送条件委托");
         }
     }
 
@@ -1483,7 +1532,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             local.getTriggerContractTradePrice(), local.getTriggerContractTradeAtEpochMillis(), contractSampleAgeMs,
             childCreatedAt, triggerToChildDelayMillis, local.getActualFillPrice(), adverseSlippagePct, child.executedQuantity());
         boolean fullPositionClosed = priorExecuted.add(childExecuted).compareTo(local.getQuantity()) == 0;
-        if (!fullPositionClosed) {
+        boolean terminalHedgeFirstProfit = "FIRST_TP".equals(local.getProtectionType())
+            && "dual_hedge_slope".equals(mapper.ownerPlugin(local.getId()));
+        if (!fullPositionClosed && !terminalHedgeFirstProfit) {
             log.warn("保护单实际成交仅覆盖部分持仓，已记入成交账本但继续保留派发门禁 accountId={} symbol={} clientAlgoId={} algoId={} priorExecuted={} currentExecuted={} positionQuantity={}",
                 credentialId, local.getSymbol(), local.getClientOrderId(), actual.algoId(), priorExecuted, childExecuted, local.getQuantity());
             return null;
@@ -2307,6 +2358,42 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return firstProfitFacts(credentialId, position).executed();
     }
 
+    @Override
+    public boolean provesRoundedNativeHedgeFirstTakeProfit(Long credentialId, QuantPosition position,
+            LocalDateTime openedAt, BigDecimal initialQuantity, BigDecimal frozenTarget, BigDecimal accounted) {
+        if (credentialId == null || position == null || position.getId() == null || openedAt == null
+            || !credentialId.equals(position.getCredentialId()) || position.getProtectionCycleKey() == null
+            || position.getProtectionCycleKey().isBlank() || position.getSymbol() == null
+            || !("LONG".equals(position.getPositionSide()) || "SHORT".equals(position.getPositionSide()))
+            || initialQuantity == null || frozenTarget == null || accounted == null || accounted.signum() <= 0
+            || frozenTarget.compareTo(accounted) <= 0 || position.getQuantity() == null
+            || position.getQuantity().signum() <= 0
+            || initialQuantity.subtract(accounted).compareTo(position.getQuantity()) != 0) {
+            return false;
+        }
+        ExchangeGateway.Credential credential = executionApplicationService.requireExchangeCredential(credentialId);
+        if (!"TESTNET".equalsIgnoreCase(credential.runMode())) return false;
+        BigDecimal strategyHalf = initialQuantity.multiply(new BigDecimal("0.5"));
+        if (frozenTarget.compareTo(strategyHalf) > 0) return false;
+        var symbolRule = rule(credentialId, position.getSymbol());
+        if (symbolRule == null || !"TRADING".equalsIgnoreCase(symbolRule.status())
+            || !position.getSymbol().equalsIgnoreCase(symbolRule.symbol())
+            || QuantityNormalizer.quantity(frozenTarget, symbolRule, "MARKET").compareTo(accounted) != 0
+            || QuantityNormalizer.quantity(strategyHalf, symbolRule, "MARKET").compareTo(accounted) != 0) {
+            return false;
+        }
+        return coordinated(credentialId, position, "FIRST_TP", () -> {
+            var fill = confirmedFillSince(credentialId, position, openedAt, accounted);
+            if (fill == null || fill.quantity() == null || fill.quantity().compareTo(accounted) != 0
+                || fill.firstTakeProfitQuantity() == null || fill.firstTakeProfitQuantity().compareTo(accounted) != 0
+                || fill.orderIds() == null || fill.orderIds().isEmpty()) {
+                return false;
+            }
+            var facts = firstProfitFacts(credentialId, position);
+            return !facts.working() && facts.executed().compareTo(accounted) == 0;
+        });
+    }
+
     private record FirstProfitFacts(BigDecimal executed, boolean working, Map<Long, ExchangeGateway.ProtectionOrderSnapshot> workingOrders) { }
 
     private record FirstProfitQueryKey(Long credentialId, Long positionId, String positionCycleKey) { }
@@ -2375,7 +2462,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             } catch (org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException absent) {
                 String activeTicket = requireLiveDispatcher().activeProtectionTicket(
                     credentialId, order.getSymbol(), order.getClientOrderId(), "PROTECT_CREATE");
-                if (activeTicket != null) {
+                if (activeTicket != null || (order.getExchangeOrderId() != null && order.getExchangeOrderId() > 0
+                    && "dual_hedge_slope".equals(mapper.ownerPlugin(order.getId())))) {
                     throw new ProtectionExecutionPendingException("首止盈订单历史未命中，但原创建派发票据仍未决，保留原意图等待对账");
                 }
                 BigDecimal executed = order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity();
@@ -2415,6 +2503,10 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 throw new IllegalStateException("首平精确查询与持久化身份或参数冲突");
             }
             boolean active = Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status());
+            if ("FINISHED".equals(actual.status()) && "dual_hedge_slope".equals(mapper.ownerPlugin(order.getId()))) {
+                // The hedge recovery requires the proved child and exchange trigger time, not just a FINISHED status.
+                persistVerifiedTriggeredProtection(credentialId, order, credential);
+            }
             if (!active && (!Set.of("FINISHED", "CANCELED", "EXPIRED", "REJECTED").contains(actual.status())
                 || actual.executedQuantity() == null && !"REJECTED".equals(actual.status()))) {
                 throw new ProtectionExecutionPendingException();
@@ -2452,6 +2544,52 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 position.getId()).eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey()).in(QuantProtectionOrder::getProtectionType, "HARD_STOP",
                 "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").in(QuantProtectionOrder::getStatus, statuses));
+        return quiesceKnownProtections(credentialId, orders);
+    }
+
+    @Override
+    public boolean quiesceHedgeStopCloseProtections(Long credentialId, Long positionId, String cycleKey, String symbol, String positionSide) {
+        if (credentialId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || symbol == null || symbol.isBlank() || !("LONG".equals(positionSide) || "SHORT".equals(positionSide))) {
+            throw new IllegalArgumentException("双向止损撤保护缺少精确持仓范围");
+        }
+        List<String> statuses = new java.util.ArrayList<>(ACTIVE_STATUSES);
+        statuses.addAll(List.of("FINISHED", "MISSING", "TRIGGERING", "TRIGGERED", "PARTIALLY_FILLED", "FILLED"));
+        var orders = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId)
+            .eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
+            .eq(QuantProtectionOrder::getSymbol, symbol)
+            .eq(QuantProtectionOrder::getPositionSide, positionSide)
+            .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "DUAL_HEDGE_STEP_SL", "FIRST_TP")
+            .in(QuantProtectionOrder::getStatus, statuses));
+        return quiesceKnownProtections(credentialId, orders);
+    }
+
+    @Override
+    public HedgeFirstProfitQuiescence quiesceHedgeFirstTakeProfit(
+        Long credentialId, Long positionId, String cycleKey, String symbol, String positionSide) {
+        if (credentialId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || symbol == null || !("LONG".equals(positionSide) || "SHORT".equals(positionSide))) {
+            return HedgeFirstProfitQuiescence.PENDING;
+        }
+        var statuses = new java.util.ArrayList<>(ACTIVE_STATUSES);
+        statuses.addAll(List.of("MISSING", "TRIGGERING", "TRIGGERED", "PARTIALLY_FILLED"));
+        var orders = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId)
+            .eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
+            .eq(QuantProtectionOrder::getSymbol, symbol)
+            .eq(QuantProtectionOrder::getPositionSide, positionSide)
+            .eq(QuantProtectionOrder::getProtectionType, "FIRST_TP")
+            .in(QuantProtectionOrder::getStatus, statuses));
+        if (orders.isEmpty()) {
+            return HedgeFirstProfitQuiescence.NONE;
+        }
+        return quiesceKnownProtections(credentialId, orders) ? HedgeFirstProfitQuiescence.QUIESCED : HedgeFirstProfitQuiescence.PENDING;
+    }
+
+    private boolean quiesceKnownProtections(Long credentialId, List<QuantProtectionOrder> orders) {
         for (QuantProtectionOrder order : orders) {
             if (!cancelOne(credentialId, order, true)) {
                 return false;

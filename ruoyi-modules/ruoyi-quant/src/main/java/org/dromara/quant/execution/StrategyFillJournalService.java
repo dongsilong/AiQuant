@@ -262,6 +262,24 @@ public class StrategyFillJournalService {
         return journal.countUnresolvedBySymbol(credentialId, symbol.trim().toUpperCase(Locale.ROOT));
     }
 
+    /** Only identify a former venue-protection child; never rewrite or dismiss raw facts here. */
+    public Long findPendingPriorProtectionChild(Long credentialId, String symbol, Long strategyId,
+            Long instanceId, Long positionId, String cycle, String leg, LocalDateTime cycleStart,
+            Long closeOrderId, LocalDateTime closeCreatedAt, Long currentRoundId, LocalDateTime currentSignalAt) {
+        if (cycleStart == null || closeCreatedAt == null || !cycleStart.isBefore(closeCreatedAt)) {
+            return null;
+        }
+        var ids = journal.findPendingPriorProtectionChildren(credentialId, symbol, strategyId, instanceId,
+            positionId, cycle, leg, "SHORT".equals(leg) ? "BUY" : "SELL", cycleStart, closeOrderId, closeCreatedAt,
+            currentRoundId, currentSignalAt);
+        return ids != null && ids.size() == 1 ? ids.getFirst() : null;
+    }
+
+    public StrategyFillJournalRecord firstUnresolvedForHedgeClose(Long credentialId, String symbol, String leg,
+            LocalDateTime cycleStart, Long orderId) {
+        return cycleStart == null ? null : journal.findFirstUnresolvedForHedgeClose(credentialId, symbol, leg, cycleStart, orderId);
+    }
+
     /** Count unresolved facts that could still affect the hedge leg being settled. */
     public long countUnresolvedForHedgeClose(Long credentialId, String symbol, String legKey,
                                              LocalDateTime cycleNotBefore, Long orderId) {

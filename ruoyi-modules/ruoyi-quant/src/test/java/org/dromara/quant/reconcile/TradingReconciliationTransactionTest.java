@@ -613,11 +613,41 @@ class TradingReconciliationTransactionTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void distinguishesTemporarilyMissingExactOrderFromWrongIdentityWithoutWritingFills(boolean missing) {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var order = new org.dromara.quant.order.domain.QuantOrder();
+            order.setClientOrderId("close-id");
+            order.setExecutedQuantity(new BigDecimal("18984"));
+            when(orders.selectOne(any())).thenReturn(order);
+
+            if (!missing) {
+                Instant time = Instant.now().minusSeconds(2);
+                when(gateway.queryOrder(any(), eq("FRAXUSDT"), eq(277600087L), eq("close-id")))
+                    .thenReturn(new ExchangeGateway.OrderSnapshot("FRAXUSDT", 277600087L, "other-client", "SELL", "MARKET",
+                        "FILLED", BigDecimal.ZERO, new BigDecimal("18984"), new BigDecimal("18984"), time,
+                        BigDecimal.ONE, "LONG", false, time, false));
+            }
+            Class<? extends IllegalStateException> expected = missing
+                ? TradingReconciliationService.OrderFillFactsPendingException.class : IllegalStateException.class;
+            org.junit.jupiter.api.Assertions.assertThrowsExactly(expected,
+                () -> reconciliation.reconcileOrderFills(credential(), "FRAXUSDT", 277600087L));
+            verify(gateway).queryOrder(any(), eq("FRAXUSDT"), eq(277600087L), eq("close-id"));
+            verify(gateway, never()).queryTradesByOrder(any(), anyString(), anyLong(), any(), anyLong());
+            verify(orders, never()).mergeExchangeFactIfMonotonic(any());
+            verifyNoInteractions(trades);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
     @Test
     void historyWatermarkUsesExistingBinanceClockOffset() {
         stubCommonFacts();
         when(gateway.exchangeTimeOffsetMillis("LIVE")).thenReturn(-5_000L);
-        Instant before = Instant.now().minusMillis(5_000);
+        Instant before = Instant.ofEpochMilli(Instant.now().minusMillis(5_000).toEpochMilli());
         service().reconcileCredential(credential(), 24);
         var range = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
         verify(gateway).queryOrderHistory(any(), isNull(), range.capture(), anyLong());

@@ -135,7 +135,20 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
     ExchangeGateway.SymbolRule queryCloseQuantityRuleForRuntime(Long credentialId, String symbol);
 
     /** 精确补齐已确认策略订单的交易所成交事实与现有成交归属账本。 */
+    /** Signals at or before this exchange-clock cutoff are not dispatchable. */
+    java.time.Instant openSignalExpiryCutoffForRuntime(String runMode);
+
+    final class OpenSignalExpiredException extends org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException {
+        public OpenSignalExpiredException() {
+            super("开仓信号已过期，禁止按旧点位追单", false, true);
+        }
+    }
+
     int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId);
+
+    /** Wake the existing execution recovery for one already reported FILLED hedge entry. */
+    void recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+                                        String idempotencyKey, Long exchangeOrderId);
 
     /** 消费已经原子领取的 CLOSE RESERVED，不创建第二份执行意图。 */
     ExecutionResult closeReservedByRuntime(
@@ -157,6 +170,9 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
 
     /** 通过公共凭证校验和账户持仓快照合并服务读取全量持仓，不向策略暴露交易所密钥对象。 */
     List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId);
+
+    /** Scope final reduce-order verification to the same symbol, not a coalesced account-wide read. */
+    List<ExchangeGateway.PositionSnapshot> queryClosePositionsForRuntime(Long credentialId, String symbol);
 
     /** 返回已提交到底层账户持仓表的完整账户快照，供需要绑定本地持仓ID的开仓恢复使用。 */
     List<ExchangeGateway.PositionSnapshot> reconcilePositionsForOpenRecovery(Long credentialId);

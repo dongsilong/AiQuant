@@ -43,7 +43,7 @@ public class StrategySymbolRuntimeToggleService {
                 .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
                 .forEach(runtime -> {
                     synchronized (runtime.entryDispatchLock) {
-                        runtime.runtimeEnabled = enabled;
+                        runtime.setRuntimeEnabled(enabled);
                         runtime.strategySymbol.setRuntimeEnabled(enabled);
                     }
                 });

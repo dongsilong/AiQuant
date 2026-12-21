@@ -1,6 +1,5 @@
 package org.dromara.common.push.core;
 
-import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.map.MapUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.utils.ThreadUtils;
@@ -65,13 +64,18 @@ public class WebSocketSessionManager implements PushSessionManager {
      * @param session WebSocket会话对象
      */
     public void connect(Long userId, String token, WebSocketSession session) {
-        Map<String, WebSocketSession> sessions = USER_TOKEN_SESSIONS.computeIfAbsent(userId, key -> new ConcurrentHashMap<>());
-        // 移除并关闭旧的同token会话，避免重复连接
-        WebSocketSession oldSession = sessions.remove(token);
-        sendKickedMessage(oldSession);
-        closeSession(oldSession, CloseStatus.NORMAL);
-        // 存储新会话
-        sessions.put(token, session);
+        var previous = new java.util.concurrent.atomic.AtomicReference<WebSocketSession>();
+        USER_TOKEN_SESSIONS.compute(userId, (key, sessions) -> {
+            Map<String, WebSocketSession> current = sessions == null ? new ConcurrentHashMap<>() : sessions;
+            previous.set(current.put(token, session));
+            return current;
+        });
+        // Publish the replacement before closing the old socket; its callback can run synchronously.
+        WebSocketSession oldSession = previous.get();
+        if (oldSession != null && !session.getId().equals(oldSession.getId())) {
+            sendKickedMessage(oldSession);
+            closeSession(oldSession, CloseStatus.NORMAL);
+        }
     }
 
     /**
@@ -92,20 +96,32 @@ public class WebSocketSessionManager implements PushSessionManager {
      * @param status 关闭状态码
      */
     public void disconnect(Long userId, String token, CloseStatus status) {
+        disconnectMatching(userId, token, null, status);
+    }
+
+    /** A transport callback may only remove the socket that actually closed. */
+    public void disconnectSession(Long userId, String token, String sessionId, CloseStatus status) {
+        if (sessionId != null) {
+            disconnectMatching(userId, token, sessionId, status);
+        }
+    }
+
+    private void disconnectMatching(Long userId, String token, String sessionId, CloseStatus status) {
         if (userId == null || token == null) {
             return;
         }
-        Map<String, WebSocketSession> sessions = USER_TOKEN_SESSIONS.get(userId);
-        if (MapUtil.isEmpty(sessions)) {
-            USER_TOKEN_SESSIONS.remove(userId);
-            return;
-        }
-        // 移除指定token会话并关闭
-        closeSession(sessions.remove(token), status);
-        // 该用户无任何会话时，从缓存中移除
-        if (sessions.isEmpty()) {
-            USER_TOKEN_SESSIONS.remove(userId);
-        }
+        var removed = new java.util.concurrent.atomic.AtomicReference<WebSocketSession>();
+        USER_TOKEN_SESSIONS.computeIfPresent(userId, (key, sessions) -> {
+            sessions.computeIfPresent(token, (currentToken, registered) -> {
+                if (sessionId != null && !sessionId.equals(registered.getId())) {
+                    return registered;
+                }
+                removed.set(registered);
+                return null;
+            });
+            return sessions.isEmpty() ? null : sessions;
+        });
+        closeSession(removed.get(), status);
     }
 
     /**
@@ -113,28 +129,10 @@ public class WebSocketSessionManager implements PushSessionManager {
      * 定期清理已关闭、失效的WebSocket会话，防止内存泄漏
      */
     public void sessionMonitor() {
-        List<Long> toRemoveUsers = new ArrayList<>();
         USER_TOKEN_SESSIONS.forEach((userId, sessionMap) -> {
-            if (CollUtil.isEmpty(sessionMap)) {
-                toRemoveUsers.add(userId);
-                return;
-            }
-            // 移除已关闭的无效会话
-            sessionMap.entrySet().removeIf(entry -> {
-                WebSocketSession session = entry.getValue();
-                if (session == null || !session.isOpen()) {
-                    closeSession(session, CloseStatus.NORMAL);
-                    return true;
-                }
-                return false;
-            });
-            // 无有效会话，标记用户待删除
-            if (sessionMap.isEmpty()) {
-                toRemoveUsers.add(userId);
-            }
+            sessionMap.entrySet().removeIf(entry -> !entry.getValue().isOpen());
+            pruneEmptySessions(userId);
         });
-        // 批量清理无会话用户
-        toRemoveUsers.forEach(USER_TOKEN_SESSIONS::remove);
     }
 
     /**
@@ -188,7 +186,7 @@ public class WebSocketSessionManager implements PushSessionManager {
         }
         Map<String, WebSocketSession> sessions = USER_TOKEN_SESSIONS.get(userId);
         if (MapUtil.isEmpty(sessions)) {
-            USER_TOKEN_SESSIONS.remove(userId);
+            pruneEmptySessions(userId);
             return;
         }
         // 发送消息并自动清理失效会话
@@ -201,10 +199,11 @@ public class WebSocketSessionManager implements PushSessionManager {
             // 发送失败的会话也会被移除
             return !sendMessage(session, new TextMessage(JsonUtils.toJsonString(payload)));
         });
-        // 无有效会话则移除用户
-        if (sessions.isEmpty()) {
-            USER_TOKEN_SESSIONS.remove(userId);
-        }
+        pruneEmptySessions(userId);
+    }
+
+    private void pruneEmptySessions(Long userId) {
+        USER_TOKEN_SESSIONS.computeIfPresent(userId, (key, sessions) -> sessions.isEmpty() ? null : sessions);
     }
 
     /**

@@ -74,6 +74,33 @@ class StrategyOrderIntentServiceTest {
     }
 
     @Test
+    void verifiedTerminalProtectionChildKeepsTheExchangeHedgeReduceOnlyFlag() {
+        QuantOrder order = new QuantOrder();
+        order.setId(10L);
+        order.setCredentialId(1L);
+        order.setExchangeOrderId(77L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("VVVUSDT");
+        order.setClientOrderId("old-child");
+        order.setIdempotencyKey("PROTECTION_CHILD:19:77");
+        order.setSide("BUY");
+        order.setPositionSide("SHORT");
+        order.setReduceOnly(false);
+        when(mapper.pendingByClient(1L, "VVVUSDT", "old-child")).thenReturn(null);
+        when(mapper.find(1L, "VVVUSDT", 77L)).thenReturn(Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "CLOSE",
+            "position_side", "SHORT", "position_cycle_key", "old-cycle",
+            "exchange_side", "BUY", "client_order_id", "old-child"));
+        when(mapper.countVerifiedTerminalProtectionChild(10L)).thenReturn(0, 1);
+
+        assertThrows(IllegalStateException.class, () -> service.promoteRecoveredOrder(1L, order));
+        org.junit.jupiter.api.Assertions.assertTrue(service.promoteRecoveredOrder(1L, order));
+        org.junit.jupiter.api.Assertions.assertFalse(order.getReduceOnly());
+        verify(mapper, never()).bindRecoveredOrder(10L, 1L, "VVVUSDT", 77L, "old-child", 2L, 3L, "SHORT", true);
+    }
+
+    @Test
     void recoveredOrderWithoutPreDispatchIntentRemainsUnattributed() {
         QuantOrder order = new QuantOrder();
         order.setId(10L);

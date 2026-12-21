@@ -22,6 +22,25 @@ import static org.mockito.Mockito.*;
 class QuantNotificationEventOutboxConverterTest {
 
     @Test
+    void recordedEventWakesOnlyThatEventAndRequiresTheSameClaimAsTheScheduledWorker() {
+        var eventMapper = mock(QuantNotificationEventMapper.class);
+        var converter = mock(QuantNotificationEventOutboxConverter.class);
+        var worker = new QuantNotificationEventOutboxWorker(eventMapper, converter);
+        worker.setNotificationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        var event = new QuantNotificationEvent();
+        event.setId(7L);
+        when(eventMapper.selectById(7L)).thenReturn(event);
+        when(eventMapper.claim(eq(7L), anyString(), any(), any())).thenReturn(1, 0);
+
+        worker.onRecorded(new QuantNotificationEventRecorder.Recorded(7L));
+        worker.onRecorded(new QuantNotificationEventRecorder.Recorded(7L));
+
+        verify(converter, times(1)).convert(eq(7L), anyString());
+        verify(eventMapper, never()).selectPending(any(), anyInt());
+    }
+
+
+    @Test
     void convertsEventIntoOneOutboxRowPerSnapshottedRecipient() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(),
             "notification-event-outbox-test"), QuantNotification.class);
@@ -40,10 +59,17 @@ class QuantNotificationEventOutboxConverterTest {
         event.setCreatedAt(LocalDateTime.of(2026, 12, 17, 8, 0));
         when(eventMapper.selectById(7L)).thenReturn(event);
         when(notificationMapper.selectOne(any())).thenReturn(null);
-        when(notificationMapper.insert(any(QuantNotification.class))).thenReturn(1);
+        var nextId = new java.util.concurrent.atomic.AtomicLong(100);
+        when(notificationMapper.insert(any(QuantNotification.class))).thenAnswer(call -> {
+            ((QuantNotification) call.getArgument(0)).setId(nextId.incrementAndGet());
+            return 1;
+        });
         when(eventMapper.markOutboxed(eq(7L), eq("worker-token"), any())).thenReturn(1);
 
-        new QuantNotificationEventOutboxConverter(eventMapper, notificationMapper).convert(7L, "worker-token");
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        var converter = new QuantNotificationEventOutboxConverter(eventMapper, notificationMapper);
+        converter.setApplicationEventPublisher(events);
+        converter.convert(7L, "worker-token");
 
         ArgumentCaptor<QuantNotification> rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(notificationMapper, times(4)).insert(rows.capture());
@@ -55,5 +81,8 @@ class QuantNotificationEventOutboxConverterTest {
         assertEquals(1, inserted.stream().map(QuantNotification::getEventKey).distinct().count());
         assertEquals("PAPER:OPEN:cycle-1", inserted.get(0).getEventKey());
         verify(eventMapper).markOutboxed(eq(7L), eq("worker-token"), any());
+        for (Long id : List.of(101L, 102L, 103L, 104L)) {
+            verify(events).publishEvent(new QuantNotificationEventOutboxConverter.OutboxReady(id, id <= 102L ? "SYSTEM" : "EMAIL"));
+        }
     }
 }

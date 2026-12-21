@@ -107,6 +107,24 @@ WHERE q.id=#{localOrderId}
   AND e.exchange_order_id=q.exchange_order_id
   AND r.status IN ('OPENING','DEGRADED','OPEN')
 ]]></insert>
+    <select id="countVerifiedTerminalProtectionChild" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*)
+FROM quant_order q
+JOIN quant_strategy_order_intent i ON i.credential_id=q.credential_id AND i.symbol=q.symbol
+ AND i.exchange_order_id=q.exchange_order_id AND i.client_order_id=q.client_order_id
+JOIN quant_protection_order p ON p.credential_id=q.credential_id AND p.symbol=q.symbol
+ AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+WHERE q.id=#{localId}
+ AND p.status='FINISHED' AND p.position_id IS NOT NULL AND p.position_cycle_key=i.position_cycle_key
+ AND p.position_side=i.position_side AND p.strategy_id=i.strategy_id AND p.strategy_instance_id=i.strategy_instance_id
+ AND q.strategy_id=i.strategy_id AND q.strategy_instance_id=i.strategy_instance_id
+ AND i.fill_role='CLOSE' AND i.position_side IN ('LONG','SHORT') AND q.side=i.exchange_side
+ AND q.side=CASE WHEN i.position_side='SHORT' THEN 'BUY' ELSE 'SELL' END
+ AND (q.position_side=i.position_side OR (q.position_side='BOTH' AND q.reduce_only=1))
+ AND (q.close_position=0 OR q.close_position IS NULL)
+ AND q.order_type='MARKET' AND q.status IN ('FILLED','CANCELED','EXPIRED')
+ AND q.original_quantity>=q.executed_quantity AND q.executed_quantity=p.executed_quantity AND q.executed_quantity>0
+]]></select>
     <update id="bindRecoveredOrder" timeout="3"><![CDATA[UPDATE quant_order
 SET strategy_id=#{strategyId},strategy_instance_id=#{instanceId},
     position_side=COALESCE(position_side,#{positionSide}),reduce_only=#{reduceOnly}

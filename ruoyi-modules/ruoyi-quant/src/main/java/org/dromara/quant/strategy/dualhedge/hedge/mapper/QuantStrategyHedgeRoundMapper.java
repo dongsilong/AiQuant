@@ -79,6 +79,10 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
 
     QuantStrategyHedgeRound selectByHedgeRoundKey(@Param("hedgeRoundKey") String hedgeRoundKey);
 
+    QuantStrategyHedgeRound selectByHedgeRoundKeyForUpdate(@Param("hedgeRoundKey") String hedgeRoundKey);
+
+    QuantStrategyHedgeRound findActiveByScopeForUpdate(@Param("instanceId") Long instanceId, @Param("symbol") String symbol);
+
 
     int transitionStatus(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
                          @Param("newStatus") String newStatus, @Param("expectedVersion") Integer expectedVersion,

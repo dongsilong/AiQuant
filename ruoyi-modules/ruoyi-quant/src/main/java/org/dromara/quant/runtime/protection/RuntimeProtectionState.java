@@ -20,11 +20,16 @@ public final class RuntimeProtectionState {
     Instant entryProtectionCleanupConfirmedAt;
     long nextEntryProtectionCleanupAt;
     Future<?> entryProtectionCleanupTask;
+    volatile Future<?> protectionTask;
     volatile long entryProtectionCleanupConfirmedAtNanos;
     boolean entryProtectionPostCleanupEventWaitLogged;
     boolean hardStopConfirmed;
     long hardStopUnprotectedSince;
     boolean hardStopConfirmationPending;
+
+    public Future<?> currentTask() {
+        return protectionTask;
+    }
 
     public boolean isSyncing() {
         return protectionSyncing.get();

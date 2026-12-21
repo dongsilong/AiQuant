@@ -24,7 +24,14 @@ import java.util.Objects;
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class QuantNotificationEventOutboxConverter {
+public class QuantNotificationEventOutboxConverter implements org.springframework.context.ApplicationEventPublisherAware {
+    record OutboxReady(Long id, String channel) { }
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Override
+    public void setApplicationEventPublisher(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.events = publisher;
+    }
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     private static final TypeReference<List<Long>> USER_IDS = new TypeReference<>() { };
     private static final TypeReference<List<String>> EMAILS = new TypeReference<>() { };
@@ -88,6 +95,9 @@ public class QuantNotificationEventOutboxConverter {
         try {
             if (notificationMapper.insert(notification) != 1) {
                 throw new IllegalStateException("交易通知 Outbox 写入失败 eventKey=" + event.getEventKey());
+            }
+            if (events != null && notification.getId() != null) {
+                events.publishEvent(new OutboxReady(notification.getId(), notification.getChannel()));
             }
         } catch (DuplicateKeyException duplicate) {
             QuantNotification duplicateNotification = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()

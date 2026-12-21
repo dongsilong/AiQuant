@@ -216,8 +216,15 @@ public class QuantStrategyHedgeCloseFactVerifier {
         long unresolved = fillJournal.countUnresolvedForHedgeClose(round.getCredentialId(), round.getSymbol(),
             legKey, round.getEntryKlineOpenTime(), exchangeOrderId);
         if (unresolved > 0) {
-            throw conflict("仍有可能影响本腿持仓周期的待归属成交：symbol=" + round.getSymbol()
-                + ", legKey=" + legKey + ", orderId=" + exchangeOrderId + ", unresolved=" + unresolved);
+            Long provenChild = unresolved == 1 ? fillJournal.findPendingPriorProtectionChild(round.getCredentialId(),
+                round.getSymbol(), round.getStrategyId(), round.getInstanceId(), positionId, position.getPositionCycleKey(),
+                legKey, round.getEntryKlineOpenTime(), exchangeOrderId, order.getExchangeCreatedAt(),
+                roundId, round.getSignalEventTime()) : null;
+            var first = unresolved == 1 ? fillJournal.firstUnresolvedForHedgeClose(round.getCredentialId(), round.getSymbol(),
+                legKey, round.getEntryKlineOpenTime(), exchangeOrderId) : null;
+            throw new PendingHedgeAttributionException(position.getPositionCycleKey(), exchangeOrderId, provenChild, unresolved,
+                first == null ? null : first.getExchangeOrderId(), first == null ? null : first.getExchangeTradeId(),
+                first == null ? null : first.getAttributionStatus());
         }
 
         List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
@@ -283,6 +290,21 @@ public class QuantStrategyHedgeCloseFactVerifier {
 
     private static long number(Object value) {
         return value instanceof Number number ? number.longValue() : -1;
+    }
+
+    static final class PendingHedgeAttributionException extends IllegalStateException {
+        final String cycleKey;
+        final Long closeOrderId;
+        final Long provenChildOrderId;
+        PendingHedgeAttributionException(String cycleKey, Long closeOrderId, Long provenChildOrderId, long unresolvedCount,
+                                        Long unresolvedOrderId, Long unresolvedTradeId, String status) {
+            super("待归属成交: closeOrderId=" + closeOrderId + ", unresolved=" + unresolvedCount
+                + ", rawOrderId=" + unresolvedOrderId + ", rawTradeId=" + unresolvedTradeId + ", status=" + status
+                + ", provenPriorProtectionChild=" + provenChildOrderId);
+            this.cycleKey = cycleKey;
+            this.closeOrderId = closeOrderId;
+            this.provenChildOrderId = provenChildOrderId;
+        }
     }
 
     private static IllegalStateException conflict(String message) {

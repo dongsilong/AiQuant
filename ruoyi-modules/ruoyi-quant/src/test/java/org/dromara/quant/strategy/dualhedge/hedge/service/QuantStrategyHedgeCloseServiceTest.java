@@ -84,6 +84,8 @@ class QuantStrategyHedgeCloseServiceTest {
 
     @Test
     void beginsLongCloseWithoutChangingShortLeg() {
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        service.setApplicationEventPublisher(publisher);
         var round = round();
         var closing = round();
         closing.setStatus("CLOSING");
@@ -96,6 +98,7 @@ class QuantStrategyHedgeCloseServiceTest {
         var result = service.beginLegClose(1L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
             "close-long", "client-long", "CLOSE");
 
+        verify(publisher).publishEvent(new QuantStrategyHedgeCloseService.HedgeCloseReserved(round.getInstanceId(), round.getId()));
         assertSame(closing, result);
         verify(stateService).reserveHedgeLegClose(2L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
             "close-long", "client-long", "CLOSE");

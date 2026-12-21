@@ -52,6 +52,23 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    /** A persisted signal belongs to its original lifecycle, even after the round has closed. */
+    public static final class ExistingSignalException extends IllegalStateException {
+        private final Long roundId;
+        private final String status;
+
+        public ExistingSignalException(QuantStrategyHedgeRound existing) {
+            super("该 K 线双向开仓信号已被记录: roundId=" + existing.getId() + ", status=" + existing.getStatus());
+            this.roundId = existing.getId();
+            this.status = existing.getStatus();
+        }
+
+        public Long getRoundId() { return roundId; }
+        public String getStatus() { return status; }
+    }
+
+    private record Creation(QuantStrategyHedgeRound round, boolean created) {}
+
     private static final Set<String> ROUND_STATUSES = Set.of(
         "SIGNAL_READY", "OPENING", "DEGRADED", "OPEN", "CLOSING", "CLOSED", "ABORTED");
     private static final Set<String> LEG_STATUSES = Set.of(
@@ -135,6 +152,19 @@ public class QuantStrategyHedgeRoundService {
 
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound create(QuantStrategyHedgeRound round) {
+        return persist(round).round();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound createNewSignal(QuantStrategyHedgeRound round) {
+        Creation result = persist(round);
+        if (!result.created()) {
+            throw new ExistingSignalException(result.round());
+        }
+        return result.round();
+    }
+
+    private Creation persist(QuantStrategyHedgeRound round) {
         if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
             || round.getStrategyId() == null || round.getInstanceId() == null || round.getCredentialId() == null
             || round.getSymbol() == null || round.getSymbol().isBlank()
@@ -145,6 +175,10 @@ public class QuantStrategyHedgeRoundService {
         if (round.getStatus() != null && !"SIGNAL_READY".equals(round.getStatus())) {
             throw new IllegalArgumentException("新建双向策略轮次只能处于 SIGNAL_READY");
         }
+        QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
+        if (existing != null) {
+            return requireSameSignal(existing, round);
+        }
         round.setStatus("SIGNAL_READY");
         round.setLongLegStatus("NOT_STARTED");
         round.setShortLegStatus("NOT_STARTED");
@@ -154,18 +188,27 @@ public class QuantStrategyHedgeRoundService {
         round.setUpdatedAt(now);
         try {
             mapper.insert(round);
-            return round;
+            return new Creation(round, true);
         } catch (DuplicateKeyException exception) {
-            QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
-            if (existing != null && sameCreationIdentity(existing, round)) {
-                return existing;
+            // A concurrent INSERT can win after the non-locking check. Use a current
+            // read here so MySQL REPEATABLE READ does not hide the winning row.
+            QuantStrategyHedgeRound winner = mapper.selectByHedgeRoundKeyForUpdate(round.getHedgeRoundKey());
+            if (winner != null) {
+                return requireSameSignal(winner, round);
             }
-            QuantStrategyHedgeRound active = mapper.findActiveByScope(round.getInstanceId(), round.getSymbol());
+            QuantStrategyHedgeRound active = mapper.findActiveByScopeForUpdate(round.getInstanceId(), round.getSymbol());
             if (active != null) {
                 throw new ActiveRoundExistsException(active);
             }
             throw new RoundCreationConflictException(round.getHedgeRoundKey());
         }
+    }
+
+    private Creation requireSameSignal(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
+        if (!sameCreationIdentity(existing, requested)) {
+            throw new RoundCreationConflictException(requested.getHedgeRoundKey());
+        }
+        return new Creation(existing, false);
     }
 
     private boolean sameCreationIdentity(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
