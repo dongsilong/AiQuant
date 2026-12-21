@@ -576,6 +576,37 @@ class BinanceGatewayAdapterTest {
 
 
     @Test
+    void protectionMarkQueryUsesExchangeTimestampAndRejectsMissingOrWrongIdentity() throws Exception {
+        var response = new java.util.concurrent.atomic.AtomicReference<>(
+            "{\"symbol\":\"BTCUSDT\",\"markPrice\":\"100.02\",\"time\":1750000000000}");
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/fapi/v1/premiumIndex", exchange -> {
+            try (exchange) {
+                byte[] body = response.get().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var properties = new org.dromara.quant.config.QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var mark = adapter.queryMarkPriceForProtection("TESTNET", "BTCUSDT");
+            assertNull(mark.lastTradePrice());
+            assertEquals("100.02", mark.markPrice().toPlainString());
+            assertEquals(Instant.ofEpochMilli(1750000000000L), mark.observedAt());
+
+            response.set("{\"symbol\":\"BTCUSDT\",\"markPrice\":\"100.02\"}");
+            assertThrows(IllegalStateException.class, () -> adapter.queryMarkPriceForProtection("TESTNET", "BTCUSDT"));
+            response.set("{\"symbol\":\"ETHUSDT\",\"markPrice\":\"100.02\",\"time\":1750000000000}");
+            assertThrows(IllegalStateException.class, () -> adapter.queryMarkPriceForProtection("TESTNET", "BTCUSDT"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void retriesTransientTlsHandshakeEofAndSucceeds() {
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         String result = BinanceGatewayAdapter.executeWithNetworkRetries(() -> {

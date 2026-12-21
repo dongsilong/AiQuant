@@ -110,22 +110,23 @@ class StrategyRuntimeDecisionService {
                             runMode = runtime.credential.getRunMode();
                         }
                         String symbol = runtime.symbol.getSymbol();
-                        var market = new RestProtectionMarket(runMode, symbol.toUpperCase(Locale.ROOT));
+                        boolean mark = usesMarkProtection(runtime);
+                        var market = new RestProtectionMarket(runMode, symbol.toUpperCase(Locale.ROOT), mark);
                         ExchangeGateway.PriceSnapshot snapshot = expectedPosition == poll.position() && expectedState == poll.state()
                             && Objects.equals(runMode, poll.runMode()) ? roundPrices.get(market) : null;
-                        if (!isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis)) {
+                        if (!isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis, mark)) {
                             long requestStartedAt = System.nanoTime();
-                            snapshot = gateway.queryLastTradePrice(runMode, symbol);
+                            snapshot = mark ? gateway.queryMarkPriceForProtection(runMode, symbol) : gateway.queryLastTradePrice(runMode, symbol);
                             long requestDurationMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStartedAt);
                             if (requestDurationMillis > maxEventAgeMillis
-                                || !isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis)) {
+                                || !isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis, mark)) {
                                 return;
                             }
                             roundPrices.merge(market, snapshot,
                                 (previous, latest) -> previous.observedAt().isAfter(latest.observedAt()) ? previous : latest);
                         }
                         Instant observedAt = snapshot.observedAt();
-                        BigDecimal price = snapshot.lastTradePrice();
+                        BigDecimal price = mark ? snapshot.markPrice() : snapshot.lastTradePrice();
                         StrategyContext context;
                         synchronized (runtime) {
                             if (runtime.position != expectedPosition || runtime.state != expectedState
@@ -134,12 +135,12 @@ class StrategyRuntimeDecisionService {
                                 || !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) {
                                 return;
                             }
-                            if (!positionService.updateRuntimeExtrema(callbacks, runtime, price)) {
+                            if (!mark && !positionService.updateRuntimeExtrema(callbacks, runtime, price)) {
                                 return;
                             }
-                            ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
+                            ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent(mark ? "MARK" : "TRADE", runtime.symbol.getSymbol(),
                                 runtime.strategySymbol.getIntervalCode(), price, null, observedAt);
-                            context = contextService.buildContext(runtime, price, event);
+                            context = contextService.buildContext(runtime, price, event, mark ? price : null);
                         }
                         // 只调用退出判断，不进入 evaluate()，因此不会触发开仓或普通策略信号。
                         executionServiceCoordinator.evaluateExit(callbacks, runtime, context);
@@ -162,9 +163,10 @@ class StrategyRuntimeDecisionService {
         }
     }
 
-    private boolean isUsableRestProtectionPrice(ExchangeGateway.PriceSnapshot snapshot, String runMode, String symbol, long maxAgeMillis) {
-        if (snapshot == null || !symbol.equalsIgnoreCase(snapshot.symbol()) || snapshot.lastTradePrice() == null
-            || snapshot.lastTradePrice().signum() <= 0 || snapshot.observedAt() == null) {
+    private boolean isUsableRestProtectionPrice(ExchangeGateway.PriceSnapshot snapshot, String runMode, String symbol, long maxAgeMillis, boolean mark) {
+        BigDecimal price = snapshot == null ? null : mark ? snapshot.markPrice() : snapshot.lastTradePrice();
+        if (snapshot == null || !symbol.equalsIgnoreCase(snapshot.symbol()) || price == null
+            || price.signum() <= 0 || snapshot.observedAt() == null) {
             return false;
         }
         Instant exchangeNow = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runMode));
@@ -175,7 +177,7 @@ class StrategyRuntimeDecisionService {
     private record RestProtectionPoll(ActiveRuntime runtime, QuantPosition position, QuantStrategyPositionState state,
                                       String runMode) { }
 
-    private record RestProtectionMarket(String runMode, String symbol) { }
+    private record RestProtectionMarket(String runMode, String symbol, boolean mark) { }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
         return runtime != null && !runtime.closed && runtime.position != null && runtime.state != null
@@ -183,9 +185,28 @@ class StrategyRuntimeDecisionService {
             && !runtime.hasPendingAction() && !runtime.exitCoordinating.get() && StrategyRuntimeLeaseSnapshots.ensureEventLease(runtime);
     }
 
+    private boolean usesMarkProtection(ActiveRuntime runtime) {
+        return StrategyRuntimeContextService.protectionPolicy(runtime.plugin).usesMarkPriceProtection(contextService.frozenParams(runtime));
+    }
+
     private boolean isMarketPriceStale(ActiveRuntime runtime, Instant localNow, long maxAgeMillis) {
+        if (!runtime.marketHealthy || !runtime.marketStreamReady) {
+            return true;
+        }
+        final boolean markPolicy;
+        try {
+            markPolicy = usesMarkProtection(runtime);
+        } catch (IllegalStateException | IllegalArgumentException invalidPolicy) {
+            // Let the per-position REST worker report the invalid policy. It must not stop other positions polling.
+            return true;
+        }
+        if (markPolicy) {
+            var mark = runtime.latestMarkEvent;
+            return mark == null || !org.dromara.quant.market.MarketEventFreshness.isFresh(mark.eventTime(), mark.receivedAt(), localNow,
+                localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())), maxAgeMillis);
+        }
         Instant latestTradeEventAt = runtime.latestTradeEventAt;
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || latestTradeEventAt == null) {
+        if (latestTradeEventAt == null) {
             return true;
         }
         Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
@@ -312,7 +333,7 @@ class StrategyRuntimeDecisionService {
                     runtime.marketHealthy = false;
                     runtime.latestTradePrice = null;
                     runtime.latestTradeEventAt = null;
-                    runtime.latestMarkPrice = null;
+                    runtime.latestMarkEvent = null;
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
@@ -321,7 +342,7 @@ class StrategyRuntimeDecisionService {
                     runtime.marketHealthy = false;
                     runtime.latestTradePrice = null;
                     runtime.latestTradeEventAt = null;
-                    runtime.latestMarkPrice = null;
+                    runtime.latestMarkEvent = null;
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
@@ -348,7 +369,11 @@ class StrategyRuntimeDecisionService {
                     runtime.lastEvaluatedKlineOpenTime = event.kline().openTime();
                 }
                 if (!event.replay() && "MARK".equalsIgnoreCase(event.type()) && event.price() != null && event.price().signum() > 0) {
-                    runtime.latestMarkPrice = event.price();
+                    if (runtime.latestMarkEvent != null
+                        && event.eventTime().isBefore(runtime.latestMarkEvent.eventTime())) {
+                        return;
+                    }
+                    runtime.latestMarkEvent = event;
                     if (runtime.marketHealthy && runtime.marketStreamReady && runtimeTelemetryService.supports(runtime.plugin)) {
                         // MARK 仅刷新面板展示快照；决策斜率仍保留最近一次 TRADE/KLINE 输入。
                         SlopeContextSnapshot displaySnapshot = new SlopeContextSnapshot(
@@ -393,8 +418,10 @@ class StrategyRuntimeDecisionService {
                     if (runtime.position != null && !runtime.exitCoordinating.get() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null) {
                         paperTradingService.updateMarkPrice(runtime.position, event.price());
                     }
-                    runtime.latestDecisionMarketEvent = event;
-                    runtime.latestMaBlockedEntryEvent = null;
+                    if ("TRADE".equalsIgnoreCase(event.type()) || "KLINE".equalsIgnoreCase(event.type())) {
+                        runtime.latestDecisionMarketEvent = event;
+                        runtime.latestMaBlockedEntryEvent = null;
+                    }
                     evaluate(callbacks, runtime, event, callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos);
                 }
             }
@@ -526,7 +553,15 @@ class StrategyRuntimeDecisionService {
             reportExpiredMarketEvent(runtime, event, freshnessFailure, "EVALUATE", callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos);
             return;
         }
-        // 策略开平仓判断使用成交价或 K 线价；MARK 价格不直接触发策略开平仓。
+        if ("MARK".equalsIgnoreCase(event.type())) {
+            // MARK never enters entry evaluation and never updates the contract-price ladder.
+            if (canEvaluateRestProtection(runtime) && usesMarkProtection(runtime)
+                && event.price() != null && event.price().signum() > 0) {
+                executionServiceCoordinator.evaluateExit(callbacks, runtime,
+                    contextService.buildContext(runtime, event.price(), event, event.price()));
+            }
+            return;
+        }
         if (!"TRADE".equalsIgnoreCase(event.type()) && !"KLINE".equalsIgnoreCase(event.type())) {
             return;
         }

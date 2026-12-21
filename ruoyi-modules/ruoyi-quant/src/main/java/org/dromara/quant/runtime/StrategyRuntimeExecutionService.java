@@ -479,11 +479,11 @@ class StrategyRuntimeExecutionService {
         BigDecimal quantity = exit.markFirstTakeProfitTriggered() && runtime.state.getFirstTakeProfitTargetQty() != null ?
          PositionProtectionState.remainingFirstProfit(runtime.state).min(runtime.position.getQuantity()) : baseQty.multiply(rate).min(runtime.position.getQuantity()).setScale(16
          , RoundingMode.DOWN);
-        if (runtime.protectionRule != null) {
-            quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-        }
         if (quantity.signum() <= 0) {
             return;
+        }
+        if (runtime.protectionRule != null) {
+            quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
         }
         String direction = runtime.position.getPositionSide();
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";

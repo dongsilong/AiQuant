@@ -152,7 +152,7 @@ final class ActiveRuntime {
     boolean partialOpenProtectionVerified;
     BigDecimal latestTradePrice;
     Instant latestTradeEventAt;
-    BigDecimal latestMarkPrice;
+    ExchangeGateway.MarketEvent latestMarkEvent;
     final Object slopeTelemetryLock = new Object();
     volatile SlopeContextSnapshot latestSlopeContext;
     final java.util.concurrent.atomic.AtomicLong slopeTelemetrySequence = new java.util.concurrent.atomic.AtomicLong();

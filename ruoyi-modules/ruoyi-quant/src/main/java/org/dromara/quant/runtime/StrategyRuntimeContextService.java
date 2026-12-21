@@ -68,6 +68,10 @@ class StrategyRuntimeContextService {
      * 构建不暴露基础设施依赖的 StrategyContext 快照。
      */
     StrategyContext buildContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event) {
+        return buildContext(runtime, price, event, freshMarkPrice(runtime));
+    }
+
+    StrategyContext buildContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event, BigDecimal markPrice) {
         QuantPosition position = runtime.position;
         int leverage = runtime.state != null && runtime.state.getFrozenLeverage() != null ? runtime.state.getFrozenLeverage() : runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
@@ -78,7 +82,18 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             (position == null ? BigDecimal.ZERO : position.getQuantity()) : runtime.state.getInitialPositionQty(), position == null ? BigDecimal.ZERO : position.getMargin(),
              leverage, runtime.state == null ? null : runtime.state.getHighestPriceSinceEntry(), runtime.state == null ? null : runtime.state.getLowestPriceSinceEntry(),
             runtime.state != null && Boolean.TRUE.equals(runtime.state.getFirstTakeProfitTriggered()), runtime.state == null || runtime.state.getHighestStep() == null ? 0 :
-               runtime.state.getHighestStep(), runtime.latestMarkPrice != null ? runtime.latestMarkPrice : position == null ? null : position.getMarkPrice());
+               runtime.state.getHighestStep(), markPrice);
+    }
+
+    private BigDecimal freshMarkPrice(ActiveRuntime runtime) {
+        var event = runtime.latestMarkEvent;
+        if (event == null) {
+            return null;
+        }
+        Instant now = Instant.now();
+        return org.dromara.quant.market.MarketEventFreshness.isFresh(event.eventTime(), event.receivedAt(), now,
+            now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())),
+            properties.getMarket().getMaxEventAgeMillis()) ? event.price() : null;
     }
 
     /**

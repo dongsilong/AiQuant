@@ -322,14 +322,23 @@ class StrategyRuntimeProtectionService {
             return List.of();
         }
         StrategyProtectionPolicy policy = StrategyRuntimeContextService.protectionPolicy(runtime.plugin);
-        List<ProtectionSignal> signals = protectionSignals(runtime, context, params);
         BigDecimal hard = contextService.resolveHardStopRatio(runtime);
         if (hard != null) {
-            signals.addFirst(new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
+            var hardStop = new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
                 policy.usesUnifiedProtection(params) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
-                    : policy.protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), params), "固定硬止损"));
+                    : policy.protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), params), "固定硬止损");
+            var hardExit = StrategyRuntimeProtectionExitCalculations.evaluate(policy, List.of(hardStop),
+                context, runtime.protectionRule, params);
+            if (!hardExit.isEmpty()) {
+                return hardExit;
+            }
         }
-        return StrategyRuntimeProtectionExitCalculations.evaluate(policy, signals, context, runtime.protectionRule, params);
+        List<ProtectionSignal> dynamic = protectionSignals(runtime, context, params);
+        if (runtime.state.getFirstTakeProfitTargetQty() != null
+            && PositionProtectionState.remainingFirstProfit(runtime.state).signum() <= 0) {
+            dynamic.removeIf(policy::isFirstTakeProfitProtection);
+        }
+        return StrategyRuntimeProtectionExitCalculations.evaluate(policy, dynamic, context, runtime.protectionRule, params);
     }
 
     /**
@@ -610,13 +619,15 @@ class StrategyRuntimeProtectionService {
                                         : runtime.position.getMarkPrice() != null ? runtime.position.getMarkPrice() : runtime.position.getEntryPrice();
                                     if (emergencyPrice != null && emergencyPrice.signum() > 0) {
                                         emergencyContext = contextService.buildContext(runtime, emergencyPrice, new ExchangeGateway.MarketEvent(
-                                            hardStopAlreadyTriggered ? "HARD_STOP_REJECTED" : "STEP_TP_ALREADY_TRIGGERED",
+                                            hardStopAlreadyTriggered ? "HARD_STOP_REJECTED" : "DYNAMIC_PROTECTION_REJECTED",
                                             runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), emergencyPrice, null, Instant.now()));
                                     }
                                 }
                             }
                             if (emergencyContext != null) {
-                                callbacks.exit(runtime, emergencyContext, true);
+                                // A rejection of a dynamic target does not authorize the hard-stop quantity.
+                                // Evaluate the normal mirrored signal using the currently valid trigger price.
+                                callbacks.exit(runtime, emergencyContext, hardStopAlreadyTriggered);
                             }
                         }
                         if (obsolete) {

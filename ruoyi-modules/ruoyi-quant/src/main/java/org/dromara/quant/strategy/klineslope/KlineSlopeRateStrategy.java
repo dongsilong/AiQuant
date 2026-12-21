@@ -176,7 +176,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
 
     /** 新周期硬止损比例与策略参数共用校验、默认值及历史别名。 */
     public static BigDecimal localStopLossRate(Map<String, Object> params) {
-        return rate(params, "localStopLossRate", "LocalStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE);
+        return rate(params, "localStopLossRate", "LocalStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE, "stopLossRatio", "StopLossRatio");
     }
 
     /** 本地兜底止损退出类型。 */
@@ -243,10 +243,10 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
     /**
      * 根据开仓后最有利价格计算最大杠杆回报率。
      */
-    private static BigDecimal maxFavorableReturn(StrategyContext c) {
+    private static BigDecimal maxFavorableReturn(StrategyContext c, Map<String, Object> params) {
         BigDecimal favorable = "SHORT".equalsIgnoreCase(c.direction()) ? c.lowestPriceSinceEntry() : c.highestPriceSinceEntry();
         if (favorable == null) {
-            favorable = c.currentPrice();
+            favorable = markPriceProtection(params) ? c.entryPrice() : c.currentPrice();
         }
         return leveragedReturn(c.direction(), favorable, c.entryPrice(), leverage(c));
     }
@@ -291,7 +291,12 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
             return Math.max(0, context == null ? 0 : context.highestStep());
         }
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
-        BigDecimal favorable = maxFavorableReturn(context).max(leveragedReturn(context.direction(), context.currentPrice(), context.entryPrice(), leverage(context)));
+        BigDecimal favorable = maxFavorableReturn(context, params);
+        // Runtime records the contract-price extrema before evaluating protection. A V3 MARK or
+        // recovery context may carry a mark price in currentPrice; it is never new contract evidence.
+        if (!markPriceProtection(params)) {
+            favorable = favorable.max(leveragedReturn(context.direction(), context.currentPrice(), context.entryPrice(), leverage(context)));
+        }
         return Math.max(Math.max(0, context.highestStep()), rateStep(favorable, step));
     }
 
@@ -303,7 +308,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         if (value == null || step == null || step.signum() <= 0 || value.signum() <= 0) {
             return 0;
         }
-        return value.divide(step, 0, RoundingMode.FLOOR).intValue();
+        // The persisted step is an INT. A valid tiny step must not wrap the ladder to zero/negative.
+        if (value.compareTo(step.multiply(BigDecimal.valueOf(Integer.MAX_VALUE))) >= 0) {
+            return Integer.MAX_VALUE;
+        }
+        return value.divide(step, 0, RoundingMode.FLOOR).intValueExact();
     }
 
     /**
@@ -366,9 +375,10 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
             return null;
         }
         BigDecimal threshold = decimal(params, "entryAngleDegrees", null, BigDecimal.valueOf(DEFAULT_ENTRY_ANGLE_DEGREES));
-        BigDecimal slopePercent = context.currentPrice().subtract(context.previousKlineOpenPrice()).multiply(BigDecimal.valueOf(100)).divide(context.previousKlineOpenPrice(), 2,
-            RoundingMode.HALF_EVEN);
-        double rawDegrees = Math.toDegrees(Math.atan(slopePercent.doubleValue()));
+        BigDecimal exactSlopePercent = context.currentPrice().subtract(context.previousKlineOpenPrice())
+            .multiply(BigDecimal.valueOf(100)).divide(context.previousKlineOpenPrice(), java.math.MathContext.DECIMAL128);
+        BigDecimal slopePercent = exactSlopePercent.setScale(2, RoundingMode.HALF_EVEN);
+        double rawDegrees = Math.toDegrees(Math.atan(exactSlopePercent.doubleValue()));
         BigDecimal displayDegrees = BigDecimal.valueOf(rawDegrees).setScale(2, RoundingMode.HALF_UP);
         return new SlopeEvaluation(context.currentPrice(), context.previousKlineOpenPrice(), slopePercent, displayDegrees, rawDegrees, threshold,
             Math.abs(rawDegrees) >= threshold.doubleValue());
@@ -409,7 +419,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         requireRate(params, "firstClosePositionRate", "FirstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
         requireRate(params, "firstProfitTakingRate", "FirstProfitTakingRate", DEFAULT_FIRST_PROFIT_TAKING_RATE);
         // 旧版本曾使用 stopLossRatio 表示程序止损；新版本明确命名 localStopLossRate，避免和策略表硬止损混淆。
-        requireRate(params, "localStopLossRate", "LocalStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE);
+        localStopLossRate(params);
         requireRate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
         Object maFilter = params == null ? null : params.get("entryMaDirectionFilterEnabled");
         if (maFilter != null && !(maFilter instanceof Boolean)
@@ -587,7 +597,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         if (!validPosition(context)) {
             return List.of();
         }
-        BigDecimal localStop = rate(params, "localStopLossRate", "LocalStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE);
+        BigDecimal localStop = localStopLossRate(params);
         BigDecimal firstProfit = rate(params, "firstProfitTakingRate", "FirstProfitTakingRate", DEFAULT_FIRST_PROFIT_TAKING_RATE);
         BigDecimal firstClose = rate(params, "firstClosePositionRate", "FirstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
@@ -599,7 +609,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         }
         int stepIndex = reachedStep(context, params);
         if (stepIndex > 0) {
-            BigDecimal maxReturn = maxFavorableReturn(context);
+            BigDecimal maxReturn = maxFavorableReturn(context, params);
             BigDecimal locked = step.multiply(BigDecimal.valueOf(Math.max(0, stepIndex - 1L)));
             if (currentReturn.compareTo(locked) <= 0) {
                 return List.of(new ExitSignal(EXIT_STEP_TP, BigDecimal.ONE, "阶梯追踪止盈触发，阶梯实际最高回报率=" + percent(maxReturn) + "，触发时回报率=" + percent(currentReturn) + "，回撤保护比例=" + percent(locked), false, PROTECTION_STEP_TP,
@@ -621,7 +631,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         if (!validPosition(context)) {
             return List.of();
         }
-        BigDecimal localStop = rate(params, "localStopLossRate", "LocalStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE);
+        BigDecimal localStop = localStopLossRate(params);
         BigDecimal firstProfit = rate(params, "firstProfitTakingRate", "FirstProfitTakingRate", DEFAULT_FIRST_PROFIT_TAKING_RATE);
         BigDecimal firstClose = rate(params, "firstClosePositionRate", "FirstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
@@ -638,7 +648,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin, StrategyMar
         }
         int stepIndex = reachedStep(context, params);
         if (stepIndex > 0) {
-            BigDecimal maxReturn = maxFavorableReturn(context);
+            BigDecimal maxReturn = maxFavorableReturn(context, params);
             BigDecimal locked = step.multiply(BigDecimal.valueOf(Math.max(0, stepIndex - 1L)));
             result.add(new ProtectionSignal(PROTECTION_STEP_TP, "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, protectionPrice(context.entryPrice(),
                 context.direction(), locked, leverage, params), "Binance 阶梯追踪止盈，第" + stepIndex + "阶，最高回报率=" + percent(maxReturn) + "，锁定回报率=" + percent(locked), stepIndex));

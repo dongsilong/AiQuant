@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -118,6 +119,34 @@ class KlineSlopeRateStrategyTest {
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
         org.junit.jupiter.api.Assertions.assertFalse(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_001));
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 6_000));
+    }
+
+    @Test
+    void entryThresholdUsesUnroundedChangeForBothDirections() {
+        // At 60 degrees the exact change is about 1.73205%; 1.733% must pass and 1.731% must not.
+        for (String price : List.of("101.733", "98.267", "101.731", "98.269")) {
+            var context = context(null, null, new BigDecimal("100"), new BigDecimal(price), false, null, null);
+            boolean approved = price.equals("101.733") || price.equals("98.267");
+            var signals = strategy.evaluateEntry(context, Map.of("entryAngleDegrees", 60, "entryMaDirectionFilterEnabled", false));
+            assertEquals(approved, signals.isPresent(), price);
+            if (approved) {
+                assertEquals(price.startsWith("101") ? EntrySignal.Direction.LONG : EntrySignal.Direction.SHORT,
+                    signals.orElseThrow().direction());
+            }
+        }
+        var below = context(null, null, new BigDecimal("100"), new BigDecimal("101.736"), false, null, null);
+        assertTrue(strategy.evaluateEntry(below, Map.of("entryAngleDegrees", 60.1, "entryMaDirectionFilterEnabled", false)).isEmpty(),
+            "rounding 1.736% upward to 1.74% must not create an order");
+    }
+
+    @Test
+    void legacyLocalStopAliasIsReadValidatedAndOverriddenByCanonicalKey() {
+        assertEquals(new BigDecimal("0.08"), KlineSlopeRateStrategy.localStopLossRate(Map.of("stopLossRatio", "0.08")));
+        assertEquals(new BigDecimal("0.09"), KlineSlopeRateStrategy.localStopLossRate(Map.of("StopLossRatio", "0.09")));
+        assertEquals(new BigDecimal("0.06"), KlineSlopeRateStrategy.localStopLossRate(
+            Map.of("localStopLossRate", "0.06", "stopLossRatio", "0.08")));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> strategy.validateConfig(Map.of("stopLossRatio", "-0.08")));
     }
 
     @Test
@@ -369,6 +398,16 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void tinyValidStepCannotWrapHighestStepAndDropTrailingProtection() {
+        var context = context("LONG", new BigDecimal("100"), null, new BigDecimal("101"), true, new BigDecimal("101"), null);
+        var params = Map.<String, Object>of("stepRatio", "0.00000000004");
+        strategy.validateConfig(params);
+        assertEquals(Integer.MAX_VALUE, strategy.reachedProtectionStep(context, params));
+        assertTrue(strategy.evaluateProtection(context, params).stream()
+            .anyMatch(signal -> "STEP_TP".equals(signal.type()) && signal.stepIndex() == Integer.MAX_VALUE));
+    }
+
+    @Test
     void markPriceRoiConversionUsesMarkNotionalFormulaForBothDirections() {
         assertEquals(0, new BigDecimal("102.0408163265306122").compareTo(
             KlineSlopeRateStrategy.priceForMarkReturn(new BigDecimal("100"), "LONG", new BigDecimal("0.20"), 10)));
@@ -404,6 +443,14 @@ class KlineSlopeRateStrategyTest {
             KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3,
             "stepRatio", "0.10"
         )).stream().noneMatch(signal -> signal.type().equals("STEP_TP")));
+    }
+
+    @Test
+    void v3RecoveryPriceCannotAdvanceTheContractLadderWithoutTradeEvidence() {
+        var params = Map.<String, Object>of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3);
+        var context = context("LONG", new BigDecimal("100"), null, new BigDecimal("120"), false, null, null);
+        assertEquals(0, strategy.reachedProtectionStep(context, params));
+        assertTrue(strategy.evaluateProtection(context, params).stream().noneMatch(signal -> "STEP_TP".equals(signal.type())));
     }
 
     @Test

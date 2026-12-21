@@ -712,6 +712,18 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
     }
 
+    @Override
+    public PriceSnapshot queryMarkPriceForProtection(String runMode, String symbol) {
+        String expected = symbol.trim();
+        JsonObject mark = publicJson(runMode, "/fapi/v1/premiumIndex", expected);
+        if (!mark.has("symbol") || !expected.equalsIgnoreCase(mark.get("symbol").getAsString())
+            || !mark.has("time") || mark.get("time").isJsonNull() || mark.get("time").getAsLong() <= 0) {
+            throw new IllegalStateException("Binance 标记价格缺少匹配交易对或交易所时间");
+        }
+        return new PriceSnapshot(expected, null, jsonDecimal(mark, "markPrice"),
+            Instant.ofEpochMilli(mark.get("time").getAsLong()));
+    }
+
     /**
      * SDK 12.1.1 的 ticker/mark oneOf 解码会返回 actualInstance=null；保留 SDK 的请求、代理和超时配置，按原始 JSON 读取。
      */

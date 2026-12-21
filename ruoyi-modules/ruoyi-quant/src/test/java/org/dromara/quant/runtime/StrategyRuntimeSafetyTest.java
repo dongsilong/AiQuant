@@ -578,6 +578,58 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void freshMarkEventEvaluatesExitWithoutOverwritingEntryInputs() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            runtime.marketHealthy = true;
+            runtime.marketStreamReady = true;
+            when(((StrategyProtectionPolicy) f.plugin).usesMarkPriceProtection(anyMap())).thenReturn(true);
+            var now = Instant.now();
+            var trade = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("103"), null, now);
+            runtime.latestDecisionMarketEvent = trade;
+            runtime.latestMaBlockedEntryEvent = trade;
+            var mark = new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", new BigDecimal("99"), null, now);
+            f.dependencies.get(StrategyRuntimeDecisionService.class).onMarketEvent(f.callbacks(), runtime, mark);
+            verify(f.plugin).evaluateExit(argThat(context -> mark.price().equals(context.markPrice())), anyMap());
+            verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+            assertSame(trade, runtime.latestDecisionMarketEvent);
+            assertSame(trade, runtime.latestMaBlockedEntryEvent);
+            assertEquals(null, runtime.state.getHighestPriceSinceEntry());
+
+            var stale = new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", new BigDecimal("98"), null, now.minusSeconds(120));
+            f.dependencies.get(StrategyRuntimeDecisionService.class).onMarketEvent(f.callbacks(), runtime, stale);
+            verify(f.plugin, times(1)).evaluateExit(any(), anyMap());
+            assertSame(mark, runtime.latestMarkEvent);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void disconnectedMarkProtectionUsesTimestampedMarkAndDoesNotUseTheTradePrice() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            runtime.marketHealthy = false;
+            runtime.marketStreamReady = false;
+            runtime.position.setMarkPrice(new BigDecimal("85")); // Stale account snapshot is not a market observation.
+            when(((StrategyProtectionPolicy) f.plugin).usesMarkPriceProtection(anyMap())).thenReturn(true);
+            var gateway = f.dependencies.get(ExchangeGateway.class);
+            when(gateway.queryMarkPriceForProtection("LIVE", "BTCUSDT")).thenAnswer(call ->
+                new ExchangeGateway.PriceSnapshot("BTCUSDT", null, new BigDecimal("99"), Instant.now()));
+            f.service.checkStaleMarketProtectionPrices();
+
+            verify(gateway, timeout(2_000)).queryMarkPriceForProtection("LIVE", "BTCUSDT");
+            verify(f.plugin, timeout(2_000)).evaluateExit(argThat(context -> new BigDecimal("99").equals(context.markPrice())), anyMap());
+            verify(gateway, never()).queryLastTradePrice(anyString(), anyString());
+            verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void readyMarketDecisionReadsClockOffsetOnceAndStillEvaluatesProtectionOnlyExit() throws Exception {
         Fixture f = fixture();
         try {
@@ -4278,6 +4330,80 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             assertTrue(state.getRecoveryRequired());
             assertFalse(state.getUnsafeRecovery(), "动态保护失败仍须允许核实后的本地安全减仓");
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void onlyRejectedHardStopForcesFullPositionExit(boolean hardStopRejected) throws Exception {
+        Fixture f = fixture();
+        try {
+            var reason = new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-2021, "would immediately trigger");
+            if (hardStopRejected) {
+                when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenThrow(reason);
+            } else {
+                when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean()))
+                    .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+                doThrow(reason).when(f.protection).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
+            }
+            var runtime = (ActiveRuntime) f.runtime;
+            runtime.position.setMarkPrice(new BigDecimal("100"));
+            var forced = new java.util.ArrayList<Boolean>();
+            var callbacks = new StrategyRuntimeCallbacks(f.callbacks().executor(), ignored -> {},
+                (ignored, context, forceHardStop) -> forced.add(forceHardStop));
+            var service = f.dependencies.get(StrategyRuntimeProtectionService.class);
+            ReflectionTestUtils.invokeMethod(service, "requestProtectionSync", callbacks, runtime, true);
+            runtime.protectionTask.get(7, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(List.of(hardStopRejected), forced);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void v3UsesMarkForFirstTakeProfitWithoutConvertingItToAFullClose() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            ReflectionTestUtils.setField(runtime, "plugin", new KlineSlopeRateStrategy());
+            runtime.state.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":3}");
+            runtime.state.setStopLossPrice(new BigDecimal("99"));
+            runtime.position.setMarkPrice(new BigDecimal("98")); // An account snapshot is not proof of a live trigger.
+            var market = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal("98"), null, Instant.now());
+            var contexts = f.dependencies.get(StrategyRuntimeContextService.class);
+            var protection = f.dependencies.get(StrategyRuntimeProtectionService.class);
+
+            assertTrue(protection.protectionExits(runtime, contexts.buildContext(runtime, market.price(), market)).isEmpty());
+            var context = contexts.buildContext(runtime, market.price(), market, new BigDecimal("101.02"));
+            var exit = protection.protectionExits(runtime, context).getFirst();
+            assertEquals("FIRST_TAKE_PROFIT", exit.type());
+            assertEquals(0, new BigDecimal("0.50").compareTo(exit.quantityRate()));
+            assertEquals(ExitSignal.QuantityBase.INITIAL, exit.quantityBase());
+            runtime.state.setFirstTakeProfitTargetQty(BigDecimal.ZERO); // Exchange lot size made the partial target unexecutable.
+            assertTrue(protection.protectionExits(runtime, context).isEmpty());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void hardStopCanSignalBeforeDynamicTargetsAreComputed() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            var plugin = org.mockito.Mockito.spy(new KlineSlopeRateStrategy());
+            ReflectionTestUtils.setField(runtime, "plugin", plugin);
+            runtime.state.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":3}");
+            runtime.state.setStopLossPrice(new BigDecimal("99"));
+            doThrow(new IllegalArgumentException("bad dynamic target")).when(plugin).evaluateProtection(any(), anyMap());
+            var now = Instant.now();
+            var market = new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", new BigDecimal("98"), null, now);
+            var context = f.dependencies.get(StrategyRuntimeContextService.class).buildContext(runtime, market.price(), market, market.price());
+            var exit = f.dependencies.get(StrategyRuntimeProtectionService.class).protectionExits(runtime, context).getFirst();
+            assertEquals("HARD_STOP_LOSS", exit.type());
+            verify(plugin, never()).evaluateProtection(any(), anyMap());
         } finally {
             f.service.destroy();
         }

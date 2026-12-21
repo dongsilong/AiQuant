@@ -6,15 +6,14 @@
 
 ## 参数语义
 
-固定硬止损不放在 `params_json` 中：
-
-- `quant_strategy.stop_loss_ratio`：默认 `0.10`，表示杠杆后 ROI 到 `-10%` 的 Binance `STOP_MARKET` 灾难保护。
+新开仓冻结 V3 保护参数、杠杆与持仓周期。V3 的硬止损比例来自 `localStopLossRate`（默认 0.05）；旧周期继续使用已冻结的规则与价格。V2 的触发来源仍为成交价。
 
 `params_json`：
 
 ```json
 {
   "entryAngleDegrees": 60,
+  "entryMaDirectionFilterEnabled": true,
   "firstClosePositionRate": 0.50,
   "firstProfitTakingRate": 0.10,
   "localStopLossRate": 0.05,
@@ -22,47 +21,20 @@
 }
 ```
 
-兼容旧字段大小写：`FirstClosePositionRate`、`FirstProfitTakingRate`、`StepRatio`；旧 `stopLossRatio` / `StopLossRatio` 仅作为本地程序止损参数的兼容别名，不作为固定硬止损来源。
-
-## 回报率
-
-沿用旧版期货策略语义：
-
-`ROI = 方向价格收益率 × leverage`
-
-因此 10x 杠杆、开仓价 100、ROI 10% 对应 LONG 触发价约 101；SHORT 对应约 99。
+旧配置键 `stopLossRatio` / `StopLossRatio` 是 `localStopLossRate` 的兼容别名，显式新键优先；它们不是策略表的 `stop_loss_ratio` 列。
 
 ## 开仓
 
-使用实时 `TRADE` 成交价（并兼容实时 KLINE close）与上一根 K 线 Open 计算斜率角度，达到 `entryAngleDegrees` 后顺势开仓。
+用实时成交价（或实时 KLINE close）和上一根 K 线开盘价计算角度。阈值比较不使用两位小数展示值。默认还需要最近七根闭合 1 分钟 K 线就绪：多头要求 MA5 > MA7，空头反之，相等不进场。MARK 事件不参与开仓。
 
-数据库 `quant_strategy_entry_guard` 唯一键为：
+开仓仍需通过行情新鲜度、仓位核验、风险控制和租约校验。数据库以 `credential_id + symbol + kline_open_time` 保证同账户、同交易对、同一根 K 线最多开仓一次。
 
-`credential_id + symbol + kline_open_time`
+## 止损、首次止盈与阶梯
 
-因此同一账户、同一交易对、同一根 K 线全局最多开仓一次，即使以后有多个策略实例也不会重复抢开仓。
-
-## 三层保护
-
-首次止盈前同时维护：
-
-1. `HARD_STOP`：来自 `quant_strategy.stop_loss_ratio`，默认 -10% ROI；Binance 条件单。
-2. `LOCAL_STOP`：来自 `localStopLossRate`，默认 -5% ROI；Binance `STOP_MARKET` 镜像保护。
-3. `FIRST_TP`：默认 +10% ROI，Binance `TAKE_PROFIT_MARKET`，数量为初始仓位的 50%。
-
-本地 Runtime 同时计算退出条件，但只在对应 Binance 条件单缺失/异常时发送 MARKET fallback，避免交易所保护单和本地平仓“双重减仓”。
-
-## 首次止盈后的阶梯追踪
-
-首次止盈真实减仓确认后，撤销 `LOCAL_STOP/FIRST_TP`，保留硬止损，并建立 `STEP_TP`。
-
-`stepRatio = 0.10` 时：
-
-- 最高 ROI 位于第 `n` 阶：`n = floor(maxROI / stepRatio)`。
-- 回撤保护 ROI：`(n - 1) × stepRatio`。
-- Binance 上挂对应价格的 `STOP_MARKET`；本地实时价继续作为 fallback。
-
-例如最高 ROI 达到 21%，则 `n=2`，保护线为 10% ROI；回撤到 10% 时平掉剩余仓位。
+- 成交确认后，先核验整仓 `HARD_STOP`。V3 的触发价按标记价 ROI 反算：多头 `L × (P-E)/P`，空头符号相反（`E` 为开仓价、`P` 为标记价）。
+- `FIRST_TP` 是 `TAKE_PROFIT_MARKET`，目标数量从初始仓位冻结。部分成交只扣已确认数量；小于最小步长时可跳过首次分批止盈，不阻断硬止损。
+- 阶梯的高水位仍按成交价 ROI（价格差除以开仓价，再乘杠杆）和已持久化的最高阶梯确定。最高回报率达到第 `n` 阶后，通过 `STEP_TP` 锁定 `(n-1) × stepRatio`；V3 在交易所用标记价触发，可以在首次止盈成交前生效。
+- 本地兜底使用与该周期条件单相同的触发来源。V3 在新鲜 MARK 事件上检查；行情中断时查询带交易所时间的标记价，不用成交价或旧持仓快照顶替。兜底平仓仍先核实交易所订单和持仓，未知结果不重发。
 
 ## 通知
 

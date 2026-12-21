@@ -82,6 +82,11 @@ public interface ExchangeMarketPort {
         return snapshot == null ? null : new ExchangeGateway.PriceSnapshot(snapshot.symbol(), snapshot.lastTradePrice(), null, snapshot.observedAt());
     }
 
+    /** Read a timestamped MARK price only; do not substitute a trade price. */
+    default ExchangeGateway.PriceSnapshot queryMarkPriceForProtection(String runMode, String symbol) {
+        return null;
+    }
+
     default ExchangeGateway.MarketStreamSession subscribeMarket(String runMode, String symbol, String interval, Consumer<ExchangeGateway.MarketEvent> listener) {
         requireSupportedMarket(runMode);
         return subscribeMarket(symbol, interval, listener);
