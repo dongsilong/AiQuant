@@ -195,6 +195,7 @@
                                 <testInclude>**/StrategyTradeFillNotificationTest.java</testInclude>
                                 <testInclude>**/StrategyTradeFillLifecycleServiceTest.java</testInclude>
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
+                                <testInclude>**/MaCrossStepStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeExtensionCoordinatorTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeTestSnapshots.java</testInclude>
@@ -246,6 +247,7 @@
                                 <testInclude>**/StrategyRuntimeServiceDeletionGuardTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeRetryDelayTest.java</testInclude>
                                 <testInclude>**/PendingCloseExecutionRecoveryTest.java</testInclude>
+                                <testInclude>**/PendingStateSqlTest.java</testInclude>
                                 <testInclude>**/StrategyMarketHealthRecoveryTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataReadinessServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPendingOrderFactsReaderTest.java</testInclude>
@@ -271,6 +273,7 @@
                                 <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateSnapshotMergerTest.java</testInclude>
                                 <testInclude>**/StrategyPositionPerformanceServiceTest.java</testInclude>
+                                <testInclude>**/StrategySlopeTelemetryHubTest.java</testInclude>
                                 <testInclude>**/TradingPreparationServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionStateServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>

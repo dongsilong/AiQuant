@@ -19,10 +19,9 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.runtime.StrategyRuntimeService;
 import org.dromara.quant.security.CredentialMasker;
+import org.dromara.quant.util.QuantTransactionCallbacks;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -156,7 +155,7 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
             if (credentialMapper.incrementRuntimeVersion(entity.getId()) != 1) {
                 throw new ServiceException("更新凭证 Runtime 版本失败");
             }
-            afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(entity.getId()));
+            QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(entity.getId()));
         }
         return toVo(entity);
     }
@@ -170,7 +169,7 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
         ids.forEach(id -> validateOwner(credentialMapper.selectById(id)));
         boolean deleted = credentialMapper.deleteByIds(ids) > 0;
         if (deleted) {
-            ids.forEach(id -> afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id)));
+            ids.forEach(id -> QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id)));
         }
         return deleted;
     }
@@ -200,9 +199,9 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
                 throw new ServiceException("更新凭证 Runtime 版本失败");
             }
             if ("1".equals(status)) {
-                afterCommit(() -> runtimeService.disableCredentialAcrossNodes(id));
+                QuantTransactionCallbacks.afterCommit(() -> runtimeService.disableCredentialAcrossNodes(id));
             } else {
-                afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id));
+                QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id));
             }
         }
     }
@@ -249,21 +248,8 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
             if (credentialMapper.incrementRuntimeVersion(id) != 1) {
                 throw new IllegalStateException("更新凭证 Runtime 版本失败");
             }
-            afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id));
+            QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateCredentialAcrossNodes(id));
         }
-    }
-
-    private static void afterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
     }
 
     private void applyDefaults(QuantCredential entity) {

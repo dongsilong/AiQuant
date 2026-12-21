@@ -21,7 +21,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.List;
 
 /**
  * PAPER 虚拟撮合账本。PAPER 不访问交易所私有账户，也不发送真实订单。
@@ -394,31 +393,6 @@ public class PaperTradingService {
             context.strategyId(), context.strategyInstanceId(), record.getPositionId(), context.positionCycleKey(),
             context.symbol(), context.direction(), context.runMode(), subject, content,
             java.util.Map.of("closedQuantity", quantity, "fillPrice", price, "realizedPnl", realizedPnl, "settledAt", settledAt)));
-    }
-
-    /**
-     * 根据最新价格刷新 PAPER 未实现盈亏。
-     */
-    @Transactional
-    public void refreshUnrealizedPnl(Long credentialId) {
-        ensure(credentialId);
-        List<QuantPosition> positions =
-            positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).gt(QuantPosition::getQuantity, BigDecimal.ZERO));
-        BigDecimal total = BigDecimal.ZERO;
-        for (QuantPosition p : positions) {
-            BigDecimal mark = p.getMarkPrice() == null ? p.getEntryPrice() : p.getMarkPrice();
-            BigDecimal pnl = mark.subtract(p.getEntryPrice()).multiply(p.getQuantity());
-            if ("SHORT".equalsIgnoreCase(p.getPositionSide())) {
-                pnl = pnl.negate();
-            }
-            p.setUnrealizedPnl(pnl);
-            p.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-            positionMapper.updateById(p);
-            total = total.add(pnl);
-        }
-        if (atomicMapper.updateUnrealized(credentialId, total) != 1) {
-            throw new IllegalStateException("PAPER 未实现盈亏更新失败");
-        }
     }
 
     /**

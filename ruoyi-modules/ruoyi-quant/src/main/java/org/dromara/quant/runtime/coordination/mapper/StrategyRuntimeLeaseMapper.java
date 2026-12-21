@@ -24,10 +24,6 @@ public interface StrategyRuntimeLeaseMapper {
                       @Param("scopeStrategyId") Long scopeStrategyId, @Param("ownerToken") String ownerToken,
                       @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
 
-    Long countCurrentOwner(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
-                           @Param("symbol") String symbol, @Param("ownerToken") String ownerToken,
-                           @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
-
     Long countActiveInstance(@Param("instanceId") Long instanceId);
 
     Long countRunningInstance(@Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,

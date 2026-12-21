@@ -160,7 +160,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var executionRecordMapper = session.getMapper(QuantExecutionRecordMapper.class);
         var risk = mock(RiskDecisionService.class);
         var transactionManager = new DataSourceTransactionManager(dataSource);
-        var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk);
+        var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk, java.util.List.of());
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
         var commonPositionStates = new StrategyPositionStateService(positionStateMapper);
         var positionStates = new DualHedgePositionStateService(commonPositionStates,

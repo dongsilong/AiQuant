@@ -189,15 +189,6 @@ public class StrategyRuntimeExtensionCoordinator {
             && extension.hasUnresolvedFactsForStrategy(strategyId);
     }
 
-    public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
-        return forEach(extension -> {
-            if (extension != owner) {
-                extension.stopInstance(instanceId);
-                closeStoppedContextIfResolved(extension, instanceId);
-            }
-        });
-    }
-
     public boolean stopInstance(Long instanceId) {
         return forEach(extension -> {
             extension.stopInstance(instanceId);

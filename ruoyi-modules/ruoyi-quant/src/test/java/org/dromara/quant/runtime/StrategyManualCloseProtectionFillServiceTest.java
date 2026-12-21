@@ -1,6 +1,8 @@
 package org.dromara.quant.runtime;
 
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.decision.spi.StrategyDecisionLogCapability;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -8,6 +10,13 @@ import org.dromara.quant.protection.ProtectionOrderJournalService;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.execution.StrategyManualCloseProtectionFillService;
+import org.dromara.quant.runtime.execution.StrategyRuntimeNotificationService;
+import org.dromara.quant.runtime.internal.ActiveRuntime;
+import org.dromara.quant.runtime.internal.MarketRuntime;
+import org.dromara.quant.runtime.position.StrategyRuntimePositionSettlementService;
+import org.dromara.quant.runtime.protection.StrategyRuntimeProtectionCleanupService;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -36,7 +45,7 @@ class StrategyManualCloseProtectionFillServiceTest {
     void resolvesProtectionFillUsingTheExactManualClosePositionCycle() {
         StrategyProtectionCapability protection = mock(StrategyProtectionCapability.class);
         StrategyManualCloseProtectionFillService service = new StrategyManualCloseProtectionFillService(
-            protection, mock(StrategyEntryGuardService.class), mock(StrategyRuntimeNotificationService.class));
+            protection, mock(StrategyRuntimePositionSettlementService.class), mock(StrategyRuntimeNotificationService.class));
         ActiveRuntime runtime = runtime();
         LocalDateTime createdAt = LocalDateTime.of(2026, 12, 18, 10, 5);
         QuantExecutionRecord execution = new QuantExecutionRecord();
@@ -62,8 +71,11 @@ class StrategyManualCloseProtectionFillServiceTest {
     void confirmedConcurrentProtectionFillBlocksItsKlineAndEmitsOneCloseNotification() {
         StrategyEntryGuardService entryGuard = mock(StrategyEntryGuardService.class);
         StrategyRuntimeNotificationService notifications = mock(StrategyRuntimeNotificationService.class);
+        var settlement = new StrategyRuntimePositionSettlementService(notifications,
+            mock(StrategyRuntimeProtectionCleanupService.class), mock(StrategyPositionStateService.class),
+            entryGuard, mock(ExchangeGateway.class), mock(StrategyDecisionLogCapability.class));
         StrategyManualCloseProtectionFillService service = new StrategyManualCloseProtectionFillService(
-            mock(StrategyProtectionCapability.class), entryGuard, notifications);
+            mock(StrategyProtectionCapability.class), settlement, notifications);
         ActiveRuntime runtime = runtime();
         BigDecimal quantity = new BigDecimal("0.5");
         BigDecimal entryPrice = new BigDecimal("100");

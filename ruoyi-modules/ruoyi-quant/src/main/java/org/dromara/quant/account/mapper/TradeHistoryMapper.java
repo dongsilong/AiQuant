@@ -1,7 +1,6 @@
 package org.dromara.quant.account.mapper;
 
 import org.apache.ibatis.annotations.Param;
-import org.dromara.quant.account.domain.vo.TradeHistoryFill;
 
 import java.time.LocalDateTime;
 import java.util.List;

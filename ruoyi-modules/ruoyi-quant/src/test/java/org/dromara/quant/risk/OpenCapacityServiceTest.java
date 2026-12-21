@@ -57,6 +57,22 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void exclusiveSymbolBlocksOppositeReservationsInEitherOrderAndIsScopedToAccountAndSymbol() {
+        Fixture f = fixture(8, 8);
+        f.jdbc.update("UPDATE quant_strategy SET plugin_code='ma_cross_step' WHERE id=10");
+        reserve(f.first, command(1L, 10L, 1L, "BTCUSDT", "ma"), BigDecimal.TEN, List.of());
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
+            reserve(f.second, shortCommand(1L, 20L, 2L, "BTCUSDT", "opposite", "TESTNET"), BigDecimal.TEN, List.of()));
+        reserve(f.second, shortCommand(2L, 20L, 3L, "BTCUSDT", "other-account", "TESTNET"), BigDecimal.TEN, List.of());
+        reserve(f.second, shortCommand(1L, 20L, 4L, "ETHUSDT", "other-symbol", "TESTNET"), BigDecimal.TEN, List.of());
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
+            reserve(f.first, command(1L, 10L, 5L, "ETHUSDT", "blocked"), BigDecimal.TEN, List.of()));
+        f.jdbc.update("INSERT INTO quant_position VALUES (1,'SOLUSDT','SHORT',1)");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
+            reserve(f.first, command(1L, 10L, 6L, "SOLUSDT", "external"), BigDecimal.TEN, List.of()));
+    }
+
+    @Test
     void dualHedgeReservesBothLegsAndTheirCombinedMarginInOneTransaction() {
         Fixture f = fixture(2, 2);
 
@@ -649,7 +665,7 @@ class OpenCapacityServiceTest {
         var jdbc = new JdbcTemplate(source);
         jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY)");
         jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT)");
-        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT)");
+        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64))");
         jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16))");
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
@@ -662,7 +678,7 @@ class OpenCapacityServiceTest {
             ")");
         jdbc.update("INSERT INTO quant_credential VALUES (1),(2)");
         jdbc.update("INSERT INTO quant_risk_config VALUES (1,?),(2,?)", accountLimit, accountLimit);
-        jdbc.update("INSERT INTO quant_strategy VALUES (10,?),(20,?),(30,?)", strategyLimit, strategyLimit, strategyLimit);
+        jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,?),(20,?),(30,?)", strategyLimit, strategyLimit, strategyLimit);
         var risk = mock(RiskDecisionService.class);
         // 使用 MyBatis-Spring 的 SqlSessionTemplate 验证 Mapper 与 DataSourceTransactionManager 共享事务。
         var configuration = new org.apache.ibatis.session.Configuration();
@@ -676,8 +692,9 @@ class OpenCapacityServiceTest {
             var factory = Objects.requireNonNull(factoryBean.getObject());
             var session = new org.mybatis.spring.SqlSessionTemplate(factory);
             var mapper = session.getMapper(org.dromara.quant.risk.mapper.OpenCapacityMapper.class);
-            return new Fixture(jdbc, new OpenCapacityService(mapper, new DataSourceTransactionManager(source), risk), new OpenCapacityService(mapper,
-                new DataSourceTransactionManager(source), risk));
+            var plugin = new org.dromara.quant.strategy.macross.MaCrossStepStrategy();
+            return new Fixture(jdbc, new OpenCapacityService(mapper, new DataSourceTransactionManager(source), risk, List.of(plugin)),
+                new OpenCapacityService(mapper, new DataSourceTransactionManager(source), risk, List.of(plugin)));
         } catch (Exception ex) {
             throw new IllegalStateException("Cannot initialize transactional MyBatis capacity fixture", ex);
         }

@@ -12,6 +12,7 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
+import org.dromara.quant.strategy.spi.RealtimeCrossoverPolicy;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyUser;
 import org.dromara.quant.strategy.domain.StrategyPreflightResult;
@@ -67,6 +68,12 @@ public class QuantStrategyService {
 
     private static boolean changed(Object oldValue, Object newValue) {
         return newValue != null && !java.util.Objects.equals(oldValue, newValue);
+    }
+
+    public void validatePluginInterval(QuantStrategy strategy, String interval) {
+        if (pluginRegistry.require(strategy.getPluginCode()) instanceof RealtimeCrossoverPolicy policy) {
+            policy.validateInterval(interval);
+        }
     }
 
     private boolean validInterval(String interval) {
@@ -205,6 +212,7 @@ public class QuantStrategyService {
         java.util.List<String> errors = new java.util.ArrayList<>();
         java.util.List<String> warnings = new java.util.ArrayList<>();
         try {
+            validatePluginInterval(strategy, strategy.getDefaultInterval());
             pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(strategy.getParamsJson()));
         } catch (RuntimeException ex) {
             errors.add(ex.getMessage() == null ? "插件参数无效" : ex.getMessage());
@@ -268,6 +276,7 @@ public class QuantStrategyService {
             Integer leverage = binding.getLeverage() == null ? strategy.getDefaultLeverage() : binding.getLeverage();
             String mode = normalizeMode(binding.getMarginMode() == null ? defaultMode : binding.getMarginMode());
             try {
+                validatePluginInterval(strategy, binding.getIntervalCode() == null ? strategy.getDefaultInterval() : binding.getIntervalCode());
                 pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(binding.getParamsJson() == null ? strategy.getParamsJson() : binding.getParamsJson()));
             } catch (RuntimeException ex) {
                 errors.add(symbol.getSymbol() + " 插件参数无效: " + (ex.getMessage() == null ? "请检查 params" : ex.getMessage()));
@@ -363,7 +372,6 @@ public class QuantStrategyService {
         if (entity.getPluginCode() == null || entity.getPluginCode().isBlank()) {
             throw new ServiceException("策略插件不能为空");
         }
-        pluginRegistry.require(entity.getPluginCode());
         // 当前管理端以插件作为策略的唯一类型来源；兼容旧表中 strategy_type 的非空约束。
         if (entity.getStrategyType() == null || entity.getStrategyType().isBlank()) {
             entity.setStrategyType(entity.getPluginCode());
@@ -374,6 +382,7 @@ public class QuantStrategyService {
         if (entity.getDefaultInterval() == null || entity.getDefaultInterval().isBlank()) {
             entity.setDefaultInterval("15m");
         }
+        validatePluginInterval(entity, entity.getDefaultInterval());
         if (entity.getDefaultOpenRatio() == null) {
             entity.setDefaultOpenRatio(new java.math.BigDecimal("0.10"));
         }

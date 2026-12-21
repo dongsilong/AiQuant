@@ -30,25 +30,17 @@ public class OrderLedgerService {
      * 同步对应业务事实。
      */
     public QuantOrder syncSnapshot(Long credentialId, ExchangeGateway.OrderSnapshot snapshot) {
-        return syncSnapshot(credentialId, snapshot == null ? null : snapshot.symbol(), snapshot, true);
+        return syncSnapshot(credentialId, snapshot == null ? null : snapshot.symbol(), snapshot);
     }
 
     public QuantOrder syncSnapshot(Long credentialId, String expectedSymbol, ExchangeGateway.OrderSnapshot snapshot) {
-        return syncSnapshot(credentialId, expectedSymbol, snapshot, true);
-    }
-
-    public QuantOrder syncHistoricalSnapshot(Long credentialId, String expectedSymbol, ExchangeGateway.OrderSnapshot snapshot) {
-        return syncSnapshot(credentialId, expectedSymbol, snapshot, false);
-    }
-
-    private QuantOrder syncSnapshot(Long credentialId, String expectedSymbol, ExchangeGateway.OrderSnapshot snapshot, boolean publishDecisionLog) {
         if (snapshot == null) {
             return null;
         }
         if (expectedSymbol == null || snapshot.symbol() == null || !expectedSymbol.equalsIgnoreCase(snapshot.symbol())) {
             throw new IllegalStateException("交易所订单交易对与精确查询条件不匹配，拒绝补齐订单来源");
         }
-        if (publishDecisionLog && decisionLogs != null) {
+        if (decisionLogs != null) {
             decisionLogs.order(credentialId, snapshot);
         }
         String clientOrderId = snapshot.clientOrderId() == null ? "EXCHANGE:" + snapshot.orderId() : snapshot.clientOrderId();

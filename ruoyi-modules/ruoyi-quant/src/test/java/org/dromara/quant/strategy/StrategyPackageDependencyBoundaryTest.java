@@ -74,6 +74,34 @@ class StrategyPackageDependencyBoundaryTest {
     }
 
     @Test
+    void runtimeInternalStateIsOnlyUsedByRuntime() throws IOException {
+        Path quantSource = Path.of("src/main/java/org/dromara/quant");
+        Path runtimeSource = quantSource.resolve("runtime");
+        List<String> internalTypes = List.of("org.dromara.quant.runtime.internal.",
+            "org.dromara.quant.runtime.market.RuntimeDecisionState",
+            "org.dromara.quant.runtime.protection.RuntimeProtectionState",
+            "org.dromara.quant.runtime.telemetry.RuntimeTelemetryState");
+        try (Stream<Path> files = Files.walk(quantSource)) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".java"))
+                .filter(path -> !path.startsWith(runtimeSource)).toList()) {
+                String source = withoutComments(Files.readString(file));
+                assertFalse(internalTypes.stream().anyMatch(source::contains),
+                    () -> "运行时内部共享状态不能被外部模块直接引用：" + quantSource.relativize(file));
+            }
+        }
+    }
+
+    @Test
+    void runtimeSubsystemStateHasNoPublicFields() {
+        for (Class<?> type : List.of(org.dromara.quant.runtime.internal.MarketRuntime.class,
+            org.dromara.quant.runtime.market.RuntimeDecisionState.class,
+            org.dromara.quant.runtime.protection.RuntimeProtectionState.class,
+            org.dromara.quant.runtime.telemetry.RuntimeTelemetryState.class)) {
+            assertTrue(type.getFields().length == 0, () -> type.getSimpleName() + " 必须通过所属包访问字段");
+        }
+    }
+
+    @Test
     void runtimeExtensionBoundaryDoesNotExposePersistenceEntities() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         List<Path> boundaryFiles = List.of(

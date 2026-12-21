@@ -183,6 +183,9 @@ public class StrategyRuntimeLeaseService {
     }
 
     public record LeaseSnapshot(long epoch, long validUntilNanos) {
+        public boolean isValid() {
+            return epoch > 0L && System.nanoTime() - validUntilNanos < 0L;
+        }
     }
 
     /** 新开仓专用状态栅栏；不用于平仓、保护单或恢复路径。 */

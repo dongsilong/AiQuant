@@ -200,6 +200,7 @@ public class QuantStrategyBindingController {
             if (item.getIntervalCode() == null || item.getIntervalCode().isBlank()) {
                 item.setIntervalCode(strategy.getDefaultInterval());
             }
+            strategyService.validatePluginInterval(strategy, item.getIntervalCode());
             if (item.getOpenRatio() == null) {
                 item.setOpenRatio(strategy.getDefaultOpenRatio());
             }

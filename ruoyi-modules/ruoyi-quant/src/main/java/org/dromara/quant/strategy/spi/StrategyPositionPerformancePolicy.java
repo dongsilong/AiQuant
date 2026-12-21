@@ -14,6 +14,8 @@ public interface StrategyPositionPerformancePolicy {
         return plugin instanceof StrategyPositionPerformancePolicy policy ? policy : NONE;
     }
 
+    default boolean usesMarkPricePeak() { return false; }
+
     default BigDecimal positionPerformanceReturnRate(String direction, BigDecimal favorablePrice,
                                                      BigDecimal entryPrice, int leverage) {
         return null;

@@ -3,7 +3,10 @@ package org.dromara.quant.runtime;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseRenewalService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.internal.ActiveRuntime;
+import org.dromara.quant.runtime.internal.MarketRuntime;
 import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -38,19 +41,19 @@ class StrategyRuntimeLeaseRenewalServiceTest {
         ActiveRuntime runtime = runtime("LIVE");
         var previous = new StrategyRuntimeLeaseService.LeaseSnapshot(1L, 100L);
         var renewed = new StrategyRuntimeLeaseService.LeaseSnapshot(2L, 200L);
-        runtime.leaseSnapshot = previous;
+        runtime.updateLeaseSnapshot(previous);
         when(leaseService.acquireOrRenewSnapshot(7L, 3L, "BTCUSDT", 1L)).thenReturn(renewed);
 
         service.renew(List.of(runtime));
 
-        assertSame(previous, runtime.leaseSnapshot);
-        assertTrue(runtime.leaseRenewing.get());
+        assertSame(previous, runtime.leaseSnapshot());
+        assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(runtime, "leaseRenewing")).get());
         assertNotNull(task.get());
 
         task.get().run();
 
-        assertSame(renewed, runtime.leaseSnapshot);
-        assertFalse(runtime.leaseRenewing.get());
+        assertSame(renewed, runtime.leaseSnapshot());
+        assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(runtime, "leaseRenewing")).get());
         assertFalse(runtime.leaseOperationLock.isLocked());
         verify(extensions).renewActiveRuntimeLeases();
         verify(leaseService).acquireOrRenewSnapshot(7L, 3L, "BTCUSDT", 1L);
@@ -92,14 +95,14 @@ class StrategyRuntimeLeaseRenewalServiceTest {
 
         ActiveRuntime runtime = runtime("LIVE");
         var previous = new StrategyRuntimeLeaseService.LeaseSnapshot(1L, 100L);
-        runtime.leaseSnapshot = previous;
+        runtime.updateLeaseSnapshot(previous);
         when(leaseService.acquireOrRenewSnapshot(7L, 3L, "BTCUSDT", 1L)).thenReturn(null);
 
         service.renew(List.of(runtime));
         task.get().run();
 
-        assertSame(previous, runtime.leaseSnapshot);
-        assertFalse(runtime.leaseRenewing.get());
+        assertSame(previous, runtime.leaseSnapshot());
+        assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(runtime, "leaseRenewing")).get());
         verify(leaseService).acquireOrRenewSnapshot(7L, 3L, "BTCUSDT", 1L);
         service.close();
     }

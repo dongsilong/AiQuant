@@ -2,6 +2,7 @@ package org.dromara.quant.runtime;
 
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.lifecycle.StrategyRuntimeDeletionGuardService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.junit.jupiter.api.Test;

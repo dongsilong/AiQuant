@@ -81,10 +81,7 @@ public final class QuantityNormalizer {
             BigDecimal normalized = market != null && market.signum() > 0
                 ? align(value, market, marketMinimum, RoundingMode.FLOOR)
                 : value.stripTrailingZeros();
-            if (normalized.signum() <= 0 || minQuantity.signum() > 0 && normalized.compareTo(minQuantity) < 0
-                || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
-                throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
-            }
+            validateNormalizedQuantity(normalized, minQuantity, rule);
             if (maxQuantity.signum() > 0 && normalized.compareTo(maxQuantity) > 0) {
                 throw new IllegalArgumentException("交易对 " + rule.symbol() + " 数量 " + normalized.toPlainString()
                     + " 超过最大允许数量 " + maxQuantity.toPlainString());
@@ -132,9 +129,7 @@ public final class QuantityNormalizer {
         }
         BigInteger normalizedUnits = firstCommon.add(input.subtract(firstCommon).divide(commonStep).multiply(commonStep));
         BigDecimal normalized = new BigDecimal(normalizedUnits, scale).stripTrailingZeros();
-        if (normalized.signum() <= 0 || normalized.compareTo(minQuantity) < 0 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
-            throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
-        }
+        validateNormalizedQuantity(normalized, minQuantity, rule);
         if (maxQuantity != null && maxQuantity.signum() > 0 && normalized.compareTo(maxQuantity) > 0) {
             throw new IllegalArgumentException("交易对 " + rule.symbol() + " 数量 " + normalized.toPlainString()
                 + " 超过最大允许数量 " + maxQuantity.toPlainString());
@@ -170,14 +165,22 @@ public final class QuantityNormalizer {
         BigDecimal normalized = rule.stepSize().signum() > 0
             ? align(value, rule.stepSize(), minQuantity, RoundingMode.FLOOR)
             : value.stripTrailingZeros();
-        if (normalized.signum() <= 0 || normalized.compareTo(minQuantity) < 0 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
-            throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
-        }
+        validateNormalizedQuantity(normalized, minQuantity, rule);
         if (rule.maxQuantity() != null && rule.maxQuantity().signum() > 0 && normalized.compareTo(rule.maxQuantity()) > 0) {
             throw new IllegalArgumentException("交易对 " + rule.symbol() + " 数量 " + normalized.toPlainString()
                 + " 超过最大允许数量 " + rule.maxQuantity().toPlainString());
         }
         return normalized;
+    }
+
+    private static void validateNormalizedQuantity(BigDecimal normalized, BigDecimal minimum, ExchangeGateway.SymbolRule rule) {
+        if (rule.minNotional() == null || rule.minNotional().signum() <= 0) {
+            throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
+        }
+        // minQty 可以为零，此时向下取整到零仍表示数量不足，不能误判为交易规则缺失。
+        if (normalized.signum() <= 0 || normalized.compareTo(minimum) < 0) {
+            throw new IllegalArgumentException("订单数量按步进取整后低于最小允许数量");
+        }
     }
 
     /** 校验订单名义价值是否满足最小要求。 */

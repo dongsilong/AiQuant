@@ -10,10 +10,9 @@ import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.runtime.StrategyRuntimeService;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.quant.util.QuantTransactionCallbacks;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -77,22 +76,9 @@ public class StrategyInstanceService {
                 instance.setStatus("STOPPED");
                 instance.setLastError("策略交易对或账户绑定已失效");
                 instanceMapper.updateById(instance);
-                afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
+                QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
             }
         }
-    }
-
-    private static void afterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
     }
 
     private String bindingKey(Long strategySymbolId, Long credentialId) {
@@ -148,7 +134,7 @@ public class StrategyInstanceService {
                     throw new ServiceException("删除策略前停止实例失败");
                 }
             }
-            afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
+            QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
         }
     }
 
@@ -167,7 +153,7 @@ public class StrategyInstanceService {
                 throw new org.dromara.common.core.exception.ServiceException("停止策略实例失败");
             }
         }
-        afterCommit(() -> runtimeService.invalidateInstance(instanceId));
+        QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateInstance(instanceId));
     }
 
     /**
@@ -179,7 +165,7 @@ public class StrategyInstanceService {
         for (QuantStrategyInstance instance : instances) {
             instance.setStatus("STOPPED");
             instanceMapper.updateById(instance);
-            afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
+            QuantTransactionCallbacks.afterCommit(() -> runtimeService.invalidateInstance(instance.getId()));
         }
     }
 }

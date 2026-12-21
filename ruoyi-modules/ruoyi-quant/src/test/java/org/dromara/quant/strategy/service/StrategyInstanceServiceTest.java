@@ -11,6 +11,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Set;
@@ -18,6 +20,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -33,6 +36,26 @@ class StrategyInstanceServiceTest {
     private StrategyRuntimeService runtimeService;
     @InjectMocks
     private StrategyInstanceService service;
+
+    @Test
+    void invalidatedBindingStopsRuntimeOnlyAfterCommit() {
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        instance.setStatus("RUNNING");
+        when(accountMapper.selectList(any())).thenReturn(List.of());
+        when(symbolMapper.selectList(any())).thenReturn(List.of());
+        when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.provision(20L);
+            verify(runtimeService, never()).invalidateInstance(10L);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(runtimeService).invalidateInstance(10L);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
 
     @Test
     void deletionGuardRejectsInstancesWithUnresolvedPositionFacts() {

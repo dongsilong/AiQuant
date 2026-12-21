@@ -5,6 +5,7 @@ import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
+import org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -25,7 +26,11 @@ public class OpenCapacityService {
     private final TransactionTemplate joinedTransaction;
     private final RiskDecisionService risk;
 
-    public OpenCapacityService(OpenCapacityMapper mapper, PlatformTransactionManager manager, RiskDecisionService risk) {
+    private final Set<String> exclusivePlugins;
+
+    public OpenCapacityService(OpenCapacityMapper mapper, PlatformTransactionManager manager, RiskDecisionService risk,
+                               List<ExclusiveSymbolStrategy> exclusiveStrategies) {
+        this.exclusivePlugins = exclusiveStrategies.stream().map(plugin -> plugin.descriptor().code()).collect(java.util.stream.Collectors.toUnmodifiableSet());
         this.mapper = Objects.requireNonNull(mapper);
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -263,17 +268,22 @@ public class OpenCapacityService {
                 throw new CapacityBlockedException("账户风控配置缺失或不唯一");
             }
             int accountLimit = positiveLimit(configs.get(0).get("max_open_positions"), "账户最大持仓数");
+            boolean exclusive = requireFlatSymbol;
             int strategyLimit = Integer.MAX_VALUE;
             if (command.strategyId() != null) {
-                List<Integer> limits = mapper.strategyLimits(command.strategyId());
+                List<Map<String, Object>> limits = mapper.strategyLimits(command.strategyId());
                 if (limits.size() != 1) {
                     throw new CapacityBlockedException("策略配置不存在");
                 }
-                strategyLimit = positiveLimit(limits.get(0), "策略最大持仓数");
+                strategyLimit = positiveLimit(limits.getFirst().get("max_open_count"), "策略最大持仓数");
+                exclusive |= exclusivePlugins.contains(Objects.toString(limits.getFirst().get("plugin_code"), ""));
             }
             Set<String> accountKeys = new HashSet<>();
             if (freshPositions != null) {
                 for (var position : freshPositions) {
+                    if (exclusive && command.symbol().equalsIgnoreCase(position.symbol()) && position.quantity() == null) {
+                        throw new CapacityBlockedException("交易对持仓数量未知，暂停开仓");
+                    }
                     if (position.quantity() != null && position.quantity().signum() != 0) {
                         String direction = "BOTH".equalsIgnoreCase(position.side()) ? (position.quantity().signum() < 0 ? "SHORT" : "LONG") : position.side();
                         accountKeys.add(key(position.symbol(), direction));
@@ -297,6 +307,8 @@ public class OpenCapacityService {
             // OPEN_PENDING 尚未经过容量准入，只有容量表中已批准的占位参与计数。
             // 升级迁移必须回填旧服务遗留的待确认执行，再整体切换新服务。
             for (var state : mapper.activeStrategyStates(command.credentialId())) {
+                exclusive |= command.symbol().equalsIgnoreCase(Objects.toString(state.get("symbol")))
+                    && exclusivePlugins.contains(Objects.toString(state.get("plugin_code"), ""));
                 String positionKey = key(state.get("symbol"), state.get("direction"));
                 accountKeys.add(positionKey);
                 if (sameId(state.get("strategy_id"), command.strategyId())) {
@@ -325,6 +337,8 @@ public class OpenCapacityService {
                     }
                     continue;
                 }
+                exclusive |= command.symbol().equalsIgnoreCase(Objects.toString(slot.get("symbol")))
+                    && exclusivePlugins.contains(Objects.toString(slot.get("plugin_code"), ""));
                 accountKeys.add(positionKey);
                 if (sameId(slot.get("strategy_id"), command.strategyId())) {
                     strategyKeys.add(positionKey);
@@ -357,10 +371,10 @@ public class OpenCapacityService {
                 }
                 return;
             }
-            if (requireFlatSymbol) {
+            if (exclusive) {
                 String symbolPrefix = command.symbol().toUpperCase(Locale.ROOT) + ":";
                 if (accountKeys.stream().anyMatch(positionKey -> positionKey.startsWith(symbolPrefix))) {
-                    throw new CapacityBlockedException("双向策略同交易对已有持仓或待确认开仓，必须全部平仓后等待新信号",
+                    throw new CapacityBlockedException("同交易对已有持仓或待确认开仓，必须全部平仓后等待新信号",
                         false, true);
                 }
             }

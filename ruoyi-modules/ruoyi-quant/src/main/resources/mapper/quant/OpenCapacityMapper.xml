@@ -3,24 +3,26 @@
 <mapper namespace="org.dromara.quant.risk.mapper.OpenCapacityMapper">
     <select id="lockCredential" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT id FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
     <select id="riskConfigs" resultType="map" timeout="3"><![CDATA[SELECT max_open_positions FROM quant_risk_config WHERE credential_id=#{credentialId}]]></select>
-    <select id="strategyLimits" resultType="java.lang.Integer" timeout="3"><![CDATA[SELECT max_open_count FROM quant_strategy WHERE id=#{strategyId}]]></select>
+    <select id="strategyLimits" resultType="map" timeout="3"><![CDATA[SELECT max_open_count, plugin_code FROM quant_strategy WHERE id=#{strategyId}]]></select>
     <select id="activePositions" resultType="map" timeout="3"><![CDATA[SELECT symbol, position_side, quantity
 FROM quant_position WHERE credential_id=#{credentialId}
   AND (quantity<>0 OR quantity IS NULL)]]></select>
-    <select id="activeStrategyStates" resultType="map" timeout="3"><![CDATA[SELECT i.strategy_id, q.symbol, s.direction
+    <select id="activeStrategyStates" resultType="map" timeout="3"><![CDATA[SELECT i.strategy_id, q.symbol, s.direction, p.plugin_code
 FROM quant_strategy_position_state s
 JOIN quant_strategy_instance i ON i.id=s.instance_id
+LEFT JOIN quant_strategy p ON p.id=i.strategy_id
 JOIN quant_strategy_symbol b ON b.id=i.strategy_symbol_id
 JOIN quant_symbol q ON q.id=b.symbol_id
 WHERE i.credential_id=#{credentialId}
   AND s.status NOT IN ('CLOSED','OPEN_PENDING') AND s.position_qty>0]]></select>
-    <select id="reservedSlots" resultType="map" timeout="3"><![CDATA[SELECT r.*, e.execution_status, e.exchange_order_status,
+    <select id="reservedSlots" resultType="map" timeout="3"><![CDATA[SELECT r.*, p.plugin_code, e.execution_status, e.exchange_order_status,
        s.status AS state_status, s.updated_at AS state_updated,
        s.pending_action AS state_pending_action, s.recovery_required AS state_recovery_required,
        s.unsafe_recovery AS state_unsafe_recovery
 FROM quant_open_capacity r
 LEFT JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
+LEFT JOIN quant_strategy p ON p.id=r.strategy_id
 LEFT JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id
 WHERE r.credential_id=#{credentialId} AND r.status='RESERVED']]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_open_capacity SET status='RELEASED', updated_at=CURRENT_TIMESTAMP

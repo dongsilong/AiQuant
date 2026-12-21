@@ -23,7 +23,7 @@
         JOIN quant_strategy_instance si ON si.id=ps.instance_id AND si.credential_id=p.credential_id
         JOIN quant_strategy s ON s.id=si.strategy_id AND (
               (s.plugin_code='dual_hedge_slope' AND ps.leg_key=ps.direction)
-           OR (s.plugin_code='kline_slope_rate' AND ps.leg_key='SINGLE'))
+           OR (s.plugin_code IN ('kline_slope_rate','ma_cross_step') AND ps.leg_key='SINGLE'))
         LEFT JOIN quant_protection_target t ON t.position_id=p.id AND t.credential_id=p.credential_id
           AND t.position_cycle_key=ps.position_cycle_key AND t.position_side=p.position_side
           AND t.protection_type=CASE WHEN s.plugin_code='dual_hedge_slope' THEN 'DUAL_HEDGE_STEP_SL' ELSE 'STEP_TP' END

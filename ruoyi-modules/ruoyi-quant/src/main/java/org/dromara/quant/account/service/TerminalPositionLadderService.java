@@ -72,11 +72,14 @@ public class TerminalPositionLadderService {
     }
 
     private BigDecimal klinePeak(TerminalPositionLadderFacts fact) {
-        if (fact.getFavorablePrice() == null || fact.getFrozenLeverage() == null || fact.getFrozenLeverage() <= 0) {
-            return null;
-        }
         var plugin = pluginRegistry.find(fact.getPluginCode()).orElse(null);
         if (!(plugin instanceof StrategyPositionPerformancePolicy policy)) {
+            return null;
+        }
+        if (policy.usesMarkPricePeak()) {
+            return fact.getMaximumReturnRate();
+        }
+        if (fact.getFavorablePrice() == null || fact.getFrozenLeverage() == null || fact.getFrozenLeverage() <= 0) {
             return null;
         }
         BigDecimal roi = policy.positionPerformanceReturnRate(fact.getDirection(),

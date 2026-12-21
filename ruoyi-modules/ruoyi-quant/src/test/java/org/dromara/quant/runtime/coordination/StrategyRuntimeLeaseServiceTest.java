@@ -25,7 +25,9 @@ class StrategyRuntimeLeaseServiceTest {
             assertTrue(mapperXml.contains("i.strategy_id=#{scopeStrategyId}"));
             assertTrue(mapperXml.contains("i.status='RUNNING'"));
             assertTrue(mapperXml.contains("status='RUNNING'"));
-            assertTrue(mapperXml.contains("lease_type='TRADE' AND scope_strategy_id=0"));
+            String currentEpochSql = mapperXml.substring(mapperXml.indexOf("<select id=\"currentEpoch\""));
+            assertTrue(currentEpochSql.contains("lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}"));
+            assertTrue(currentEpochSql.contains("owner_token=#{ownerToken} AND lease_until>NOW() AND lease_epoch>0"));
             assertTrue(mapperXml.contains("lease_until=DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND)"));
             assertTrue(mapperXml.contains("lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()"));
             assertTrue(mapperXml.contains("lease_epoch+1"));

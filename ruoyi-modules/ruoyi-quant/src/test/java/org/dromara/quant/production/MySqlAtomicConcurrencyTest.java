@@ -172,7 +172,7 @@ class MySqlAtomicConcurrencyTest {
         }
         jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
@@ -189,11 +189,11 @@ class MySqlAtomicConcurrencyTest {
             """);
         jdbc.update("INSERT INTO quant_credential VALUES (1)");
         jdbc.update("INSERT INTO quant_risk_config VALUES (1,1)");
-        jdbc.update("INSERT INTO quant_strategy VALUES (10,1)");
+        jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,1)");
         var mapper = session(source, OpenCapacityMapper.class).getMapper(OpenCapacityMapper.class);
         var manager = new DataSourceTransactionManager(source);
-        var a = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class));
-        var b = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class));
+        var a = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class), List.of());
+        var b = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class), List.of());
         var gate = new CountDownLatch(1);
         var balance = new AccountBalanceSnapshot(1L, new BigDecimal("100"), Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {

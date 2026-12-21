@@ -18,7 +18,7 @@ public interface OpenCapacityMapper {
 
     List<Map<String, Object>> riskConfigs(@Param("credentialId") Long credentialId);
 
-    List<Integer> strategyLimits(@Param("strategyId") Long strategyId);
+    List<Map<String, Object>> strategyLimits(@Param("strategyId") Long strategyId);
 
     List<Map<String, Object>> activePositions(@Param("credentialId") Long credentialId);
 

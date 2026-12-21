@@ -16,7 +16,8 @@ import static org.mockito.Mockito.*;
 
 class TerminalPositionLadderServiceTest {
     private final TerminalPositionLadderMapper mapper = mock(TerminalPositionLadderMapper.class);
-    private final StrategyPluginRegistry plugins = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
+    private final StrategyPluginRegistry plugins = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy(),
+        new org.dromara.quant.strategy.macross.MaCrossStepStrategy()));
     private final TerminalPositionLadderService service = new TerminalPositionLadderService(mapper, plugins);
 
     @Test
@@ -38,6 +39,17 @@ class TerminalPositionLadderServiceTest {
         assertEquals(2, json.at("/ladder/highestStep").asInt());
         assertEquals(1, json.at("/ladder/confirmedProtectionStep").asInt());
         assertEquals(0, new BigDecimal("1.23").compareTo(json.at("/ladder/triggerPrice").decimalValue()));
+    }
+
+    @Test
+    void crossoverLadderUsesThePersistedMarkPeak() {
+        var fact = facts("ma_cross_step", "LONG");
+        fact.setMaximumReturnRate(new BigDecimal("21.4"));
+        fact.setHighestStep(2);
+        when(mapper.selectActive(10L, List.of("BTCUSDT"))).thenReturn(List.of(fact));
+        var ladder = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
+        assertEquals(new BigDecimal("21.4"), ladder.maximumReturnRate());
+        assertEquals(2, ladder.highestStep());
     }
 
     @Test

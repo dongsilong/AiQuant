@@ -187,11 +187,6 @@ public class StrategyPositionStateService {
                 .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
     }
 
-    /** Find one bounded page of pending open-notification facts for restart recovery. */
-    public java.util.List<QuantStrategyPositionState> findPendingOpenNotifications() {
-        return findPendingOpenNotificationsAfter(null);
-    }
-
     /** Keyset pagination prevents permanently failing early rows from starving later notification facts. */
     public java.util.List<QuantStrategyPositionState> findPendingOpenNotificationsAfter(Long afterId) {
         LambdaQueryWrapper<QuantStrategyPositionState> query = new LambdaQueryWrapper<QuantStrategyPositionState>()

@@ -18,11 +18,28 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.runtime.coordination.StrategyCredentialLifecycleEventService;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseRenewalService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.execution.StrategyRuntimeExecutionService;
+import org.dromara.quant.runtime.internal.ActiveRuntime;
+import org.dromara.quant.runtime.internal.MarketRuntime;
+import org.dromara.quant.runtime.internal.StrategyRuntimeCalculations;
+import org.dromara.quant.runtime.internal.StrategyRuntimeCallbacks;
+import org.dromara.quant.runtime.lifecycle.StrategyRuntimeCredentialVersionRefreshService;
+import org.dromara.quant.runtime.lifecycle.StrategyRuntimeDeletionGuardService;
+import org.dromara.quant.runtime.lifecycle.StrategyRuntimeShutdownService;
+import org.dromara.quant.runtime.lifecycle.StrategySymbolRuntimeToggleService;
+import org.dromara.quant.runtime.market.StrategyEntryMarketDataService;
+import org.dromara.quant.runtime.market.StrategyRuntimeContextService;
+import org.dromara.quant.runtime.market.StrategyRuntimeDecisionService;
+import org.dromara.quant.runtime.position.StrategyRuntimePositionService;
+import org.dromara.quant.runtime.protection.StrategyRuntimeProtectionService;
 import org.dromara.quant.runtime.recovery.StrategyClosedProtectionCleanupRecoveryService;
 import org.dromara.quant.runtime.recovery.StrategyManualCloseReservationRecoveryService;
+import org.dromara.quant.runtime.recovery.StrategyRuntimeExecutionRecoveryService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.telemetry.StrategyRuntimeTelemetryService;
 import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -31,6 +48,7 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.dromara.quant.strategy.spi.RealtimeCrossoverPolicy;
 import org.dromara.quant.strategy.spi.StrategyRuntimeDefinitionSnapshot;
 import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceSnapshot;
@@ -613,7 +631,7 @@ public class StrategyRuntimeService {
                 current.credential = credential;
                 current.params = refreshed;
                 current.protectionOnly = protectionOnly;
-                    StrategyRuntimeLeaseSnapshots.updateLeaseSnapshot(current, leaseSnapshot);
+                    current.updateLeaseSnapshot(leaseSnapshot);
             }
             if (configureEntryMaMarket(current)) {
                 prepareTrading(current);
@@ -632,11 +650,12 @@ public class StrategyRuntimeService {
         plugin.validateConfig(params);
         validateProtectionRatios(strategy, strategySymbol);
         MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
-            StrategyRuntimeContextService.referenceKlineLookbackBars(plugin, params));
+            StrategyRuntimeContextService.referenceKlineLookbackBars(plugin, params),
+            plugin instanceof RealtimeCrossoverPolicy policy ? policy : null);
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
             initialMarket);
         runtime.protectionOnly = protectionOnly;
-        StrategyRuntimeLeaseSnapshots.updateLeaseSnapshot(runtime, leaseSnapshot);
+        runtime.updateLeaseSnapshot(leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
             tradingRuleCache.get(credential.getRunMode(), ExchangeCredentialFactory.from(credential), symbol.getSymbol());
         if (!"PAPER".equalsIgnoreCase(credential.getRunMode()) && runtime.protectionRule == null) {
@@ -647,9 +666,16 @@ public class StrategyRuntimeService {
             reconciliationService.runtimePositionSnapshot(credential).stream()
                 .filter(snapshot -> snapshot != null && symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())).toList();
         runtime.position = positionService.loadPosition(credential, symbol.getSymbol(), ExchangeCredentialFactory.from(credential), startupPositionSnapshot);
-        runtime.positionFactsReady = true;
-        runtime.positionFactsVerifiedAt = System.currentTimeMillis();
-        recoveryService.schedulePositionFactsRefresh(callbacks, runtime, runtime.positionFactsVerifiedAt);
+        if (StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)) {
+            if (!runtime.hasPendingAction()) {
+                log.info("交易对存在非本轮持仓，暂缓启动 instanceId={} symbol={}", instance.getId(), symbol.getSymbol());
+                return false;
+            }
+            // 未确认的开仓只能由原订单的成交证据恢复归属。
+            runtime.position = null;
+        }
+        runtime.markPositionFactsVerified();
+        recoveryService.schedulePositionFactsRefresh(callbacks, runtime, runtime.positionFactsVerifiedAt());
         if (runtime.position == null && runtime.state != null && !runtime.hasPendingAction()
             && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                 || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()))) {
@@ -693,7 +719,7 @@ public class StrategyRuntimeService {
                 if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                     runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
                         if (event != null && recoveryService.affectsRuntimePositionFacts(runtime, event)) {
-                            positionService.invalidatePositionFacts(runtime);
+                            runtime.invalidatePositionFacts();
                             protectionService.invalidateEntryProtectionCleanup(runtime);
                             reconciliationService.invalidateRuntimePositionSnapshot(credential.getId());
                             recoveryService.requestReconciliation(callbacks, runtime, "ORDER_TRADE_UPDATE".equalsIgnoreCase(event.eventType()));
@@ -812,8 +838,17 @@ public class StrategyRuntimeService {
      * 加载 Runtime 启动所需的初始 K 线和价格快照。
      */
     private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params, int referenceKlineLookbackBars) {
+        return loadInitialMarket(runMode, symbol, interval, params, referenceKlineLookbackBars, null);
+    }
+
+    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params,
+                                            int referenceKlineLookbackBars, RealtimeCrossoverPolicy policy) {
+        var window = policy == null ? null : policy.newWindow(interval);
         boolean requireSlopeReference = referenceKlineLookbackBars > 0;
         int minimumHistoryBars = requireSlopeReference && "1m".equalsIgnoreCase(interval) ? 8 : referenceKlineLookbackBars + 1;
+        if (policy != null) {
+            minimumHistoryBars = policy.requiredCloses() + 1;
+        }
         int limit = Math.max(minimumHistoryBars, positiveInt(params.get("historyLimit"), 50));
         List<ExchangeGateway.Kline> history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit) : gateway.queryKlines(symbol, interval,
             limit);
@@ -821,15 +856,7 @@ public class StrategyRuntimeService {
             throw new IllegalStateException("策略参考K线不足，等待历史预热: symbol=" + symbol + " interval=" + interval);
         }
         history = history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
-        MarketRuntime runtime = new MarketRuntime();
-        ExchangeGateway.Kline previousClosed = null;
-        for (ExchangeGateway.Kline kline : history) {
-            runtime.updateKline(kline);
-            if (kline.closed()) {
-                previousClosed = kline;
-            }
-        }
-        runtime.previousClosedClose = previousClosed == null ? null : previousClosed.close();
+        MarketRuntime runtime = MarketRuntime.fromHistory(history, window);
         if (requireSlopeReference) {
             BigDecimal reference = runtime.previousKlineOpenPrice(referenceKlineLookbackBars);
             if (reference == null || reference.signum() <= 0) {
