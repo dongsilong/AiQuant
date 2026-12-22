@@ -22,9 +22,49 @@ class DualHedgePositionExitMonitorTest {
     private final DualHedgePositionExitMonitor monitor =
         new DualHedgePositionExitMonitor(positions, rounds, closes);
 
+    @Test
+    void committedHigherStepQueuesExactProtectionWithoutSendingOrdersOnMarketThread() {
+        var state = openLong();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("11"));
+        state.setHighestStep(1);
+        state.setConfirmedProtectionStep(1);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(positions.updateHedgeLadderState(any(), any(), any(), eq(2))).thenAnswer(call -> {
+            state.setHighestStep(2);
+            return 1;
+        });
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("101.1"));
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("101.1"));
+        verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L));
+        verifyNoInteractions(closes);
+    }
+
     @BeforeEach
     void allowLadderStateUpdate() {
         when(positions.updateHedgeLadderState(any(), any(), any(), anyInt())).thenReturn(1);
+    }
+
+    @Test
+    void protectionOnlyRecoveryRecordsPeakWithoutPublishingOrdersOrChangingTheConfirmedLadder() {
+        var state = openLong();
+        state.setRecoveryRequired(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setUnsafeRecovery(false);
+        state.setProtectionUnsafeRecovery(false);
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
+        verify(positions).updateHedgeLadderState(eq(state), any(), any(), anyInt());
+        verifyNoInteractions(closes, rounds);
+        state.setOtherRecoveryRequired(true);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
+        verify(positions, times(1)).updateHedgeLadderState(eq(state), any(), any(), anyInt());
+        verifyNoInteractions(closes, rounds);
     }
 
     @Test
@@ -68,6 +108,20 @@ class DualHedgePositionExitMonitorTest {
         state.setFirstTakeProfitExecutedQty(new BigDecimal("0.4"));
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
+        verifyNoInteractions(closes);
+    }
+
+    @Test
+    void repeatedFirstProfitThresholdRequestsOneNativeVerificationButNeverAnotherClose() {
+        var state = openLong();
+        state.setMaximumReturnRate(new BigDecimal("60"));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
+        verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L));
         verifyNoInteractions(closes);
     }
 

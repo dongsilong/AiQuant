@@ -156,6 +156,76 @@ public class QuantStrategyHedgeOpeningCoordinator {
             && ("LONG".equals(legKey) || "SHORT".equals(legKey));
     }
 
+    private static final java.util.Set<String> FAILED_CANDIDATES = java.util.Set.of("DISPATCHING", "UNKNOWN", "FAILED");
+    private static final java.util.Set<String> UNCLAIMED_OPEN_REASONS = java.util.Set.of(
+        "原始 COMPUTE epoch 已失效，确认该预留未向交易所发送",
+        QuantStrategyHedgeRoundService.UNSENT_EXPIRY,
+        "对侧开仓腿已失败，降级轮次终止尚未发送的 RESERVED 开仓命令");
+
+    /** Round → exact execution → position. No dispatch/REST; previous attempts can be safely replayed at admission. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean reconcileTerminalOpenFacts(Long roundId) {
+        if (roundId == null) return false;
+        QuantStrategyHedgeRound r = roundService.findByIdForUpdate(roundId);
+        if (r == null || r.getVersion() == null || !java.util.Set.of("OPENING","DEGRADED","CLOSING").contains(r.getStatus())) return false;
+        boolean longZero = projectZeroFill(r, true);
+        if (longZero) r = roundService.findByIdForUpdate(roundId);
+        boolean shortZero = projectZeroFill(r, false);
+        if (shortZero) r = roundService.findByIdForUpdate(roundId);
+        if (longZero && shortZero) return roundService.finishVerifiedTerminal(r, "ABORTED");
+        if (longZero && "CLOSED".equals(r.getShortLegStatus())
+            && settled(r,false)
+            || shortZero && "CLOSED".equals(r.getLongLegStatus())
+            && settled(r,true)) {
+            return roundService.finishVerifiedTerminal(r, "CLOSED");
+        }
+        return false;
+    }
+
+    private boolean settled(QuantStrategyHedgeRound r, boolean isLong) {
+        String leg = isLong ? "LONG" : "SHORT";
+        var s = positionStateService.lockOpenOutcomeLeg(r.getInstanceId(), leg);
+        Long id = isLong ? r.getLongPositionId() : r.getShortPositionId();
+        return id != null && s != null && id.equals(s.getPositionId()) && "CLOSED".equals(s.getStatus())
+            && r.getInstanceId().equals(s.getInstanceId()) && leg.equals(s.getLegKey()) && leg.equals(s.getDirection())
+            && roundService.hasSettledCycle(r,leg,isLong ? r.getLongOrderId() : r.getShortOrderId(),id,
+                isLong ? r.getLongClientOrderId() : r.getShortClientOrderId());
+    }
+
+    private boolean projectZeroFill(QuantStrategyHedgeRound r, boolean isLong) {
+        String leg = isLong ? "LONG" : "SHORT";
+        String legState = isLong ? r.getLongLegStatus() : r.getShortLegStatus();
+        String key = isLong ? r.getLongIdempotencyKey() : r.getShortIdempotencyKey();
+        if (legState == null || !FAILED_CANDIDATES.contains(legState) || key == null || key.isBlank()
+            || !key.equals(isLong ? r.getLongClientOrderId() : r.getShortClientOrderId())
+            || key.equals(isLong ? r.getShortIdempotencyKey() : r.getLongIdempotencyKey())
+            || (isLong ? r.getLongOrderId() : r.getShortOrderId()) != null
+            || (isLong ? r.getLongPositionId() : r.getShortPositionId()) != null) return false;
+        var e = executionRecordService.findForUpdate(r.getCredentialId(),key);
+        if (!isFailedUnsentOpen(e,r.getInstanceId(),leg) || !key.equals(e.getIdempotencyKey())
+            || !Objects.equals(r.getCredentialId(),e.getCredentialId()) || !Objects.equals(r.getStrategyId(),e.getStrategyId())
+            || !Objects.equals(r.getSymbol(),e.getSymbol()) || e.getPositionId()!=null) return false;
+        var state = positionStateService.lockOpenOutcomeLeg(r.getInstanceId(),leg);
+        if (state == null || !Objects.equals(r.getInstanceId(),state.getInstanceId()) || !leg.equals(state.getLegKey())
+            || !leg.equals(state.getDirection()) || state.getPositionCycleKey()==null || state.getPositionCycleKey().isBlank()
+            || state.getPositionId()!=null || state.getInitialPositionQty()==null || state.getInitialPositionQty().signum()!=0
+            || state.getOpenedAt()!=null || state.getPendingOrderId()!=null) return false;
+        boolean pending = "OPEN_PENDING".equals(state.getStatus());
+        if (pending ? (!"OPEN".equals(state.getPendingAction()) || !key.equals(state.getPendingClientOrderId())
+                || !key.equals(state.getPendingIdempotencyKey()) || state.getPositionQty()==null
+                || state.getPositionQty().compareTo(e.getTargetQuantity())!=0)
+            : (!"CLOSED".equals(state.getStatus()) || state.getPositionQty()==null || state.getPositionQty().signum()!=0
+                || state.getPendingAction()!=null || state.getPendingIdempotencyKey()!=null || state.getPendingClientOrderId()!=null)) return false;
+        String error = e.getErrorMessage();
+        // The second, completed absence verification (not VERIFIED_ABSENCE_PENDING) is persisted by ExecutionRecoveryService.
+        boolean absent = ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON.equals(error);
+        boolean neverDispatched = error!=null && UNCLAIMED_OPEN_REASONS.contains(error);
+        if (!roundService.hasZeroFillProof(r,leg,key,state.getPositionCycleKey(),absent,neverDispatched)) return false;
+        if (pending) positionStateService.failUnexecutedHedgeLegOpen(r.getInstanceId(),leg,key,key);
+        if (!"FAILED".equals(legState)) roundService.projectFailedOpenLeg(r,leg);
+        return true;
+    }
+
     /**
      * COMPUTE epoch 已更替时，只有仍为 RESERVED 且可以精确证明尚未派发的开仓腿才允许终止。
      * 锁顺序固定为 round -> execution record -> position state；PENDING/UNKNOWN 永不触碰。
@@ -182,7 +252,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || round.getSignalEventTime().toInstant(ZoneOffset.UTC).isAfter(cutoff)) {
             return false;
         }
-        return failUnsentOpen(round, legKey, "原始开仓信号已过期，确认该预留未向交易所发送");
+        return failUnsentOpen(round, legKey, QuantStrategyHedgeRoundService.UNSENT_EXPIRY);
     }
 
     private boolean failUnsentOpen(QuantStrategyHedgeRound round, String legKey, String reason) {
@@ -273,9 +343,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
         positionStateService.failUnexecutedHedgeLegOpen(round.getInstanceId(), legKey,
             idempotencyKey, clientOrderId);
         roundService.updateLegStatus(roundId, legKey, "FAILED", round.getVersion());
-        if (!roundService.abortFailedOpening(roundId)) {
-            throw new IllegalStateException("降级轮次两腿均已确认未发送，但无法原子结束失败轮次");
-        }
+        reconcileTerminalOpenFacts(roundId); // the sibling also needs durable zero-fill evidence
         return true;
     }
 
@@ -285,7 +353,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
         if (roundId == null) {
             return false;
         }
-        return roundService.abortFailedOpening(roundId);
+        return reconcileTerminalOpenFacts(roundId);
     }
 
     /**

@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper">
+    <select id="findProtectionWakeCandidates" resultType="org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper$ProtectionWakeTarget" timeout="3"><![CDATA[
+SELECT r.instance_id, r.id AS round_id, s.position_id, s.position_cycle_key AS cycle_key
+FROM quant_strategy_hedge_round r
+JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id AND s.leg_key=#{leg} AND s.direction=#{leg}
+WHERE r.credential_id=#{credentialId} AND r.symbol=#{symbol} AND r.status IN ('OPENING','OPEN','DEGRADED','CLOSING')
+  AND ((#{leg}='LONG' AND r.long_position_id=s.position_id AND r.long_leg_status IN ('OPEN','CLOSING'))
+    OR (#{leg}='SHORT' AND r.short_position_id=s.position_id AND r.short_leg_status IN ('OPEN','CLOSING')))
+  AND s.position_cycle_key IS NOT NULL AND s.status IN ('OPEN','EXIT_PENDING') AND s.opened_at<=#{filledAt}
+  AND EXISTS (SELECT 1 FROM quant_protection_order p WHERE p.credential_id=r.credential_id AND p.symbol=r.symbol
+    AND p.strategy_instance_id=r.instance_id AND p.position_id=s.position_id AND p.position_cycle_key=s.position_cycle_key
+    AND p.position_side=s.leg_key)
+LIMIT 2
+]]></select>
     <select id="findByIdForUpdate" resultType="org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound"><![CDATA[
 SELECT * FROM quant_strategy_hedge_round
         WHERE id = #{roundId}
@@ -72,6 +85,81 @@ UPDATE quant_strategy_hedge_round
           AND long_order_id IS NULL AND short_order_id IS NULL
           AND long_position_id IS NULL AND short_position_id IS NULL
 ]]></update>
+    <!-- Positive evidence: both original reservations ended while still RESERVED, with this exact expiry reason. -->
+    <sql id="twoExpiredReservations"><![CDATA[
+ 2=(SELECT COUNT(*) FROM quant_execution_record e
+    WHERE e.credential_id=#{r.credentialId} AND e.strategy_id=#{r.strategyId} AND e.strategy_instance_id=#{r.instanceId}
+      AND e.symbol=#{r.symbol} AND e.operation_type='OPEN' AND e.execution_status='FAILED' AND e.error_message=#{reason}
+      AND e.idempotency_key IN (#{r.longIdempotencyKey},#{r.shortIdempotencyKey}) AND e.client_order_id=e.idempotency_key
+      AND e.target_quantity>0 AND e.exchange_order_id IS NULL AND NULLIF(TRIM(e.exchange_order_status),'') IS NULL
+      AND e.position_id IS NULL AND e.claim_token IS NULL AND e.claim_until IS NULL)
+    ]]></sql>
+
+    <update id="stampExpiredUnsentPair" timeout="3"><![CDATA[
+UPDATE quant_strategy_hedge_round SET expiry_recheck_after_utc=#{observedUtc}
+ WHERE id=#{r.id} AND signal_attempt=0 AND status='ABORTED' AND expiry_recheck_after_utc IS NULL
+   AND long_leg_status='FAILED' AND short_leg_status='FAILED'
+   AND long_order_id IS NULL AND short_order_id IS NULL AND long_position_id IS NULL AND short_position_id IS NULL
+   AND long_idempotency_key=long_client_order_id AND short_idempotency_key=short_client_order_id
+   AND long_idempotency_key<>short_idempotency_key AND
+    ]]><include refid="twoExpiredReservations"/></update>
+
+    <update id="abortExpiredSignalReady" timeout="3"><![CDATA[
+UPDATE quant_strategy_hedge_round SET status='ABORTED', version=version+1, updated_at=#{updatedAt},
+       expiry_recheck_after_utc=CASE WHEN signal_attempt=0 THEN #{observedUtc} ELSE NULL END
+ WHERE id=#{id} AND status='SIGNAL_READY' AND signal_event_time IS NOT NULL AND signal_event_time<=#{cutoffUtc}
+   AND long_leg_status='NOT_STARTED' AND short_leg_status='NOT_STARTED'
+   AND long_order_id IS NULL AND short_order_id IS NULL AND long_position_id IS NULL AND short_position_id IS NULL
+    ]]></update>
+
+    <select id="verifiesUnsentExpiry" resultType="boolean" timeout="3"><![CDATA[
+SELECT EXISTS (SELECT 1 FROM quant_strategy_hedge_round h
+ WHERE h.id=#{r.id} AND h.credential_id=#{r.credentialId} AND h.strategy_id=#{r.strategyId}
+   AND h.instance_id=#{r.instanceId} AND h.symbol=#{r.symbol} AND h.status='ABORTED'
+   AND h.signal_attempt=0 AND h.expiry_recheck_after_utc IS NOT NULL
+   AND h.long_order_id IS NULL AND h.short_order_id IS NULL AND h.long_position_id IS NULL AND h.short_position_id IS NULL
+   AND h.long_idempotency_key=h.long_client_order_id AND h.short_idempotency_key=h.short_client_order_id
+   AND h.long_idempotency_key<>h.short_idempotency_key
+   AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=h.credential_id AND g.symbol=h.symbol
+       AND g.active_dispatch_key IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t WHERE t.credential_id=h.credential_id AND
+       (t.idempotency_key IN (h.long_idempotency_key,h.short_idempotency_key)
+        OR t.client_order_id IN (h.long_client_order_id,h.short_client_order_id)
+        OR (t.symbol=h.symbol AND (t.dispatch_status IS NULL OR t.dispatch_status NOT IN
+               ('ACKED','RECOVERED','FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED')))))
+   AND NOT EXISTS (SELECT 1 FROM quant_execution_record e WHERE e.credential_id=h.credential_id AND
+       ((e.symbol=h.symbol AND (e.execution_status IS NULL OR e.execution_status IN ('UNKNOWN','RESERVED','PENDING')
+          OR (e.execution_status='CONFIRMED' AND (e.exchange_order_status IS NULL OR e.exchange_order_status IN
+              ('NEW','ACCEPTED','PARTIALLY_FILLED')))))
+        OR (e.client_order_id IN (h.long_client_order_id,h.short_client_order_id)
+            AND e.idempotency_key<>e.client_order_id)))
+   AND NOT EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i WHERE i.credential_id=h.credential_id
+       AND (i.idempotency_key IN (h.long_idempotency_key,h.short_idempotency_key) OR i.client_order_id IN(h.long_client_order_id,h.short_client_order_id)))
+   AND NOT EXISTS (SELECT 1 FROM quant_order q WHERE q.credential_id=h.credential_id AND
+       (q.idempotency_key IN (h.long_idempotency_key,h.short_idempotency_key) OR q.client_order_id IN(h.long_client_order_id,h.short_client_order_id)
+        OR (q.symbol=h.symbol AND q.status IN ('NEW','ACCEPTED','PARTIALLY_FILLED'))))
+   AND NOT EXISTS (SELECT 1 FROM quant_strategy_order_intent oi WHERE oi.credential_id=h.credential_id AND oi.symbol=h.symbol
+       AND oi.client_order_id IN(h.long_client_order_id,h.short_client_order_id))
+   AND NOT EXISTS (SELECT 1 FROM quant_trade t WHERE t.credential_id=h.credential_id AND t.symbol=h.symbol
+       AND t.trade_time>=h.signal_event_time)
+   AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_allocation a WHERE a.credential_id=h.credential_id AND a.symbol=h.symbol
+       AND (a.trade_time>=h.signal_event_time OR (h.long_leg_status='FAILED' AND a.position_cycle_key IN
+            (SELECT s.position_cycle_key FROM quant_strategy_position_state s WHERE s.instance_id=h.instance_id))))
+   AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state s WHERE s.instance_id=h.instance_id
+       AND (COALESCE(s.status,'')<>'CLOSED' OR COALESCE(s.position_qty,-1)<>0 OR s.pending_action IS NOT NULL
+        OR s.pending_idempotency_key IS NOT NULL OR s.pending_client_order_id IS NOT NULL OR s.pending_order_id IS NOT NULL
+        OR COALESCE(s.recovery_required,1)<>0 OR COALESCE(s.unsafe_recovery,1)<>0 OR COALESCE(s.other_recovery_required,1)<>0
+        OR COALESCE(s.other_unsafe_recovery,1)<>0 OR COALESCE(s.protection_recovery_required,1)<>0 OR COALESCE(s.protection_unsafe_recovery,1)<>0))
+   AND ((h.long_leg_status='NOT_STARTED' AND h.short_leg_status='NOT_STARTED' AND NOT EXISTS
+       (SELECT 1 FROM quant_execution_record e WHERE e.credential_id=h.credential_id
+         AND (e.idempotency_key IN (h.long_idempotency_key,h.short_idempotency_key) OR e.client_order_id IN(h.long_client_order_id,h.short_client_order_id))))
+     OR (h.long_leg_status='FAILED' AND h.short_leg_status='FAILED'
+        AND 2=(SELECT COUNT(DISTINCT s.leg_key) FROM quant_strategy_position_state s WHERE s.instance_id=h.instance_id
+           AND s.leg_key IN ('LONG','SHORT') AND s.direction=s.leg_key AND s.initial_position_qty=0 AND s.position_id IS NULL
+           AND s.opened_at IS NULL AND NULLIF(TRIM(s.position_cycle_key),'') IS NOT NULL)
+        AND ]]><include refid="twoExpiredReservations"/><![CDATA[)))
+    ]]></select>
+
     <update id="attachLongExecutionOrder"><![CDATA[
 UPDATE quant_strategy_hedge_round
         SET long_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
@@ -280,4 +368,136 @@ UPDATE quant_strategy_hedge_round
               OR (short_leg_status = 'PARTIALLY_FILLED' AND #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN'))
           )
 ]]></update>
+
+    <!-- A terminal label is not a zero-fill certificate. Require the original dispatch ticket/cycle
+         or an explicitly abandoned reservation with no ticket. Positive exchange facts always win. -->
+    <select id="exactZeroFillProof" resultType="boolean" timeout="3"><![CDATA[
+SELECT (
+ (EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
+           JOIN quant_order_dispatch_ticket t ON t.credential_id=i.credential_id AND t.symbol=i.symbol
+             AND t.idempotency_key=i.idempotency_key AND t.client_order_id=i.client_order_id
+           WHERE i.credential_id=#{r.credentialId} AND i.symbol=#{r.symbol}
+             AND i.strategy_id=#{r.strategyId} AND i.strategy_instance_id=#{r.instanceId}
+             AND i.idempotency_key=#{key} AND i.client_order_id=#{key} AND i.operation_type='OPEN'
+             AND i.position_side=#{leg} AND i.position_cycle_key=#{cycle}
+             AND t.operation_type='OPEN' AND t.strategy_instance_id=i.strategy_instance_id
+             AND t.exchange_order_id IS NULL
+             AND (t.dispatch_status IN ('FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED')
+                  OR (#{verifiedAbsent} AND t.dispatch_status='UNKNOWN')))
+  OR (#{neverDispatched} AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t
+           WHERE t.credential_id=#{r.credentialId} AND t.idempotency_key=#{key})
+       AND NOT EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
+           WHERE i.credential_id=#{r.credentialId} AND i.idempotency_key=#{key})))
+ AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=#{r.credentialId}
+          AND g.symbol=#{r.symbol} AND g.active_dispatch_key=#{key})
+ AND NOT EXISTS (SELECT 1 FROM quant_order q WHERE q.credential_id=#{r.credentialId}
+          AND q.symbol=#{r.symbol} AND (q.client_order_id=#{key} OR q.idempotency_key=#{key}))
+ AND NOT EXISTS (SELECT 1 FROM quant_strategy_order_intent oi WHERE oi.credential_id=#{r.credentialId}
+          AND oi.symbol=#{r.symbol} AND oi.client_order_id=#{key})
+ AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_allocation a WHERE a.credential_id=#{r.credentialId}
+          AND a.symbol=#{r.symbol} AND a.position_cycle_key=#{cycle}))
+    ]]></select>
+    <update id="projectFailedOpenLeg" timeout="3"><![CDATA[
+UPDATE quant_strategy_hedge_round
+ SET long_leg_status=CASE WHEN #{leg}='LONG' THEN 'FAILED' ELSE long_leg_status END,
+     short_leg_status=CASE WHEN #{leg}='SHORT' THEN 'FAILED' ELSE short_leg_status END,
+     status=CASE WHEN long_leg_status='CLOSING' OR short_leg_status='CLOSING' THEN 'CLOSING' ELSE 'DEGRADED' END,
+     version=version+1,updated_at=#{updatedAt}
+ WHERE id=#{id} AND version=#{version} AND status IN ('OPENING','DEGRADED','CLOSING')
+   AND ((#{leg}='LONG' AND long_leg_status IN ('DISPATCHING','UNKNOWN') AND long_order_id IS NULL AND long_position_id IS NULL)
+    OR (#{leg}='SHORT' AND short_leg_status IN ('DISPATCHING','UNKNOWN') AND short_order_id IS NULL AND short_position_id IS NULL))
+    ]]></update>
+    <select id="exactSettledCycle" resultType="boolean" timeout="3"><![CDATA[
+SELECT EXISTS(SELECT 1 FROM quant_strategy_position_state s
+ JOIN quant_strategy_order_intent i ON i.credential_id=#{r.credentialId} AND i.symbol=#{r.symbol}
+    AND i.strategy_id=#{r.strategyId} AND i.strategy_instance_id=s.instance_id
+    AND i.fill_role='OPEN' AND i.position_side=#{leg} AND i.position_cycle_key=s.position_cycle_key
+    AND i.exchange_order_id=#{orderId} AND i.client_order_id=#{key}
+ JOIN quant_strategy_fill_allocation a ON a.credential_id=i.credential_id AND a.symbol=i.symbol
+    AND a.strategy_id=i.strategy_id AND a.strategy_instance_id=i.strategy_instance_id
+    AND a.position_side=i.position_side AND a.position_cycle_key=i.position_cycle_key
+ WHERE s.instance_id=#{r.instanceId} AND s.leg_key=#{leg} AND s.direction=#{leg} AND s.status='CLOSED'
+    AND s.position_id=#{posId} AND s.position_qty=0 AND s.initial_position_qty>0
+ GROUP BY s.id,s.initial_position_qty
+ HAVING SUM(CASE WHEN a.fill_role IS NULL OR a.fill_role NOT IN ('OPEN','CLOSE')
+                      OR a.allocated_qty IS NULL OR a.allocated_qty<=0
+                      OR a.exchange_order_id IS NULL OR (a.fill_role='OPEN' AND a.exchange_order_id<>#{orderId}) THEN 1 ELSE 0 END)=0
+    AND SUM(CASE WHEN a.fill_role='OPEN' THEN a.allocated_qty ELSE 0 END)=s.initial_position_qty
+    AND SUM(CASE WHEN a.fill_role='CLOSE' THEN a.allocated_qty ELSE 0 END)=s.initial_position_qty)
+    ]]></select>
+    <update id="finishVerifiedTerminal" timeout="3"><![CDATA[
+UPDATE quant_strategy_hedge_round SET status=#{target},version=version+1,updated_at=#{updatedAt}
+ WHERE id=#{r.id} AND version=#{r.version} AND status IN ('DEGRADED','CLOSING','OPENING')
+ AND ((#{target}='ABORTED' AND long_leg_status='FAILED' AND short_leg_status='FAILED')
+   OR (#{target}='CLOSED' AND ((long_leg_status='FAILED' AND short_leg_status='CLOSED')
+                            OR (short_leg_status='FAILED' AND long_leg_status='CLOSED'))))
+ AND 2=(SELECT COUNT(*) FROM quant_strategy_position_state s WHERE s.instance_id=#{r.instanceId}
+      AND s.leg_key IN ('LONG','SHORT') AND s.direction=s.leg_key AND s.status='CLOSED' AND s.position_qty=0
+      AND s.pending_action IS NULL AND s.pending_idempotency_key IS NULL AND s.pending_client_order_id IS NULL AND s.pending_order_id IS NULL
+      AND s.recovery_required=0 AND s.unsafe_recovery=0 AND s.other_recovery_required=0 AND s.other_unsafe_recovery=0
+      AND s.protection_recovery_required=0 AND s.protection_unsafe_recovery=0)
+ AND NOT EXISTS (SELECT 1 FROM quant_execution_record e WHERE e.strategy_instance_id=#{r.instanceId}
+      AND (e.execution_status IN ('RESERVED','PENDING','UNKNOWN')
+           OR (e.execution_status='CONFIRMED' AND (e.exchange_order_status IS NULL
+               OR e.exchange_order_status IN ('NEW','ACCEPTED','PARTIALLY_FILLED')))))
+ AND NOT EXISTS (SELECT 1 FROM quant_protection_order p WHERE p.credential_id=#{r.credentialId} AND p.symbol=#{r.symbol}
+     AND (p.strategy_instance_id=#{r.instanceId} OR p.strategy_instance_id IS NULL)
+     AND (p.position_cycle_key IN (SELECT s.position_cycle_key FROM quant_strategy_position_state s WHERE s.instance_id=#{r.instanceId})
+       OR p.position_id IN (#{r.longPositionId},#{r.shortPositionId})
+       OR NULLIF(TRIM(p.position_cycle_key),'') IS NULL
+       OR p.status IS NULL OR p.status NOT IN ('CANCELED','CANCELLED','EXPIRED','FINISHED','FILLED'))
+     AND (p.status IS NULL OR p.status NOT IN ('CANCELED','CANCELLED','EXPIRED','FINISHED','FILLED')
+       OR (p.status IN ('FINISHED','FILLED') AND NOT EXISTS (
+           SELECT 1 FROM quant_order child JOIN quant_strategy_fill_allocation a
+             ON a.credential_id=child.credential_id AND a.symbol=child.symbol AND a.exchange_order_id=child.exchange_order_id
+           WHERE child.credential_id=p.credential_id AND child.symbol=p.symbol AND child.status='FILLED'
+             AND child.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',child.exchange_order_id)
+             AND child.position_side=p.position_side AND child.executed_quantity=p.executed_quantity AND p.executed_quantity>0
+             AND a.strategy_instance_id=#{r.instanceId} AND a.strategy_id=#{r.strategyId} AND a.fill_role='CLOSE'
+             AND a.position_side=child.position_side AND a.position_cycle_key=p.position_cycle_key
+           GROUP BY child.id,child.executed_quantity HAVING SUM(a.allocated_qty)=child.executed_quantity)))
+     -- Position IDs are reused across cycles. Never charge a completed historical child to the new cycle.
+     -- This exemption neither allocates historic fills nor relaxes the current-cycle allocation proof above.
+     AND NOT EXISTS (
+       SELECT 1 FROM quant_strategy_position_state cur
+       WHERE p.strategy_id=#{r.strategyId} AND p.strategy_instance_id=#{r.instanceId}
+         AND cur.instance_id=p.strategy_instance_id AND cur.leg_key=p.position_side AND cur.direction=cur.leg_key
+         AND NULLIF(TRIM(cur.position_cycle_key),'') IS NOT NULL AND NULLIF(TRIM(p.position_cycle_key),'') IS NOT NULL
+         AND p.position_cycle_key<>cur.position_cycle_key
+         AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state s
+                         WHERE s.instance_id=cur.instance_id AND s.position_cycle_key=p.position_cycle_key)
+         AND ((p.status='NOT_SENT' AND p.exchange_order_id IS NULL AND p.executed_quantity=0
+               AND p.trigger_time_epoch_millis IS NULL AND NULLIF(TRIM(p.client_order_id),'') IS NOT NULL
+               AND EXISTS (SELECT 1 FROM quant_order_dispatch_ticket sent WHERE sent.credential_id=p.credential_id
+                       AND sent.symbol=p.symbol AND sent.client_order_id=p.client_order_id AND sent.operation_type='PROTECT_CREATE'
+                       AND sent.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
+                       AND sent.dispatch_status='FAILED_NOT_SENT' AND sent.exchange_order_id IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=p.credential_id AND g.symbol=p.symbol
+                       AND g.active_dispatch_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!')
+               AND NOT EXISTS (SELECT 1 FROM quant_order q WHERE q.credential_id=p.credential_id AND q.symbol=p.symbol
+                       AND (q.client_order_id=p.client_order_id OR q.idempotency_key LIKE CONCAT('PROTECTION!_CHILD:',p.id,':%') ESCAPE '!'))
+               AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id
+                       AND t.symbol=p.symbol AND t.client_order_id=p.client_order_id
+                       AND (t.exchange_order_id IS NOT NULL OR t.dispatch_status IS NULL
+                            OR t.dispatch_status NOT IN ('FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED'))))
+              OR (p.status IN ('FINISHED','FILLED') AND p.exchange_order_id>0 AND p.executed_quantity>0
+                  AND EXISTS (SELECT 1 FROM quant_order c JOIN quant_trade t
+                       ON t.credential_id=c.credential_id AND t.symbol=c.symbol AND t.exchange_order_id=c.exchange_order_id
+                       WHERE c.credential_id=p.credential_id AND c.symbol=p.symbol AND c.exchange_order_id>0
+                         AND c.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',c.exchange_order_id)
+                         AND c.position_side=p.position_side AND c.status='FILLED'
+                         AND c.side=CASE p.position_side WHEN 'LONG' THEN 'SELL' WHEN 'SHORT' THEN 'BUY' END
+                         AND c.original_quantity=c.executed_quantity AND c.executed_quantity=p.executed_quantity
+                         AND (c.strategy_id IS NULL OR c.strategy_id=p.strategy_id)
+                         AND (c.strategy_instance_id IS NULL OR c.strategy_instance_id=p.strategy_instance_id)
+                         AND NOT EXISTS (SELECT 1 FROM quant_order other_child WHERE other_child.credential_id=c.credential_id
+                               AND other_child.symbol=c.symbol AND other_child.id<>c.id
+                               AND other_child.idempotency_key LIKE CONCAT('PROTECTION!_CHILD:',p.id,':%') ESCAPE '!')
+                       GROUP BY c.id,c.executed_quantity
+                       HAVING COUNT(*)=COUNT(DISTINCT t.exchange_trade_id) AND SUM(t.quantity)=c.executed_quantity
+                         AND MIN(CASE WHEN t.quantity>0 AND t.price>0 AND t.side=c.side AND t.position_side=c.position_side
+                             AND (t.strategy_id IS NULL OR t.strategy_id=p.strategy_id)
+                             AND (t.strategy_instance_id IS NULL OR t.strategy_instance_id=p.strategy_instance_id)
+                             THEN 1 ELSE 0 END)=1)))))
+    ]]></update>
 </mapper>

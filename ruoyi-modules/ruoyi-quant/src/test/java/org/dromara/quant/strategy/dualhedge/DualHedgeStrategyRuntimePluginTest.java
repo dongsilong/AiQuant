@@ -39,6 +39,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DualHedgeStrategyRuntimePluginTest {
+    @org.junit.jupiter.api.Test
+    void entryWarningGateLimitsOutputButKeepsDistinctCausesAndNewCandles() {
+        var gate = new DualHedgeStrategyRuntimePlugin.EntryWarningGate();
+        var candle = java.time.Instant.EPOCH;
+        var qty = DualHedgeEntryRoundFactory.EntryBlock.BELOW_MIN_QTY;
+        var skew = DualHedgeEntryRoundFactory.EntryBlock.SNAPSHOT_SKEW;
+        org.junit.jupiter.api.Assertions.assertTrue(gate.shouldLog(candle, qty, 0L));
+        org.junit.jupiter.api.Assertions.assertFalse(gate.shouldLog(candle, qty, 1L));
+        org.junit.jupiter.api.Assertions.assertTrue(gate.shouldLog(candle, skew, 2L));
+        org.junit.jupiter.api.Assertions.assertTrue(gate.shouldLog(candle, qty, 30_000_000_000L));
+        org.junit.jupiter.api.Assertions.assertTrue(gate.shouldLog(candle.plusSeconds(900), qty, 30_000_000_001L));
+    }
+
+
+    @Test void sameCandleWatchRequiresCommittedAbortAndANewerLiveEvent() {
+        var probe=new DualHedgeStrategyRuntimePlugin.CandleExpiryWatch();
+        var candle=java.time.Instant.parse("2026-12-22T07:15:00Z"); var later=candle.plusSeconds(480);
+        var original=new org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound();
+        original.setId(44L); original.setSignalAttempt(0); original.setStatus("DEGRADED");
+        original.setEntryKlineOpenTime(java.time.LocalDateTime.ofInstant(candle,java.time.ZoneOffset.UTC));
+        original.setLongLegStatus("FAILED");original.setShortLegStatus("FAILED");probe.observe(original,candle);
+        org.junit.jupiter.api.Assertions.assertNull(probe.eligible(later,1L,id->original)); // both true, roundAborted=false
+        original.setStatus("ABORTED"); original.setExpiryRecheckAfterUtc(original.getEntryKlineOpenTime().plusSeconds(479));
+        org.junit.jupiter.api.Assertions.assertNull(probe.eligible(later,2L,id->{throw new AssertionError("unbounded tick lookup");}));
+        org.junit.jupiter.api.Assertions.assertNull(probe.eligible(later.minusSeconds(1),2_000_000_000L,id->original));
+        org.junit.jupiter.api.Assertions.assertEquals(44L,probe.eligible(later,4_000_000_000L,id->original));
+        original.setSignalAttempt(1); probe.observe(original,candle);
+        org.junit.jupiter.api.Assertions.assertNull(probe.eligible(later,6_000_000_000L,id->{throw new AssertionError("third attempt");}));
+    }
 
     @Test
     void signalReadyRetryGateSeparatesCapacityWaitFromTransientBackoff() {
@@ -361,6 +390,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 org.springframework.core.task.SyncTaskExecutor::new);
             applicationContext.registerBean("quantHedgeProtectionExecutor", org.springframework.core.task.TaskExecutor.class,
                 org.springframework.core.task.SyncTaskExecutor::new);
+            applicationContext.registerBean("quantTestnetHedgeLegExecutor", org.springframework.core.task.TaskExecutor.class,
+                org.springframework.core.task.SyncTaskExecutor::new);
             applicationContext.registerBean(StrategyRuntimeLeaseService.class,
                 () -> mock(StrategyRuntimeLeaseService.class));
             applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",
@@ -377,6 +408,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(DualHedgePositionMonitorSession.class));
             applicationContext.registerBean(MarketStreamHub.class,
                 () -> mock(MarketStreamHub.class));
+            applicationContext.registerBean(org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub.class,
+                () -> mock(org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub.class));
             applicationContext.registerBean(DualHedgePositionExitMonitor.class,
                 () -> mock(DualHedgePositionExitMonitor.class));
             applicationContext.registerBean(DualHedgeEntryRoundFactory.class,
@@ -387,6 +420,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(QuantStrategyHedgeRoundService.class));
             applicationContext.registerBean(org.dromara.quant.execution.StrategyOrderIntentMapper.class,
                 () -> mock(org.dromara.quant.execution.StrategyOrderIntentMapper.class));
+            applicationContext.registerBean(org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.class,
+                () -> mock(org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
                 () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
             applicationContext.registerBean(HedgeProtectionCleanupRecoveryService.class,

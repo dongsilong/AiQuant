@@ -319,7 +319,7 @@ public class ExecutionRecoveryService {
                         && record.getStrategyId() != null && record.getStrategyInstanceId() != null
                         && record.getExchangeOrderId() == null && record.getClientOrderId() != null) {
                         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-                        String absenceReason = "交易所精确查询、活动订单及完整历史均确认 OPEN 订单不存在";
+                        String absenceReason = ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON;
                         boolean finalized;
                         if (recordService.hasVerifiedAbsenceMatured(record, now) && "LIVE".equalsIgnoreCase(credential.getRunMode())) {
                             finalized = liveOrderDispatcher != null && liveOrderDispatcher.verifiedNotExecuted(

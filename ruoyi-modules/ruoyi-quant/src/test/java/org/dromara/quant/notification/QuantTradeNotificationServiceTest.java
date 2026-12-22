@@ -443,6 +443,61 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void deliveryResultsUseTheSameFencedSqlAsFactCompletionWithoutOpeningADatabaseConnection() throws Exception {
+        var cfg = new org.apache.ibatis.session.Configuration();
+        String resource = "mapper/quant/QuantNotificationMapper.xml";
+        try (var source = org.apache.ibatis.io.Resources.getResourceAsStream(resource)) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(source, cfg, resource, cfg.getSqlFragments()).parse();
+        }
+        String prefix = QuantNotificationMapper.class.getName() + ".";
+        var delivery = cfg.getMappedStatement(prefix + "completeClaimedDelivery").getBoundSql(null);
+        var fact = cfg.getMappedStatement(prefix + "updateClaimedFactPendingTask").getBoundSql(null);
+        String sql = delivery.getSql().replaceAll("\\s+", " ").trim();
+        assertEquals(fact.getSql(), delivery.getSql());
+        assertTrue(sql.contains("WHERE id = ? AND owner_token = ? AND status = 'SENDING' AND lease_until >= NOW()"));
+        assertTrue(sql.contains("owner_token = NULL, lease_until = NULL"));
+    }
+
+    @Test
+    void staleSystemWorkerDoesNotPersistOrAlertAfterClaimLost() {
+        var mapper = mock(QuantNotificationMapper.class);
+        var message = mock(MessageService.class);
+        var row = new QuantNotification();
+        row.setId(42L); row.setChannel("SYSTEM"); row.setRetryCount(4); row.setRecipient("7");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            message, mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.selectById(42L)).thenReturn(row);
+        when(mapper.claim(eq(42L), anyString(), any())).thenReturn(1);
+        doThrow(new IllegalStateException("failed")).when(message).publishMessage(anyList(), any());
+        service.retry(42L);
+        var token = ArgumentCaptor.forClass(String.class);
+        verify(mapper).claim(eq(42L), token.capture(), any());
+        verify(mapper).completeClaimedDelivery(eq(42L), eq(token.getValue()), eq("FAILED"), eq(5), isNull(), isNull(), eq("failed"));
+        verify(mapper, never()).updateById(any(QuantNotification.class));
+        verify(mapper, never()).insert(any(QuantNotification.class));
+    }
+
+    @Test
+    void acceptedSystemDeliveryWithUnknownDatabaseOutcomeIsNotMarkedAsFailedDelivery() {
+        var mapper = mock(QuantNotificationMapper.class);
+        var message = mock(MessageService.class);
+        var row = new QuantNotification();
+        row.setId(42L); row.setChannel("SYSTEM"); row.setRetryCount(0); row.setRecipient("7");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            message, mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.selectById(42L)).thenReturn(row);
+        when(mapper.claim(eq(42L), anyString(), any())).thenReturn(1);
+        when(mapper.completeClaimedDelivery(eq(42L), anyString(), eq("SENT"), eq(0), notNull(), isNull(), isNull()))
+            .thenThrow(new IllegalStateException("db result unknown"));
+        service.retry(42L);
+        var token = ArgumentCaptor.forClass(String.class);
+        verify(mapper).claim(eq(42L), token.capture(), any());
+        verify(mapper).completeClaimedDelivery(eq(42L), eq(token.getValue()), eq("SENT"), eq(0), notNull(), isNull(), isNull());
+        verify(mapper, never()).completeClaimedDelivery(anyLong(), anyString(), eq("RETRY"), any(), any(), any(), any());
+        verify(message, times(1)).publishMessage(anyList(), any());
+    }
+
+    @Test
     void failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-retry-test"), QuantNotification.class);
@@ -461,7 +516,7 @@ class QuantTradeNotificationServiceTest {
         });
         when(mapper.selectById(42L)).thenAnswer(invocation -> insertedRow.get());
         when(mapper.claim(eq(42L), any(), any())).thenReturn(1);
-        when(mapper.updateById(any(QuantNotification.class))).thenReturn(1);
+        when(mapper.completeClaimedDelivery(anyLong(), anyString(), anyString(), any(), any(), any(), any())).thenReturn(1);
         when(jdbc.selectCredentialOwnerId(any())).thenReturn(7L);
         when(jdbc.selectActiveAdminUserIds()).thenReturn(List.of(9L));
         doThrow(new IllegalStateException("temporary message bus failure"))
@@ -475,11 +530,11 @@ class QuantTradeNotificationServiceTest {
         verify(mapper).insert(rows.capture());
         assertEquals("SYSTEM", rows.getValue().getChannel());
         assertTrue(rows.getValue().getContent().contains("最大回报率: 8.00%"));
-        var updated = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper).updateById(updated.capture());
-        assertEquals("RETRY", updated.getValue().getStatus());
-        assertEquals(1, updated.getValue().getRetryCount());
-        assertNotNull(updated.getValue().getNextRetryAt());
+        var owner = ArgumentCaptor.forClass(String.class);
+        verify(mapper).claim(eq(42L), owner.capture(), any());
+        verify(mapper).completeClaimedDelivery(eq(42L), eq(owner.getValue()), eq("RETRY"), eq(1),
+            isNull(), notNull(), eq("temporary message bus failure"));
+        verify(mapper, never()).updateById(any(QuantNotification.class));
     }
     @Test
     void deferredCloseNotificationPersistsBeforeAfterCommitDispatch() throws Exception {
@@ -520,6 +575,17 @@ class QuantTradeNotificationServiceTest {
 
             verify(executor).execute(any(Runnable.class));
             verifyNoInteractions(gateway);
+
+            var alreadySent = new QuantNotification();
+            alreadySent.setStatus("SENT");
+            when(mapper.selectOne(any())).thenReturn(alreadySent);
+            service.notifyCloseByOrderDeferred(null, 10L, "BTCUSDT", "LONG", BigDecimal.ONE,
+                BigDecimal.TEN, 99L, "USDT", null, Instant.parse("2026-12-16T00:00:00Z"),
+                null, "STOP", "test close", "dual-close-99");
+
+            verify(mapper, times(1)).insert(any(QuantNotification.class));
+            assertEquals(1, org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size());
+            verifyNoMoreInteractions(executor);
         } finally {
             org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
         }
@@ -1667,7 +1733,7 @@ class QuantTradeNotificationServiceTest {
         notification.setStatus("PENDING");
         when(mapper.selectById(42L)).thenReturn(notification);
         when(mapper.claim(eq(42L), anyString(), any())).thenReturn(1);
-        when(mapper.updateById(any(QuantNotification.class))).thenReturn(1);
+        when(mapper.completeClaimedDelivery(anyLong(), anyString(), anyString(), any(), any(), any(), any())).thenReturn(1);
 
         service.retry(42L);
 

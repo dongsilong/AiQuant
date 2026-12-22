@@ -23,6 +23,8 @@ public class QuantStrategyHedgeRound {
     private Long credentialId;
     private String symbol;
     private LocalDateTime entryKlineOpenTime;
+    private Integer signalAttempt;
+    private LocalDateTime expiryRecheckAfterUtc;
     private String status;
     private BigDecimal entryAngleDegrees;
     private BigDecimal entryEquitySnapshot;

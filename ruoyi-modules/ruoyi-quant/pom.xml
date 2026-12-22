@@ -276,6 +276,13 @@
                                 <testInclude>**/StrategyPositionStateSnapshotMergerTest.java</testInclude>
                                 <testInclude>**/StrategyPositionPerformanceServiceTest.java</testInclude>
                                 <testInclude>**/StrategySlopeTelemetryHubTest.java</testInclude>
+                                <testInclude>**/SseEventDispatcherTest.java</testInclude>
+                                <testInclude>**/DualHedgePrivateFillWakeTest.java</testInclude>
+                                <testInclude>**/DualHedgeTerminalProtectionScopeTest.java</testInclude>
+                                <testInclude>**/DualHedgeUnsentExpiryMapperTest.java</testInclude>
+                                <testInclude>**/NativeProtectionChildAllocationReplayTest.java</testInclude>
+                                <testInclude>**/VerifiedNativeCloseCandidateMapperTest.java</testInclude>
+                                <testInclude>**/NativeProtectionFillRefetchGuardTest.java</testInclude>
                                 <testInclude>**/TradingPreparationServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionStateServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>

@@ -36,6 +36,9 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
     int updateProtectionRecoveryState(@Param("id") Long id, @Param("recoveryRequired") boolean recoveryRequired,
                                       @Param("unsafeRecovery") boolean unsafeRecovery);
 
+    int updateHedgeProtectionRecoveryByCycle(@Param("id") Long id, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("required") boolean required);
+
     int clearProtectionRecoveryStateIfUnchanged(@Param("id") Long id, @Param("positionId") Long positionId,
                                                 @Param("cycleKey") String cycleKey,
                                                 @Param("updatedAt") java.time.LocalDateTime updatedAt);

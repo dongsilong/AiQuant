@@ -531,20 +531,35 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private void processLatestEvaluatedSnapshot(RuntimeHandle handle, RuntimeTradingPreparationSnapshot prepared) {
         DualHedgeSignalSession.EvaluatedSnapshot evaluated = handle.latestEvaluatedSnapshot;
         if (!handle.allowNewEntries || !handle.marketHealthy || !handle.context.canOpenEntries()
-            || evaluated == null || evaluated.evaluation() == null || !evaluated.evaluation().entryApproved()) {
+            || evaluated == null || evaluated.evaluation() == null) {
             handle.latestEvaluatedSnapshot = null;
             return;
         }
         var snapshot = evaluated.snapshot();
         Instant klineOpenTime = snapshot.klineOpenTime();
+        boolean rechecking = klineOpenTime != null && klineOpenTime.equals(handle.lastProcessedKline)
+            && handle.expiryWatch.originalId != null;
+        // The session may have started with earlier parameters. Never reuse that approval for a new attempt.
+        if (!(rechecking ? DualHedgeSlopeSignalEvaluator.evaluateLive(snapshot, handle.params)
+                .map(DualHedgeSlopeSignalEvaluator.LiveEvaluation::entryApproved).orElse(false)
+                : evaluated.evaluation().entryApproved())) {
+            handle.latestEvaluatedSnapshot = null;
+            return;
+        }
         if (klineOpenTime == null || snapshot.markReceivedAt() == null
             || snapshot.markReceivedAt().isBefore(Instant.now().minusSeconds(5))) {
             handle.latestEvaluatedSnapshot = null;
             return;
         }
+        Long expiredOriginalId = null;
         if (handle.lastProcessedKline != null && !klineOpenTime.isAfter(handle.lastProcessedKline)) {
-            handle.latestEvaluatedSnapshot = null;
-            return;
+            if (klineOpenTime.equals(handle.lastProcessedKline) && !handle.dispatchInFlight.get()) {
+                expiredOriginalId = handle.expiryWatch.eligible(snapshot.markEventTime(), System.nanoTime(), roundService::findById);
+            }
+            if (expiredOriginalId == null) {
+                handle.latestEvaluatedSnapshot = null;
+                return;
+            }
         }
 
         QuantStrategyHedgeRound round;
@@ -558,30 +573,52 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             long computeEpoch = handle.context.requireCurrentComputeEpoch();
             var activeRound = roundService.findActiveByScope(handle.instance.id(), snapshot.symbol());
             if (activeRound != null) {
+                handle.expiryWatch.observe(activeRound, klineOpenTime);
                 handle.lastProcessedKline = klineOpenTime;
                 handle.latestEvaluatedSnapshot = null;
                 log.info("双向策略同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
                     handle.instance.id(), snapshot.symbol(), klineOpenTime, activeRound.getId(), activeRound.getStatus());
                 return;
             }
-            round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
-                currentPreparation, evaluated, computeEpoch, handle.params);
+            round = expiredOriginalId == null
+                ? entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                    currentPreparation, evaluated, computeEpoch, handle.params)
+                : entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                    currentPreparation, evaluated, computeEpoch, handle.params, expiredOriginalId);
+            handle.expiryWatch.observe(round,klineOpenTime);
+            if (expiredOriginalId != null) {
+                log.info("双向策略以新行情完成同K线唯一过期复评 instanceId={} originalRoundId={} newRoundId={} eventTime={}",
+                    handle.instance.id(), expiredOriginalId, round.getId(), snapshot.markEventTime());
+            }
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
             log.info("双向策略新入场信号已记录，等待双腿派发 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
                 handle.instance.id(), snapshot.symbol(), evaluated.evaluation().currentPrice(),
                 evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
+        } catch (QuantStrategyHedgeRoundService.RecheckExpired ex) {
+            handle.latestEvaluatedSnapshot = null;
+            return; // wait for a newer live event, never consume the old one again
         } catch (QuantStrategyHedgeRoundService.ExistingSignalException ex) {
+            if (expiredOriginalId == null) handle.expiryWatch.replay(ex.getRoundId());
+            else handle.expiryWatch.clear();
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
             log.debug("双向策略当前K线已记录入场信号，忽略重放 instanceId={} symbol={} klineOpenTime={} roundId={} status={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
             return;
         } catch (QuantStrategyHedgeRoundService.ActiveRoundExistsException ex) {
+            handle.expiryWatch.clear();
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
             log.info("双向策略创建轮次时发现同一实例和交易对已有未结束轮次，忽略当前入场信号 instanceId={} symbol={} klineOpenTime={} activeRoundId={} status={}",
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
+            return;
+        } catch (DualHedgeEntryRoundFactory.EntryBlocked ex) {
+            // Only suppress repeat diagnostics; later fresh snapshots on this same candle are still evaluated.
+            if (handle.entryWarnings.shouldLog(klineOpenTime, ex.reason(), System.nanoTime())) {
+                log.warn("双向策略入场条件暂未满足 instanceId={} symbol={} klineOpenTime={} reason={} {}",
+                    handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.reason(), ex.getMessage());
+            }
             return;
         } catch (AccountBalanceCache.SnapshotUnavailableException | RuntimeTradingPreparationSnapshot.PreparationInProgressException ex) {
             log.debug("双向策略暂停创建开仓轮次，等待后台校准 instanceId={} symbol={} klineOpenTime={} reason={}",
@@ -762,7 +799,59 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         });
     }
 
+    static final class CandleExpiryWatch {
+        private Long originalId;
+        private long nextProbe;
+
+        void observe(QuantStrategyHedgeRound r, Instant candle) {
+            originalId = r != null && r.getId() != null && r.getEntryKlineOpenTime() != null
+                && r.getEntryKlineOpenTime().toInstant(java.time.ZoneOffset.UTC).equals(candle)
+                && !Integer.valueOf(1).equals(r.getSignalAttempt()) && mayStillExpire(r)
+                ? r.getId() : null;
+            nextProbe = 0;
+        }
+
+        void replay(Long id) { originalId = id; nextProbe = 0; }
+        void clear() { originalId = null; }
+
+        Long eligible(Instant event, long now, java.util.function.Function<Long,QuantStrategyHedgeRound> read) {
+            if (originalId == null || event == null || (nextProbe != 0 && now - nextProbe < 0)) return null;
+            nextProbe = now + TimeUnit.SECONDS.toNanos(1);
+            var r = read.apply(originalId);
+            if (r == null || !Integer.valueOf(0).equals(r.getSignalAttempt()) || !mayStillExpire(r)) {
+                clear();
+                return null;
+            }
+            return "ABORTED".equals(r.getStatus()) && r.getExpiryRecheckAfterUtc()!=null
+                && event.isAfter(r.getExpiryRecheckAfterUtc().toInstant(java.time.ZoneOffset.UTC)) ? originalId : null;
+        }
+
+        private static boolean mayStillExpire(QuantStrategyHedgeRound r) {
+            if ("ABORTED".equals(r.getStatus())) return r.getExpiryRecheckAfterUtc() != null;
+            if (!("SIGNAL_READY".equals(r.getStatus()) || "OPENING".equals(r.getStatus()) || "DEGRADED".equals(r.getStatus()))) return false;
+            var possible = Set.of("NOT_STARTED", "DISPATCHING", "FAILED");
+            return r.getLongLegStatus()!=null && r.getShortLegStatus()!=null && possible.contains(r.getLongLegStatus())
+                && possible.contains(r.getShortLegStatus()) && r.getLongOrderId()==null && r.getShortOrderId()==null
+                && r.getLongPositionId()==null && r.getShortPositionId()==null;
+        }
+    }
+
+    static final class EntryWarningGate {
+        private Instant kline;
+        private final java.util.EnumMap<DualHedgeEntryRoundFactory.EntryBlock, Long> last =
+            new java.util.EnumMap<>(DualHedgeEntryRoundFactory.EntryBlock.class);
+        synchronized boolean shouldLog(Instant current, DualHedgeEntryRoundFactory.EntryBlock reason, long now) {
+            if (!java.util.Objects.equals(current, kline)) { last.clear(); kline = current; }
+            Long previous = last.get(reason);
+            if (previous != null && now - previous < java.util.concurrent.TimeUnit.SECONDS.toNanos(30)) return false;
+            last.put(reason, now);
+            return true;
+        }
+    }
+
     private static final class RuntimeHandle {
+        private final CandleExpiryWatch expiryWatch = new CandleExpiryWatch();
+        private final EntryWarningGate entryWarnings = new EntryWarningGate();
         private final StrategyRuntimeInstanceContext context;
         private volatile StrategyRuntimeInstanceSnapshot instance;
         private volatile StrategyRuntimeDefinitionSnapshot strategy;

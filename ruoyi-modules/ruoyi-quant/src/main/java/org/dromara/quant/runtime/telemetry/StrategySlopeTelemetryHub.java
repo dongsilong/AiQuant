@@ -142,6 +142,17 @@ public class StrategySlopeTelemetryHub {
         }
     }
 
+    /** Fetch the accepted snapshot at delivery time: an old replay must not overtake a new Runtime owner. */
+    public StrategySlopeTelemetry currentForDisplay(Long strategyId, Long credentialId, String symbol, String interval) {
+        Key key = new Key(strategyId, credentialId);
+        String series = snapshotKey(symbol, interval);
+        var snapshot = latest.getOrDefault(key, Map.of()).get(series);
+        if (snapshot == null) return null;
+        var owner = activeRuntimeInstances.getOrDefault(key, Map.of()).get(series);
+        if (owner != null ? !Objects.equals(owner, snapshot.instanceId()) : "RUNTIME".equals(source(snapshot))) return null;
+        return forReplay(snapshot, Instant.now());
+    }
+
     private static String source(StrategySlopeTelemetry telemetry) {
         if ("RUNTIME".equalsIgnoreCase(telemetry.dataSource()) || "MONITOR".equalsIgnoreCase(telemetry.dataSource())) {
             return telemetry.dataSource().toUpperCase(java.util.Locale.ROOT);

@@ -16,6 +16,7 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetry;
 import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeMonitor;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
@@ -40,7 +41,11 @@ import java.util.function.Predicate;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class KlineSlopeMonitorService {
+public class KlineSlopeMonitorService implements StrategySlopeMonitor {
+    @Override
+    public boolean supports(String pluginCode) {
+        return KlineSlopeRateStrategy.CODE.equals(pluginCode);
+    }
     private final StrategySlopeTelemetryHub telemetryHub;
     private final MarketStreamHub marketStreamHub;
     private final QuantStrategySymbolMapper strategySymbolMapper;

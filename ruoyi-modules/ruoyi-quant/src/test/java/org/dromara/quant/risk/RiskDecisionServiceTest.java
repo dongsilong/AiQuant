@@ -197,4 +197,64 @@ class RiskDecisionServiceTest {
         doReturn(1L).when(executions).selectCount(any());
         assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET", "current"));
     }
+
+    @Test
+    void equalPairSharesAccountRiskFactsButChecksEachFrequencyIdentity() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), org.dromara.quant.finance.domain.QuantFinancialEvent.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantExecutionRecord.class);
+        var risks = mock(QuantRiskConfigMapper.class);
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var finance = mock(QuantFinancialEventMapper.class);
+        var config = new QuantRiskConfig();
+        config.setWhitelist(true);
+        config.setMaxOpenPositions(4);
+        config.setMaxOrdersPerMinute(3);
+        config.setDailyLossLimit(new BigDecimal("20"));
+        when(risks.selectOne(any())).thenReturn(config);
+        var positionCache = mock(AccountPositionCache.class);
+        when(positionCache.requirePositions(1L)).thenReturn(java.util.List.of());
+        var event = new org.dromara.quant.finance.domain.QuantFinancialEvent();
+        event.setAmount(BigDecimal.ONE.negate());
+        when(finance.selectList(any())).thenReturn(java.util.List.of(event));
+        var keys = new java.util.ArrayList<String>();
+        when(executions.selectCount(any())).thenAnswer(invocation -> {
+            LambdaQueryWrapper<QuantExecutionRecord> query = invocation.getArgument(0);
+            query.getSqlSegment();
+            var params = query.getParamNameValuePairs();
+            assertNotEquals(params.containsValue("long"), params.containsValue("short"));
+            keys.add(params.containsValue("long") ? "long" : "short");
+            return 2L;
+        });
+        var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class), executions, mock(QuantTradeMapper.class), finance);
+        ReflectionTestUtils.setField(service, "quantProperties", new org.dromara.quant.config.QuantProperties());
+        ReflectionTestUtils.setField(service, "positionCache", positionCache);
+
+        assertDoesNotThrow(() -> service.requireOpenPairApprovedForCapacity(1L, "BTCUSDT", BigDecimal.TEN,
+            new BigDecimal("10.00"), "TESTNET", "long", "short"));
+        assertEquals(java.util.List.of("long", "short"), keys);
+        verify(risks, times(1)).selectOne(any());
+        verify(positionCache, times(1)).requirePositions(1L);
+        verify(finance, times(1)).selectList(any());
+        verify(executions, times(2)).selectCount(any());
+        doReturn(0L, 3L).when(executions).selectCount(any());
+        var failure = assertThrows(RiskDecisionService.OpenRiskRejectedException.class,
+            () -> service.requireOpenPairApprovedForCapacity(1L, "BTCUSDT", BigDecimal.TEN, BigDecimal.TEN, "TESTNET", "long", "short"));
+        assertFalse(failure.signalInvalid(), "frequency is transient, even if only second leg is blocked");
+    }
+
+    @Test
+    void unequalPairRetainsEachOrderNotionalAndLossRule() {
+        var risks = mock(QuantRiskConfigMapper.class);
+        var config = new QuantRiskConfig();
+        config.setWhitelist(true);
+        config.setMaxOrderNotional(BigDecimal.TEN);
+        when(risks.selectOne(any())).thenReturn(config);
+        var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class), mock(QuantExecutionRecordMapper.class),
+            mock(QuantTradeMapper.class), mock(QuantFinancialEventMapper.class));
+        var error = assertThrows(RiskDecisionService.OpenRiskRejectedException.class,
+            () -> service.requireOpenPairApprovedForCapacity(1L, "BTCUSDT", BigDecimal.ONE, new BigDecimal("11"),
+                "TESTNET", "long", "short"));
+        assertTrue(error.signalInvalid());
+        verify(risks, times(2)).selectOne(any());
+    }
 }

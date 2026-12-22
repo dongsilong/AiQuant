@@ -1,6 +1,8 @@
 package org.dromara.quant.execution.mapper;
 
 import org.apache.ibatis.annotations.*;
+import org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.Scope;
+import org.dromara.quant.order.domain.QuantOrder;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -12,6 +14,8 @@ import java.util.Map;
  */
 @Mapper
 public interface StrategyFillAllocationMapper {
+
+    List<QuantOrder> findFullNativeCloseForReplay(@Param("s") Scope scope);
 
     Map<String, Object> getAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 

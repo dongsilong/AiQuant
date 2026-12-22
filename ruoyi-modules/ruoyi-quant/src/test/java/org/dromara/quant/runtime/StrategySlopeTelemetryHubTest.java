@@ -54,6 +54,20 @@ class StrategySlopeTelemetryHubTest {
     }
 
     @Test
+    void queuedDisplayReadsResolveCurrentOwnershipAndFreshnessAtWriteTime() {
+        var hub = new StrategySlopeTelemetryHub();
+        var now = Instant.now();
+        var old = telemetry(1L, BigDecimal.TEN, now.minusSeconds(10), now.minusSeconds(10), true, "UP");
+        hub.publish(old);
+        assertFalse(hub.currentForDisplay(2L, 3L, "BTCUSDT", "15m").slopeReady());
+        hub.registerRuntime(2L, 3L, "BTCUSDT", "15m", 88L);
+        assertEquals(88L, hub.currentForDisplay(2L, 3L, "BTCUSDT", "15m").instanceId());
+        hub.unregisterRuntime(2L, 3L, "BTCUSDT", "15m", 88L);
+        assertEquals("MONITOR", hub.currentForDisplay(2L, 3L, "BTCUSDT", "15m").dataSource());
+        assertNull(hub.currentForDisplay(2L, 4L, "BTCUSDT", "15m"));
+    }
+
+    @Test
     void registeredRuntimeBlocksReadOnlyMonitorBeforeFirstDecisionEvent() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
         var events = new ArrayList<StrategySlopeTelemetry>();

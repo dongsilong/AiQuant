@@ -26,6 +26,38 @@ class SseEventDispatcherTest {
     }
 
     @Test
+    void firstSlowClientDoesNotBlockAnotherOrResolveQueuedSlopeOnProducerThread() throws Exception {
+        var sending = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var other = new CountDownLatch(1);
+        var latest = new CountDownLatch(1);
+        var oldResolved = new java.util.concurrent.atomic.AtomicBoolean();
+        var request = new MockHttpServletRequest();
+        request.setAsyncStarted(true);
+        var blocked = new SseEmitter(0L) {
+            @Override public void send(SseEventBuilder event) throws IOException {
+                sending.countDown();
+                try { release.await(3, TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
+            }
+        };
+        try (var slow = SseEventDispatcher.forRequest(blocked, request, () -> {});
+             var fast = SseEventDispatcher.forRequest(new SseEmitter(0L), request, () -> {})) {
+            slow.start(); fast.start();
+            slow.offer("slope", "CONNECTED");
+            assertTrue(sending.await(2, TimeUnit.SECONDS));
+            slow.offerLatestValue("ETH|15m", "slope", () -> { oldResolved.set(true); return "monitor"; });
+            slow.offerLatestValue("ETH|15m", "slope", () -> { latest.countDown(); return "runtime"; });
+            fast.offerLatestValue("ETH|15m", "slope", () -> { other.countDown(); return "runtime"; });
+            assertTrue(other.await(2, TimeUnit.SECONDS));
+            assertFalse(oldResolved.get());
+            release.countDown();
+            assertTrue(latest.await(2, TimeUnit.SECONDS));
+            assertFalse(oldResolved.get());
+        } finally { release.countDown(); }
+    }
+
+    @Test
     void slowSseWriteDoesNotBlockEventProducer() throws Exception {
         CountDownLatch writeStarted = new CountDownLatch(1);
         CountDownLatch releaseWrite = new CountDownLatch(1);

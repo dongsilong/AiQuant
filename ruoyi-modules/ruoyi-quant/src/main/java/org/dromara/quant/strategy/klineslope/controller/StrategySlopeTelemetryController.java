@@ -1,14 +1,16 @@
 package org.dromara.quant.strategy.klineslope.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.dromara.quant.market.controller.SseEventDispatcher;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.runtime.telemetry.StrategySlopeTelemetryHub;
-import org.dromara.quant.strategy.klineslope.KlineSlopeMonitorService;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeMonitor;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
@@ -19,8 +21,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.io.IOException;
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -32,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @RequestMapping("/quant/strategy")
 public class StrategySlopeTelemetryController {
     private final StrategySlopeTelemetryHub hub;
-    private final KlineSlopeMonitorService monitorService;
+    private final List<StrategySlopeMonitor> monitors;
     private final QuantStrategyMapper strategyMapper;
     private final QuantCredentialMapper credentialMapper;
     private final QuantStrategyService strategyService;
@@ -42,7 +44,7 @@ public class StrategySlopeTelemetryController {
      */
     @SaCheckPermission("quant:terminal:list")
     @GetMapping(value = "/slope/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter stream(HttpServletResponse response, @RequestParam Long strategyId, @RequestParam Long credentialId,
+    public SseEmitter stream(HttpServletRequest request, HttpServletResponse response, @RequestParam Long strategyId, @RequestParam Long credentialId,
                              @RequestParam(required = false) String interval) {
         QuantStrategy strategy = strategyMapper.selectById(strategyId);
         strategyService.checkAccess(strategy);
@@ -59,10 +61,12 @@ public class StrategySlopeTelemetryController {
         AtomicReference<AutoCloseable> telemetrySubscription = new AtomicReference<>();
         AtomicReference<AutoCloseable> monitorSubscription = new AtomicReference<>();
         AtomicBoolean cleaned = new AtomicBoolean();
+        SseEventDispatcher writer = SseEventDispatcher.forRequest(emitter, request, emitter::complete);
         Runnable cleanup = () -> {
+            writer.close();
             cleaned.set(true);
             AutoCloseable monitor = monitorSubscription.getAndSet(null);
-            if (monitor != null) {
+            if (monitor != null && !cleaned.get()) {
                 try {
                     monitor.close();
                 } catch (Exception ignored) {
@@ -80,24 +84,31 @@ public class StrategySlopeTelemetryController {
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
         try {
-            emitter.send(SseEmitter.event().name("quant.strategy.slope").data(Map.of("type", "CONNECTED", "strategyId", strategyId, "credentialId", credentialId)));
+            final String eventName = "quant.strategy.slope";
+            writer.offer(eventName, Map.of("type", "CONNECTED", "strategyId", strategyId, "credentialId", credentialId));
+            writer.start();
             telemetrySubscription.set(hub.subscribe(strategyId, credentialId, event -> {
-                try {
-                    emitter.send(SseEmitter.event().name("quant.strategy.slope").data(event));
-                } catch (IOException | RuntimeException ex) {
-                    cleanup.run();
-                }
+                String symbol = event.symbol();
+                String eventInterval = event.interval();
+                writer.offerLatestValue(symbol + "|" + eventInterval, eventName,
+                    () -> hub.currentForDisplay(strategyId, credentialId, symbol, eventInterval));
             }));
             if (cleaned.get()) {
                 cleanup.run();
             }
-            monitorSubscription.set(monitorService.subscribe(strategy,
-                new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(), credential.getStatus(), credential.getCredentialRuntimeVersion()), interval));
+            StrategySlopeMonitor monitor = monitors.stream()
+                .filter(candidate -> candidate.supports(strategy.getPluginCode())).findFirst().orElse(null);
+            if (monitor != null && !cleaned.get()) {
+                monitorSubscription.set(monitor.subscribe(strategy,
+                    new RuntimeCredentialSnapshot(credential.getId(), credential.getRunMode(), credential.getStatus(),
+                        credential.getCredentialRuntimeVersion()), interval));
+            }
             if (cleaned.get()) {
                 cleanup.run();
             }
-        } catch (IOException | RuntimeException ex) {
+        } catch (RuntimeException ex) {
             cleanup.run();
+            emitter.complete();
         }
         return emitter;
     }

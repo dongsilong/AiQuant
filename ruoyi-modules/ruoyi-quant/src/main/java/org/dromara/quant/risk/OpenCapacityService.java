@@ -1,5 +1,6 @@
 package org.dromara.quant.risk;
 
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
@@ -19,6 +20,7 @@ import java.util.*;
  * 账户级开仓容量：短事务检查并占位，交易所调用始终在事务外。
  * 占位没有 TTL，未知订单必须通过执行恢复确认，不能按时间释放。
  */
+@Slf4j
 @Service
 public class OpenCapacityService {
     private final OpenCapacityMapper mapper;
@@ -256,7 +258,9 @@ public class OpenCapacityService {
             throw new CapacityBlockedException("开仓容量检查存在重复幂等身份");
         }
         (joinExistingTransaction ? joinedTransaction : transaction).executeWithoutResult(status -> {
+            long started = System.nanoTime();
             List<Long> credentials = mapper.lockCredential(command.credentialId());
+            long locked = System.nanoTime();
             if (credentials.isEmpty()) {
                 throw new CapacityBlockedException("开仓账户不存在");
             }
@@ -400,18 +404,32 @@ public class OpenCapacityService {
                 }
                 int leverage = requested.leverage() == null ? 1 : Math.max(1, requested.leverage());
                 totalMargin = totalMargin.add(request.notional().divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP));
-                try {
-                    // 两腿分别执行原有风险判据，但共享同一账户行锁、持仓事实和总保证金预算。
-                    risk.requireOpenApprovedForCapacity(requested.credentialId(), requested.symbol(), request.notional(), requested.runMode(), requested.idempotencyKey());
-                } catch (RiskDecisionService.OpenRiskRejectedException ex) {
-                    throw new CapacityBlockedException(ex.getMessage(), false, ex.signalInvalid());
-                } catch (org.dromara.common.core.exception.ServiceException ex) {
-                    throw new CapacityBlockedException(ex.getMessage());
-                }
             }
+            long occupancyChecked = System.nanoTime();
+            try {
+                if (requireFlatSymbol && requests.size() == 2) {
+                    var first = requests.getFirst();
+                    var second = requests.getLast();
+                    // Both legs share the same locked account risk facts; frequency still excludes only itself.
+                    risk.requireOpenPairApprovedForCapacity(command.credentialId(), command.symbol(), first.notional(),
+                        second.notional(), command.runMode(), first.command().idempotencyKey(), second.command().idempotencyKey());
+                } else {
+                    for (CapacityRequest request : requests) {
+                        var requested = request.command();
+                        risk.requireOpenApprovedForCapacity(requested.credentialId(), requested.symbol(), request.notional(),
+                            requested.runMode(), requested.idempotencyKey());
+                    }
+                }
+            } catch (RiskDecisionService.OpenRiskRejectedException ex) {
+                throw new CapacityBlockedException(ex.getMessage(), false, ex.signalInvalid());
+            } catch (org.dromara.common.core.exception.ServiceException ex) {
+                throw new CapacityBlockedException(ex.getMessage());
+            }
+            long riskChecked = System.nanoTime();
             if (!"PAPER".equalsIgnoreCase(command.runMode()) && totalMargin.compareTo(availableBalance(command.credentialId(), balance, releasable)) > 0) {
                 throw new CapacityBlockedException("双腿开仓总保证金超过账户剩余可用保证金，暂停两腿派单", true);
             }
+            long marginChecked = System.nanoTime();
             if (reserve) {
                 for (CapacityRequest request : requests) {
                     OpenPositionCommand requested = request.command();
@@ -422,7 +440,18 @@ public class OpenCapacityService {
                         requested.symbol().toUpperCase(Locale.ROOT), direction, margin);
                 }
             }
+            long finished = System.nanoTime();
+            if (requireFlatSymbol && finished - started >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250)) {
+                log.info("双腿共同容量预留耗时拆分 credentialId={} symbol={} lockMs={} occupancyMs={} riskMs={} marginMs={} writeMs={} totalMs={}",
+                    command.credentialId(), command.symbol(), millis(locked - started), millis(occupancyChecked - locked),
+                    millis(riskChecked - occupancyChecked), millis(marginChecked - riskChecked),
+                    millis(finished - marginChecked), millis(finished - started));
+            }
         });
+    }
+
+    private static long millis(long nanos) {
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(nanos);
     }
 
     private record CapacityRequest(OpenPositionCommand command, BigDecimal notional) {

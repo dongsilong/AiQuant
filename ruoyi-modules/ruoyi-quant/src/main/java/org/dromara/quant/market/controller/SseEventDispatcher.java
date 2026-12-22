@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** 将异步响应写入移出事件生产线程；可靠事件保序，状态事件按键合并，慢客户端满队列后断开。 */
 @Slf4j
-final class SseEventDispatcher implements AutoCloseable {
+public final class SseEventDispatcher implements AutoCloseable {
     private static final int RELIABLE_QUEUE_CAPACITY = 256;
     private static final int LATEST_STATE_CAPACITY = 256;
 
@@ -44,12 +44,23 @@ final class SseEventDispatcher implements AutoCloseable {
         this.failure = failure;
     }
 
-    synchronized void start() {
+    /** Per-subscriber writer; suppliers are resolved only on the writer thread, after the response is ready. */
+    public static SseEventDispatcher forRequest(SseEmitter emitter, jakarta.servlet.http.HttpServletRequest request, Runnable failure) {
+        return new SseEventDispatcher(emitter, new SseResponseReadyGate(request), failure);
+    }
+
+    private record LatestValue(java.util.function.Supplier<?> current) {}
+
+    public boolean offerLatestValue(String key, String eventName, java.util.function.Supplier<?> current) {
+        return offerLatest(key, eventName, new LatestValue(current));
+    }
+
+    public synchronized void start() {
         if (worker != null || closed.get()) return;
         worker = Thread.ofVirtual().name("quant-sse-writer").start(this::writeLoop);
     }
 
-    boolean offer(String eventName, Object data) {
+    public boolean offer(String eventName, Object data) {
         long startedAt = System.nanoTime();
         boolean accepted;
         int queueSize;
@@ -189,7 +200,9 @@ final class SseEventDispatcher implements AutoCloseable {
                 if (pending.comment() != null) {
                     emitter.send(SseEmitter.event().comment(pending.comment()));
                 } else {
-                    emitter.send(SseEmitter.event().name(pending.eventName()).data(pending.data()));
+                    Object data = pending.data() instanceof LatestValue value ? value.current().get() : pending.data();
+                    if (data == null) continue;
+                    emitter.send(SseEmitter.event().name(pending.eventName()).data(data));
                 }
                 long sendDurationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sendStartedAt);
                 long totalDispatchWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pending.queuedAtNanos());
@@ -269,6 +282,7 @@ final class SseEventDispatcher implements AutoCloseable {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
+            responseReady.close();
             synchronized (queueLock) {
                 reliableQueue.clear();
                 latestStateQueue.clear();

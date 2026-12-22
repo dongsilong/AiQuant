@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -27,7 +29,12 @@ public class ProtectionOrderJournalService {
     private final StrategyOrderIntentService intents;
 
     public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
-                                          List<Long> orderIds, BigDecimal firstTakeProfitQuantity) {
+                                          List<Long> orderIds, BigDecimal firstTakeProfitQuantity,
+                                          Map<Long, BigDecimal> executedQuantitiesByOrder) {
+        public ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
+                                       List<Long> orderIds, BigDecimal firstTakeProfitQuantity) {
+            this(quantity, averagePrice, eventTime, orderIds, firstTakeProfitQuantity, Map.of());
+        }
         public ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime, List<Long> orderIds) {
             this(quantity, averagePrice, eventTime, orderIds, BigDecimal.ZERO);
         }
@@ -57,7 +64,7 @@ public class ProtectionOrderJournalService {
         BigDecimal firstTakeProfitQuantity = BigDecimal.ZERO;
         java.time.Instant latestFillTime = null;
         Set<Long> childOrderIds = new java.util.HashSet<>();
-        List<Long> matchedOrderIds = new java.util.ArrayList<>();
+        Map<Long, BigDecimal> executedQuantities = new LinkedHashMap<>();
         String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
         for (QuantProtectionOrder protection : finished) {
             if (protection == null || protection.getId() == null || protection.getExecutedQuantity() == null
@@ -105,7 +112,7 @@ public class ProtectionOrderJournalService {
                 firstTakeProfitQuantity = firstTakeProfitQuantity.add(child.getExecutedQuantity());
             }
             totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
-            matchedOrderIds.add(child.getExchangeOrderId());
+            executedQuantities.put(child.getExchangeOrderId(), executedQuantity);
             if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
                 latestFillTime = protectionTriggerTime;
             }
@@ -114,7 +121,8 @@ public class ProtectionOrderJournalService {
             return null;
         }
         return new ConfirmedProtectionFill(totalQuantity,
-            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime, List.copyOf(matchedOrderIds), firstTakeProfitQuantity);
+            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime,
+            List.copyOf(executedQuantities.keySet()), firstTakeProfitQuantity, Map.copyOf(executedQuantities));
     }
 
     /**

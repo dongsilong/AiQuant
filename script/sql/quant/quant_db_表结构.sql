@@ -745,6 +745,8 @@ CREATE TABLE `quant_strategy_hedge_round`  (
   `credential_id` bigint NOT NULL COMMENT '账户凭证主键',
   `symbol` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
   `entry_kline_open_time` datetime NOT NULL COMMENT '触发入场的15m K线开盘时间',
+  `signal_attempt` tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0首次，1双腿确认过期未发后的唯一新行情复评',
+  `expiry_recheck_after_utc` datetime(3) NULL COMMENT '旧轮次终止时观察时间UTC；不是独立下单凭证',
   `status` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '轮次状态：SIGNAL_READY/OPENING/DEGRADED/OPEN/CLOSING/CLOSED/ABORTED',
   `entry_angle_degrees` decimal(16, 8) NULL DEFAULT NULL COMMENT '入场斜率角度快照',
   `entry_equity_snapshot` decimal(32, 16) NOT NULL COMMENT '双腿共用的开仓前账户总权益',
@@ -771,7 +773,8 @@ CREATE TABLE `quant_strategy_hedge_round`  (
   `signal_event_time` datetime(3) NULL DEFAULT NULL COMMENT '触发信号的交易所事件时间，用于过期校验',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_quant_hedge_round_key`(`hedge_round_key` ASC) USING BTREE,
-  UNIQUE INDEX `uk_quant_hedge_round_instance_symbol_kline`(`instance_id` ASC, `symbol` ASC, `entry_kline_open_time` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_hedge_round_candle_attempt`(`instance_id` ASC, `symbol` ASC, `entry_kline_open_time` ASC, `signal_attempt` ASC) USING BTREE,
+  CONSTRAINT `chk_quant_hedge_signal_attempt` CHECK (`signal_attempt` IN (0,1) AND (`expiry_recheck_after_utc` IS NULL OR (`signal_attempt`=0 AND `status`='ABORTED'))),
   UNIQUE INDEX `uk_quant_hedge_round_active_scope`(`active_scope_key` ASC) USING BTREE,
   INDEX `idx_quant_hedge_round_credential_symbol`(`credential_id` ASC, `symbol` ASC, `status` ASC) USING BTREE,
   INDEX `idx_quant_hedge_round_updated_at`(`updated_at` ASC) USING BTREE

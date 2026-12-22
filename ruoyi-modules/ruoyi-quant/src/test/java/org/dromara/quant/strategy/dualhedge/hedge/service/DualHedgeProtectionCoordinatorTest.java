@@ -42,6 +42,11 @@ class DualHedgeProtectionCoordinatorTest {
     private final DualHedgeProtectionCoordinator coordinator =
         new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService, tradeNotifications, hedgeCloseService);
 
+    @org.junit.jupiter.api.BeforeEach
+    void currentProtectionCycle() {
+        when(stateService.updateHedgeProtectionRecoveryByCycle(anyLong(), anyLong(), anyString(), anyBoolean())).thenReturn(true);
+    }
+
     @Test
     void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
         var longPosition = position(11L, "LONG");
@@ -75,7 +80,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
 
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
     }
 
@@ -245,7 +250,7 @@ class DualHedgeProtectionCoordinatorTest {
         verify(resolver).requireProtectionPositionForRecovery(1L, "SHORT");
         verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
     }
 
     @Test
@@ -301,7 +306,7 @@ class DualHedgeProtectionCoordinatorTest {
         verify(hedgeCloseService).beginLegClose(1L, "SHORT", 12L, "short-cycle", BigDecimal.ONE,
             "dualhedge-stop-trigger:12:short-cycle",
             org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "short-cycle"), "CLOSE");
-        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService, never()).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
         verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
             "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
     }
@@ -361,7 +366,7 @@ class DualHedgeProtectionCoordinatorTest {
             org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent.clientOrderId(12L, "short-cycle"), "CLOSE");
         verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT",
             "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列");
-        verify(stateService, never()).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService, never()).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
     }
 
     @Test
@@ -393,7 +398,7 @@ class DualHedgeProtectionCoordinatorTest {
         verify(resolver, times(2)).requireProtectionPositionForRecovery(1L, "SHORT");
         verify(hedgeCloseService, never()).beginLegClose(anyLong(), anyString(), anyLong(), anyString(),
             any(BigDecimal.class), anyString(), anyString(), anyString());
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
     }
 
     @Test
@@ -406,7 +411,7 @@ class DualHedgeProtectionCoordinatorTest {
 
         assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
 
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
         verify(tradeNotifications).notifyProtectionFailure(3L, 12L, 1L, "SHORT", "BTCUSDT", "双向策略 SHORT 腿硬止损尚未确认，持仓保持保护阻断");
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
     }
@@ -423,7 +428,7 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(protectionService, never()).ensureMarginHardStop(
             anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
         verifyNoInteractions(tradeNotifications);
     }
 
@@ -437,7 +442,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalStateException.class, () -> coordinator.ensureBothHardStops(1L, true));
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
-        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
         verify(tradeNotifications).notifyProtectionFailure(3L, 11L, 1L, "LONG", "BTCUSDT", "双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
         verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
     }
@@ -457,7 +462,7 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
     }
 
     @Test
@@ -475,8 +480,8 @@ class DualHedgeProtectionCoordinatorTest {
         var result = coordinator.reconcileExistingHardStops(1L);
 
         assertTrue(result.ready());
-        verify(stateService).updateProtectionRecoveryState(21L, false, false);
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
         verify(protectionService, never()).ensureMarginHardStop(
             anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
     }
@@ -498,8 +503,8 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.ready());
         assertTrue(result.longProtected());
         assertFalse(result.shortProtected());
-        verify(stateService).updateProtectionRecoveryState(21L, false, false);
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
         verify(protectionService, never()).ensureMarginHardStop(
             anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
     }
@@ -521,8 +526,8 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.ready());
         assertFalse(result.longProtected());
         assertTrue(result.shortProtected());
-        verify(stateService).updateProtectionRecoveryState(21L, true, false);
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
         verify(protectionService).isSingleHardStopWorking(3L, longPosition);
         verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
         verify(protectionService, never()).ensureMarginHardStop(
@@ -541,7 +546,7 @@ class DualHedgeProtectionCoordinatorTest {
         when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
         doThrow(new IllegalStateException("LONG保护状态持久化失败"))
-            .when(stateService).updateProtectionRecoveryState(21L, false, false);
+            .when(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", false);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -550,7 +555,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(result.shortProtected());
         verify(protectionService).isSingleHardStopWorking(3L, longPosition);
         verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
     }
 
     @Test
@@ -568,7 +573,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.ready());
         assertFalse(result.longProtected());
         assertTrue(result.shortProtected());
-        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", false);
         verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
     }
 
@@ -587,7 +592,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.ready());
         assertTrue(result.longProtected());
         assertFalse(result.shortProtected());
-        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", false);
         verify(protectionService).isSingleHardStopWorking(3L, longPosition);
     }
 
@@ -604,7 +609,7 @@ class DualHedgeProtectionCoordinatorTest {
             () -> coordinator.ensureBothHardStops(1L, true));
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
-        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
     }
 
     @Test
@@ -630,7 +635,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.longProtected());
         verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
         verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
-        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
     }
 
 
@@ -652,8 +657,8 @@ class DualHedgeProtectionCoordinatorTest {
         verify(executionService, times(2)).requireRuntimeCredential(3L);
         verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
         verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
-        verify(stateService).updateProtectionRecoveryState(21L, true, false);
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L, 12L, "short-cycle", true);
     }
 
 

@@ -23,6 +23,25 @@ public class DualHedgePositionExitMonitor {
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeCloseService closeService;
     private final DualHedgeExitEvaluator exitEvaluator = new DualHedgeExitEvaluator();
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher protectionEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub performanceHub;
+
+    private record FirstProfitObservation(Long instanceId, String leg, Long positionId, String cycleKey) {}
+    // A sustained threshold is one request for exact verification, not one per incoming tick.
+    private final java.util.concurrent.ConcurrentMap<FirstProfitObservation,Long> firstProfitChecks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean shouldCheckFirstProfit(FirstProfitObservation key) {
+        long now = System.nanoTime();
+        long interval = java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        if (firstProfitChecks.size() >= 256) {
+            firstProfitChecks.entrySet().removeIf(e -> now - e.getValue() >= interval);
+            if (!firstProfitChecks.containsKey(key) && firstProfitChecks.size() >= 256) return false;
+        }
+        Long old = firstProfitChecks.putIfAbsent(key, now);
+        return old == null || now-old >= interval && firstProfitChecks.replace(key,old,now);
+    }
 
     public boolean hasOpenPositions(Long instanceId) {
         if (instanceId == null) {
@@ -60,13 +79,32 @@ public class DualHedgePositionExitMonitor {
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || state.getEntryPrice() == null
             || state.getPositionQty() == null || state.getFrozenLeverage() == null
-            || state.getPendingAction() != null || Boolean.TRUE.equals(state.getRecoveryRequired())
-            || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            || state.getPendingAction() != null || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
             return;
         }
         BigDecimal roi = StrategyPositionReturnRate.calculate(
             legKey, state.getPositionQty(), state.getEntryPrice(), markPrice, state.getFrozenLeverage());
         if (roi == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getProtectionRecoveryRequired())) {
+            // A known cycle waiting solely for exchange protection can observe MARKs but cannot dispatch an exit.
+            if (Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+                && Boolean.FALSE.equals(state.getOtherRecoveryRequired()) && Boolean.FALSE.equals(state.getOtherUnsafeRecovery())
+                && Boolean.FALSE.equals(state.getProtectionUnsafeRecovery())) {
+                BigDecimal peak = state.getMaximumReturnRate() == null ? roi : state.getMaximumReturnRate().max(roi);
+                int step = exitEvaluator.highestStep(peak);
+                if (positionStateService.updateHedgeLadderState(state, markPrice, peak, step) == 1
+                    && step > (state.getHighestStep() == null ? 0 : state.getHighestStep())) {
+                    var observed = positionStateService.findByInstance(instanceId, legKey);
+                    if (isOpen(observed) && state.getPositionId().equals(observed.getPositionId())
+                        && state.getPositionCycleKey().equals(observed.getPositionCycleKey())) {
+                        DualHedgeLadderTelemetry.publish(performanceHub, credentialId, symbol, observed);
+                    }
+                }
+            }
             return;
         }
         Long positionId = state.getPositionId();
@@ -87,13 +125,25 @@ public class DualHedgePositionExitMonitor {
         }
         boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered());
         int highestStep = exitEvaluator.highestStep(maximum);
+        int previousStep = state.getHighestStep() == null ? 0 : state.getHighestStep();
         if (positionStateService.updateHedgeLadderState(state, markPrice, maximum, highestStep) != 1) {
             return;
         }
         state = positionStateService.findByInstance(instanceId, legKey);
         if (!isOpen(state) || !positionId.equals(state.getPositionId())
-            || !positionCycleKey.equals(state.getPositionCycleKey())) {
+            || !positionCycleKey.equals(state.getPositionCycleKey()) || state.getPendingAction() != null
+            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
             return;
+        }
+        if (highestStep > previousStep && state.getHighestStep() != null && state.getHighestStep() >= highestStep) {
+            DualHedgeLadderTelemetry.publish(performanceHub, credentialId, symbol, state);
+            if (firstTakeProfitTriggered && (state.getConfirmedProtectionStep() == null
+                    || state.getConfirmedProtectionStep() < highestStep) && protectionEvents != null) {
+                QuantStrategyHedgeRound exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
+                if (exact != null) {
+                    protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(instanceId, exact.getId()));
+                }
+            }
         }
         BigDecimal remainingFirstTakeProfitQty = state.getFirstTakeProfitTargetQty();
         if (!firstTakeProfitTriggered && remainingFirstTakeProfitQty != null) {
@@ -103,7 +153,15 @@ public class DualHedgePositionExitMonitor {
         }
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
             roi, maximum, firstTakeProfitTriggered, state.getPositionQty(), remainingFirstTakeProfitQty);
-        // First TP belongs to the exchange Algo; only a proven immediate-trigger rejection may enqueue the local fallback.
+        // A local threshold crossing asks the existing verified owner to check the native order.
+        // WORKING/unknown is not permission to create another close; only the exact rejection path can do so.
+        if (decision.action() == DualHedgeExitEvaluator.Action.CLOSE_HALF && protectionEvents != null
+            && shouldCheckFirstProfit(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey))) {
+            var exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
+            if (exact != null) {
+                protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(instanceId, exact.getId()));
+            }
+        }
         if (decision.action() != DualHedgeExitEvaluator.Action.CLOSE_ALL) {
             return;
         }

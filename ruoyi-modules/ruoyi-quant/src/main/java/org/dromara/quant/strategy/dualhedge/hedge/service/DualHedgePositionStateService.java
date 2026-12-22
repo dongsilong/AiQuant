@@ -42,6 +42,10 @@ public class DualHedgePositionStateService {
             LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) == 1;
     }
 
+    QuantStrategyPositionState lockOpenOutcomeLeg(Long instanceId, String leg) {
+        return positionStateService.findByInstanceForUpdate(instanceId, normalizeLegKey(leg));
+    }
+
     private static String normalizeLegKey(String legKey) {
         if (!"LONG".equals(legKey) && !"SHORT".equals(legKey)) {
             throw new IllegalArgumentException("不支持的双腿持仓身份: " + legKey);

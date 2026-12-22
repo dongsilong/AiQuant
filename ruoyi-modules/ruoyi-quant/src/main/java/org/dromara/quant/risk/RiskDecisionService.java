@@ -109,6 +109,11 @@ public class RiskDecisionService {
     }
 
     private OpenRiskRefusal refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
+        return refusalReason(credentialId, symbol, notional, runMode, currentKey, null);
+    }
+
+    private OpenRiskRefusal refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode,
+                                             String currentKey, String secondKey) {
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         if (risk == null) {
             log.warn("交易前风控未通过[未配置风控] credentialId={} symbol={} runMode={} notional={}", credentialId, symbol, runMode, notional);
@@ -158,8 +163,11 @@ public class RiskDecisionService {
         }
         if (risk.getMaxOrdersPerMinute() != null && risk.getMaxOrdersPerMinute() > 0) {
             LocalDateTime since = LocalDateTime.now().minusMinutes(1);
-            Long count =
-                executionRecordMapper.selectCount(new LambdaQueryWrapper<QuantExecutionRecord>().eq(QuantExecutionRecord::getCredentialId, credentialId).ge(QuantExecutionRecord::getCreatedAt, since).ne(QuantExecutionRecord::getExecutionStatus, "FAILED").ne(currentKey != null, QuantExecutionRecord::getIdempotencyKey, currentKey));
+            long count = recentOpenCount(credentialId, since, currentKey);
+            // Keep the independent self-exclusion of each leg. Never exclude both keys together.
+            if (secondKey != null && count < risk.getMaxOrdersPerMinute()) {
+                count = Math.max(count, recentOpenCount(credentialId, since, secondKey));
+            }
             if (count >= risk.getMaxOrdersPerMinute()) {
                 log.warn("交易前风控未通过[每分钟下单频率超限] credentialId={} symbol={} runMode={} notional={} ordersLastMinute={} maxOrdersPerMinute={}", credentialId, symbol, runMode,
                     notional, count, risk.getMaxOrdersPerMinute());
@@ -226,6 +234,32 @@ public class RiskDecisionService {
             throw new OpenRiskRejectedException("交易前风控未通过[" + refusal.message() + "]: " + symbol,
                 refusal.signalInvalid());
         }
+    }
+
+    /** Share account predicates in the pair's existing capacity transaction, but retain per-order limits. */
+    public void requireOpenPairApprovedForCapacity(Long credentialId, String symbol, BigDecimal longNotional,
+            BigDecimal shortNotional, String runMode, String longKey, String shortKey) {
+        if (longNotional == null || shortNotional == null || longNotional.signum() <= 0 || shortNotional.signum() <= 0
+            || longKey == null || shortKey == null || longKey.isBlank() || shortKey.isBlank() || longKey.equals(shortKey)) {
+            throw new IllegalArgumentException("Invalid pair risk identities");
+        }
+        // Unequal orders retain their original independent evaluation and refusal order.
+        if (longNotional.compareTo(shortNotional) != 0) {
+            requireOpenApprovedForCapacity(credentialId, symbol, longNotional, runMode, longKey);
+            requireOpenApprovedForCapacity(credentialId, symbol, shortNotional, runMode, shortKey);
+            return;
+        }
+        OpenRiskRefusal refusal = refusalReason(credentialId, symbol, longNotional, runMode, longKey, shortKey);
+        if (refusal != null) {
+            throw new OpenRiskRejectedException("交易前风控未通过[" + refusal.message() + "]: " + symbol, refusal.signalInvalid());
+        }
+    }
+
+    private long recentOpenCount(Long credentialId, LocalDateTime since, String key) {
+        return executionRecordMapper.selectCount(new LambdaQueryWrapper<QuantExecutionRecord>()
+            .eq(QuantExecutionRecord::getCredentialId, credentialId)
+            .ge(QuantExecutionRecord::getCreatedAt, since).ne(QuantExecutionRecord::getExecutionStatus, "FAILED")
+            .ne(key != null, QuantExecutionRecord::getIdempotencyKey, key));
     }
 
     private record OpenRiskRefusal(String message, boolean signalInvalid) {

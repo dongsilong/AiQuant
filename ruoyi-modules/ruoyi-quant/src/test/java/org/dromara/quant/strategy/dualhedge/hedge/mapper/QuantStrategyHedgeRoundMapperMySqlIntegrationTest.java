@@ -235,6 +235,36 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
         }
     }
 
+    @Test
+    void concurrentFailureProjectionsRequireFreshVersionAndMissingFactsCannotFinalize() throws Exception {
+        insertRound(ABORT_ROUND_ID, "concurrent-zero-fill", 92003L, "XMLZERO",
+            "OPENING", "DISPATCHING","DISPATCHING","L-zero","S-zero","L-zero","S-zero",null,null);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var start=new java.util.concurrent.CountDownLatch(1);
+        try {
+            java.util.List<java.util.concurrent.Future<Integer>> results=new java.util.ArrayList<>();
+            for(String leg:java.util.List.of("LONG","SHORT")) results.add(pool.submit(() -> {
+                try(var session=sessionFactory.openSession(true)) {
+                    if(!start.await(5,java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("start timeout");
+                    return session.getMapper(QuantStrategyHedgeRoundMapper.class).projectFailedOpenLeg(ABORT_ROUND_ID,0,leg,java.time.LocalDateTime.now());
+                }
+            }));
+            start.countDown();
+            assertEquals(1, results.get(0).get(10,java.util.concurrent.TimeUnit.SECONDS)+results.get(1).get(10,java.util.concurrent.TimeUnit.SECONDS));
+        } finally { pool.shutdownNow(); }
+        try(var session=sessionFactory.openSession(true)) {
+            var m=session.getMapper(QuantStrategyHedgeRoundMapper.class);
+            var r=m.selectById(ABORT_ROUND_ID);
+            String losingLeg="FAILED".equals(r.getLongLegStatus()) ? "SHORT" : "LONG";
+            assertEquals(1,m.projectFailedOpenLeg(ABORT_ROUND_ID,r.getVersion(),losingLeg,java.time.LocalDateTime.now()));
+            r=m.selectById(ABORT_ROUND_ID);
+            org.junit.jupiter.api.Assertions.assertFalse(m.exactZeroFillProof(r,"SHORT","S-zero","other-cycle",false,false));
+            org.junit.jupiter.api.Assertions.assertFalse(m.exactSettledCycle(r,"LONG",123L,321L,"foreign-cycle"));
+            assertEquals(0,m.finishVerifiedTerminal(r,"ABORTED",java.time.LocalDateTime.now())); // bare FAILED/FAILED is not proof
+            assertEquals("DEGRADED",m.selectById(ABORT_ROUND_ID).getStatus());
+        }
+    }
+
     private void insertRound(long id, String roundKey, long instanceId, String symbol,
                               String status, String longStatus, String shortStatus,
                               String longKey, String shortKey,

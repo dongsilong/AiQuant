@@ -3,7 +3,7 @@
 <mapper namespace="org.dromara.quant.notification.mapper.QuantNotificationMapper">
     <update id="claim">
         <![CDATA[UPDATE quant_notification SET status='SENDING', owner_token=#{ownerToken}, lease_until=#{leaseUntil} WHERE id=#{id} AND ((status IN ('PENDING','RETRY') AND (lease_until IS NULL OR lease_until < NOW())) OR (status='SENDING' AND lease_until < NOW()))]]></update>
-    <update id="updateClaimedFactPendingTask">
+    <sql id="finishCurrentClaim">
         <![CDATA[
             UPDATE quant_notification
             SET status = #{status}, retry_count = #{retryCount}, sent_at = #{sentAt},
@@ -11,5 +11,7 @@
                 owner_token = NULL, lease_until = NULL
             WHERE id = #{id} AND owner_token = #{ownerToken} AND status = 'SENDING' AND lease_until >= NOW()
         ]]>
-    </update>
+    </sql>
+    <update id="updateClaimedFactPendingTask"><include refid="finishCurrentClaim"/></update>
+    <update id="completeClaimedDelivery"><include refid="finishCurrentClaim"/></update>
 </mapper>

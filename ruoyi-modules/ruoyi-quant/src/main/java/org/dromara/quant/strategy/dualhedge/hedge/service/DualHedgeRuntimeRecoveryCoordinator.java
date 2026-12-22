@@ -53,6 +53,8 @@ public class DualHedgeRuntimeRecoveryCoordinator {
 
     @Autowired
     private StrategyOrderIntentMapper closeIntents;
+    @Autowired
+    private org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations nativeCloseAllocations;
     private final java.util.concurrent.ConcurrentMap<CloseEvidenceKey, java.time.Instant> closeEvidenceRetry =
         new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -70,6 +72,36 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final java.util.concurrent.ConcurrentMap<Long, FillWake> pendingFillWakes =
         new java.util.concurrent.ConcurrentHashMap<>();
     private org.springframework.core.task.TaskExecutor fillReconciliationExecutor;
+
+    private record WaitingProtection(Long credentialId, String symbol, Long instanceId, Long roundId) { }
+    private final java.util.concurrent.ConcurrentMap<WaitingProtection, Long> waitingForSlot =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    @org.springframework.context.event.EventListener
+    public void onProtectionSlotReleased(org.dromara.quant.execution.LiveOrderDispatcher.SlotReleased released) {
+        if (released == null || released.credentialId() == null || released.symbol() == null) return;
+        waitingForSlot.forEach((waiting, since) -> {
+            if (released.credentialId().equals(waiting.credentialId()) && released.symbol().equalsIgnoreCase(waiting.symbol())
+                && waitingForSlot.remove(waiting, since)) {
+                onProtectionRefreshRequested(new ProtectionRefreshRequested(waiting.instanceId(), waiting.roundId()));
+            }
+        });
+    }
+
+    private void retainBlockedProtection(QuantStrategyHedgeRound round, RuntimeException failure) {
+        if (round.getId() == null || round.getInstanceId() == null || round.getCredentialId() == null || round.getSymbol() == null) return;
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof org.dromara.quant.execution.LiveOrderDispatcher.DispatchFailureException blocked
+                && blocked.reason() == org.dromara.quant.execution.LiveOrderDispatcher.DispatchFailureReason.DISPATCH_SLOT_OCCUPIED) {
+                if (waitingForSlot.size() < 256) waitingForSlot.put(
+                    new WaitingProtection(round.getCredentialId(), round.getSymbol(), round.getInstanceId(), round.getId()), System.nanoTime());
+                // Also cover a release that races the waiter registration, without refreshing a live retry window.
+                retainFillWake(round.getInstanceId(), round.getId());
+                return;
+            }
+        }
+    }
 
     private record FillWake(Long roundId, long acceptedAtNanos, boolean dispatchClose) { }
 
@@ -99,6 +131,19 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
     }
 
+    /** Only committed position facts may enqueue this bounded, exact-round protection refresh. */
+    public record ProtectionRefreshRequested(Long instanceId, Long roundId) {}
+
+    @org.springframework.transaction.event.TransactionalEventListener(fallbackExecution = true)
+    public void onProtectionRefreshRequested(ProtectionRefreshRequested event) {
+        if (event.instanceId() == null || event.roundId() == null) return;
+        // The market and reconciliation threads only enqueue. The existing one-second retry task
+        // performs all REST and retains the original dispatch and position-ownership guards.
+        pendingFillWakes.compute(event.instanceId(), (id, previous) ->
+            new FillWake(event.roundId(), System.nanoTime(), previous != null
+                && previous.roundId().equals(event.roundId()) && previous.dispatchClose()));
+    }
+
     private FillWake retainFillWake(Long instanceId, Long roundId) {
         return retainFillWake(instanceId, roundId, false);
     }
@@ -116,6 +161,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     public void retryPendingFillWakes() {
         long now = System.nanoTime();
         blockedCloseProofs.entrySet().removeIf(e -> now - e.getValue().exactAtNanos() >= CLOSE_PROOF_WINDOW_NANOS);
+        waitingForSlot.entrySet().removeIf(e -> now - e.getValue() > java.util.concurrent.TimeUnit.MINUTES.toNanos(5));
         pendingFillWakes.forEach(this::submitFillWake);
     }
 
@@ -205,6 +251,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
             settleCloseIfConfirmed(current, "LONG");
             settleCloseIfConfirmed(current, "SHORT");
+            reconcileTerminalOpenFacts(current);
         }
 
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
@@ -257,6 +304,13 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return;
         }
         try {
+            var active = roundService.findActiveByScope(instanceId, execution.getSymbol());
+            if (active != null) {
+                // While any round is active never clear its position independently of the execution/round projection.
+                String expectedKey = "LONG".equals(legKey) ? active.getLongIdempotencyKey() : active.getShortIdempotencyKey();
+                if (idempotencyKey.equals(expectedKey)) openingCoordinator.reconcileTerminalOpenFacts(active.getId());
+                return;
+            }
             if (openingCoordinator.clearFailedUnsentOpenPending(instanceId, legKey, execution)) {
                 log.info("双向策略已按FAILED执行事实清理遗留OPEN_PENDING instanceId={} legKey={} idempotencyKey={}",
                     instanceId, legKey, idempotencyKey);
@@ -299,6 +353,16 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             reconcilePositionRounds(instanceId, triggeredRoundId, false);
         } finally {
             reconcilingInstances.remove(instanceId);
+        }
+    }
+
+    boolean tryVerifyPrivateChild(org.dromara.quant.execution.PrivateReductionFillHint hint,
+            org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.ProtectionWakeTarget target) {
+        if (!reconcilingInstances.add(target.instanceId())) return false;
+        try {
+            return protectionCloseRecoveryService.reconcilePrivateChild(hint, target);
+        } finally {
+            reconcilingInstances.remove(target.instanceId());
         }
     }
 
@@ -364,6 +428,19 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
             if (newlyLinkedLongId != null) {
                 current = latestRound(current);
+                if (deferLongTakeProfit && "CLOSING".equals(current.getLongLegStatus())
+                    && newlyLinkedLongId.equals(current.getLongPositionId())) {
+                    try {
+                        var credential = executionCapability.requireRuntimeCredential(current.getCredentialId());
+                        if (credential != null && "TESTNET".equalsIgnoreCase(credential.runMode())) {
+                            // A committed hard-stop exit must not wait for the other leg's fill and protection REST work.
+                            dispatchReservedCloses(instanceId, current.getId());
+                            current = latestRound(current);
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("新开多腿止损预留未能提前派发，保留正常调度重试 roundId={}", current.getId(), ex);
+                    }
+                }
             }
 
             QuantStrategyHedgeRound beforeShort = current;
@@ -430,6 +507,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                     }
                 }
             }
+            reconcileTerminalOpenFacts(current);
             if (triggeredRoundId != null) {
                 // RESULT may be visible before all user trades, or may still be non-terminal.
                 // Keep this bounded wake until the exact round has settled, without re-sending claimed orders.
@@ -444,6 +522,16 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
         }
         return true;
+    }
+
+    private void reconcileTerminalOpenFacts(QuantStrategyHedgeRound r) {
+        if (r == null || !(mayHaveFailedOpen(r.getLongLegStatus()) || mayHaveFailedOpen(r.getShortLegStatus()))) return;
+        try { openingCoordinator.reconcileTerminalOpenFacts(r.getId()); }
+        catch (RuntimeException ex) { log.warn("双向开仓终态核验失败，保留轮次等待恢复 roundId={}", r.getId(), ex); }
+    }
+
+    private static boolean mayHaveFailedOpen(String leg) {
+        return "FAILED".equals(leg) || "DISPATCHING".equals(leg) || "UNKNOWN".equals(leg);
     }
 
     private QuantStrategyHedgeRound recoverManagedOpenLeg(QuantStrategyHedgeRound round, String leg,
@@ -620,6 +708,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 return refreshAndResumeRemainingProtection(round, legKey, positionId, pending);
             }
         } catch (RuntimeException ex) {
+            retainBlockedProtection(round, ex);
             log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
                 round.getId(), legKey, ex);
             return false;
@@ -700,7 +789,17 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                     && Objects.equals(position.getPendingClientOrderId(), execution.getClientOrderId())
                     && Set.of("RESERVED", "PENDING", "UNKNOWN").contains(
                         execution.getExecutionStatus() == null ? "" : execution.getExecutionStatus())) {
-                    // An exact in-flight reservation is not a settlement conflict. Recovery still owns it.
+                    if ("UNKNOWN".equals(execution.getExecutionStatus()) && execution.getExchangeOrderId() == null
+                        && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
+                        && "EXIT_PENDING".equals(position.getStatus()) && "CLOSE".equals(position.getPendingAction())
+                        && Objects.equals(position.getPendingIdempotencyKey(), execution.getIdempotencyKey())
+                        && Objects.equals(position.getInstanceId(), round.getInstanceId()) && legKey.equals(position.getLegKey())
+                        && position.getPendingClientOrderId() != null && !position.getPendingClientOrderId().isBlank()
+                        && position.getOpenedAt() != null && position.getPositionQty() != null && position.getPositionQty().signum() > 0
+                        && position.getInitialPositionQty() != null && position.getPositionQty().compareTo(position.getInitialPositionQty()) == 0) {
+                        replayIndependentNativeClose(round,legKey,position);
+                    }
+                    // A native child's accounting never settles this independent in-flight command; no resend.
                     return false;
                 }
                 if (execution != null && "CLOSE".equalsIgnoreCase(execution.getOperationType())
@@ -795,6 +894,26 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         return false;
     }
 
+    private void replayIndependentNativeClose(QuantStrategyHedgeRound round, String leg, QuantStrategyPositionState p) {
+        var key = new CloseEvidenceKey(round.getCredentialId(),round.getId(),"NATIVE:" + leg,p.getPositionCycleKey());
+        if (!claimCloseEvidenceRetry(key,30)) return;
+        var result = nativeCloseAllocations.replay(new org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.Scope(
+            round.getCredentialId(),round.getStrategyId(),round.getInstanceId(),round.getSymbol(),leg,p.getPositionId(),
+            p.getPositionCycleKey(),p.getPositionQty(),p.getOpenedAt(),p.getPendingClientOrderId()));
+        if (result.needsExactOrderFills() != null) {
+            // Outside the short allocation transaction: query ONLY the canonical native child. Never the UNKNOWN command.
+            executionCapability.reconcileOrderFillsForRuntime(round.getCredentialId(),round.getSymbol(),result.needsExactOrderFills());
+        } else if (result.allocated() > 0) {
+            log.info("已对原生保护子单成交独立分账，原平仓命令仍待核验 roundId={} legKey={} fillCount={}",round.getId(),leg,result.allocated());
+        }
+    }
+
+    private boolean claimCloseEvidenceRetry(CloseEvidenceKey key, int seconds) {
+        var now = java.time.Instant.now();
+        closeEvidenceRetry.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+        return closeEvidenceRetry.size() < 512 && closeEvidenceRetry.putIfAbsent(key,now.plusSeconds(seconds)) == null;
+    }
+
     private void recoverLegBeforeAdmission(QuantStrategyHedgeRound round, String legKey) {
         try {
             recoverLegIfConfirmed(round, legKey);
@@ -880,10 +999,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return false;
         }
         var key = new CloseEvidenceKey(round.getCredentialId(), round.getId(), legKey, missing.cycleKey());
-        java.time.Instant now = java.time.Instant.now();
-        java.time.Instant next = now.plusSeconds(120);
-        closeEvidenceRetry.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
-        if (closeEvidenceRetry.size() >= 512 || closeEvidenceRetry.putIfAbsent(key, next) != null) {
+        if (!claimCloseEvidenceRetry(key,120)) {
             return false;
         }
         Long orderId = null;

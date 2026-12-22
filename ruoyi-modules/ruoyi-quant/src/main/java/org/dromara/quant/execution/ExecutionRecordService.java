@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 @Service
 public class ExecutionRecordService {
     public static final String CLOSE_PROTECTION_RECHECK_PREFIX = "CLOSE_PROTECTION_RECHECK:";
+    public static final String VERIFIED_OPEN_ABSENCE_REASON = "交易所精确查询、活动订单及完整历史均确认 OPEN 订单不存在";
     private static final String VERIFIED_ABSENCE_PREFIX = "VERIFIED_ABSENCE_PENDING:";
     private static final String VERIFIED_CLOSE_ABSENCE_PREFIX = "VERIFIED_CLOSE_ABSENCE:";
 

@@ -131,6 +131,66 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
         verify(rounds, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
     }
 
+    private void stoppedLeg(QuantStrategyHedgeRound r, String leg, boolean pending) {
+        String key = "LONG".equals(leg) ? r.getLongIdempotencyKey() : r.getShortIdempotencyKey();
+        var e = reservedOpen();
+        e.setExecutionStatus("FAILED"); e.setIdempotencyKey(key); e.setClientOrderId(key);
+        e.setErrorMessage(ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON);
+        when(executions.findForUpdate(8L,key)).thenReturn(e);
+        var s = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        s.setInstanceId(7L); s.setLegKey(leg); s.setDirection(leg); s.setStatus(pending ? "OPEN_PENDING" : "CLOSED");
+        s.setInitialPositionQty(BigDecimal.ZERO); s.setPositionQty(pending ? e.getTargetQuantity() : BigDecimal.ZERO);
+        s.setPositionCycleKey("cycle-"+leg);
+        if(pending) { s.setPendingAction("OPEN"); s.setPendingIdempotencyKey(key); s.setPendingClientOrderId(key); }
+        when(positions.lockOpenOutcomeLeg(7L,leg)).thenReturn(s);
+        when(rounds.hasZeroFillProof(r,leg,key,"cycle-"+leg,true,false)).thenReturn(true);
+        doAnswer(c -> { if("LONG".equals(leg)) r.setLongLegStatus("FAILED"); else r.setShortLegStatus("FAILED");
+            r.setVersion(r.getVersion()+1);return null; }).when(rounds).projectFailedOpenLeg(r,leg);
+    }
+
+    @Test
+    void reconcilesHistoricalAlreadyClosedLegAndPendingLegFromTwoExactFactsWithoutRedispatch() {
+        var r=round(); when(rounds.findByIdForUpdate(11L)).thenReturn(r);
+        stoppedLeg(r,"LONG",true); stoppedLeg(r,"SHORT",false);
+        when(rounds.finishVerifiedTerminal(r,"ABORTED")).thenAnswer(c -> {r.setStatus("ABORTED");return true;});
+        assertTrue(coordinator.reconcileTerminalOpenFacts(11L));
+        assertFalse(coordinator.reconcileTerminalOpenFacts(11L));
+        verify(positions).failUnexecutedHedgeLegOpen(7L,"LONG","long-open","long-open");
+        verify(positions,never()).failUnexecutedHedgeLegOpen(eq(7L),eq("SHORT"),anyString(),anyString());
+        verify(rounds,times(1)).projectFailedOpenLeg(r,"SHORT"); verifyNoInteractions(capacity);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void mixedTerminalNeedsExactFullySettledSiblingInEitherDirection(boolean failedLong) {
+        var r=round(); String failed=failedLong?"LONG":"SHORT", other=failedLong?"SHORT":"LONG";
+        String key=failedLong?"short-open":"long-open"; when(rounds.findByIdForUpdate(11L)).thenReturn(r);
+        if(failedLong){r.setShortLegStatus("CLOSED");r.setShortOrderId(101L);r.setShortPositionId(303L);}
+        else {r.setLongLegStatus("CLOSED");r.setLongOrderId(101L);r.setLongPositionId(303L);}
+        stoppedLeg(r,failed,false);
+        var settled=new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        settled.setInstanceId(7L); settled.setLegKey(other);settled.setDirection(other);
+        settled.setStatus("CLOSED");settled.setPositionId(303L);
+        when(positions.lockOpenOutcomeLeg(7L,other)).thenReturn(settled);
+        assertFalse(coordinator.reconcileTerminalOpenFacts(11L));
+        verify(rounds,never()).finishVerifiedTerminal(any(),anyString());
+        when(rounds.hasSettledCycle(r,other,101L,303L,key)).thenReturn(true);
+        when(rounds.finishVerifiedTerminal(r,"CLOSED")).thenReturn(true);
+        assertTrue(coordinator.reconcileTerminalOpenFacts(11L)); verifyNoInteractions(capacity);
+    }
+
+    @Test
+    void pendingOrUnknownExecutionAndPartialOrMismatchedPositionNeverReleaseScope() {
+        var r=round(); when(rounds.findByIdForUpdate(11L)).thenReturn(r);
+        r.setLongLegStatus("PARTIALLY_FILLED");r.setShortLegStatus("UNKNOWN");
+        var e=reservedOpen();e.setExecutionStatus("UNKNOWN");e.setIdempotencyKey("short-open");e.setClientOrderId("short-open");
+        when(executions.findForUpdate(8L,"short-open")).thenReturn(e);
+        assertFalse(coordinator.reconcileTerminalOpenFacts(11L));
+        verifyNoInteractions(positions,capacity);
+        verify(rounds,never()).projectFailedOpenLeg(any(),anyString());
+        verify(rounds,never()).finishVerifiedTerminal(any(),anyString());
+    }
+
     private static QuantStrategyHedgeRound round() {
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setId(11L);

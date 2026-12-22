@@ -65,6 +65,8 @@ public class UserDataStreamHub {
     private QuantTradeNotificationService tradeNotifications;
     @Autowired(required = false)
     private org.dromara.quant.execution.StrategyTradeFillLifecycleService tradeFillLifecycle;
+    @Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher privateFillEvents;
 
     /**
      * Called only after the resident subscriber acquired the DB lease.
@@ -422,6 +424,15 @@ public class UserDataStreamHub {
                     || "DISCONNECTED".equals(eventType) || "listenKeyExpired".equalsIgnoreCase(eventType))) {
                 tradeNotifications.captureCloseSnapshotFromUserDataEvent(
                     credential.getId(), executionService.toCredential(credential), event);
+            }
+            // The listener only coalesces bounded work. Never run REST, settlement or orders on WebSocket ingress.
+            if (privateFillEvents != null && event.fill() != null) {
+                try {
+                    org.dromara.quant.execution.PrivateReductionFillHint.from(credential.getId(), credential.getRunMode(), event.fill())
+                        .ifPresent(privateFillEvents::publishEvent);
+                } catch (RuntimeException ex) {
+                    log.debug("Private reduction hint deferred to scheduled recovery", ex);
+                }
             }
             if (tradeFillLifecycle != null && event.fill() != null) {
                 tradeFillLifecycle.onPrivateFill(credential.getId(), credential.getRunMode(), event.fill());

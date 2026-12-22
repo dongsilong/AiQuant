@@ -1256,6 +1256,8 @@ public class TradingReconciliationService {
                 + " localExecutedQuantity=" + order.getExecutedQuantity()
                 + " exchangeExecutedQuantity=" + exchangeOrder.executedQuantity());
         }
+        boolean terminalProtectionChild = NativeProtectionFillRefetchGuard.isBoundFullChild(order);
+        if (terminalProtectionChild) NativeProtectionFillRefetchGuard.verifyOrder(order,exchangeOrder);
         Instant from = exchangeOrder.createTime();
         Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
         Duration lifecycle = Duration.between(from, to);
@@ -1280,6 +1282,7 @@ public class TradingReconciliationService {
         List<ExchangeGateway.TradeSnapshot> fills = tradeCollector.collectByOrders(exchangeCredential, symbol,
             List.of(orderFact), from, to);
         BigDecimal total = BigDecimal.ZERO;
+        if (terminalProtectionChild) NativeProtectionFillRefetchGuard.verifyTrades(exchangeOrder,fills);
         for (ExchangeGateway.TradeSnapshot fill : fills) {
             if (!exchangeOrderId.equals(fill.orderId()) || !symbol.equalsIgnoreCase(fill.symbol())
                 || fill.quantity() == null || fill.quantity().signum() <= 0) {

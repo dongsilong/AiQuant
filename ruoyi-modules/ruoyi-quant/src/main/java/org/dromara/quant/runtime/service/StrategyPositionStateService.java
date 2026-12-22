@@ -131,6 +131,12 @@ public class StrategyPositionStateService {
     /**
      * 仅当已关闭周期的持仓身份和更新时间均未变化时，清除保护恢复来源。
      */
+    public boolean updateHedgeProtectionRecoveryByCycle(Long stateId, Long positionId, String cycleKey, boolean required) {
+        return stateId != null && positionId != null && cycleKey != null && !cycleKey.isBlank()
+            && mapper.updateHedgeProtectionRecoveryByCycle(stateId, positionId, cycleKey, required) == 1;
+    }
+
+    /** Clear only the exact, still closed cycle that was checked. */
     public boolean clearProtectionRecoveryStateIfUnchanged(QuantStrategyPositionState state) {
         return state != null && state.getId() != null && state.getPositionId() != null
             && state.getPositionCycleKey() != null && state.getUpdatedAt() != null

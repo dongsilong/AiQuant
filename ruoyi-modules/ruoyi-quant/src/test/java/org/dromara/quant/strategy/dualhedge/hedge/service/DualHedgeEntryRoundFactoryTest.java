@@ -28,6 +28,20 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class DualHedgeEntryRoundFactoryTest {
+    @Test
+    void marketQuantityClassifiesEachBoundaryButAllowsTheSameSignalAfterPriceChanges() {
+        var zero = BigDecimal.ZERO; var one = BigDecimal.ONE; var ten = BigDecimal.TEN;
+        assertEquals(DualHedgeEntryRoundFactory.EntryBlock.ZERO_QTY, assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> DualHedgeEntryRoundFactory.requireMarketQuantity(zero, one, one, ten, ten)).reason());
+        assertEquals(DualHedgeEntryRoundFactory.EntryBlock.BELOW_MIN_QTY, assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> DualHedgeEntryRoundFactory.requireMarketQuantity(one, ten, ten, ten, ten)).reason());
+        assertEquals(DualHedgeEntryRoundFactory.EntryBlock.ABOVE_MAX_QTY, assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> DualHedgeEntryRoundFactory.requireMarketQuantity(ten, ten, one, one, ten)).reason());
+        assertEquals(DualHedgeEntryRoundFactory.EntryBlock.BELOW_MIN_NOTIONAL, assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> DualHedgeEntryRoundFactory.requireMarketQuantity(one, one, one, ten, ten)).reason());
+        DualHedgeEntryRoundFactory.requireMarketQuantity(one, ten, one, ten, ten);
+    }
+
     private final QuantProperties properties = new QuantProperties();
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
@@ -72,6 +86,33 @@ class DualHedgeEntryRoundFactoryTest {
         verify(balances, times(2)).requireSnapshotView(3L);
         verify(tradingAccess, times(2)).requireCurrentPreparationForRuntime(eq(3L), eq("BTCUSDT"), any());
         verify(rounds).createNewSignal(any());
+    }
+
+    @Test void retryRebuildsEquityPriceSizeAndEpochFromItsOwnLiveEvaluation() throws Exception {
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("8000"), 2L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(2L));
+        when(rounds.createAfterUnsentExpiry(eq(91L), any(), any(), any())).thenAnswer(call -> {
+            assertTrue(((java.util.function.BooleanSupplier)call.getArgument(3)).getAsBoolean());
+            return call.getArgument(1);
+        });
+        var now=java.time.Instant.now();
+        var s=new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT","15m",now.minusSeconds(60),
+            new BigDecimal("100"),new BigDecimal("125"),now,now,false,false);
+        var ev=new DualHedgeSlopeSignalEvaluator.LiveEvaluation(s.klineOpenTime(),s.markPrice(),s.klineOpenPrice(),
+            new BigDecimal("25"),new BigDecimal("64"),new BigDecimal("45"),true);
+        var r=factory.create(strategy(),instance(),strategySymbol(),prepared(),new DualHedgeSignalSession.EvaluatedSnapshot(s,ev),
+            31L,Map.of("marginRatio",new BigDecimal("0.10")),91L);
+        assertEquals(0,new BigDecimal("8000").compareTo(r.getEntryEquitySnapshot()));
+        assertEquals(new BigDecimal("125"),r.getReferencePrice()); assertEquals(DualHedgeSlopeSignalEvaluator.evaluateLive(s,Map.of()).orElseThrow().angleDegrees(),r.getEntryAngleDegrees());
+        var frozen=(Map<?,?>) org.dromara.quant.util.QuantJsonMapper.readMap(r.getStrategyParamsSnapshot()).get("_executionSnapshot");
+        assertEquals(0,new BigDecimal("64").compareTo(new BigDecimal(frozen.get("quantityPerLeg").toString())));
+        assertEquals("31",frozen.get("computeEpoch").toString());verify(rounds,never()).createNewSignal(any());
+    }
+
+    @Test void staleApprovalAgainstAnOldThresholdCannotCreateARecheck() {
+        assertThrows(IllegalArgumentException.class,()->factory.create(strategy(),instance(),strategySymbol(),prepared(),signal(),
+            31L,Map.of("entryAngleDegrees",new BigDecimal("89.9")),91L));
+        verifyNoInteractions(rounds);
     }
 
     @Test

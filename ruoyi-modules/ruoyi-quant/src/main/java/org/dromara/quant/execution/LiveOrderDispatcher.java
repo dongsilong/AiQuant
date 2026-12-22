@@ -274,7 +274,7 @@ public class LiveOrderDispatcher {
             throw new IllegalStateException("LIVE 订单没有可信交易所订单 ID，必须保持发送票据占用");
         }
         transaction.executeWithoutResult(status -> {
-            if (mapper.acknowledge(ticket.credentialId(), ticket.key(), exchangeOrderId) != 1 || mapper.release(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
+            if (mapper.acknowledge(ticket.credentialId(), ticket.key(), exchangeOrderId) != 1 || releaseAndNotifyAfterCommit(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
                 throw new IllegalStateException("LIVE 订单已发出，但无法安全释放调度锁，等待人工核对");
             }
         });
@@ -298,7 +298,7 @@ public class LiveOrderDispatcher {
             }
         });
         transaction.executeWithoutResult(status -> {
-            if (mapper.release(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
+            if (releaseAndNotifyAfterCommit(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
                 throw new IllegalStateException("账户配置已确认，但调度锁未能安全释放，保持该交易对调度阻断");
             }
         });
@@ -343,7 +343,7 @@ public class LiveOrderDispatcher {
             if (mapper.recoverConfiguration(credentialId, normalizedSymbol, key, clientOrderId, normalizedMode, leverage) != 1) {
                 return false;
             }
-            if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+            if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                 throw new IllegalStateException("配置事实已验证，但持久化发送保护条件不匹配");
             }
             return true;
@@ -365,7 +365,7 @@ public class LiveOrderDispatcher {
             if (mapper.supersedeProtectionCreate(credentialId, normalizedSymbol, key, clientOrderId) != 1) {
                 return false;
             }
-            if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+            if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                 throw new IllegalStateException("保护单票据已被替代，但持久化发送保护条件不匹配");
             }
             return true;
@@ -377,7 +377,7 @@ public class LiveOrderDispatcher {
      */
     public void notSent(Ticket ticket) {
         transaction.executeWithoutResult(status -> {
-            if (mapper.notSent(ticket.credentialId(), ticket.key()) != 1 || mapper.release(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
+            if (mapper.notSent(ticket.credentialId(), ticket.key()) != 1 || releaseAndNotifyAfterCommit(ticket.credentialId(), ticket.symbol(), ticket.key()) != 1) {
                 throw new IllegalStateException("LIVE 未发送票据无法安全解除调度占用");
             }
         });
@@ -398,7 +398,7 @@ public class LiveOrderDispatcher {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             int updated = mapper.markNotExecuted(credentialId, normalizedSymbol, key, clientOrderId, instanceId);
             if (updated == 1) {
-                if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                     throw new IllegalStateException("已核实 OPEN 未执行，但 LIVE 账户交易对锁未能安全释放");
                 }
             } else {
@@ -406,7 +406,7 @@ public class LiveOrderDispatcher {
                 if ("VERIFIED_NOT_EXECUTED".equalsIgnoreCase(ticketStatus)) {
                     java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
                     if (active != null && key.equals(stringValue(active, "dispatchKey"))
-                        && mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                        && releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                         throw new IllegalStateException("已终结 OPEN 未执行票据，但残留账户交易对锁无法释放");
                     }
                 } else {
@@ -447,7 +447,7 @@ public class LiveOrderDispatcher {
             int updated = mapper.markCloseNotExecuted(credentialId, normalizedSymbol, key, clientOrderId,
                 instanceId, positionId, legKey, positionCycleKey);
             if (updated == 1) {
-                if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                     throw new IllegalStateException("已核实 CLOSE 未执行，但 LIVE 账户交易对锁未能安全释放");
                 }
             } else {
@@ -458,7 +458,7 @@ public class LiveOrderDispatcher {
                 }
                 java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
                 if (active != null && key.equals(stringValue(active, "dispatchKey"))) {
-                    if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                    if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                         throw new IllegalStateException("已终结 CLOSE 未执行票据，但残留账户交易对锁无法释放");
                     }
                 } else if (active != null) {
@@ -488,7 +488,7 @@ public class LiveOrderDispatcher {
             if (mapper.recoverVerified(credentialId, symbol.toUpperCase(Locale.ROOT), key, clientOrderId, exchangeOrderId) != 1) {
                 return false;
             }
-            if (mapper.release(credentialId, symbol.toUpperCase(Locale.ROOT), key) != 1) {
+            if (releaseAndNotifyAfterCommit(credentialId, symbol.toUpperCase(Locale.ROOT), key) != 1) {
                 throw new IllegalStateException("交易所事实已恢复，但持久化发送保护条件不匹配");
             }
             return true;
@@ -600,6 +600,23 @@ public class LiveOrderDispatcher {
     /**
      * 用于串行化同账户、同交易对派发的本地队列票据。
      */
+    public record SlotReleased(Long credentialId, String symbol) { }
+
+    private int releaseAndNotifyAfterCommit(Long credentialId, String symbol, String ticketKey) {
+        int changed = mapper.release(credentialId, symbol, ticketKey);
+        var publisher = eventPublisher;
+        if (changed == 1 && publisher != null && org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() {
+                        try { publisher.publishEvent(new SlotReleased(credentialId, symbol)); }
+                        catch (RuntimeException ex) { log.debug("Post-commit protection wake deferred to periodic reconciliation", ex); }
+                    }
+                });
+        }
+        return changed;
+    }
+
     public record Ticket(Long credentialId, String symbol, String key) {
     }
 

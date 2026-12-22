@@ -40,6 +40,73 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.setExecutionCapability(executionCapability);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void independentNativeAllocationNeverClearsOrResendsTheUnknownLocalClose(boolean needsExactExchangeFill) {
+        var round = round("CLOSING","CLOSING","CLOSED"); round.setSymbol("FRAXUSDT"); round.setCredentialId(9L);
+        round.setStrategyId(4L); round.setLongPositionId(301L);
+        var position=new QuantStrategyPositionState(); position.setPositionId(301L);position.setInstanceId(7L);position.setLegKey("LONG");
+        position.setStatus("EXIT_PENDING");position.setPendingAction("CLOSE");position.setPositionCycleKey("cycle");
+        position.setPositionQty(new java.math.BigDecimal("18260"));position.setInitialPositionQty(position.getPositionQty());
+        position.setOpenedAt(java.time.LocalDateTime.parse("2026-12-21T11:32:00"));position.setPendingIdempotencyKey("local-key");
+        position.setPendingClientOrderId("independent-close");
+        var old=new org.dromara.quant.execution.domain.QuantExecutionRecord(); old.setId(2134975815924883457L);
+        old.setExecutionStatus("UNKNOWN");old.setOperationType("CLOSE");old.setCredentialId(9L);old.setStrategyId(4L);
+        old.setStrategyInstanceId(7L);old.setSymbol("FRAXUSDT");old.setPositionId(301L);old.setPositionCycleKey("cycle");
+        old.setClientOrderId("independent-close");old.setIdempotencyKey("local-key");
+        when(positions.findByInstance(7L,"LONG")).thenReturn(position);when(executions.find(9L,"local-key")).thenReturn(old);
+        var nativeChild=mock(org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.class);
+        var scope=new org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.Scope(9L,4L,7L,"FRAXUSDT","LONG",301L,"cycle",
+            position.getPositionQty(),position.getOpenedAt(),"independent-close");
+        when(nativeChild.replay(scope)).thenReturn(new org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.Result(
+            needsExactExchangeFill?0:1,needsExactExchangeFill?277646799L:null));
+        org.springframework.test.util.ReflectionTestUtils.setField(coordinator,"nativeCloseAllocations",nativeChild);
+        for(int i=0;i<2;i++)org.springframework.test.util.ReflectionTestUtils.invokeMethod(coordinator,"settleCloseIfConfirmed",round,"LONG");
+        verify(nativeChild).replay(scope);
+        if(needsExactExchangeFill)verify(executionCapability).reconcileOrderFillsForRuntime(9L,"FRAXUSDT",277646799L);
+        verifyNoMoreInteractions(executionCapability);verify(settlement,never()).settle(anyLong(),anyString());
+        verifyNoInteractions(closeReservations);org.junit.jupiter.api.Assertions.assertEquals("UNKNOWN",old.getExecutionStatus());
+        org.junit.jupiter.api.Assertions.assertEquals("EXIT_PENDING",position.getStatus());
+    }
+
+    @Test
+    void ladderWakeQueuesExactRoundAndUsesNormalProtectionRetryUntilConfirmed() {
+        var exact = round("OPEN", "OPEN", "CLOSED");
+        exact.setLongPositionId(31L);
+        when(rounds.findById(exact.getId())).thenReturn(exact);
+        when(protection.ensureHardStop(exact.getId(), "LONG")).thenReturn(false, true);
+        coordinator.setFillReconciliationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        coordinator.onProtectionRefreshRequested(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, exact.getId()));
+        verifyNoInteractions(protection);
+        coordinator.retryPendingFillWakes();
+        coordinator.retryPendingFillWakes();
+        coordinator.retryPendingFillWakes();
+        verify(protection, times(2)).ensureHardStop(exact.getId(), "LONG");
+        verify(rounds, never()).findUnfinishedByInstance(anyLong());
+        verifyNoInteractions(closeReservations);
+    }
+
+    @Test
+    void onlyCommittedReleaseOfAnOccupiedProtectionScopeRequeuesItsExactRound() {
+        var exact = round("OPEN", "OPEN", "CLOSED");
+        exact.setLongPositionId(91L);
+        exact.setCredentialId(8L);
+        when(rounds.findById(exact.getId())).thenReturn(exact);
+        when(protection.ensureHardStop(exact.getId(), "LONG")).thenThrow(new org.dromara.quant.execution.LiveOrderDispatcher.DispatchBlockedException(
+            org.dromara.quant.execution.LiveOrderDispatcher.DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, "occupied")).thenReturn(true);
+        coordinator.setFillReconciliationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        coordinator.onProtectionRefreshRequested(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L,exact.getId()));
+        coordinator.retryPendingFillWakes();
+        // Simulate expiry of the fast wake independently of wall-clock sleeping.
+        ((java.util.Map<?,?>) org.springframework.test.util.ReflectionTestUtils.getField(coordinator,"pendingFillWakes")).clear();
+        coordinator.onProtectionSlotReleased(new org.dromara.quant.execution.LiveOrderDispatcher.SlotReleased(-1L,exact.getSymbol()));
+        coordinator.retryPendingFillWakes();
+        verify(protection,times(1)).ensureHardStop(exact.getId(),"LONG");
+        coordinator.onProtectionSlotReleased(new org.dromara.quant.execution.LiveOrderDispatcher.SlotReleased(exact.getCredentialId(),exact.getSymbol()));
+        coordinator.retryPendingFillWakes();
+        verify(protection,times(2)).ensureHardStop(exact.getId(),"LONG");
+    }
+
     @Test
     void committedCloseReservationDispatchesAndSettlesOnlyItsRoundWithoutPeriodicScan() {
         var exact = round("CLOSING", "CLOSING", "CLOSED");
@@ -574,6 +641,45 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         ordered.verify(protection).ensureHardStop(11L, "LONG");
         verify(protection, times(1)).ensureHardStop(11L, "LONG");
         verify(protection, never()).ensureHardStop(11L, "SHORT");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"TESTNET", "LIVE"})
+    void dispatchesCommittedTestnetLongStopBeforeLookingUpTheSiblingFill(String mode) {
+        var initial = round("OPENING", "ACCEPTED", "ACCEPTED");
+        var linked = round("DEGRADED", "OPEN", "ACCEPTED");
+        var closing = round("CLOSING", "CLOSING", "ACCEPTED");
+        closing.setLongPositionId(linked.getLongPositionId());
+        for (var candidate : List.of(initial, linked, closing)) {
+            candidate.setCredentialId(9L);
+            candidate.setLongIdempotencyKey("long-open-key");
+            candidate.setShortIdempotencyKey("short-open-key");
+        }
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(initial));
+        var stopReserved = new java.util.concurrent.atomic.AtomicBoolean();
+        when(rounds.findById(11L)).thenAnswer(ignored -> stopReserved.get() ? closing : linked);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L, mode, "0", 1L));
+        when(protection.ensureEntryHardStopOnly(11L, "LONG")).thenAnswer(ignored -> {
+            stopReserved.set(true);
+            return false;
+        });
+        when(closeReservations.claimReservedCloses(7L, 11L)).thenReturn(List.of());
+
+        coordinator.reconcileManagedPositions(7L);
+
+        var ordered = inOrder(protection, closeReservations, executionCapability);
+        ordered.verify(protection).ensureEntryHardStopOnly(11L, "LONG");
+        if ("TESTNET".equals(mode)) {
+            ordered.verify(closeReservations).claimReservedCloses(7L, 11L);
+            ordered.verify(closeReservations).dispatch(List.of());
+        } else {
+            verify(closeReservations, never()).claimReservedCloses(7L, 11L);
+        }
+        ordered.verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 102L);
     }
 
     @org.junit.jupiter.params.ParameterizedTest

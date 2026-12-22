@@ -334,6 +334,8 @@ class ProtectionOrderJournalServiceTest {
         assertEquals(0, fill.quantity().compareTo(BigDecimal.ONE));
         assertEquals(new BigDecimal("100.8000000000000000"), fill.averagePrice());
         assertEquals(List.of(91L, 92L), fill.orderIds());
+        assertEquals(java.util.Map.of(91L, new BigDecimal("0.6"), 92L, new BigDecimal("0.4")),
+            fill.executedQuantitiesByOrder());
     }
 
     @Test

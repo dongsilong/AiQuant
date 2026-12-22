@@ -33,6 +33,14 @@ public final class DualHedgeMarketDataSubscription {
     public AutoCloseable subscribeSnapshots(StrategyRuntimeInstanceContext context, String runMode, String symbol,
                                               Consumer<DualHedgeSlopeSignalEvaluator.MarketSnapshot> listener,
                                               Consumer<Boolean> health) {
+        Objects.requireNonNull(context, "context");
+        return register(context, subscribeMonitorSnapshots(runMode, symbol, listener, health));
+    }
+
+    /** Public market data only; no Runtime context, lease or trading permission. */
+    public AutoCloseable subscribeMonitorSnapshots(String runMode, String symbol,
+                                              Consumer<DualHedgeSlopeSignalEvaluator.MarketSnapshot> listener,
+                                              Consumer<Boolean> health) {
         Objects.requireNonNull(listener, "listener");
         final class SnapshotState {
             private ExchangeGateway.Kline kline;
@@ -76,7 +84,7 @@ public final class DualHedgeMarketDataSubscription {
             }
         }
         SnapshotState state = new SnapshotState();
-        return subscribe(context, runMode, symbol, state::accept, healthy -> {
+        return subscribeMarket(runMode, symbol, state::accept, healthy -> {
             if (!healthy) {
                 state.invalidate();
             }
@@ -87,6 +95,11 @@ public final class DualHedgeMarketDataSubscription {
     public AutoCloseable subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,
                                    Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health) {
         Objects.requireNonNull(context, "context");
+        return register(context, subscribeMarket(runMode, symbol, listener, health));
+    }
+
+    private AutoCloseable subscribeMarket(String runMode, String symbol,
+                                   Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health) {
         if (runMode == null || runMode.isBlank() || symbol == null || symbol.isBlank()) {
             throw new IllegalArgumentException("双向策略行情订阅缺少运行环境或交易对");
         }
@@ -112,11 +125,14 @@ public final class DualHedgeMarketDataSubscription {
                 health.accept(healthy);
             });
         AtomicBoolean closed = new AtomicBoolean();
-        AutoCloseable managedSubscription = () -> {
+        return () -> {
             if (closed.compareAndSet(false, true)) {
                 subscription.close();
             }
         };
+    }
+
+    private AutoCloseable register(StrategyRuntimeInstanceContext context, AutoCloseable managedSubscription) {
         try {
             context.register(managedSubscription);
             return managedSubscription;

@@ -12,6 +12,11 @@ import java.time.LocalDateTime;
  */
 @Mapper
 public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+    /** The stream can only select a verification candidate, not establish fill ownership. */
+    record ProtectionWakeTarget(Long instanceId, Long roundId, Long positionId, String cycleKey) { }
+    java.util.List<ProtectionWakeTarget> findProtectionWakeCandidates(@Param("credentialId") Long credentialId,
+        @Param("symbol") String symbol, @Param("leg") String leg, @Param("filledAt") LocalDateTime filledAt);
+
     /** 在调用方事务内锁定指定轮次，供双腿平仓结算协调使用。 */
     QuantStrategyHedgeRound findByIdForUpdate(@Param("roundId") Long roundId);
 
@@ -45,6 +50,14 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     /** 只有双腿均确定未发送且没有交易所订单/持仓时才允许结束失败轮次。 */
     int abortFailedOpening(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
                            @Param("updatedAt") LocalDateTime updatedAt);
+
+    int abortExpiredSignalReady(@Param("id") Long id, @Param("cutoffUtc") LocalDateTime cutoffUtc,
+            @Param("observedUtc") LocalDateTime observedUtc, @Param("updatedAt") LocalDateTime updatedAt);
+
+    int stampExpiredUnsentPair(@Param("r") QuantStrategyHedgeRound round, @Param("reason") String reason,
+            @Param("observedUtc") LocalDateTime observedUtc);
+
+    boolean verifiesUnsentExpiry(@Param("r") QuantStrategyHedgeRound round, @Param("reason") String reason);
 
     int attachLongExecutionOrder(@Param("id") Long id, @Param("orderId") Long orderId,
                                  @Param("idempotencyKey") String idempotencyKey,
@@ -125,4 +138,16 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
 
     int updateShortLegStatus(@Param("id") Long id, @Param("legStatus") String legStatus,
                              @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
+
+    boolean exactZeroFillProof(@Param("r") QuantStrategyHedgeRound round, @Param("leg") String leg,
+            @Param("key") String key, @Param("cycle") String cycle, @Param("verifiedAbsent") boolean verifiedAbsent,
+            @Param("neverDispatched") boolean neverDispatched);
+
+    int projectFailedOpenLeg(@Param("id") Long id, @Param("version") Integer version, @Param("leg") String leg,
+            @Param("updatedAt") LocalDateTime updatedAt);
+
+    boolean exactSettledCycle(@Param("r") QuantStrategyHedgeRound round, @Param("leg") String leg,
+            @Param("orderId") Long orderId, @Param("posId") Long positionId, @Param("key") String key);
+
+    int finishVerifiedTerminal(@Param("r") QuantStrategyHedgeRound round, @Param("target") String target, @Param("updatedAt") LocalDateTime updatedAt);
 }

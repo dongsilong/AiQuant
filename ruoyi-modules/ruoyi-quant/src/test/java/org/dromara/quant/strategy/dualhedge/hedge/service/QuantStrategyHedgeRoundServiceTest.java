@@ -658,6 +658,68 @@ class QuantStrategyHedgeRoundServiceTest {
             () -> service.settleLegClose(9L, "LONG", 77L, "CLOSED", 4));
     }
 
+    private QuantStrategyHedgeRound aborted() {
+        var r=validRound(); r.setId(201L); r.setSignalAttempt(0); r.setStatus("ABORTED");
+        r.setSignalEventTime(r.getEntryKlineOpenTime().plusSeconds(1));
+        r.setExpiryRecheckAfterUtc(r.getEntryKlineOpenTime().plusSeconds(6)); return r;
+    }
+
+    private java.time.Instant newReceipt() {
+        return fresh().getSignalEventTime().toInstant(java.time.ZoneOffset.UTC);
+    }
+    private QuantStrategyHedgeRound fresh() {
+        var r=validRound(); r.setSignalEventTime(r.getEntryKlineOpenTime().plusSeconds(8));
+        r.setReferencePrice(new BigDecimal("64")); r.setStrategyParamsSnapshot("fresh-snapshot"); return r;
+    }
+
+    @Test void onlyNewSnapshotCreatesADistinctImmutableUnsentExpiryAttempt() {
+        var old=aborted(); when(mapper.findByIdForUpdate(201L)).thenReturn(old);
+        when(mapper.verifiesUnsentExpiry(eq(old), anyString())).thenReturn(true);
+        var next=service.createAfterUnsentExpiry(201L,fresh(),newReceipt(),()->true);
+        assertEquals(1,next.getSignalAttempt()); assertEquals("SIGNAL_READY",next.getStatus());
+        assertEquals(new BigDecimal("64"),next.getReferencePrice()); assertEquals("fresh-snapshot",next.getStrategyParamsSnapshot());
+        assertEquals(old.getEntryKlineOpenTime(),next.getEntryKlineOpenTime());
+        assertNotEquals(old.getHedgeRoundKey(),next.getHedgeRoundKey()); assertNotEquals(old.getLongClientOrderId(),next.getLongClientOrderId());
+        assertNotEquals(next.getLongClientOrderId(),next.getShortClientOrderId());
+        assertEquals("ABORTED",old.getStatus()); assertEquals(0,old.getSignalAttempt()); assertEquals("round-key",old.getHedgeRoundKey());
+        verify(mapper).insert(next);
+        when(mapper.selectByHedgeRoundKeyForUpdate(next.getHedgeRoundKey())).thenReturn(next);
+        assertThrows(QuantStrategyHedgeRoundService.ExistingSignalException.class,()->new QuantStrategyHedgeRoundService(mapper)
+            .createAfterUnsentExpiry(201L,fresh(),newReceipt(),()->true));
+        verify(mapper,times(1)).insert(any(QuantStrategyHedgeRound.class));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"DEGRADED","OPENING","CLOSED","OPEN","CLOSING","SIGNAL_READY","NO_MARK","SECOND","OLD_ORDER","OLD_POSITION","WRONG_SCOPE","NO_PROOF","PRE_RECEIPT","SAME_EVENT","PRE_TERMINAL","NEXT_CANDLE","STALE_LOCK"})
+    void refusesIncompleteUnsentProofAndReplays(String variant) {
+        var old=aborted(); var next=fresh(); boolean current=true;
+        switch(variant) {
+          case "NO_MARK" -> old.setExpiryRecheckAfterUtc(null); case "SECOND" -> old.setSignalAttempt(1);
+          case "OLD_ORDER" -> old.setShortOrderId(123L); case "OLD_POSITION" -> old.setLongPositionId(44L);
+          case "WRONG_SCOPE" -> next.setCredentialId(44L); case "SAME_EVENT" -> next.setSignalEventTime(old.getSignalEventTime());
+          case "PRE_TERMINAL" -> next.setSignalEventTime(old.getExpiryRecheckAfterUtc()); case "NEXT_CANDLE" -> next.setSignalEventTime(old.getEntryKlineOpenTime().plusMinutes(15));
+          case "STALE_LOCK" -> current=false; case "NO_PROOF","PRE_RECEIPT" -> {} default ->old.setStatus(variant);
+        }
+        when(mapper.findByIdForUpdate(201L)).thenReturn(old); when(mapper.verifiesUnsentExpiry(eq(old),anyString())).thenReturn(!"NO_PROOF".equals(variant));
+        boolean freshNow=current; assertThrows(IllegalStateException.class,()->service.createAfterUnsentExpiry(201L,next, "PRE_RECEIPT".equals(variant) ? old.getExpiryRecheckAfterUtc().toInstant(java.time.ZoneOffset.UTC) : newReceipt(),()->freshNow));
+        verify(mapper,never()).insert(any(QuantStrategyHedgeRound.class));
+    }
+
+    @Test void snapshotAgingDuringReceiptVerificationNeverInserts() {
+        var old=aborted();when(mapper.findByIdForUpdate(201L)).thenReturn(old);
+        when(mapper.verifiesUnsentExpiry(eq(old),anyString())).thenReturn(true);
+        var checks=new java.util.concurrent.atomic.AtomicInteger();
+        assertThrows(QuantStrategyHedgeRoundService.RecheckExpired.class,()->service.createAfterUnsentExpiry(201L,fresh(),newReceipt(),()->checks.incrementAndGet()==1));
+        verify(mapper,never()).insert(any(QuantStrategyHedgeRound.class));
+    }
+
+    @Test void legacyPersistCannotMintAnUnverifiedRetry() {
+        var next=fresh();next.setSignalAttempt(1);
+        assertThrows(IllegalArgumentException.class,()->service.createNewSignal(next));
+        assertThrows(IllegalArgumentException.class,()->service.create(next));
+        verifyNoInteractions(mapper);
+    }
+
     private QuantStrategyHedgeRound validRound() {
         var round = new QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-key");

@@ -38,16 +38,37 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final StrategyProtectionCapability protections = mock(StrategyProtectionCapability.class);
     private final QuantPositionMapper positions = mock(QuantPositionMapper.class);
+    private final org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notifications =
+        mock(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
+    private final org.dromara.quant.strategy.mapper.QuantStrategyMapper strategies =
+        mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+    private final org.dromara.quant.market.mapper.QuantSymbolMapper symbols =
+        mock(org.dromara.quant.market.mapper.QuantSymbolMapper.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final DualHedgeProtectionCloseRecoveryService service =
         new DualHedgeProtectionCloseRecoveryService(rounds, states, hedgeStates, executions, fillAllocations,
-            execution, protections, positions, transactions);
+            execution, protections, positions, notifications, strategies, symbols, transactions);
 
     DualHedgeProtectionCloseRecoveryServiceTest() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(
                 new org.apache.ibatis.session.Configuration(), "hedge-protection-position"), QuantPosition.class);
         when(transactions.getTransaction(any(TransactionDefinition.class))).thenReturn(new SimpleTransactionStatus());
+    }
+
+    @Test
+    void delayedProtectionCallbackCanUpdateOnlyItsOwnOpenNonUnsafeCycle() throws java.io.IOException {
+        String sql=MapperXmlTestSupport.statement("mapper/quant/QuantStrategyPositionStateMapper.xml",
+            "org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper", "updateHedgeProtectionRecoveryByCycle");
+        assertTrue(sql.contains("id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}"));
+        assertTrue(sql.contains("status='OPEN' AND pending_action IS NULL"));
+        assertTrue(sql.contains("protection_unsafe_recovery='0' AND unsafe_recovery='0'"));
+        assertTrue(sql.contains("other_recovery_required"));
+        String hint=MapperXmlTestSupport.statement("mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml",
+            "org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper", "findProtectionWakeCandidates");
+        assertTrue(hint.contains("r.credential_id=#{credentialId} AND r.symbol=#{symbol}"));
+        assertTrue(hint.contains("p.position_cycle_key=s.position_cycle_key"));
+        assertTrue(hint.contains("s.opened_at<=#{filledAt}"));
     }
 
     @Test
@@ -75,6 +96,37 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             null, null, null, BigDecimal.ZERO);
         verify(rounds).reconcileProtectionTriggeredLeg(51L, "LONG", 11L, "CLOSED", 8);
         verify(executions).findUnresolvedByStrategyInstance(7L);
+    }
+
+    @Test
+    void durablyEnqueuesEachProvenExchangeChildWithItsOwnQuantity() {
+        var round = round("OPEN", "OPEN", "CLOSED", "LONG", 11L);
+        var state = state("OPEN", new BigDecimal("2"), null, null);
+        prepare(round, state, List.of(), new BigDecimal("2"));
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setStrategyName("双向对冲");
+        when(strategies.selectById(4L)).thenReturn(strategy);
+        var symbol = new org.dromara.quant.market.domain.QuantSymbol();
+        symbol.setQuoteAsset("USDT");
+        when(symbols.selectOne(any())).thenReturn(symbol);
+        var first = new BigDecimal("0.8");
+        var second = new BigDecimal("1.2");
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), any()))
+            .thenReturn(new ProtectionOrderJournalService.ConfirmedProtectionFill(new BigDecimal("2"), BigDecimal.TEN,
+                Instant.now(), List.of(91L, 92L), first, java.util.Map.of(91L, first, 92L, second)));
+
+        service.reconcile(7L);
+
+        var order = inOrder(rounds, notifications, transactions);
+        order.verify(rounds).reconcileProtectionTriggeredLeg(51L, "LONG", 11L, "CLOSED", 8);
+        order.verify(notifications).notifyCloseByOrderDeferred(strategy, 3L, "BTCUSDT", "LONG", first,
+            new BigDecimal("100"), 91L, "USDT", null, state.getOpenedAt().toInstant(ZoneOffset.UTC), null,
+            "交易所保护单触发", "交易所保护子订单成交已核实", null);
+        order.verify(notifications).notifyCloseByOrderDeferred(strategy, 3L, "BTCUSDT", "LONG", second,
+            new BigDecimal("100"), 92L, "USDT", null, state.getOpenedAt().toInstant(ZoneOffset.UTC), null,
+            "交易所保护单触发", "交易所保护子订单成交已核实", null);
+        order.verify(transactions).commit(any());
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
@@ -182,6 +234,26 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
     }
 
     @Test
+    void privateHintRequiresMatchingChildCycleAndRemainingQuantityBeforeApplying() {
+        var round = round("OPEN", "OPEN", "OPEN", "LONG", 11L);
+        var state = state("OPEN", new BigDecimal("2"), null, null);
+        var snapshots = List.of(positionSnapshot("LONG", new BigDecimal("1.4")));
+        prepare(round, state, snapshots, new BigDecimal("0.6"));
+        when(rounds.findById(51L)).thenReturn(round);
+        when(execution.queryClosePositionsForRuntime(3L, "BTCUSDT")).thenReturn(snapshots);
+        var target = new org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.ProtectionWakeTarget(7L,51L,11L,"long-cycle");
+        var foreign = new org.dromara.quant.execution.PrivateReductionFillHint(3L, "LIVE","BTCUSDT","LONG",903L, Instant.now());
+        org.junit.jupiter.api.Assertions.assertFalse(service.reconcilePrivateChild(foreign,target));
+        verify(positions, never()).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        var ours = new org.dromara.quant.execution.PrivateReductionFillHint(3L, "LIVE","BTCUSDT","LONG",901L, Instant.now());
+        assertTrue(service.reconcilePrivateChild(ours,target));
+        verify(positions, times(1)).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        state.setPositionCycleKey("new-cycle");
+        assertTrue(service.reconcilePrivateChild(ours,target));
+        verify(positions, times(1)).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+    }
+
+    @Test
     void reconcilesPartialProtectionFillUsingCurrentExchangeRemainder() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
         QuantStrategyPositionState state = state("OPEN", new BigDecimal("2"), null, null);
@@ -191,8 +263,11 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         state.setPositionCycleKey("short-cycle");
         prepare(round, state, List.of(positionSnapshot("SHORT", new BigDecimal("1.4"))),
             new BigDecimal("0.6"));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionEvents", publisher);
 
         service.reconcile(7L);
+        verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 51L));
 
         verify(positions).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates).reconcileProtectionTriggeredClose(

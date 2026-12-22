@@ -2386,29 +2386,19 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                     notification.getId(), beforeSmtpMs,
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), notification.getRetryCount());
             }
-            notification.setStatus("SENT");
-            notification.setNextRetryAt(null);
-            notification.setOwnerToken(null);
-            notification.setLeaseUntil(null);
-            notification.setLastError(null);
-            notification.setSentAt(LocalDateTime.now());
-            notificationMapper.updateById(notification);
         } catch (RuntimeException ex) {
             int retry = (notification.getRetryCount() == null ? 0 : notification.getRetryCount()) + 1;
             boolean permanentlyFailed = retry >= 5;
-            notification.setRetryCount(retry);
-            notification.setStatus(permanentlyFailed ? "FAILED" : "RETRY");
-            notification.setOwnerToken(null);
-            notification.setLeaseUntil(null);
-            notification.setLastError(ex.getMessage());
-            if (permanentlyFailed) {
-                notification.setNextRetryAt(null);
-            } else {
-                long delaySeconds = Math.min(1800L, 30L * (1L << Math.min(retry - 1, 6)));
-                notification.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
-            }
+            LocalDateTime nextRetry = permanentlyFailed ? null : LocalDateTime.now().plusSeconds(
+                Math.min(1800L, 30L * (1L << Math.min(retry - 1, 6))));
             try {
-                if (notificationMapper.updateById(notification) == 1 && permanentlyFailed
+                int updated = notificationMapper.completeClaimedDelivery(notification.getId(), notification.getOwnerToken(),
+                    permanentlyFailed ? "FAILED" : "RETRY", retry, null, nextRetry, ex.getMessage());
+                if (updated != 1) {
+                    log.warn("通知投递失败时租约已失效，保留当前所有者状态 notificationId={}", notification.getId());
+                    return;
+                }
+                if (permanentlyFailed
                     && (notification.getEventKey() == null || !notification.getEventKey().startsWith("NOTIFICATION_FAILED:"))) {
                     send(notification.getCredentialId(), "量化交易通知连续投递失败",
                         "通知已达到最大重试次数并转为 FAILED。\\n"
@@ -2416,7 +2406,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                             + "渠道: " + notification.getChannel() + "\\n"
                             + "收件人: " + notification.getRecipient() + "\\n"
                             + "主题: " + notification.getSubject() + "\\n"
-                            + "最近错误: " + notification.getLastError(),
+                            + "最近错误: " + ex.getMessage(),
                         "NOTIFICATION_FAILED:" + notification.getId());
                 }
             } catch (RuntimeException dbEx) {
@@ -2424,6 +2414,15 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             }
             log.error("量化交易通知投递失败 notificationId={} channel={} recipient={} subject={} retry={} permanentlyFailed={}",
                 notification.getId(), notification.getChannel(), notification.getRecipient(), notification.getSubject(), retry, permanentlyFailed, ex);
+            return;
+        }
+        // SMTP acceptance or system publication already happened. A DB failure here is not a send failure.
+        try {
+            int updated = notificationMapper.completeClaimedDelivery(notification.getId(), notification.getOwnerToken(),
+                "SENT", notification.getRetryCount(), LocalDateTime.now(), null, null);
+            if (updated != 1) log.warn("通知已投递但租约已失效，保留当前所有者状态 notificationId={}", notification.getId());
+        } catch (RuntimeException dbEx) {
+            log.error("通知已投递但结果未能落库，可能重复投递 notificationId={}", notification.getId(), dbEx);
         }
     }
 

@@ -38,6 +38,8 @@ public class DualHedgeProtectionCoordinator {
     private final QuantStrategyHedgeCloseService hedgeCloseService;
     @org.springframework.beans.factory.annotation.Autowired
     private DualHedgePositionStateService hedgePositionStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub performanceHub;
 
     /**
      * 只核实已有交易所硬止损，不创建、不替换、不重发任何订单。
@@ -66,7 +68,8 @@ public class DualHedgeProtectionCoordinator {
             String runMode = credential == null ? null : credential.runMode();
             boolean confirmed = ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
                 && protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
-            positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
+            if (!positionStateService.updateHedgeProtectionRecoveryByCycle(
+                facts.stateId(), position.getId(), position.getProtectionCycleKey(), !confirmed)) return false;
             if (!confirmed && ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
                 tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
                     roundId, legKey, position.getSymbol(), "交易所未确认该持仓腿的硬止损保护单");
@@ -145,8 +148,8 @@ public class DualHedgeProtectionCoordinator {
                 return false;
             }
             ensureStepProtection(position.getCredentialId(), position, facts.state());
-            positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
-            return true;
+            return positionStateService.updateHedgeProtectionRecoveryByCycle(
+                facts.stateId(), position.getId(), position.getProtectionCycleKey(), false);
         } catch (RuntimeException ex) {
             boolean crossedBeforeSubmit = ex instanceof org.dromara.quant.protection.ProtectionOrderService.HardStopAlreadyCrossedException;
             if (exchangeProtectionApplicable && (crossedBeforeSubmit
@@ -184,8 +187,8 @@ public class DualHedgeProtectionCoordinator {
                         : "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";
                     tradeNotifications.notifyProtectionFailure(closePosition.getCredentialId(), closePosition.getId(),
                         roundId, legKey, closePosition.getSymbol(), reason);
-                    log.error("双向策略止损条件已触发，保护单无法再挂入，已创建统一平仓预留 roundId={} legKey={} positionId={} clientOrderId={} quantity={}",
-                        roundId, legKey, closePosition.getId(), clientOrderId, closeState.getPositionQty(), ex);
+                    log.warn("双向策略已越过硬止损线，统一平仓预留已创建，等待成交确认 roundId={} legKey={} positionId={} clientOrderId={} quantity={} crossedBeforeSubmit={}",
+                        roundId, legKey, closePosition.getId(), clientOrderId, closeState.getPositionQty(), crossedBeforeSubmit);
                     return false;
                 } catch (RuntimeException closeFailure) {
                     var originalState = facts.state();
@@ -201,11 +204,12 @@ public class DualHedgeProtectionCoordinator {
                     ex.addSuppressed(closeFailure);
                 }
             }
-            if (exchangeProtectionApplicable) {
+            boolean sameOpenCycle = positionStateService.updateHedgeProtectionRecoveryByCycle(
+                facts.stateId(), position.getId(), position.getProtectionCycleKey(), true);
+            if (sameOpenCycle && exchangeProtectionApplicable) {
                 tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
                     roundId, legKey, position.getSymbol(), ex.getMessage());
             }
-            positionStateService.updateProtectionRecoveryState(facts.stateId(), true, false);
             throw ex;
         }
     }
@@ -334,6 +338,14 @@ public class DualHedgeProtectionCoordinator {
         if (confirmedStep < step || positionStateService.confirmHedgeProtectionStep(state, step, triggerPrice) != 1) {
             throw new IllegalStateException("双向策略阶梯止损尚未得到持久化确认");
         }
+        if (performanceHub != null && (state.getConfirmedProtectionStep() == null || state.getConfirmedProtectionStep() < step)) {
+            var verified = positionStateService.findByInstance(state.getInstanceId(), state.getLegKey());
+            if (verified != null && java.util.Objects.equals(state.getPositionId(), verified.getPositionId())
+                && java.util.Objects.equals(state.getPositionCycleKey(), verified.getPositionCycleKey())
+                && verified.getConfirmedProtectionStep() != null && verified.getConfirmedProtectionStep() >= step) {
+                DualHedgeLadderTelemetry.publish(performanceHub, credentialId, position.getSymbol(), verified);
+            }
+        }
     }
 
     public ProtectionResult ensureBothHardStops(Long roundId, boolean live) {
@@ -354,7 +366,7 @@ public class DualHedgeProtectionCoordinator {
         } catch (RuntimeException ex) {
             tradeNotifications.notifyProtectionFailure(longPosition.getCredentialId(), longPosition.getId(),
                 roundId, "LONG", longPosition.getSymbol(), ex.getMessage());
-            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            positionStateService.updateHedgeProtectionRecoveryByCycle(longFacts.stateId(), longPosition.getId(), longPosition.getProtectionCycleKey(), true);
             throw ex;
         }
 
@@ -364,7 +376,7 @@ public class DualHedgeProtectionCoordinator {
         } catch (RuntimeException ex) {
             tradeNotifications.notifyProtectionFailure(longPosition.getCredentialId(), longPosition.getId(),
                 roundId, "SHORT", longPosition.getSymbol(), "SHORT 腿持仓无法解析: " + ex.getMessage());
-            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            positionStateService.updateHedgeProtectionRecoveryByCycle(longFacts.stateId(), longPosition.getId(), longPosition.getProtectionCycleKey(), true);
             throw ex;
         }
         QuantPosition shortPosition = shortFacts.position();
@@ -376,7 +388,7 @@ public class DualHedgeProtectionCoordinator {
         } catch (RuntimeException ex) {
             tradeNotifications.notifyProtectionFailure(shortPosition.getCredentialId(), shortPosition.getId(),
                 roundId, "SHORT", shortPosition.getSymbol(), ex.getMessage());
-            positionStateService.updateProtectionRecoveryState(shortFacts.stateId(), true, false);
+            positionStateService.updateHedgeProtectionRecoveryByCycle(shortFacts.stateId(), shortPosition.getId(), shortPosition.getProtectionCycleKey(), true);
             throw ex;
         }
 

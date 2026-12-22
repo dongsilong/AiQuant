@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
@@ -8,12 +9,17 @@ import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.spi.StrategyTradeNotificationCapability;
+import org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,7 +53,12 @@ public class DualHedgeProtectionCloseRecoveryService {
     private final StrategyRuntimeExecutionCapability executionService;
     private final StrategyProtectionCapability protectionService;
     private final QuantPositionMapper positionMapper;
+    private final StrategyTradeNotificationCapability notifications;
+    private final QuantStrategyMapper strategies;
+    private final QuantSymbolMapper symbols;
     private final TransactionTemplate transaction;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher protectionEvents;
 
     public DualHedgeProtectionCloseRecoveryService(
             QuantStrategyHedgeRoundService roundService,
@@ -58,6 +69,9 @@ public class DualHedgeProtectionCloseRecoveryService {
             StrategyRuntimeExecutionCapability executionService,
             StrategyProtectionCapability protectionService,
             QuantPositionMapper positionMapper,
+            StrategyTradeNotificationCapability notifications,
+            QuantStrategyMapper strategies,
+            QuantSymbolMapper symbols,
             PlatformTransactionManager transactionManager) {
         this.roundService = roundService;
         this.positionStateService = positionStateService;
@@ -67,6 +81,9 @@ public class DualHedgeProtectionCloseRecoveryService {
         this.executionService = executionService;
         this.protectionService = protectionService;
         this.positionMapper = positionMapper;
+        this.notifications = notifications;
+        this.strategies = strategies;
+        this.symbols = symbols;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -127,16 +144,46 @@ public class DualHedgeProtectionCloseRecoveryService {
             if (candidate == null) {
                 return;
             }
-            Boolean settled = transaction.execute(status -> apply(candidate));
-            if (Boolean.TRUE.equals(settled)) {
-                log.warn("双向策略已按保护子订单成交事实恢复持仓腿 instanceId={} roundId={} symbol={} legKey={} remainingQuantity={} protectionOrderIds={}",
-                    candidate.instanceId(), candidate.roundId(), candidate.symbol(), legKey,
-                    candidate.remainingQuantity(), candidate.protectionOrderIds());
-            }
+            commitVerified(candidate, round, legKey);
         } catch (RuntimeException ex) {
             log.warn("双向策略保护成交尚未满足安全恢复条件，保留原持仓及轮次状态 roundId={} legKey={}",
                 round.getId(), legKey, ex);
         }
+    }
+
+    private boolean commitVerified(Candidate candidate, QuantStrategyHedgeRound round, String legKey) {
+        Boolean settled = transaction.execute(status -> apply(candidate));
+        if (Boolean.TRUE.equals(settled)) {
+            log.warn("双向策略已按保护子订单成交事实恢复持仓腿 instanceId={} roundId={} symbol={} legKey={} remainingQuantity={} protectionOrderIds={}",
+                candidate.instanceId(), candidate.roundId(), candidate.symbol(), legKey,
+                candidate.remainingQuantity(), candidate.fill().orderIds());
+            if (protectionEvents != null && candidate.remainingQuantity().signum() > 0) {
+                protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(
+                    candidate.instanceId(), candidate.roundId()));
+            }
+        }
+        return Boolean.TRUE.equals(settled);
+    }
+
+    /** Do not apply the generic candidate unless the exact private child belongs to this verified cycle. */
+    boolean reconcilePrivateChild(org.dromara.quant.execution.PrivateReductionFillHint hint,
+            org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.ProtectionWakeTarget target) {
+        var round = roundService.findById(target.roundId());
+        if (round == null || !target.instanceId().equals(round.getInstanceId())
+            || !hint.credentialId().equals(round.getCredentialId()) || !hint.symbol().equals(round.getSymbol())
+            || !ROUND_STATUSES.contains(round.getStatus())
+            || !target.positionId().equals("LONG".equals(hint.leg()) ? round.getLongPositionId() : round.getShortPositionId())) return true;
+        var state = positionStateService.findByInstance(target.instanceId(), hint.leg());
+        if (state == null || !target.positionId().equals(state.getPositionId()) || !target.cycleKey().equals(state.getPositionCycleKey())
+            || state.getOpenedAt() == null || state.getOpenedAt().toInstant(ZoneOffset.UTC).isAfter(hint.at())) return true;
+        var credential = executionService.requireRuntimeCredential(hint.credentialId());
+        if (credential == null || !hint.mode().equalsIgnoreCase(credential.runMode())) return true;
+        var snapshots = executionService.queryClosePositionsForRuntime(hint.credentialId(), hint.symbol());
+        if (snapshots == null) return false;
+        var candidate = inspect(round, hint.leg(), snapshots);
+        return candidate != null && target.cycleKey().equals(candidate.cycleKey())
+            && target.positionId().equals(candidate.positionId()) && candidate.fill().orderIds().contains(hint.orderId())
+            && commitVerified(candidate, round, hint.leg());
     }
 
     private Candidate inspect(QuantStrategyHedgeRound round, String legKey,
@@ -269,7 +316,8 @@ public class DualHedgeProtectionCloseRecoveryService {
             state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
             state.getPendingAction(),
             state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
-            fill.orderIds(), fill.firstTakeProfitQuantity());
+            fill, state.getOpenedAt(), state.getEntryPrice() != null && state.getEntryPrice().signum() > 0
+                ? state.getEntryPrice() : position.getEntryPrice());
     }
 
     private boolean hasAllocatedLocalTakeProfit(QuantStrategyHedgeRound round, String legKey,
@@ -353,12 +401,12 @@ public class DualHedgeProtectionCloseRecoveryService {
             throw new IllegalStateException("保护成交恢复无法原子终止未派发的本地平仓预留");
         }
 
-        if (candidate.firstTakeProfitQuantity().signum() > 0) {
+        if (candidate.fill().firstTakeProfitQuantity().signum() > 0) {
             hedgePositionStateService.reconcileProtectionTriggeredClose(
                 candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
                 state.getStatus(), state.getPositionQty(), state.getVersion(), state.getPendingAction(),
                 state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), candidate.remainingQuantity(),
-                candidate.firstTakeProfitQuantity());
+                candidate.fill().firstTakeProfitQuantity());
         } else {
             hedgePositionStateService.reconcileProtectionTriggeredClose(
                 candidate.instanceId(), candidate.legKey(), candidate.positionId(), candidate.cycleKey(),
@@ -368,7 +416,46 @@ public class DualHedgeProtectionCloseRecoveryService {
         roundService.reconcileProtectionTriggeredLeg(
             candidate.roundId(), candidate.legKey(), candidate.positionId(),
             candidate.remainingQuantity().signum() == 0 ? "CLOSED" : "OPEN", round.getVersion());
+        enqueueProtectionCloseNotifications(candidate, state);
         return true;
+    }
+
+    private void enqueueProtectionCloseNotifications(Candidate candidate, QuantStrategyPositionState state) {
+        if (candidate.fill().executedQuantitiesByOrder().isEmpty()) {
+            return;
+        }
+        if (candidate.entryPrice() == null || candidate.entryPrice().signum() <= 0) {
+            log.error("保护子订单平仓通知缺少开仓价 roundId={} legKey={}", candidate.roundId(), candidate.legKey());
+            return;
+        }
+        try {
+            var strategy = strategies.selectById(candidate.strategyId());
+            var symbol = symbols.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, candidate.symbol().toUpperCase(java.util.Locale.ROOT)));
+            String quoteAsset = symbol == null ? null : symbol.getQuoteAsset();
+            enqueueProtectionChildren(candidate, state, strategy, quoteAsset);
+        } catch (RuntimeException ex) {
+            log.error("保护子订单平仓通知读取元数据失败，不阻断持仓结算 roundId={} legKey={}",
+                candidate.roundId(), candidate.legKey(), ex);
+        }
+    }
+
+    private void enqueueProtectionChildren(Candidate candidate, QuantStrategyPositionState state,
+            org.dromara.quant.strategy.domain.QuantStrategy strategy, String quoteAsset) {
+        // The proof is cumulative; the existing close outbox deduplicates each exact exchange child.
+        for (Long orderId : candidate.fill().orderIds()) {
+            BigDecimal executed = candidate.fill().executedQuantitiesByOrder().get(orderId);
+            if (executed == null || executed.signum() <= 0) {
+                continue;
+            }
+            try {
+                notifications.notifyCloseByOrderDeferred(strategy, candidate.credentialId(), candidate.symbol(), candidate.legKey(),
+                    executed, candidate.entryPrice(), orderId, quoteAsset, state.getMaximumReturnRate(),
+                    candidate.openedAt().toInstant(ZoneOffset.UTC), null, "交易所保护单触发", "交易所保护子订单成交已核实", null);
+            } catch (RuntimeException ex) {
+                log.error("保护子订单平仓通知入队失败，不阻断持仓结算 roundId={} orderId={}", candidate.roundId(), orderId, ex);
+            }
+        }
     }
 
     private static long number(Object value) {
@@ -451,6 +538,6 @@ public class DualHedgeProtectionCloseRecoveryService {
                              String symbol, String legKey, Long positionId, String cycleKey,
                              Integer stateVersion, String stateStatus, BigDecimal statePositionQty,
                              BigDecimal localPositionQty, String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
-                             BigDecimal remainingQuantity, List<Long> protectionOrderIds, BigDecimal firstTakeProfitQuantity) {
+                             BigDecimal remainingQuantity, ConfirmedProtectionFill fill, LocalDateTime openedAt, BigDecimal entryPrice) {
     }
 }

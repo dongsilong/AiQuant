@@ -18,13 +18,11 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
 import java.util.LinkedHashMap;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -35,6 +33,25 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class DualHedgeEntryRoundFactory {
+    public enum EntryBlock { SNAPSHOT_SKEW, ZERO_QTY, BELOW_MIN_QTY, ABOVE_MAX_QTY, BELOW_MIN_NOTIONAL }
+
+    public static final class EntryBlocked extends IllegalStateException {
+        private final EntryBlock reason;
+        EntryBlocked(EntryBlock reason, String detail) { super(detail); this.reason = reason; }
+        public EntryBlock reason() { return reason; }
+    }
+
+    static void requireMarketQuantity(BigDecimal qty, BigDecimal price, BigDecimal min,
+                                      BigDecimal max, BigDecimal minNotional) {
+        BigDecimal notional = qty.multiply(price);
+        EntryBlock reason = qty.signum() <= 0 ? EntryBlock.ZERO_QTY
+            : min != null && min.signum() > 0 && qty.compareTo(min) < 0 ? EntryBlock.BELOW_MIN_QTY
+            : max != null && max.signum() > 0 && qty.compareTo(max) > 0 ? EntryBlock.ABOVE_MAX_QTY
+            : notional.compareTo(minNotional) < 0 ? EntryBlock.BELOW_MIN_NOTIONAL : null;
+        if (reason != null) throw new EntryBlocked(reason, "qty=" + qty + " markPrice=" + price
+            + " minQty=" + min + " maxQty=" + max + " notional=" + notional + " minNotional=" + minNotional);
+    }
+
     private static final int SNAPSHOT_SCALE = 16;
 
     private final QuantProperties properties;
@@ -48,6 +65,13 @@ public class DualHedgeEntryRoundFactory {
                                           RuntimeTradingPreparationSnapshot prepared,
                                           DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
                                           long computeEpoch, Map<String, Object> params) {
+        return create(strategy, instance, strategySymbol, prepared, evaluatedSnapshot, computeEpoch, params, null);
+    }
+
+    public QuantStrategyHedgeRound create(StrategyRuntimeDefinitionSnapshot strategy, StrategyRuntimeInstanceSnapshot instance,
+                                          QuantStrategySymbol strategySymbol, RuntimeTradingPreparationSnapshot prepared,
+                                          DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
+                                          long computeEpoch, Map<String, Object> params, Long expiredOriginalId) {
         if (computeEpoch <= 0 || strategy == null || strategy.id() == null
             || !DualHedgeSlopeSignalEvaluator.CODE.equals(strategy.pluginCode())
             || instance == null || instance.id() == null
@@ -61,7 +85,8 @@ public class DualHedgeEntryRoundFactory {
         }
 
         var snapshot = evaluatedSnapshot.snapshot();
-        var evaluation = evaluatedSnapshot.evaluation();
+        var evaluation = expiredOriginalId == null ? evaluatedSnapshot.evaluation()
+            : DualHedgeSlopeSignalEvaluator.evaluateLive(snapshot, params).orElse(null);
         if (snapshot == null || evaluation == null || snapshot.symbol() == null || snapshot.symbol().isBlank()
             || !"15m".equalsIgnoreCase(snapshot.interval()) || snapshot.klineOpenTime() == null
             || snapshot.markPrice() == null || snapshot.markPrice().signum() <= 0
@@ -98,7 +123,9 @@ public class DualHedgeEntryRoundFactory {
         long snapshotSkewNanos = Math.abs(balanceView.snapshotAtNanos() - positionView.snapshotAtNanos());
         if (balanceView.snapshotAtNanos() > capturedAtNanos || positionView.snapshotAtNanos() > capturedAtNanos
             || maxSnapshotSkewNanos <= 0L || snapshotSkewNanos > maxSnapshotSkewNanos) {
-            throw new IllegalStateException("双向策略余额与持仓快照采样时间偏差超过余额快照有效窗口，拒绝创建入场轮次");
+            throw new EntryBlocked(EntryBlock.SNAPSHOT_SKEW, "snapshotSkewMs="
+                + TimeUnit.NANOSECONDS.toMillis(snapshotSkewNanos) + " maxSkewMs="
+                + TimeUnit.NANOSECONDS.toMillis(maxSnapshotSkewNanos));
         }
         long expiresAtNanos = Math.min(balance.expiresAtNanos(), Math.min(
             positionView.snapshotAtNanos() + TimeUnit.SECONDS.toNanos(90), prepared.expiresAtNanos()));
@@ -121,18 +148,8 @@ public class DualHedgeEntryRoundFactory {
         String symbol = snapshot.symbol().trim().toUpperCase(java.util.Locale.ROOT);
         LocalDateTime klineOpenTime = LocalDateTime.ofInstant(snapshot.klineOpenTime(), ZoneOffset.UTC);
         String identity = instance.id() + ":" + instance.credentialId() + ":" + symbol + ":" + snapshot.klineOpenTime();
-        String roundKey = UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
-        String longIdempotencyKey = "DHL" + UUID.nameUUIDFromBytes(
-            (roundKey + ":LONG:OPEN").getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
-        String shortIdempotencyKey = "DHS" + UUID.nameUUIDFromBytes(
-            (roundKey + ":SHORT:OPEN").getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
-
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
-        round.setHedgeRoundKey(roundKey);
-        round.setLongIdempotencyKey(longIdempotencyKey);
-        round.setShortIdempotencyKey(shortIdempotencyKey);
-        round.setLongClientOrderId(longIdempotencyKey);
-        round.setShortClientOrderId(shortIdempotencyKey);
+        QuantStrategyHedgeRoundService.assignSignalKeys(round, identity);
         round.setStrategyId(strategy.id());
         round.setInstanceId(instance.id());
         round.setCredentialId(instance.credentialId());
@@ -150,14 +167,8 @@ public class DualHedgeEntryRoundFactory {
         }
         BigDecimal legQuantity = notionalPerLeg.divide(snapshot.markPrice().multiply(marketStep), 0, RoundingMode.DOWN)
             .multiply(marketStep);
-        if (legQuantity.signum() <= 0
-            || (prepared.rule().marketMinQuantity() != null && prepared.rule().marketMinQuantity().signum() > 0
-                && legQuantity.compareTo(prepared.rule().marketMinQuantity()) < 0)
-            || (prepared.rule().marketMaxQuantity() != null && prepared.rule().marketMaxQuantity().signum() > 0
-                && legQuantity.compareTo(prepared.rule().marketMaxQuantity()) > 0)
-            || legQuantity.multiply(snapshot.markPrice()).compareTo(prepared.rule().minNotional()) < 0) {
-            throw new IllegalStateException("双向策略按市价数量步进规范化后不满足交易所数量或最小名义金额规则");
-        }
+        requireMarketQuantity(legQuantity, snapshot.markPrice(), prepared.rule().marketMinQuantity(),
+            prepared.rule().marketMaxQuantity(), prepared.rule().minNotional());
         Map<String, Object> snapshotParams = new LinkedHashMap<>(params == null ? Map.of() : params);
         snapshotParams.put("_executionSnapshot", Map.of(
             "marginMode", normalizedMarginMode(strategySymbol.getMarginMode()),
@@ -194,7 +205,11 @@ public class DualHedgeEntryRoundFactory {
         if (!isMarketSnapshotFresh(snapshot)) {
             throw new IllegalStateException("双向策略创建入场轮次期间MARK行情超过允许年龄，拒绝保存轮次");
         }
-        return roundService.createNewSignal(round);
+        if (expiredOriginalId == null) return roundService.createNewSignal(round);
+        return roundService.createAfterUnsentExpiry(expiredOriginalId, round, snapshot.markReceivedAt(), () ->
+            System.nanoTime() < entryContext.expiresAtNanos() && isMarketSnapshotFresh(snapshot)
+                && java.time.Instant.now().isBefore(snapshot.klineOpenTime().plusSeconds(900)));
+
     }
 
     private boolean isMarketSnapshotFresh(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {

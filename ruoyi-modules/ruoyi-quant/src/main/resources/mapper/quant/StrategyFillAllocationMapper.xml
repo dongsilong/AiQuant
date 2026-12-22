@@ -222,4 +222,39 @@ FROM (
        AND MIN(j.trade_time)>local_close.local_last_trade
 ) proven
 ]]></select>
+    <!-- Only the exact key persisted after exchange algo/child verification is eligible. Never infer ownership
+         from symbol, equal quantity, absent local rows, or an empty exchange position. -->
+    <select id="findFullNativeCloseForReplay" resultType="org.dromara.quant.order.domain.QuantOrder" timeout="3"><![CDATA[
+SELECT q.*
+FROM quant_protection_order p
+JOIN quant_order q ON q.credential_id=p.credential_id AND q.symbol=p.symbol
+ AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+WHERE p.credential_id=#{s.credentialId} AND p.strategy_id=#{s.strategyId}
+ AND p.strategy_instance_id=#{s.instanceId} AND p.symbol=#{s.symbol}
+ AND p.position_id=#{s.positionId} AND p.position_cycle_key=#{s.cycleKey} AND p.position_side=#{s.leg}
+ AND p.protection_type='HARD_STOP' AND p.order_type='STOP_MARKET' AND p.status='FINISHED'
+ AND p.exchange_order_id>0 AND p.client_order_id<>'' AND p.quantity=#{s.quantity} AND p.executed_quantity=p.quantity
+ AND NOT EXISTS (SELECT 1 FROM quant_order other WHERE other.credential_id=p.credential_id AND other.symbol=p.symbol
+       AND other.exchange_order_id<>q.exchange_order_id
+       AND other.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',other.exchange_order_id))
+ AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=p.credential_id AND c.run_mode IN ('TESTNET','LIVE'))
+ AND q.strategy_id=p.strategy_id AND q.strategy_instance_id=p.strategy_instance_id
+ AND q.status='FILLED' AND q.order_type='MARKET'
+ AND q.exchange_order_id>0 AND q.client_order_id<>'' AND q.client_order_id<>#{s.localClientOrderId}
+ AND q.exchange_created_at>=#{s.openedAt}
+ AND q.original_quantity=p.quantity AND q.executed_quantity=p.quantity
+ AND q.side=CASE WHEN p.position_side='LONG' THEN 'SELL' WHEN p.position_side='SHORT' THEN 'BUY' END
+ AND (q.position_side=p.position_side OR (q.position_side='BOTH' AND q.reduce_only=1))
+ AND (q.close_position=0 OR q.close_position IS NULL)
+ AND (SELECT SUM(a.allocated_qty) FROM quant_strategy_fill_allocation a
+      WHERE a.credential_id=p.credential_id AND a.strategy_id=p.strategy_id
+       AND a.strategy_instance_id=p.strategy_instance_id AND a.symbol=p.symbol
+       AND a.position_side=p.position_side AND a.position_cycle_key=p.position_cycle_key AND a.fill_role='OPEN')=p.quantity
+ AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_allocation a
+      WHERE a.credential_id=p.credential_id AND a.strategy_id=p.strategy_id AND a.strategy_instance_id=p.strategy_instance_id
+       AND a.symbol=p.symbol AND a.position_side=p.position_side AND a.position_cycle_key=p.position_cycle_key
+       AND (a.fill_role IS NULL OR a.fill_role NOT IN ('OPEN','CLOSE') OR a.allocated_qty IS NULL OR a.allocated_qty<=0
+            OR (a.fill_role='CLOSE' AND (a.exchange_order_id IS NULL OR a.exchange_order_id<>q.exchange_order_id))))
+ORDER BY p.id LIMIT 2 FOR UPDATE
+]]></select>
 </mapper>

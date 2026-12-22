@@ -136,14 +136,18 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
                 throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝预留");
             }
             requireDispatchCredential(round, expectedCredentialRuntimeVersion);
-            if (discardExpiredSignal(round, credential.runMode())) {
-                return;
-            }
+            Instant reserveCutoff = executionService.openSignalExpiryCutoffForRuntime(credential.runMode());
+            if (discardExpiredSignalAt(round, reserveCutoff)) return;
+            Long initialBudgetMs = reserveCutoff == null ? null : java.time.Duration.between(reserveCutoff,
+                round.getSignalEventTime().toInstant(ZoneOffset.UTC)).toMillis();
+            long reserveStarted = System.nanoTime();
+            boolean reserveCommitted = false;
             try {
                 openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
                     longCommand, quantity.multiply(round.getReferencePrice()),
                     shortCommand, quantity.multiply(round.getReferencePrice()),
                     positionView.positions(), balance, preparation);
+                reserveCommitted = true;
             } catch (OpenCapacityService.CapacityBlockedException ex) {
                 if (!ex.signalInvalid()) {
                     throw ex;
@@ -155,6 +159,13 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
                 log.warn("双向策略开仓信号因持仓互斥或不可恢复风控拒绝已终止 instanceId={} roundId={} symbol={} reason={}",
                     round.getInstanceId(), round.getId(), round.getSymbol(), ex.getMessage());
                 return;
+            } finally {
+                long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - reserveStarted);
+                if (elapsed >= 250 || (initialBudgetMs != null && elapsed >= initialBudgetMs)) {
+                    log.info("双向共同预留耗时 instanceId={} roundId={} committed={} reserveTxMs={} startBudgetMs={} endBudgetEstimateMs={}",
+                        round.getInstanceId(), round.getId(), reserveCommitted, elapsed, initialBudgetMs,
+                        initialBudgetMs == null ? null : initialBudgetMs - elapsed);
+                }
             }
             round = roundService.findById(round.getId());
             if (round == null || !"OPENING".equals(round.getStatus())) {
@@ -176,17 +187,16 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
         }
         boolean longFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
             "LONG", round.getLongIdempotencyKey(), null);
-        boolean shortFilled = false;
-        try {
-            if (!discardExpiredSignal(round, credential.runMode())) {
-                shortFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
-                    "SHORT", round.getShortIdempotencyKey(), null);
-                discardExpiredSignal(round, credential.runMode());
+        if (longFilled) {
+            publishFilled(round, true);
+        }
+        if (!discardExpiredSignal(round, credential.runMode())) {
+            boolean shortFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
+                "SHORT", round.getShortIdempotencyKey(), null);
+            if (shortFilled) {
+                publishFilled(round, true);
             }
-        } finally {
-            if (longFilled || shortFilled) {
-                publishFilled(round, false);
-            }
+            discardExpiredSignal(round, credential.runMode());
         }
     }
 
@@ -231,13 +241,16 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
     }
 
     private boolean discardExpiredSignal(QuantStrategyHedgeRound round, String runMode) {
-        var cutoff = executionService.openSignalExpiryCutoffForRuntime(runMode);
+        return discardExpiredSignalAt(round, executionService.openSignalExpiryCutoffForRuntime(runMode));
+    }
+
+    private boolean discardExpiredSignalAt(QuantStrategyHedgeRound round, Instant cutoff) {
         if (cutoff == null || round.getSignalEventTime() == null
             || round.getSignalEventTime().toInstant(ZoneOffset.UTC).isAfter(cutoff)) {
             return false;
         }
         if ("SIGNAL_READY".equals(round.getStatus())) {
-            if (roundService.abortSignalReady(round.getId())) {
+            if (roundService.abortExpiredSignalReady(round.getId(), cutoff)) {
                 log.info("双向开仓信号已过期，未创建预留 instanceId={} roundId={}", round.getInstanceId(), round.getId());
             }
         } else {
@@ -464,17 +477,8 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
         String targetStatus = "FAILED".equals(executionStatus) ? "FAILED"
             : "UNKNOWN".equals(executionStatus) ? "UNKNOWN" : null;
         if ("FAILED".equals(targetStatus)) {
-            try {
-                if (!openingCoordinator.clearFailedUnsentOpenPending(round.getInstanceId(), positionSide, execution)) {
-                    log.warn("双向策略开仓执行账本虽为FAILED，但无法确认对应待开仓状态可安全清理 instanceId={} legKey={} idempotencyKey={}",
-                        round.getInstanceId(), positionSide, idempotencyKey);
-                    return;
-                }
-            } catch (RuntimeException ex) {
-                log.warn("双向策略未发送开仓状态清理失败，继续保留恢复阻断 instanceId={} legKey={} idempotencyKey={}",
-                    round.getInstanceId(), positionSide, idempotencyKey, ex);
-                return;
-            }
+            openingCoordinator.reconcileTerminalOpenFacts(round.getId());
+            return;
         }
         if (targetStatus != null && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
             roundService.updateLegStatus(round.getId(), positionSide, targetStatus, current.getVersion());

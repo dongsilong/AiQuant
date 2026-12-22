@@ -67,6 +67,25 @@ public class QuantStrategyHedgeRoundService {
         public String getStatus() { return status; }
     }
 
+    static final String UNSENT_EXPIRY = "原始开仓信号已过期，确认该预留未向交易所发送";
+
+    static void assignSignalKeys(QuantStrategyHedgeRound round, String identity) {
+        String key = stableKey(identity);
+        String longKey = "DHL" + stableKey(key + ":LONG:OPEN").replace("-", "");
+        String shortKey = "DHS" + stableKey(key + ":SHORT:OPEN").replace("-", "");
+        round.setHedgeRoundKey(key);
+        round.setLongIdempotencyKey(longKey);
+        round.setShortIdempotencyKey(shortKey);
+        round.setLongClientOrderId(longKey);
+        round.setShortClientOrderId(shortKey);
+    }
+
+    private static String stableKey(String identity) {
+        return java.util.UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    public static final class RecheckExpired extends IllegalStateException { }
+
     private record Creation(QuantStrategyHedgeRound round, boolean created) {}
 
     private static final Set<String> ROUND_STATUSES = Set.of(
@@ -165,6 +184,45 @@ public class QuantStrategyHedgeRoundService {
     }
 
     private Creation persist(QuantStrategyHedgeRound round) {
+        if (round != null && (round.getExpiryRecheckAfterUtc() != null
+            || (round.getSignalAttempt() != null && round.getSignalAttempt() != 0))) {
+            throw new IllegalArgumentException("正常信号不能指定复评次数或过期证明");
+        }
+        return insertOrFind(round);
+    }
+
+    /** The original row is the cross-node mutex. Never reopen it or reuse its order identities. */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound createAfterUnsentExpiry(Long originalId, QuantStrategyHedgeRound fresh,
+            java.time.Instant receivedAt, java.util.function.BooleanSupplier stillFresh) {
+        QuantStrategyHedgeRound old = findByIdForUpdate(originalId);
+        if (old == null || fresh == null || !sameCreationIdentity(old, fresh)
+            || !Integer.valueOf(0).equals(old.getSignalAttempt()) || !"ABORTED".equals(old.getStatus())
+            || old.getExpiryRecheckAfterUtc() == null || old.getSignalEventTime() == null
+            || fresh.getSignalAttempt() != null || fresh.getExpiryRecheckAfterUtc() != null
+            || old.getLongOrderId() != null || old.getShortOrderId() != null
+            || old.getLongPositionId() != null || old.getShortPositionId() != null) {
+            throw new RoundConflictException(originalId);
+        }
+        if (fresh.getSignalEventTime() == null || !fresh.getSignalEventTime().isAfter(old.getSignalEventTime())
+            || receivedAt == null || !receivedAt.isAfter(old.getExpiryRecheckAfterUtc().toInstant(java.time.ZoneOffset.UTC))
+            || !fresh.getSignalEventTime().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).isAfter(old.getExpiryRecheckAfterUtc())
+            || !fresh.getSignalEventTime().isBefore(old.getEntryKlineOpenTime().plusMinutes(15))
+            || stillFresh == null || !stillFresh.getAsBoolean()) throw new RecheckExpired();
+        assignSignalKeys(fresh, old.getHedgeRoundKey() + ":EXPIRY_RECHECK:1");
+        fresh.setSignalAttempt(1);
+        QuantStrategyHedgeRound previous = mapper.selectByHedgeRoundKeyForUpdate(fresh.getHedgeRoundKey());
+        if (previous != null) throw new ExistingSignalException(requireSameSignal(previous, fresh).round());
+        if (!mapper.verifiesUnsentExpiry(old, UNSENT_EXPIRY)) throw new ExistingSignalException(old);
+        if (!stillFresh.getAsBoolean()) throw new RecheckExpired();
+        Creation result = insertOrFind(fresh);
+        if (!result.created()) throw new ExistingSignalException(result.round());
+        // A blocked INSERT can also outlive this market event. Roll back rather than publish a stale attempt.
+        if (!stillFresh.getAsBoolean()) throw new RecheckExpired();
+        return result.round();
+    }
+
+    private Creation insertOrFind(QuantStrategyHedgeRound round) {
         if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
             || round.getStrategyId() == null || round.getInstanceId() == null || round.getCredentialId() == null
             || round.getSymbol() == null || round.getSymbol().isBlank()
@@ -258,6 +316,14 @@ public class QuantStrategyHedgeRoundService {
             return false;
         }
         return mapper.abortSignalReady(roundId, round.getVersion(), LocalDateTime.now()) == 1;
+    }
+
+    /** Only the observed market-time expiry path may certify a never-reserved signal. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abortExpiredSignalReady(Long id, java.time.Instant cutoff) {
+        return id != null && cutoff != null && mapper.abortExpiredSignalReady(id,
+            LocalDateTime.ofInstant(cutoff, java.time.ZoneOffset.UTC), LocalDateTime.now(java.time.ZoneOffset.UTC),
+            LocalDateTime.now()) == 1;
     }
 
     /**
@@ -395,5 +461,27 @@ public class QuantStrategyHedgeRoundService {
         if (updated != 1) {
             throw new RoundConflictException(roundId);
         }
+    }
+
+    boolean hasZeroFillProof(QuantStrategyHedgeRound round, String leg, String key, String cycle,
+                             boolean verifiedAbsent, boolean neverDispatched) {
+        return mapper.exactZeroFillProof(round, leg, key, cycle, verifiedAbsent, neverDispatched);
+    }
+
+    void projectFailedOpenLeg(QuantStrategyHedgeRound round, String leg) {
+        if (mapper.projectFailedOpenLeg(round.getId(), round.getVersion(), leg, LocalDateTime.now()) != 1) throw new RoundConflictException(round.getId());
+    }
+
+    boolean hasSettledCycle(QuantStrategyHedgeRound round, String leg, Long order, Long position, String key) {
+        return order != null && position != null && key != null && mapper.exactSettledCycle(round, leg, order, position, key);
+    }
+
+    boolean finishVerifiedTerminal(QuantStrategyHedgeRound round, String target) {
+        if (mapper.finishVerifiedTerminal(round, target, LocalDateTime.now()) != 1) return false;
+        if ("ABORTED".equals(target)) {
+            // This runs in the same transaction as terminalization, never as a historical backfill.
+            mapper.stampExpiredUnsentPair(round, UNSENT_EXPIRY, LocalDateTime.now(java.time.ZoneOffset.UTC));
+        }
+        return true;
     }
 }
