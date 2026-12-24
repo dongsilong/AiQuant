@@ -7,20 +7,31 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * LIVE permission defaults on; independent operational and data safety gates remain mandatory.
+ * LIVE、策略运行时和历史 PAPER 能力默认关闭；显式配置可独立覆盖。
  */
 @Tag("dev")
 class QuantLiveDefaultsTest {
     @Test
-    void globalLivePermissionIsOnByDefault() {
+    void liveRuntimeAndPaperAreDisabledByDefault() {
         var config = new QuantProperties();
-        assertTrue(config.getLive().isEnabled());
+        assertFalse(config.getLive().isEnabled());
+        assertFalse(config.getRuntime().isEnabled());
+        assertFalse(config.getPaper().isEnabled());
     }
 
     @Test
-    void explicitOperatorOverrideCanDisableLive() {
+    void explicitOverridesCanEnableCapabilitiesIndependently() {
         var config = new QuantProperties();
-        config.getLive().setEnabled(false);
-        assertFalse(config.getLive().isEnabled());
+        config.getLive().setEnabled(true);
+        assertTrue(config.getLive().isEnabled());
+        assertFalse(config.getRuntime().isEnabled());
+        assertFalse(config.getPaper().isEnabled());
+
+        config.getRuntime().setEnabled(true);
+        assertTrue(config.getRuntime().isEnabled());
+        assertFalse(config.getPaper().isEnabled());
+
+        config.getPaper().setEnabled(true);
+        assertTrue(config.getPaper().isEnabled());
     }
 }

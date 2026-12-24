@@ -48,7 +48,7 @@ class MySqlLiveCapacityRaceTest {
         bean.setDataSource(ds);
         bean.setConfiguration(config);
         var mapper = new SqlSessionTemplate(java.util.Objects.requireNonNull(bean.getObject())).getMapper(OpenCapacityMapper.class);
-        return new OpenCapacityService(mapper, new DataSourceTransactionManager(ds), risk);
+        return new OpenCapacityService(mapper, new DataSourceTransactionManager(ds), risk, java.util.List.of());
     }
 
     @Test
@@ -74,13 +74,15 @@ class MySqlLiveCapacityRaceTest {
         try {
             jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT) ENGINE=InnoDB");
-            jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT) ENGINE=InnoDB");
+            jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-                "DATETIME, pending_action VARCHAR(32)) ENGINE=InnoDB");
+                "DATETIME, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1), " +
+                "leg_key VARCHAR(8) DEFAULT 'SINGLE', position_id BIGINT, position_cycle_key VARCHAR(36)) ENGINE=InnoDB");
+            jdbc.execute("CREATE TABLE quant_strategy_hedge_round (id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), long_idempotency_key VARCHAR(160), short_idempotency_key VARCHAR(160), long_leg_status VARCHAR(32), short_leg_status VARCHAR(32), long_position_id BIGINT, short_position_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR" +
                 "(32)) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
@@ -88,7 +90,7 @@ class MySqlLiveCapacityRaceTest {
                 "idempotency_key)) ENGINE=InnoDB");
             jdbc.update("INSERT INTO quant_credential VALUES (1)");
             jdbc.update("INSERT INTO quant_risk_config VALUES (1,1)");
-            jdbc.update("INSERT INTO quant_strategy VALUES (10,1)");
+            jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,1)");
 
             var risk = mock(RiskDecisionService.class);
             var first = service(dsA, risk);

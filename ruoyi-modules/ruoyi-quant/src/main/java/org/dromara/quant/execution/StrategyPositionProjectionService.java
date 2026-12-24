@@ -68,18 +68,16 @@ public class StrategyPositionProjectionService {
      */
     public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade, StrategyPositionAccounting.PositionSide positionSide,
                         StrategyPositionAccounting.Role verifiedRole) {
-        if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly())) {
+        if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || positionSide == null || trade.positionSide() == null || !positionSide.name().equalsIgnoreCase(trade.positionSide()) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly())) {
             throw new IllegalStateException("Unverified strategy order, position side or OPEN/CLOSE origin");
         }
-        // Commission amounts are not fungible across assets (USDT/BNB/etc).
-        // Refuse unknown fees and mixed-asset positions rather than converting
-        // them at an unverified FX rate or silently aggregating currencies.
+        // The immutable fill event retains the exact fee and asset. Inventory
+        // can aggregate fees only while every observed fee uses the same asset.
+        // MIXED means the scalar inventory summary is intentionally unavailable.
         String feeAsset = trade.commissionAsset() == null ? "" : trade.commissionAsset().toUpperCase(Locale.ROOT);
         if (!feeAsset.matches("[A-Z0-9]{2,20}")) {
             throw new IllegalStateException("Missing authenticated Binance commission asset");
         }
-        var fact = new StrategyPositionAccounting.Fill(positionSide, verifiedRole, trade.side().toUpperCase(Locale.ROOT), trade.quantity(), trade.price(), trade.commission(),
-            trade.realizedPnl());
         String symbol = trade.symbol().toUpperCase(Locale.ROOT);
         long strategyId = verifiedOrder.getStrategyId();
         long instanceId = verifiedOrder.getStrategyInstanceId();
@@ -110,11 +108,16 @@ public class StrategyPositionProjectionService {
                 throw new IllegalStateException("Unordered historical fill; reconstruct from verified history first");
             }
             Object originalAsset = row.get("commission_asset");
-            if (originalAsset != null && !feeAsset.equals(originalAsset)) {
-                throw new IllegalStateException("Mixed commission assets require separate financial ledgers");
-            }
-            var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"), decimal(row, "realized_pnl"), decimal(row, "commissions"
-            ), asLong(row, "cycle_number"));
+            boolean hasPriorFill = row.get("last_trade_id") != null;
+            boolean mixedFees = "MIXED".equals(originalAsset)
+                || originalAsset == null && hasPriorFill
+                || originalAsset != null && !feeAsset.equals(originalAsset);
+            String inventoryFeeAsset = mixedFees ? "MIXED" : feeAsset;
+            BigDecimal inventoryFee = mixedFees ? BigDecimal.ZERO : trade.commission();
+            var fact = new StrategyPositionAccounting.Fill(positionSide, verifiedRole, trade.side().toUpperCase(Locale.ROOT),
+                trade.quantity(), trade.price(), inventoryFee, trade.realizedPnl());
+            var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"),
+                decimal(row, "realized_pnl"), decimal(row, "commissions"), asLong(row, "cycle_number"));
             var next = StrategyPositionAccounting.apply(current, fact);
             Long cycleId = row.get("cycle_id") == null ? null : asLong(row, "cycle_id");
             if (verifiedRole == StrategyPositionAccounting.Role.OPEN && current.openQuantity().signum() == 0) {
@@ -136,8 +139,9 @@ public class StrategyPositionProjectionService {
                 }
                 cycleId = null;
             }
-            if (mapper.update(credentialId, symbol, instanceId, positionSide.name(), strategyId, next.openQuantity(), next.costBasis(), next.realizedPnl(), next.commissions(),
-                feeAsset, next.cycle(), cycleId, when, trade.tradeId()) != 1) {
+            BigDecimal inventoryCommissions = mixedFees ? BigDecimal.ZERO : next.commissions();
+            if (mapper.update(credentialId, symbol, instanceId, positionSide.name(), strategyId, next.openQuantity(), next.costBasis(), next.realizedPnl(), inventoryCommissions,
+                inventoryFeeAsset, next.cycle(), cycleId, when, trade.tradeId()) != 1) {
                 throw new IllegalStateException("Inventory CAS failed");
             }
         });

@@ -44,6 +44,47 @@ class AccountPositionCacheTest {
     }
 
     @Test
+    void reconnectEventRestoresSnapshotRefreshAfterDisconnect() throws Exception {
+        when(gateway.queryPositions(credential, null)).thenReturn(List.of());
+        var cache = new AccountPositionCache(gateway);
+        cache.begin(1L, credential, () -> true);
+
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+        assertTrue(cache.requirePositions(1L).isEmpty());
+
+        cache.disconnect(1L);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requirePositions(1L));
+
+        var queryStarted = new CountDownLatch(1);
+        var releaseQuery = new CountDownLatch(1);
+        when(gateway.queryPositions(credential, null)).thenAnswer(invocation -> {
+            queryStarted.countDown();
+            assertTrue(releaseQuery.await(2, TimeUnit.SECONDS));
+            return List.of();
+        });
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("CONNECTED", Instant.now(), null));
+        assertTrue(queryStarted.await(2, TimeUnit.SECONDS));
+        var refresh = cache.refresh(1L);
+        releaseQuery.countDown();
+        refresh.get(2, TimeUnit.SECONDS);
+
+        assertTrue(cache.requirePositions(1L).isEmpty());
+        verify(gateway, times(2)).queryPositions(credential, null);
+    }
+
+    @Test
+    void balanceOnlyAccountUpdateDoesNotInvalidatePositionSnapshot() throws Exception {
+        var cache = ready();
+        var event = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.ofEpochMilli(20),
+            "{\"e\":\"ACCOUNT_UPDATE\",\"E\":20,\"T\":20,\"a\":{\"m\":\"FUNDING_FEE\",\"B\":[{\"a\":\"USDT\",\"wb\":\"1000\",\"cw\":\"900\",\"bc\":\"0\"}]}}");
+
+        cache.onEvent(1L, event);
+
+        assertTrue(cache.requirePositions(1L).isEmpty());
+        verify(gateway, times(1)).queryPositions(credential, null);
+    }
+
+    @Test
     void incrementalUpdatesPreserveOtherSymbolsAndZeroRemovesOnlyItsPosition() throws Exception {
         var cache = ready();
         cache.onEvent(1L, update("BTCUSDT", "BOTH", "-1", 10));
@@ -184,4 +225,24 @@ class AccountPositionCacheTest {
         cache.refresh(1L).get(2, TimeUnit.SECONDS);
         return cache;
     }
+
+    @Test
+    void snapshotViewReadsPositionsAndVersionMetadataTogether() throws Exception {
+        var cache = ready();
+
+        var initial = cache.requireSnapshotView(1L);
+        assertTrue(initial.positions().isEmpty());
+        assertTrue(initial.snapshotAtNanos() > 0);
+        assertEquals(0, initial.revision());
+        assertEquals(0, initial.generation());
+
+        cache.onEvent(1L, update("BTCUSDT", "LONG", "1", 40));
+
+        var updated = cache.requireSnapshotView(1L);
+        assertEquals(1, updated.revision());
+        assertEquals(initial.generation(), updated.generation());
+        assertEquals("BTCUSDT", updated.positions().getFirst().symbol());
+        assertThrows(UnsupportedOperationException.class, () -> updated.positions().clear());
+    }
+
 }

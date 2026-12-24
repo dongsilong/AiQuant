@@ -25,6 +25,19 @@ class LiveRecoveryCaseServiceTest {
     }
 
     @Test
+    void legacyOpenRequestAndAuditMustSucceedTogether() {
+        String hash = "a".repeat(64);
+        String detail = "b".repeat(64);
+        when(cases.requestLegacyOpen(anyLong(), eq(20L), eq("BTCUSDT"), eq("legacy-key"), eq(2L), eq(hash))).thenReturn(1);
+        when(audit.append(anyLong(), anyLong(), eq(2L), eq("REQUEST_LEGACY_TESTNET_OPEN"), eq(hash), eq(detail))).thenReturn(1);
+        long caseId = service.requestLegacyOpen(20L, "BTCUSDT", "legacy-key", 2L, hash, detail);
+        org.junit.jupiter.api.Assertions.assertTrue(caseId > 0);
+        verify(cases).requestLegacyOpen(caseId, 20L, "BTCUSDT", "legacy-key", 2L, hash);
+        verify(audit).append(anyLong(), eq(caseId), eq(2L), eq("REQUEST_LEGACY_TESTNET_OPEN"), eq(hash), eq(detail));
+        verify(manager).commit(transactionStatus);
+    }
+
+    @Test
     void approvalAndAuditMustSucceedTogether() {
         String hash = "a".repeat(64);
         String detail = "b".repeat(64);

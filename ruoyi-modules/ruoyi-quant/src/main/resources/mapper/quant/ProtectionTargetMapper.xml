@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.protection.mapper.ProtectionTargetMapper">
+    <select id="countNonPristineCycleTargets" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_protection_target
+WHERE credential_id=#{credentialId} AND position_cycle_key=#{cycleKey}
+  AND (position_id<>#{positionId} OR position_side<>#{side}
+    OR target_version<>0 OR step_index<>0 OR confirmed_step<>0
+    OR quantity IS NOT NULL OR trigger_price IS NOT NULL OR order_type IS NOT NULL
+    OR current_order_id IS NOT NULL OR pending_order_id IS NOT NULL OR previous_order_id IS NOT NULL
+    OR owner_token IS NOT NULL OR lease_until IS NOT NULL)]]></select>
     <insert id="insertTarget" timeout="3"><![CDATA[INSERT INTO quant_protection_target
   (target_key,credential_id,position_id,position_cycle_key,position_side,
    protection_type,target_version,step_index,confirmed_step,updated_at)
@@ -12,7 +20,7 @@ SET owner_token=#{owner},lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP)
 WHERE target_key=#{key} AND (owner_token IS NULL OR lease_until<CURRENT_TIMESTAMP)]]></update>
     <select id="confirmedSteps" resultType="java.lang.Integer" timeout="3"><![CDATA[SELECT confirmed_step FROM quant_protection_target
 WHERE credential_id=#{credentialId} AND position_cycle_key=#{cycleKey}
-  AND position_side=#{side} AND protection_type='STEP_TP']]></select>
+  AND position_side=#{side} AND protection_type=#{type}]]></select>
     <update id="renewLease" timeout="3"><![CDATA[UPDATE quant_protection_target
 SET lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP)
 WHERE target_key=#{key} AND owner_token=#{owner} AND lease_until>CURRENT_TIMESTAMP]]></update>

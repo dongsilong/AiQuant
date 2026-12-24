@@ -16,9 +16,12 @@ public interface OpenCapacityMapper {
 
     List<Long> lockCredential(@Param("credentialId") Long credentialId);
 
+    /** Same account row lock; verify the credential generation before committing remote facts. */
+    Long lockCredentialRuntimeVersion(@Param("credentialId") Long credentialId);
+
     List<Map<String, Object>> riskConfigs(@Param("credentialId") Long credentialId);
 
-    List<Integer> strategyLimits(@Param("strategyId") Long strategyId);
+    List<Map<String, Object>> strategyLimits(@Param("strategyId") Long strategyId);
 
     List<Map<String, Object>> activePositions(@Param("credentialId") Long credentialId);
 

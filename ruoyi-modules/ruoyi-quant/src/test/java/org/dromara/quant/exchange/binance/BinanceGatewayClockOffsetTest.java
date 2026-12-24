@@ -93,9 +93,9 @@ class BinanceGatewayClockOffsetTest {
             var offsets = (java.util.Map<String, Object>) ReflectionTestUtils.getField(adapter, "clockOffsets");
             long staleUpdatedAt = System.currentTimeMillis() - 31_000L;
             Class<?> offsetType = Class.forName("org.dromara.quant.exchange.binance.BinanceGatewayAdapter$ClockOffset");
-            var constructor = offsetType.getDeclaredConstructor(long.class, long.class);
+            var constructor = offsetType.getDeclaredConstructor(long.class, long.class, long.class, long.class);
             constructor.setAccessible(true);
-            offsets.put(baseUrl, constructor.newInstance(cachedValue, staleUpdatedAt));
+            offsets.put(baseUrl, constructor.newInstance(cachedValue, staleUpdatedAt, staleUpdatedAt + cachedValue, System.nanoTime() - TimeUnit.SECONDS.toNanos(31)));
 
             long startedAt = System.nanoTime();
             for (int i = 0; i < 8; i++) {

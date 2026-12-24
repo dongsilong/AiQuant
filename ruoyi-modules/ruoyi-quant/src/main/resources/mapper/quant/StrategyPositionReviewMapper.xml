@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.quant.execution.mapper.StrategyPositionReviewMapper">
+    <insert id="request" timeout="3"><![CDATA[
+INSERT INTO quant_strategy_position_review_case
+(case_id,credential_id,strategy_id,strategy_instance_id,position_id,position_cycle_key,
+ symbol,position_side,review_type,exchange_trade_id,exchange_order_id,
+ position_qty_snapshot,position_updated_at,requested_by,evidence_sha256,detail_sha256,state,created_at)
+SELECT #{caseId},i.credential_id,i.strategy_id,s.instance_id,s.position_id,s.position_cycle_key,
+       q.symbol,s.direction,#{reviewType},#{tradeId},#{orderId},
+       s.position_qty,s.updated_at,#{requesterId},#{evidenceHash},#{detailHash},'PENDING',UTC_TIMESTAMP(6)
+FROM quant_strategy_position_state s
+JOIN quant_strategy_instance i ON i.id=s.instance_id
+JOIN quant_strategy_symbol ss ON ss.id=i.strategy_symbol_id AND ss.strategy_id=i.strategy_id
+JOIN quant_symbol q ON q.id=ss.symbol_id
+WHERE i.credential_id=#{credentialId} AND i.id=#{instanceId}
+  AND s.position_id=#{positionId} AND s.position_cycle_key=#{cycleKey}
+  AND q.symbol=#{symbol}
+  AND s.position_qty IS NOT NULL AND s.direction IN ('LONG','SHORT')
+  AND s.recovery_required='1' AND s.unsafe_recovery='1'
+  AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=i.credential_id AND qc.user_id=#{requesterId} AND qc.del_flag=0))
+  AND (
+    (#{reviewType}='EXTERNAL_ADJUSTMENT' AND #{tradeId,jdbcType=BIGINT} IS NULL AND #{orderId,jdbcType=BIGINT} IS NULL)
+    OR
+    (#{reviewType}='STRATEGY_FILL' AND #{tradeId,jdbcType=BIGINT} IS NOT NULL AND #{orderId,jdbcType=BIGINT} IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM quant_strategy_fill_journal j
+        JOIN quant_strategy_order_intent oi
+          ON oi.credential_id=j.credential_id AND oi.symbol=j.symbol
+         AND oi.exchange_order_id=j.exchange_order_id
+        WHERE j.credential_id=i.credential_id AND j.symbol=q.symbol
+          AND j.exchange_trade_id=#{tradeId} AND j.exchange_order_id=#{orderId}
+          AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','ATTRIBUTED')
+          AND oi.strategy_id=i.strategy_id AND oi.strategy_instance_id=i.id
+          AND oi.position_side=s.direction AND oi.fill_role='CLOSE'
+          AND oi.position_cycle_key=s.position_cycle_key
+          AND oi.exchange_side=j.side
+      )
+    )
+  )
+]]></insert>
+
+    <select id="findCase" resultType="map" timeout="3"><![CDATA[
+SELECT case_id,credential_id,strategy_id,strategy_instance_id,position_id,position_cycle_key,
+       symbol,position_side,review_type,exchange_trade_id,exchange_order_id,
+       position_qty_snapshot,position_updated_at,requested_by,reviewed_by,
+       evidence_sha256,detail_sha256,review_evidence_sha256,state,created_at,reviewed_at
+FROM quant_strategy_position_review_case
+WHERE case_id=#{caseId}
+]]></select>
+
+    <update id="approve" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case c
+JOIN quant_strategy_position_state s ON s.instance_id=c.strategy_instance_id
+SET c.state='APPROVED',c.reviewed_by=#{reviewerId},c.review_evidence_sha256=#{evidenceHash},
+    c.reviewed_at=UTC_TIMESTAMP(6)
+WHERE c.case_id=#{caseId} AND c.state='PENDING'
+  AND c.requested_by<>#{reviewerId}
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorId} AND qc.del_flag=0))
+  AND c.position_id=s.position_id AND c.position_cycle_key=s.position_cycle_key
+  AND c.position_updated_at=s.updated_at AND c.position_qty_snapshot=s.position_qty
+  AND s.recovery_required='1' AND s.unsafe_recovery='1'
+  AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  AND (
+    c.review_type='EXTERNAL_ADJUSTMENT'
+    OR EXISTS (
+      SELECT 1
+      FROM quant_strategy_fill_journal j
+      JOIN quant_strategy_order_intent oi
+        ON oi.credential_id=j.credential_id AND oi.symbol=j.symbol
+       AND oi.exchange_order_id=j.exchange_order_id
+      WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
+        AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
+        AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','ATTRIBUTED')
+        AND oi.strategy_id=c.strategy_id AND oi.strategy_instance_id=c.strategy_instance_id
+        AND oi.position_side=c.position_side AND oi.fill_role='CLOSE'
+        AND oi.position_cycle_key=c.position_cycle_key AND oi.exchange_side=j.side
+    )
+  )
+]]></update>
+
+    <update id="reject" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case
+SET state='REJECTED',reviewed_by=#{reviewerId},review_evidence_sha256=#{evidenceHash},
+    reviewed_at=UTC_TIMESTAMP(6)
+WHERE case_id=#{caseId} AND state='PENDING' AND requested_by<>#{reviewerId}
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=quant_strategy_position_review_case.credential_id AND qc.user_id=#{actorId} AND qc.del_flag=0))
+]]></update>
+
+    <update id="claimExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case c
+SET c.state='EXECUTING',c.execution_claim_token=#{claimToken},
+    c.execution_claim_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL #{leaseSeconds} SECOND),
+    c.execution_started_by=#{actorId},c.execution_started_at=UTC_TIMESTAMP(6),
+    c.execution_finished_by=NULL,c.execution_finished_at=NULL,
+    c.execution_result_sha256=NULL,c.execution_error=NULL
+WHERE c.case_id=#{caseId}
+  AND (c.state IN ('APPROVED','EXECUTION_FAILED')
+       OR (c.state='EXECUTING' AND c.execution_claim_until < UTC_TIMESTAMP(6)))
+  AND c.requested_by <> #{actorId}
+  AND EXISTS (
+    SELECT 1
+    FROM quant_strategy_position_state s
+    WHERE s.instance_id=c.strategy_instance_id
+      AND s.position_id=c.position_id
+      AND s.position_cycle_key=c.position_cycle_key
+      AND s.direction=c.position_side
+      AND s.position_qty=c.position_qty_snapshot
+      AND s.updated_at=c.position_updated_at
+      AND s.recovery_required='1' AND s.unsafe_recovery='1'
+      AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  )
+  AND (
+    c.review_type='EXTERNAL_ADJUSTMENT'
+    OR EXISTS (
+      SELECT 1
+      FROM quant_strategy_fill_journal j
+      JOIN quant_strategy_order_intent oi
+        ON oi.credential_id=j.credential_id AND oi.symbol=j.symbol
+       AND oi.exchange_order_id=j.exchange_order_id
+      WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
+        AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
+        AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','ATTRIBUTED')
+        AND oi.strategy_id=c.strategy_id AND oi.strategy_instance_id=c.strategy_instance_id
+        AND oi.position_side=c.position_side AND oi.fill_role='CLOSE'
+        AND oi.position_cycle_key=c.position_cycle_key AND oi.exchange_side=j.side
+    )
+  )
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
+]]></update>
+
+    <update id="completeExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case c
+SET c.state='EXECUTED',c.execution_result_sha256=#{resultHash},
+    c.execution_claim_token=NULL,c.execution_claim_until=NULL,
+    c.execution_finished_by=#{actorId},c.execution_finished_at=UTC_TIMESTAMP(6),c.execution_error=NULL
+WHERE c.case_id=#{caseId} AND c.state='EXECUTING'
+  AND c.execution_claim_token=#{claimToken} AND c.execution_claim_until > UTC_TIMESTAMP(6)
+  AND c.requested_by <> #{actorId} AND c.review_type='STRATEGY_FILL'
+  AND EXISTS (
+    SELECT 1 FROM quant_strategy_position_state s
+    WHERE s.instance_id=c.strategy_instance_id
+      AND s.position_id=c.position_id AND s.position_cycle_key=c.position_cycle_key
+      AND s.direction=c.position_side AND s.position_qty=c.position_qty_snapshot
+      AND s.updated_at=c.position_updated_at
+      AND s.recovery_required='1' AND s.unsafe_recovery='1'
+      AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  )
+  AND EXISTS (
+    SELECT 1 FROM quant_strategy_fill_journal j
+    JOIN quant_strategy_fill_allocation a
+      ON a.credential_id=j.credential_id AND a.symbol=j.symbol
+     AND a.exchange_trade_id=j.exchange_trade_id
+    WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
+      AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
+      AND j.attribution_status='ATTRIBUTED'
+      AND a.exchange_order_id=c.exchange_order_id
+      AND a.strategy_id=c.strategy_id AND a.strategy_instance_id=c.strategy_instance_id
+      AND a.position_side=c.position_side AND a.fill_role='CLOSE'
+      AND a.position_cycle_key=c.position_cycle_key
+      AND a.side=j.side AND a.allocated_qty=j.quantity
+      AND a.allocated_price=j.price AND a.allocated_fee=j.commission
+      AND a.allocated_fee_asset=j.commission_asset
+      AND a.realized_pnl=j.realized_pnl
+      AND a.allocated_qty <= c.position_qty_snapshot
+  )
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
+]]></update>
+
+    <update id="failExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case
+SET state='EXECUTION_FAILED',execution_claim_token=NULL,execution_claim_until=NULL,
+    execution_finished_by=#{actorId},execution_finished_at=UTC_TIMESTAMP(6),execution_error=#{error}
+WHERE case_id=#{caseId} AND state='EXECUTING' AND execution_claim_token=#{claimToken}
+  AND execution_claim_until > UTC_TIMESTAMP(6)
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=quant_strategy_position_review_case.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
+]]></update>
+
+    <insert id="appendAudit" timeout="3"><![CDATA[
+INSERT INTO quant_strategy_position_review_audit
+(audit_id,case_id,actor_id,action,evidence_sha256,detail_sha256,created_at)
+VALUES (#{auditId},#{caseId},#{actorId},#{action},#{evidenceHash},#{detailHash},UTC_TIMESTAMP(6))
+]]></insert>
+
+    <select id="listAudit" resultType="map" timeout="3"><![CDATA[
+SELECT audit_id,case_id,actor_id,action,evidence_sha256,detail_sha256,created_at
+FROM quant_strategy_position_review_audit
+WHERE case_id=#{caseId}
+ORDER BY created_at ASC,audit_id ASC
+]]></select>
+</mapper>

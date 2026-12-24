@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.quant.notification.mapper.QuantNotificationEventMapper">
+    <select id="selectPending" resultType="org.dromara.quant.notification.domain.QuantNotificationEvent">
+        SELECT *
+        FROM quant_notification_event
+        WHERE (status IN ('PENDING', 'RETRY') AND next_retry_at &lt;= #{now})
+           OR (status = 'PROCESSING' AND lease_until &lt; #{now})
+        ORDER BY created_at ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE quant_notification_event
+        SET status = 'PROCESSING', owner_token = #{ownerToken}, lease_until = #{leaseUntil},
+            updated_at = #{now}
+        WHERE id = #{id}
+          AND ((status IN ('PENDING', 'RETRY') AND next_retry_at &lt;= #{now})
+            OR (status = 'PROCESSING' AND lease_until &lt; #{now}))
+    </update>
+
+    <update id="markOutboxed">
+        UPDATE quant_notification_event
+        SET status = 'OUTBOXED', owner_token = NULL, lease_until = NULL,
+            last_error = NULL, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PROCESSING'
+          AND owner_token = #{ownerToken} AND lease_until &gt;= #{now}
+    </update>
+
+    <update id="markRetry">
+        UPDATE quant_notification_event
+        SET status = 'RETRY', retry_count = #{retryCount}, next_retry_at = #{nextRetryAt},
+            owner_token = NULL, lease_until = NULL, last_error = #{lastError}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PROCESSING'
+          AND owner_token = #{ownerToken} AND lease_until &gt;= #{now}
+    </update>
+</mapper>

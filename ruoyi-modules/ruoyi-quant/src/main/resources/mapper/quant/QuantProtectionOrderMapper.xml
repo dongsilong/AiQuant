@@ -11,4 +11,116 @@ WHERE i.credential_id=#{credentialId} AND s.position_id=#{positionId}
     <update id="bindCycleOwner" timeout="3"><![CDATA[UPDATE quant_protection_order SET strategy_id=#{strategyId}, strategy_instance_id=#{instanceId}
 WHERE id=#{id} AND credential_id=#{credentialId} AND position_cycle_key=#{cycleKey}
   AND strategy_id IS NULL AND strategy_instance_id IS NULL]]></update>
+    <select id="countUnresolvedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+FROM quant_protection_order p
+WHERE p.status IN
+]]>
+        <foreach collection="statuses" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        <![CDATA[
+  AND (
+      p.strategy_instance_id IN (
+          SELECT target.id
+          FROM quant_strategy_instance target
+          WHERE target.id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+      )
+      OR p.strategy_id IN (
+          SELECT target.strategy_id
+          FROM quant_strategy_instance target
+          WHERE target.id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+      )
+      OR EXISTS (
+          SELECT 1
+          FROM quant_strategy_position_state s
+          JOIN quant_strategy_instance i ON i.id=s.instance_id AND i.credential_id=p.credential_id
+          WHERE s.position_id=p.position_id
+            AND s.position_cycle_key=p.position_cycle_key
+            AND s.direction=p.position_side
+            AND s.instance_id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+      )
+  )]]></select>
+    <select id="countUnattributedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+FROM quant_protection_order p
+WHERE p.strategy_instance_id IS NULL
+  AND p.strategy_id IS NULL
+  AND p.status IN
+]]>
+        <foreach collection="statuses" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        <![CDATA[
+  AND p.credential_id IN (
+      SELECT DISTINCT target.credential_id
+      FROM quant_strategy_instance target
+      WHERE target.id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM quant_strategy_position_state s
+      JOIN quant_strategy_instance owner ON owner.id=s.instance_id
+      WHERE owner.credential_id=p.credential_id
+        AND s.position_id=p.position_id
+        AND s.position_cycle_key=p.position_cycle_key
+        AND s.direction=p.position_side
+  )]]></select>
+    <select id="countUnattributedLegacyOrdersForStrategy" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+FROM quant_protection_order p
+WHERE p.strategy_id IS NULL
+  AND p.status IN
+]]>
+        <foreach collection="statuses" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        <![CDATA[
+  AND p.credential_id IN (
+      SELECT credential_id
+      FROM quant_strategy_account
+      WHERE strategy_id=#{strategyId}
+  )
+  AND (
+      p.strategy_instance_id IS NULL
+      OR NOT EXISTS (
+          SELECT 1
+          FROM quant_strategy_instance owner
+          WHERE owner.id=p.strategy_instance_id
+            AND owner.strategy_id <> #{strategyId}
+      )
+  )]]></select>
+    <select id="ownerPlugin" resultType="string" timeout="3"><![CDATA[
+SELECT s.plugin_code FROM quant_protection_order p JOIN quant_strategy s ON s.id=p.strategy_id WHERE p.id=#{id}
+]]></select>
+    <select id="countOpenDualHedgeOwner" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_protection_order p
+JOIN quant_strategy_instance i ON i.id=p.strategy_instance_id AND i.strategy_id=p.strategy_id AND i.credential_id=p.credential_id
+JOIN quant_strategy_position_state ps ON ps.instance_id=i.id AND ps.position_id=p.position_id
+  AND ps.position_cycle_key=p.position_cycle_key AND ps.leg_key=p.position_side AND ps.direction=p.position_side
+JOIN quant_position q ON q.id=p.position_id AND q.credential_id=p.credential_id AND q.symbol=p.symbol AND q.position_side=p.position_side
+WHERE p.id=#{id} AND ps.status='OPEN' AND ps.pending_action IS NULL
+  AND ps.first_take_profit_triggered='0' AND ps.position_qty=ABS(q.quantity)
+  AND ps.position_qty>=p.quantity AND p.quantity>0
+  AND ps.other_recovery_required='0' AND ps.other_unsafe_recovery='0'
+  AND ps.unsafe_recovery='0' AND ps.protection_unsafe_recovery='0'
+  AND (ps.recovery_required='0' OR ps.protection_recovery_required='1')
+]]></select>
 </mapper>

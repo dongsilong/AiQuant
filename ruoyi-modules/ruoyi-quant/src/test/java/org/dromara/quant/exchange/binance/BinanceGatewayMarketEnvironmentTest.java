@@ -76,6 +76,40 @@ class BinanceGatewayMarketEnvironmentTest {
     }
 
     @org.junit.jupiter.api.Test
+    void restCandleIsNotClosedJustBecauseLocalClockIsAhead() throws Exception {
+        var closeTime = new java.util.concurrent.atomic.AtomicLong();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String body;
+            if (path.endsWith("/time")) {
+                body = "{\"serverTime\":" + (System.currentTimeMillis() - 15_000) + "}";
+            } else {
+                long close = closeTime.get();
+                body = "[[" + (close - 59_999) + ",\"100\",\"100\",\"100\",\"100\",\"1\"," + close + ",\"1\",1,\"1\",\"1\",\"0\"]]";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        var properties = new QuantProperties();
+        properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        var gateway = new BinanceGatewayAdapter(properties);
+        try {
+            closeTime.set(System.currentTimeMillis() - 2_000);
+            assertFalse(gateway.queryKlines("TESTNET", "BTCUSDT", "1m", 1).getFirst().closed(),
+                "Local time has crossed the close but the exchange is still forming the candle");
+            closeTime.set(System.currentTimeMillis() - 120_000);
+            assertTrue(gateway.queryKlines("TESTNET", "BTCUSDT", "1m", 1).getFirst().closed());
+        } finally {
+            gateway.shutdownClockOffsetRefreshExecutor();
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.api.Test
     void testnetUserDataStreamUsesConfiguredTestnetRoute() throws Exception {
         var arrived = new java.util.concurrent.CountDownLatch(1);
         var requested = new java.util.concurrent.atomic.AtomicReference<String>();

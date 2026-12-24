@@ -60,6 +60,10 @@ public class QuantFinancialEventVo implements Serializable {
      */
     private Long exchangeTransactionId;
     /**
+     * Binance Income 响应提供的原始成交 ID。
+     */
+    private Long exchangeTradeId;
+    /**
      * 交易所财务流水补充信息。
      */
     private String info;

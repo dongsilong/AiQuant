@@ -1,6 +1,7 @@
 package org.dromara.quant.runtime.coordination;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.runtime.coordination.mapper.StrategyEntryGuardMapper;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +20,7 @@ import java.time.ZoneOffset;
  * 若需求为“同一根 K 线绝对只尝试一次”，请将下面的 release() 改成状态标记而不是物理删除。</p>
  */
 @RequiredArgsConstructor
+@Slf4j
 @Service
 public class StrategyEntryGuardService {
     /**
@@ -69,5 +71,27 @@ public class StrategyEntryGuardService {
     public void release(Long instanceId, Long credentialId, String symbol, Instant klineOpenTime) {
         LocalDateTime openTime = LocalDateTime.ofInstant(klineOpenTime, ZoneOffset.UTC);
         mapper.release(instanceId, credentialId, symbol.toUpperCase(java.util.Locale.ROOT), openTime);
+    }
+
+    /**
+     * 仅在执行记录明确证明 OPEN 请求未发送时，按原始幂等键释放该次开仓 K 线保护。
+     */
+    public void releaseFailedOpenEntry(Long instanceId, Long credentialId, String symbol,
+                                       String pendingAction, String idempotencyKey) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank()
+            || !"OPEN".equalsIgnoreCase(pendingAction) || idempotencyKey == null) {
+            return;
+        }
+        String[] parts = idempotencyKey.split(":", 5);
+        if (parts.length < 4 || !"STRATEGY".equals(parts[0]) || !"OPEN".equals(parts[2])
+            || !String.valueOf(instanceId).equals(parts[1])) {
+            return;
+        }
+        try {
+            Instant candleOpenTime = Instant.ofEpochMilli(Long.parseLong(parts[3]));
+            release(instanceId, credentialId, symbol, candleOpenTime);
+        } catch (IllegalArgumentException ex) {
+            log.warn("未能从明确失败的开仓幂等键解析 K 线时间，保留开仓保护 instanceId={} symbol={}", instanceId, symbol);
+        }
     }
 }

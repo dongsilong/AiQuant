@@ -21,6 +21,8 @@ public class QuantStrategyPositionState {
      * 策略运行实例主键。
      */
     private Long instanceId;
+    /** 持仓腿身份：单向策略为 SINGLE，双向策略为 LONG/SHORT。 */
+    private String legKey;
     /**
      * 本地持仓主键。
      */
@@ -67,6 +69,7 @@ public class QuantStrategyPositionState {
     /**
      * 开仓时 ATR 快照。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal entryAtr;
     /**
      * 当前策略持仓数量。
@@ -83,11 +86,15 @@ public class QuantStrategyPositionState {
     /**
      * 开仓时冻结的硬止损比例。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal frozenStopLossRatio;
     /**
      * 开仓时冻结的策略参数 JSON。
      */
     private String strategyParamsSnapshot;
+    /** 待入队开仓通知的原始事实快照；在通知事实可靠持久化前不得清除。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String openNotificationSnapshot;
     /**
      * 开仓后的最高实时价。
      */
@@ -144,11 +151,25 @@ public class QuantStrategyPositionState {
     /**
      * 是否需要进入恢复流程。
      */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
     private Boolean recoveryRequired;
     /**
      * 恢复状态是否不安全；为 true 时禁止继续自动交易。
      */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
     private Boolean unsafeRecovery;
+    /** 非保护类恢复来源；由专用原子更新接口维护。 */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
+    private Boolean otherRecoveryRequired;
+    /** 非保护类不安全恢复来源；由专用原子更新接口维护。 */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
+    private Boolean otherUnsafeRecovery;
+    /** 保护单恢复来源；由专用原子更新接口维护。 */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
+    private Boolean protectionRecoveryRequired;
+    /** 保护单不安全恢复来源；由专用原子更新接口维护。 */
+    @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
+    private Boolean protectionUnsafeRecovery;
     /**
      * 待确认订单连续未查询到的确认次数。
      */
@@ -156,6 +177,7 @@ public class QuantStrategyPositionState {
     /**
      * 策略持仓建立时间。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime openedAt;
     /**
      * 最后更新时间。

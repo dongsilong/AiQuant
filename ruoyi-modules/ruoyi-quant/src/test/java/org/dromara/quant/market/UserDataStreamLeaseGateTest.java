@@ -174,6 +174,7 @@ class UserDataStreamLeaseGateTest {
         var preparation = mock(TradingPreparationService.class);
         var session = mock(ExchangeGateway.UserDataStreamSession.class);
         when(lease.owns(103L, 1L)).thenReturn(true);
+        when(session.isConnected()).thenReturn(true);
         when(gateway.subscribeUserData(any(), any())).thenReturn(session);
         doThrow(new IllegalStateException("initial cache unavailable")).when(positions).onEvent(eq(103L), any());
         var hub = new UserDataStreamHub(gateway, mock(TradeExecutionApplicationService.class), positions, balances, preparation);

@@ -12,6 +12,7 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
+import org.dromara.quant.strategy.spi.RealtimeCrossoverPolicy;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyUser;
 import org.dromara.quant.strategy.domain.StrategyPreflightResult;
@@ -19,8 +20,8 @@ import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyUserMapper;
+import org.dromara.quant.strategy.mapper.QuantDictionaryMapper;
 import org.dromara.quant.util.QuantJsonMapper;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,7 +52,72 @@ public class QuantStrategyService {
     private final QuantCredentialMapper credentialMapper;
     private final QuantSymbolMapper quantSymbolMapper;
     private final QuantStrategyUserMapper userMapper;
-    private final JdbcTemplate jdbcTemplate;
+    private final QuantDictionaryMapper dictionaryMapper;
+    private final org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper instanceMapper;
+
+    /** Must be called inside the configuration transaction, before any ordinary reads. */
+    public void lockConfiguration() {
+        mapper.lockConfigurationRows();
+    }
+
+    public List<Long> activeCredentialIds(Long strategyId) {
+        return accountMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.strategy.domain.QuantStrategyAccount>()
+            .eq(org.dromara.quant.strategy.domain.QuantStrategyAccount::getStrategyId, strategyId)
+            .eq(org.dromara.quant.strategy.domain.QuantStrategyAccount::getStatus, "0"))
+            .stream().map(org.dromara.quant.strategy.domain.QuantStrategyAccount::getCredentialId).distinct().toList();
+    }
+
+    public List<Long> activeSymbolIds(Long strategyId) {
+        return symbolMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.strategy.domain.QuantStrategySymbol>()
+            .eq(org.dromara.quant.strategy.domain.QuantStrategySymbol::getStrategyId, strategyId)
+            .eq(org.dromara.quant.strategy.domain.QuantStrategySymbol::getStatus, "0"))
+            .stream().map(org.dromara.quant.strategy.domain.QuantStrategySymbol::getSymbolId).distinct().toList();
+    }
+
+    private static List<Long> cleanIds(List<Long> ids) {
+        return ids == null ? List.of() : ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
+    private List<String> conflictMessages(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {
+        var accounts = cleanIds(credentialIds);
+        var symbols = cleanIds(symbolIds);
+        if (accounts.isEmpty() || symbols.isEmpty()) return List.of();
+        var conflicts = mapper.findEnabledSymbolConflicts(strategyId, accounts, symbols);
+        if (conflicts.isEmpty()) return List.of();
+        List<Long> accessible = accessibleStrategyIds();
+        return conflicts.stream().map(row -> {
+            Object other = row.get("strategyId");
+            boolean visible = accessible == null || other instanceof Number id && accessible.contains(id.longValue());
+            String otherName = visible ? java.util.Objects.toString(row.get("strategyName"), "其他启用策略") : "其他启用策略";
+            return "交易账户【" + java.util.Objects.toString(row.get("accountName"), "交易账户") + "】的 "
+                + row.get("symbol") + " 已由启用策略【" + otherName + "】配置，不能同时启用";
+        }).distinct().toList();
+    }
+
+    public List<String> previewConflicts(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {
+        if (strategyId != null) checkAccess(require(strategyId));
+        Long userId = LoginHelper.getUserId();
+        for (Long credentialId : cleanIds(credentialIds)) {
+            QuantCredential credential = credentialMapper.selectById(credentialId);
+            if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !java.util.Objects.equals(userId, credential.getUserId()))) {
+                throw new ServiceException("无权核查该交易账户");
+            }
+        }
+        return conflictMessages(strategyId, credentialIds, symbolIds);
+    }
+
+    public void assertNoConflicts(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {
+        List<String> conflicts = conflictMessages(strategyId, credentialIds, symbolIds);
+        if (!conflicts.isEmpty()) throw new ServiceException(String.join("；", conflicts));
+    }
+
+    public void assertNoConflictsIfEnabled(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {
+        if ("1".equals(require(strategyId).getStatus())) assertNoConflicts(strategyId, credentialIds, symbolIds);
+    }
+
+    public boolean hasOtherEnabledBinding(Long strategyId, Long credentialId, Long symbolId) {
+        return !mapper.findEnabledSymbolConflicts(strategyId, List.of(credentialId), List.of(symbolId)).isEmpty();
+    }
 
     private static boolean validRate(java.math.BigDecimal value, boolean strictLessThanOne) {
         return value != null && value.signum() > 0 && (!strictLessThanOne ? value.compareTo(java.math.BigDecimal.ONE) <= 0 : value.compareTo(java.math.BigDecimal.ONE) < 0);
@@ -69,12 +135,30 @@ public class QuantStrategyService {
         return newValue != null && !java.util.Objects.equals(oldValue, newValue);
     }
 
+    public void validatePluginInterval(QuantStrategy strategy, String interval) {
+        if (pluginRegistry.require(strategy.getPluginCode()) instanceof RealtimeCrossoverPolicy policy) {
+            policy.validateInterval(interval);
+        }
+    }
+
+    public void assertBindingChangeSafe(QuantStrategy strategy, java.util.Set<Long> bindingIds) {
+        instanceService.assertBindingChangeSafe(strategy.getId(), strategy.getPluginCode(), bindingIds);
+    }
+
+    public void validateBindingConfig(QuantStrategy strategy, org.dromara.quant.strategy.domain.QuantStrategySymbol binding) {
+        java.util.Map<String, Object> merged = new java.util.HashMap<>(parseParams(strategy.getParamsJson()));
+        merged.putAll(parseParams(binding.getParamsJson()));
+        pluginRegistry.require(strategy.getPluginCode()).validateConfig(merged);
+        for (BigDecimal ratio : java.util.Arrays.asList(strategy.getDefaultStopLossRatio(), binding.getStopLossRatio())) {
+            if (ratio != null && !validRate(ratio, true)) throw new ServiceException("止损比例必须大于0且小于1");
+        }
+    }
+
     private boolean validInterval(String interval) {
         if (interval == null || interval.isBlank()) {
             return false;
         }
-        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(1) FROM sys_dict_data WHERE dict_type=? AND dict_value=?", Integer.class, "quant_kline_period", interval);
-        return count != null && count > 0;
+        return dictionaryMapper.countKlinePeriod(interval) > 0;
     }
 
     /**
@@ -127,15 +211,34 @@ public class QuantStrategyService {
      */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategy update(QuantStrategy entity) {
+        lockConfiguration();
         QuantStrategy old = entity == null || entity.getId() == null ? null : mapper.selectById(entity.getId());
         if (old == null) {
             throw new ServiceException("策略不存在");
         }
         checkAccess(old);
-        if ("1".equals(old.getStatus()) && (changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
+        if ("1".equals(old.getStatus()) && (changed(old.getPluginCode(), entity.getPluginCode()) || changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
             throw new ServiceException("运行中的策略必须先停止，才能修改运行参数");
         }
         validate(entity);
+        if (!java.util.Objects.equals(old.getPluginCode(), entity.getPluginCode())) {
+            if ("1".equals(old.getStatus())) throw new ServiceException("请先停止策略，再切换策略插件");
+            instanceService.assertNoOpenPositionFacts(old.getId(), old.getPluginCode());
+        }
+        if (changed(old.getDefaultInterval(), entity.getDefaultInterval())) {
+            var inherited = symbolMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.strategy.domain.QuantStrategySymbol>()
+                .eq(org.dromara.quant.strategy.domain.QuantStrategySymbol::getStrategyId, old.getId()))
+                .stream().filter(binding -> binding.getIntervalCode() == null || binding.getIntervalCode().isBlank())
+                .map(org.dromara.quant.strategy.domain.QuantStrategySymbol::getId)
+                .collect(java.util.stream.Collectors.toSet());
+            instanceService.assertBindingChangeSafe(old.getId(), old.getPluginCode(), inherited);
+        }
+        if (changed(old.getPluginCode(), entity.getPluginCode()) || changed(old.getParamsJson(), entity.getParamsJson())
+            || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio())) {
+            pluginRegistry.require(entity.getPluginCode()).validateConfig(parseParams(entity.getParamsJson()));
+            if (!validRate(entity.getDefaultStopLossRatio(), true)) throw new ServiceException("默认止损比例必须大于0且小于1");
+        }
+        if ("1".equals(entity.getStatus())) assertNoConflicts(entity.getId(), activeCredentialIds(entity.getId()), activeSymbolIds(entity.getId()));
         mapper.updateById(entity);
         return entity;
     }
@@ -146,8 +249,13 @@ public class QuantStrategyService {
     @Transactional(rollbackFor = Exception.class)
     public Boolean delete(Collection<Long> ids) {
         for (Long id : ids) {
-            checkAccess(require(id));
-            instanceService.stop(id);
+            QuantStrategy strategy = require(id);
+            checkAccess(strategy);
+            if ("1".equals(strategy.getStatus())) {
+                throw new ServiceException("运行中的策略必须先停止，才能删除");
+            }
+            instanceService.stopForDeletion(id);
+            instanceService.assertNoOpenPositionFacts(id, strategy.getPluginCode());
         }
         return mapper.deleteByIds(ids) > 0;
     }
@@ -157,6 +265,7 @@ public class QuantStrategyService {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean start(Long id) {
+        lockConfiguration();
         QuantStrategy strategy = require(id);
         checkAccess(strategy);
         StrategyPreflightResult result = preflight(id);
@@ -170,6 +279,37 @@ public class QuantStrategyService {
     }
 
     /**
+     * 启动单个实例；策略整体必须先处于启用状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean startInstance(Long strategyId, Long instanceId) {
+        lockConfiguration();
+        QuantStrategy strategy = require(strategyId);
+        checkAccess(strategy);
+        if (!"1".equals(strategy.getStatus())) {
+            throw new ServiceException("策略尚未开启，不能启动策略实例");
+        }
+        var instance = instanceMapper.selectById(instanceId);
+        if (instance == null || !strategyId.equals(instance.getStrategyId())) throw new ServiceException("策略实例不存在或不属于当前策略");
+        var binding = symbolMapper.selectById(instance.getStrategySymbolId());
+        if (binding != null && "0".equals(binding.getStatus())) {
+            assertNoConflicts(strategyId, List.of(instance.getCredentialId()), List.of(binding.getSymbolId()));
+        }
+        instanceService.startInstance(strategyId, instanceId);
+        return true;
+    }
+
+    /**
+     * 停止单个实例，不改变策略整体启用状态。
+     */
+    public boolean stopInstance(Long strategyId, Long instanceId) {
+        QuantStrategy strategy = require(strategyId);
+        checkAccess(strategy);
+        instanceService.stopInstance(strategyId, instanceId);
+        return true;
+    }
+
+    /**
      * 执行与启动接口相同的服务端配置预检。
      */
     public StrategyPreflightResult preflight(Long id) {
@@ -178,6 +318,7 @@ public class QuantStrategyService {
         java.util.List<String> errors = new java.util.ArrayList<>();
         java.util.List<String> warnings = new java.util.ArrayList<>();
         try {
+            validatePluginInterval(strategy, strategy.getDefaultInterval());
             pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(strategy.getParamsJson()));
         } catch (RuntimeException ex) {
             errors.add(ex.getMessage() == null ? "插件参数无效" : ex.getMessage());
@@ -213,7 +354,18 @@ public class QuantStrategyService {
                 errors.add("策略账户不存在或无权访问: " + binding.getCredentialId());
                 continue;
             }
-            accounts.add(java.util.Map.of("credentialId", credential.getId(), "accountName", credential.getAccountName()));
+            String accountName = credential.getAccountName() == null || credential.getAccountName().isBlank()
+                ? String.valueOf(credential.getId()) : credential.getAccountName();
+            if (!"0".equals(credential.getStatus())) {
+                errors.add("策略账户【" + accountName + "】已禁用，请先启用账户");
+            }
+            String runMode = credential.getRunMode();
+            String expectedConnectionStatus = "PAPER".equalsIgnoreCase(runMode) ? "PAPER" : "NORMAL";
+            if (!expectedConnectionStatus.equalsIgnoreCase(
+                credential.getConnectionStatus() == null ? "" : credential.getConnectionStatus())) {
+                errors.add("策略账户【" + accountName + "】凭证连接状态异常或尚未验证，请先验证交易凭证");
+            }
+            accounts.add(java.util.Map.of("credentialId", credential.getId(), "accountName", accountName));
         }
         if (accounts.isEmpty()) {
             errors.add("至少配置一个策略账户");
@@ -230,6 +382,7 @@ public class QuantStrategyService {
             Integer leverage = binding.getLeverage() == null ? strategy.getDefaultLeverage() : binding.getLeverage();
             String mode = normalizeMode(binding.getMarginMode() == null ? defaultMode : binding.getMarginMode());
             try {
+                validatePluginInterval(strategy, binding.getIntervalCode() == null ? strategy.getDefaultInterval() : binding.getIntervalCode());
                 pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(binding.getParamsJson() == null ? strategy.getParamsJson() : binding.getParamsJson()));
             } catch (RuntimeException ex) {
                 errors.add(symbol.getSymbol() + " 插件参数无效: " + (ex.getMessage() == null ? "请检查 params" : ex.getMessage()));
@@ -262,6 +415,8 @@ public class QuantStrategyService {
         if (symbols.isEmpty()) {
             errors.add("至少配置一个启用交易对");
         }
+        errors.addAll(conflictMessages(id, accounts.stream().map(row -> (Long) row.get("credentialId")).toList(),
+            symbols.stream().map(row -> (Long) row.get("symbolId")).toList()));
         return new StrategyPreflightResult(errors.isEmpty(), accounts.size() * symbols.size(), accounts, symbols, errors, warnings);
     }
 
@@ -270,6 +425,7 @@ public class QuantStrategyService {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean stop(Long id) {
+        lockConfiguration();
         QuantStrategy strategy = require(id);
         instanceService.stop(id);
         strategy.setStatus("0");
@@ -325,7 +481,6 @@ public class QuantStrategyService {
         if (entity.getPluginCode() == null || entity.getPluginCode().isBlank()) {
             throw new ServiceException("策略插件不能为空");
         }
-        pluginRegistry.require(entity.getPluginCode());
         // 当前管理端以插件作为策略的唯一类型来源；兼容旧表中 strategy_type 的非空约束。
         if (entity.getStrategyType() == null || entity.getStrategyType().isBlank()) {
             entity.setStrategyType(entity.getPluginCode());
@@ -336,6 +491,7 @@ public class QuantStrategyService {
         if (entity.getDefaultInterval() == null || entity.getDefaultInterval().isBlank()) {
             entity.setDefaultInterval("15m");
         }
+        validatePluginInterval(entity, entity.getDefaultInterval());
         if (entity.getDefaultOpenRatio() == null) {
             entity.setDefaultOpenRatio(new java.math.BigDecimal("0.10"));
         }

@@ -34,6 +34,11 @@ public class ProtectionTargetCoordinator {
         transaction.setTimeout(5);
     }
 
+    /** A pristine target shell has never prepared or owned an external order. */
+    public boolean isPristineCycle(Long credentialId, Long positionId, String cycleKey, String side) {
+        return Long.valueOf(0L).equals(mapper.countNonPristineCycleTargets(credentialId, positionId, cycleKey, side));
+    }
+
     private static State convert(Map<String, Object> row) {
         return new State(((Number) row.get("target_version")).longValue(), ((Number) row.get("step_index")).intValue(), ((Number) row.get("confirmed_step")).intValue(),
             number(row.get("current_order_id")), number(row.get("pending_order_id")), number(row.get("previous_order_id")), (BigDecimal) row.get("quantity"),
@@ -73,10 +78,14 @@ public class ProtectionTargetCoordinator {
      * 查询当前持仓周期已经落库确认的最高阶梯。
      */
     public int confirmedStep(Long credentialId, QuantPosition position) {
+        return confirmedStep(credentialId, position, "STEP_TP");
+    }
+
+    public int confirmedStep(Long credentialId, QuantPosition position, String type) {
         if (position.getProtectionCycleKey() == null) {
             throw new IllegalStateException("缺少持仓周期");
         }
-        var steps = mapper.confirmedSteps(credentialId, position.getProtectionCycleKey(), position.getPositionSide());
+        var steps = mapper.confirmedSteps(credentialId, position.getProtectionCycleKey(), position.getPositionSide(), type);
         return steps.isEmpty() ? 0 : steps.getFirst();
     }
 
