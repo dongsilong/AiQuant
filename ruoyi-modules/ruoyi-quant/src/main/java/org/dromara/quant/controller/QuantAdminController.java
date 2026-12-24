@@ -147,7 +147,7 @@ public class QuantAdminController {
             return R.ok(emptyPage());
         }
         Page<QuantStrategyInstance> page = instanceMapper.selectPage(query.build(), new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getCredentialId,
-            ids).in(strategyIds != null, QuantStrategyInstance::getStrategyId, strategyIds).in(QuantStrategyInstance::getStrategySymbolId, activeStrategySymbolIds).eq(status != null && !status.isBlank(), QuantStrategyInstance::getStatus, status).orderByDesc(QuantStrategyInstance::getStrategyId, QuantStrategyInstance::getCredentialId, QuantStrategyInstance::getStatus, QuantStrategyInstance::getStrategySymbolId, QuantStrategyInstance::getLastSignalAt));
+            ids).in(strategyIds != null, QuantStrategyInstance::getStrategyId, strategyIds).in(QuantStrategyInstance::getStrategySymbolId, activeStrategySymbolIds).eq(status != null && !status.isBlank(), QuantStrategyInstance::getStatus, status).orderByDesc(QuantStrategyInstance::getStrategyId, QuantStrategyInstance::getCredentialId, QuantStrategyInstance::getStatus, QuantStrategyInstance::getStrategySymbolId, QuantStrategyInstance::getLastSignalAt, QuantStrategyInstance::getId));
         Map<Long, QuantCredential> credentials = credentials(page.getRecords().stream().map(QuantStrategyInstance::getCredentialId).distinct().toList());
         Map<Long, QuantStrategy> strategies = strategies(page.getRecords().stream().map(QuantStrategyInstance::getStrategyId).distinct().toList());
         Map<Long, QuantStrategySymbol> strategySymbols = strategySymbols(page.getRecords().stream().map(QuantStrategyInstance::getStrategySymbolId).distinct().toList());
@@ -219,7 +219,7 @@ public class QuantAdminController {
         Page<QuantStrategyPositionState> page = positionStateMapper.selectPage(query.build(),
             new LambdaQueryWrapper<QuantStrategyPositionState>().in(QuantStrategyPositionState::getInstanceId, instanceMap.keySet()).in(QuantStrategyPositionState::getPositionId
                 , activePositionIds).eq(status != null && !status.isBlank(), QuantStrategyPositionState::getStatus, status).in(status == null || status.isBlank(),
-                QuantStrategyPositionState::getStatus, List.of("OPEN", "OPEN_PENDING", "EXIT_PENDING")).orderByDesc(QuantStrategyPositionState::getUpdatedAt));
+                QuantStrategyPositionState::getStatus, List.of("OPEN", "OPEN_PENDING", "EXIT_PENDING")).orderByDesc(QuantStrategyPositionState::getUpdatedAt, QuantStrategyPositionState::getId));
         List<QuantStrategyInstance> pageInstances = page.getRecords().stream().map(QuantStrategyPositionState::getInstanceId)
             .distinct().map(instanceMap::get).filter(Objects::nonNull).toList();
         Map<Long, QuantStrategy> strategyMap = strategies(pageInstances.stream().map(QuantStrategyInstance::getStrategyId).distinct().toList());
@@ -256,11 +256,17 @@ public class QuantAdminController {
             java.math.BigDecimal ladderMaximumReturnRate = null;
             StrategyPlugin plugin = strategy == null ? null
                 : pluginRegistry.find(strategy.getPluginCode()).orElse(null);
-            if (plugin instanceof StrategyPositionPerformancePolicy performancePolicy
+            java.util.Map<String, Object> frozen = java.util.Map.of();
+            boolean validFrozen = true;
+            try { frozen = org.dromara.quant.util.QuantJsonMapper.readMapOrThrow(item.getStrategyParamsSnapshot()); }
+            catch (IllegalArgumentException invalid) { validFrozen = false; }
+            if (validFrozen && plugin instanceof StrategyPositionPerformancePolicy markPolicy && markPolicy.usesMarkPricePeak(frozen)) {
+                ladderMaximumReturnRate = item.getMaximumReturnRate();
+            } else if (validFrozen && plugin instanceof StrategyPositionPerformancePolicy performancePolicy
                 && item.getEntryPrice() != null && item.getEntryPrice().signum() > 0 && favorablePrice != null
                 && item.getFrozenLeverage() != null && item.getFrozenLeverage() > 0) {
                 java.math.BigDecimal returnRate = performancePolicy.positionPerformanceReturnRate(
-                    item.getDirection(), favorablePrice, item.getEntryPrice(), item.getFrozenLeverage());
+                    item.getDirection(), favorablePrice, item.getEntryPrice(), item.getFrozenLeverage(), frozen);
                 if (returnRate != null) {
                     ladderMaximumReturnRate = returnRate.max(java.math.BigDecimal.ZERO)
                         .multiply(java.math.BigDecimal.valueOf(100));

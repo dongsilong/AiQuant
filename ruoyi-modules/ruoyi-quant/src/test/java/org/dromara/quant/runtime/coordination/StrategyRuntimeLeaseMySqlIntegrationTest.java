@@ -87,6 +87,21 @@ class StrategyRuntimeLeaseMySqlIntegrationTest {
     }
 
     @Test
+    void rejectedTradeStartupReleaseDoesNotTouchComputeOrNewEpoch() {
+        var first = nodeA.acquireOrRenewSnapshot(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION);
+        assertNotNull(first);
+        assertTrue(nodeA.acquireOrRenewCompute(INSTANCE_ID, STRATEGY_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION));
+        assertTrue(nodeA.releaseUnstartedTrade(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", first));
+        var second = nodeB.acquireOrRenewSnapshot(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION);
+        assertNotNull(second);
+        assertTrue(second.epoch() > first.epoch());
+        assertFalse(nodeA.releaseUnstartedTrade(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", first));
+        assertFalse(nodeB.releaseUnstartedTrade(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", first));
+        assertEquals(second.epoch(), nodeB.requireCurrentEpoch(INSTANCE_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION));
+        assertFalse(nodeB.acquireOrRenewCompute(INSTANCE_ID, STRATEGY_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION));
+    }
+
+    @Test
     void expiredComputeLeaseTakeoverFencesPreviousNodeAndStaleReleaseCannotReleaseNewOwner() {
         assertTrue(nodeA.acquireOrRenewCompute(INSTANCE_ID, STRATEGY_ID, CREDENTIAL_ID, "btcusdt", RUNTIME_VERSION));
         assertFalse(nodeB.acquireOrRenewCompute(INSTANCE_ID, STRATEGY_ID, CREDENTIAL_ID, "BTCUSDT", RUNTIME_VERSION));

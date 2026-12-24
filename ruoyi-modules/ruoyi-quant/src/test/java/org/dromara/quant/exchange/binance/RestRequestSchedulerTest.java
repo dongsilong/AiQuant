@@ -54,6 +54,45 @@ class RestRequestSchedulerTest {
     }
 
     @Test
+    void accountWideConditionalListDoesNotShareExactProtectionFifoOrChangeRequestCost() throws InterruptedException {
+        var bulk = new okhttp3.Request.Builder().url("https://fapi.binance.com/fapi/v1/openAlgoOrders").get().build();
+        var scoped = new okhttp3.Request.Builder().url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").get().build();
+        var exact = new okhttp3.Request.Builder().url("https://fapi.binance.com/fapi/v1/algoOrder?algoId=1").get().build();
+        var original = RestRequestScheduler.Kind.PROTECTION_VERIFY;
+        assertEquals(40, BinanceGatewayAdapter.restRequestWeight(bulk));
+        assertEquals(RestRequestScheduler.Kind.ACCOUNT,BinanceGatewayAdapter.scheduledKind(bulk,original,40));
+        assertEquals(1,BinanceGatewayAdapter.restRequestWeight(scoped));
+        assertEquals(original,BinanceGatewayAdapter.scheduledKind(scoped,original,1));
+        assertEquals(original,BinanceGatewayAdapter.scheduledKind(exact,original,1));
+        var scheduler = new RestRequestScheduler(50);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE,80);
+        var bulkDone = new java.util.concurrent.CountDownLatch(1);
+        var exactDone = new java.util.concurrent.CountDownLatch(1);
+        var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread bulkWorker = Thread.startVirtualThread(() -> {
+            try { scheduler.acquire("fapi.binance.com",BinanceGatewayAdapter.scheduledKind(bulk,original,40),40); }
+            catch (Throwable ex) { error.compareAndSet(null,ex); }
+            finally { bulkDone.countDown(); }
+        });
+        // Wait until bulk is actually queued before issuing the critical request.
+        for (int i = 0; i < 100 && bulkWorker.getState() != Thread.State.TIMED_WAITING && bulkWorker.getState() != Thread.State.WAITING; i++) Thread.sleep(5);
+        assertTrue(bulkWorker.getState() == Thread.State.TIMED_WAITING || bulkWorker.getState() == Thread.State.WAITING);
+        Thread exactWorker = Thread.startVirtualThread(() -> {
+            try { scheduler.acquire("fapi.binance.com",BinanceGatewayAdapter.scheduledKind(exact,original,1),1); }
+            catch (Throwable ex) { error.compareAndSet(null,ex); }
+            finally { exactDone.countDown(); }
+        });
+        try {
+            assertTrue(exactDone.await(700,java.util.concurrent.TimeUnit.MILLISECONDS));
+            assertEquals(1,bulkDone.getCount(),"40-weight account list may not block 1-weight exact protection");
+            assertTrue(bulkDone.await(4,java.util.concurrent.TimeUnit.SECONDS));
+            assertNull(error.get());
+        } finally {
+            bulkWorker.interrupt(); exactWorker.interrupt(); bulkWorker.join(1000); exactWorker.join(1000);
+        }
+    }
+
+    @Test
     void protectionVerificationIsReservedAheadOfTradeRequests() throws InterruptedException {
         var scheduler = new RestRequestScheduler(200);
         scheduler.acquire(RestRequestScheduler.Kind.BACKGROUND, 80);
@@ -323,6 +362,68 @@ class RestRequestSchedulerTest {
             for (Thread waiter : liveWaiters) {
                 waiter.join(1_000L);
             }
+        }
+    }
+
+    @Test
+    void longTokenWaitDoesNotPollEveryTenMilliseconds() throws Exception {
+        var scheduler = new RestRequestScheduler(50);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
+        var acquired = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread worker = new Thread(() -> {
+            try {
+                scheduler.acquire(RestRequestScheduler.Kind.ACCOUNT, 40);
+                acquired.countDown();
+                release.await();
+            } catch (Throwable ex) {
+                failure.set(ex);
+            }
+        });
+        worker.start();
+        try {
+            assertTrue(acquired.await(4, java.util.concurrent.TimeUnit.SECONDS));
+            assertNull(failure.get());
+            long waits = java.lang.management.ManagementFactory.getThreadMXBean()
+                .getThreadInfo(worker.threadId()).getWaitedCount();
+            System.out.println("40-weight token wait monitor count=" + waits);
+            assertTrue(waits < 12, "long token wait should be event-driven, waits=" + waits);
+        } finally {
+            release.countDown();
+            worker.join(1000);
+        }
+    }
+
+    @Test
+    void manualBlockWakesLongTokenWaitImmediately() throws Exception {
+        var scheduler = new RestRequestScheduler(60_000);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
+        var done = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread worker = new Thread(() -> {
+            try {
+                scheduler.acquire(RestRequestScheduler.Kind.ACCOUNT, 40);
+            } catch (Throwable ex) {
+                failure.set(ex);
+            } finally {
+                done.countDown();
+            }
+        });
+        worker.start();
+        try {
+            long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (!scheduler.diagnostics().contains("ACCOUNT_LIVE=1(") && System.nanoTime() < until) {
+                Thread.sleep(5);
+            }
+            assertTrue(scheduler.diagnostics().contains("ACCOUNT_LIVE=1("));
+            scheduler.blockUntilManualReset();
+            assertTrue(done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS));
+            var deferred = assertInstanceOf(ExchangeMarketPort.RequestDeferredException.class, failure.get());
+            assertEquals("MANUAL_BLOCK", deferred.reason());
+        } finally {
+            worker.interrupt();
+            worker.join(1000);
         }
     }
 

@@ -123,13 +123,24 @@ public class DualHedgeProtectionCoordinator {
             throw new DualHedgeProtectionPositionResolver.PositionConflictException(roundId, legKey, "刷新期间持仓周期或剩余数量已变更");
         }
         boolean exchangeProtectionApplicable = false;
+        boolean hardStopConfirmed = false;
+        boolean evaluatingStepProtection = false;
+        String runMode = null;
         try {
             RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
-            String runMode = credential == null ? null : credential.runMode();
+            runMode = credential == null ? null : credential.runMode();
             if (!("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
                 throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
             }
             exchangeProtectionApplicable = true;
+            var deferred = DualHedgePositionStateService.deferredExit(facts.state());
+            if (deferred != null && (deferred.hardStop() || DualHedgeFirstProfitPolicy.ladderEligible(facts.state()))) {
+                var state = facts.state();
+                beginCloseWithTrigger(roundId, legKey, position.getId(), state.getPositionCycleKey(),
+                    state.getPositionQty(), DualHedgeStopCloseIntent.idempotencyKey(position.getId(), state.getPositionCycleKey()),
+                    DualHedgeStopCloseIntent.clientOrderId(position.getId(), state.getPositionCycleKey()), "CLOSE", deferred.trigger());
+                return false;
+            }
             var hardStop = protectionOrderService.ensureMarginHardStop(
                 position.getCredentialId(), position, facts.marginLossRatio(), true);
             // For the v3 target this call already verified the exact Binance Algo before returning WORKING.
@@ -137,6 +148,7 @@ public class DualHedgeProtectionCoordinator {
                 && !protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
                 throw new IllegalStateException("双向策略 " + legKey + " 腿硬止损尚未确认，持仓保持保护阻断");
             }
+            hardStopConfirmed = true;
             // Other newly filled legs must reach their own hard stop before this leg starts take-profit REST work.
             if (hardStopOnly) {
                 return true;
@@ -144,9 +156,10 @@ public class DualHedgeProtectionCoordinator {
             if ("TESTNET".equalsIgnoreCase(runMode)) {
                 facts = reconcileAlreadyAccountedRoundedFirstTakeProfit(roundId, legKey, facts);
             }
-            if (armFirstTakeProfitOrReserveFallback(roundId, legKey, facts)) {
+            if (armFirstTakeProfitOrReserveFallback(roundId, legKey, facts, runMode)) {
                 return false;
             }
+            evaluatingStepProtection = true;
             ensureStepProtection(position.getCredentialId(), position, facts.state());
             return positionStateService.updateHedgeProtectionRecoveryByCycle(
                 facts.stateId(), position.getId(), position.getProtectionCycleKey(), false);
@@ -155,6 +168,12 @@ public class DualHedgeProtectionCoordinator {
             if (exchangeProtectionApplicable && (crossedBeforeSubmit
                 || ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejected
                     && Integer.valueOf(-2021).equals(rejected.code()))) {
+                // Capture the original crossing MARK or a fresh local decision sample immediately at rejection.
+                var observedTrigger = crossedBeforeSubmit
+                    ? org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(facts.state(),
+                        ((org.dromara.quant.protection.ProtectionOrderService.HardStopAlreadyCrossedException) ex).mark(),
+                        ((org.dromara.quant.protection.ProtectionOrderService.HardStopAlreadyCrossedException) ex).observedAt(), "PRECHECK_MARK")
+                    : rejectionTrigger(facts.state(), runMode, position.getSymbol());
                 try {
                     // The stop submission is an exchange round trip. Refresh the leg facts
                     // before reserving emergency close so a concurrent position update cannot
@@ -180,15 +199,16 @@ public class DualHedgeProtectionCoordinator {
                     String positionCycleKey = closeState.getPositionCycleKey();
                     String idempotencyKey = DualHedgeStopCloseIntent.idempotencyKey(closePosition.getId(), positionCycleKey);
                     String clientOrderId = DualHedgeStopCloseIntent.clientOrderId(closePosition.getId(), positionCycleKey);
-                    hedgeCloseService.beginLegClose(roundId, legKey, closePosition.getId(), positionCycleKey,
-                        closeState.getPositionQty(), idempotencyKey, clientOrderId, "CLOSE");
+                    beginCloseWithTrigger(roundId, legKey, closePosition.getId(), positionCycleKey,
+                        closeState.getPositionQty(), idempotencyKey, clientOrderId, "CLOSE", observedTrigger);
+                    String protectionLabel = evaluatingStepProtection ? "阶梯回撤止盈" : "止损";
                     String reason = crossedBeforeSubmit
-                        ? "提交前标记价已越过止损线，未发送条件委托，已转入统一市价平仓执行队列"
-                        : "止损触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";
+                        ? "提交前标记价已越过" + protectionLabel + "线，未发送条件委托，已转入统一市价平仓执行队列"
+                        : protectionLabel + "触发条件已达到，交易所拒绝立即触发的保护单，已转入统一市价平仓执行队列";
                     tradeNotifications.notifyProtectionFailure(closePosition.getCredentialId(), closePosition.getId(),
                         roundId, legKey, closePosition.getSymbol(), reason);
-                    log.warn("双向策略已越过硬止损线，统一平仓预留已创建，等待成交确认 roundId={} legKey={} positionId={} clientOrderId={} quantity={} crossedBeforeSubmit={}",
-                        roundId, legKey, closePosition.getId(), clientOrderId, closeState.getPositionQty(), crossedBeforeSubmit);
+                    log.warn("双向策略已越过{}线，统一平仓预留已创建，等待成交确认 roundId={} legKey={} positionId={} clientOrderId={} quantity={} crossedBeforeSubmit={}",
+                        evaluatingStepProtection ? "阶梯回撤止盈" : "硬止损", roundId, legKey, closePosition.getId(), clientOrderId, closeState.getPositionQty(), crossedBeforeSubmit);
                     return false;
                 } catch (RuntimeException closeFailure) {
                     var originalState = facts.state();
@@ -207,8 +227,18 @@ public class DualHedgeProtectionCoordinator {
             boolean sameOpenCycle = positionStateService.updateHedgeProtectionRecoveryByCycle(
                 facts.stateId(), position.getId(), position.getProtectionCycleKey(), true);
             if (sameOpenCycle && exchangeProtectionApplicable) {
-                tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
-                    roundId, legKey, position.getSymbol(), ex.getMessage());
+                String reason = hardStopConfirmed
+                    ? "硬止损已确认，其他保护待核验：" + ex.getMessage() : ex.getMessage();
+                // Do not suppress a persistent TP/ladder problem; report the confirmed
+                // hard stop separately from pending protection/reduction facts.
+                if (hardStopConfirmed && ex instanceof org.dromara.quant.protection.ProtectionExecutionPendingException pending
+                    && pending.isRecentConfirmedFirstProfit(System.currentTimeMillis())) {
+                    log.info("双向首盈已成交待结算，硬止损已确认，保留恢复门禁 roundId={} legKey={} positionId={}",
+                        roundId, legKey, position.getId());
+                } else {
+                    tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(),
+                        roundId, legKey, position.getSymbol(), reason);
+                }
             }
             throw ex;
         }
@@ -268,7 +298,7 @@ public class DualHedgeProtectionCoordinator {
     }
 
     private boolean armFirstTakeProfitOrReserveFallback(Long roundId, String leg,
-            DualHedgeProtectionPositionResolver.ProtectionPosition facts) {
+            DualHedgeProtectionPositionResolver.ProtectionPosition facts, String runMode) {
         var state = facts.state();
         if (state == null || Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
             || state.getFirstTakeProfitTargetQty() == null || state.getFirstTakeProfitTargetQty().signum() <= 0) {
@@ -285,11 +315,13 @@ public class DualHedgeProtectionCoordinator {
             DualHedgeExitEvaluator.FIRST_TAKE_PROFIT_ROI);
         BigDecimal localExecuted = state.getFirstTakeProfitLocalExecutedQty() == null
             ? combined : state.getFirstTakeProfitLocalExecutedQty();
+        boolean enforceExecutableSplit = DualHedgeFirstProfitPolicy.enforcesExecutableSplit(state.getStrategyParamsSnapshot());
         try {
-            protectionOrderService.syncStrategyProtections(position.getCredentialId(), position, state.getInitialPositionQty(),
+            boolean confirmed = protectionOrderService.syncStrategyProtections(position.getCredentialId(), position, state.getInitialPositionQty(),
                 List.of(new ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
-                    ProtectionSignal.QuantityBase.INITIAL, trigger, "双向策略首次止盈")), left, localExecuted, true);
-            if (!protectionOrderService.isStrategyProtectionWorking(position.getCredentialId(), position, "FIRST_TP", true)) {
+                    ProtectionSignal.QuantityBase.INITIAL, trigger, "双向策略首次止盈")), left, localExecuted, true, enforceExecutableSplit);
+            // Skip the second query only when this pass verified the target; a rounded residual may retain an older working order.
+            if (!confirmed && !protectionOrderService.isStrategyProtectionWorking(position.getCredentialId(), position, "FIRST_TP", true)) {
                 throw new IllegalStateException("双向首次止盈尚未获交易所精确确认，保留原保护待复核");
             }
             return false;
@@ -297,6 +329,7 @@ public class DualHedgeProtectionCoordinator {
             if (!Integer.valueOf(-2021).equals(ex.code())) {
                 throw ex;
             }
+            var observedTrigger = rejectionTrigger(state, runMode, position.getSymbol());
             // This exchange rejection proves the new Algo was not accepted. Recheck the leg
             // before staging a local fallback; the close dispatcher still quiesces FIRST_TP.
             var current = positionResolver.requireProtectionPositionForRecovery(roundId, leg);
@@ -309,28 +342,57 @@ public class DualHedgeProtectionCoordinator {
                     .compareTo(combined.subtract(localExecuted)) != 0) {
                 throw new IllegalStateException("首次止盈拒单后持仓或已成交数量变化，等待原成交对账", ex);
             }
-            hedgeCloseService.beginLegClose(roundId, leg, position.getId(), state.getPositionCycleKey(), left,
-                "dh-first-tp:" + java.util.UUID.randomUUID(), java.util.UUID.randomUUID().toString(), "FIRST_TAKE_PROFIT");
+            BigDecimal fallbackQuantity = left;
+            if (enforceExecutableSplit) {
+                try {
+                    fallbackQuantity = protectionOrderService.executableFirstProfitFallbackQuantity(
+                        position.getCredentialId(), current.position(), state.getInitialPositionQty(), combined, left);
+                } catch (RuntimeException unavailable) {
+                    // Do not let a first-profit rule lookup error escape as a hard-stop rejection.
+                    throw new IllegalStateException("Cannot verify executable first-profit fallback quantity", unavailable);
+                }
+                if (fallbackQuantity == null || fallbackQuantity.signum() <= 0 || fallbackQuantity.compareTo(left) > 0) {
+                    throw new IllegalStateException("No independently executable first-profit remainder; keep the hard stop and recover exact facts", ex);
+                }
+            }
+            beginCloseWithTrigger(roundId, leg, position.getId(), state.getPositionCycleKey(), fallbackQuantity,
+                "dh-first-tp:" + java.util.UUID.randomUUID(), java.util.UUID.randomUUID().toString(), "FIRST_TAKE_PROFIT", observedTrigger);
             log.info("双向策略首止盈已达到触发价，交易所拒绝立即触发委托，已预留本地首止盈 roundId={} legKey={} quantity={}",
-                roundId, leg, left);
+                roundId, leg, fallbackQuantity);
             return true;
         }
     }
 
+    private org.dromara.quant.runtime.telemetry.CloseTriggerFacts rejectionTrigger(
+            org.dromara.quant.runtime.domain.QuantStrategyPositionState state, String runMode, String symbol) {
+        try {
+            var mark = protectionOrderService.recentCloseDecisionMark(runMode, symbol);
+            return mark == null ? null : org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(
+                state, mark.price(), mark.observedAt(), "REJECTION_MARK");
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
+    private void beginCloseWithTrigger(Long roundId, String leg, Long positionId, String cycle, BigDecimal quantity,
+            String key, String clientId, String action, org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) {
+        if (trigger == null) hedgeCloseService.beginLegClose(roundId, leg, positionId, cycle, quantity, key, clientId, action);
+        else hedgeCloseService.beginLegClose(roundId, leg, positionId, cycle, quantity, key, clientId, action, trigger);
+    }
+
     private void ensureStepProtection(Long credentialId, QuantPosition position,
                                       org.dromara.quant.runtime.domain.QuantStrategyPositionState state) {
-        if (state == null || !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
-            || state.getMaximumReturnRate() == null) {
-            return;
-        }
+        if (!DualHedgeFirstProfitPolicy.ladderEligible(state)) return;
         DualHedgeExitEvaluator evaluator = new DualHedgeExitEvaluator();
-        BigDecimal triggerRoi = evaluator.protectionRoi(state.getMaximumReturnRate(), true);
-        if (triggerRoi == null) {
-            return;
-        }
-        int step = evaluator.highestStep(state.getMaximumReturnRate());
+        int previouslyConfirmed = state.getConfirmedProtectionStep() == null ? 0 : state.getConfirmedProtectionStep();
+        int step = Math.max(evaluator.highestStep(state.getMaximumReturnRate()),
+            Math.max(previouslyConfirmed, state.getHighestStep() == null ? 0 : state.getHighestStep()));
+        if (step <= 0) return;
+        BigDecimal triggerRoi = step == 1 ? DualHedgeExitEvaluator.FIRST_TAKE_PROFIT_ROI : BigDecimal.valueOf((step - 1L) * 10);
         BigDecimal triggerPrice = evaluator.protectionPrice(state.getDirection(), state.getEntryPrice(),
             state.getFrozenLeverage(), triggerRoi);
+        if (previouslyConfirmed > 0 && state.getStopLossPrice() != null && state.getStopLossPrice().signum() > 0) {
+            triggerPrice = step == previouslyConfirmed ? state.getStopLossPrice() : "SHORT".equals(state.getDirection())
+                ? triggerPrice.min(state.getStopLossPrice()) : triggerPrice.max(state.getStopLossPrice());
+        }
         protectionOrderService.syncStrategyProtections(credentialId, position, state.getInitialPositionQty(),
             List.of(new ProtectionSignal("DUAL_HEDGE_STEP_SL", "STOP_MARKET", BigDecimal.ONE,
                 ProtectionSignal.QuantityBase.CURRENT, triggerPrice, "双向策略阶梯回撤保护", step)), true);

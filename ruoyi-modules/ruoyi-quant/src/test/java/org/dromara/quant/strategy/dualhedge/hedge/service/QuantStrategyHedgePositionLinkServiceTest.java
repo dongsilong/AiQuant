@@ -96,6 +96,26 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void newSmallLegUsesFrozenVenueMinQuantityNotCatalogAndDoesNotPretendToHaveProfitFill() throws Exception {
+        var round = round(); round.setLeverage(10);
+        var state = state("LONG",101L,"cycle-long");
+        var rule = new org.dromara.quant.exchange.ExchangeGateway.SymbolRule("BTCUSDT","USDT",2,2,
+            new BigDecimal("0.01"), new BigDecimal("0.1"), new BigDecimal("0.1"), BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE);
+        String frozen = DualHedgeFirstProfitPolicyTest.freeze(rule,"2");
+        round.setStrategyParamsSnapshot(frozen); state.setStrategyParamsSnapshot(frozen); state.setFirstTakeProfitTriggered(false);
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L,"BTCUSDT",201L)).thenReturn(List.of(allocation("LONG","cycle-long",201L)));
+        when(roundMapper.attachLongPosition(eq(1L),eq(101L),eq(201L),eq(4),any())).thenReturn(1);
+        service.attachConfirmedPosition(1L,"LONG",4);
+        assertEquals(0,state.getFirstTakeProfitTargetQty().signum());
+        org.junit.jupiter.api.Assertions.assertTrue(DualHedgeFirstProfitPolicy.ladderEligible(state));
+        org.junit.jupiter.api.Assertions.assertFalse(state.getFirstTakeProfitTriggered());
+        verify(symbolMapper,never()).selectOne(any());
+    }
+
+    @Test
     void attachesShortPositionThroughItsIndependentRoundColumn() {
         var round = round();
         round.setShortLegStatus("OPEN");

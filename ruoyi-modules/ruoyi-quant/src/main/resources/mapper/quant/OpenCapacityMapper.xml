@@ -2,6 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.risk.mapper.OpenCapacityMapper">
     <select id="lockCredential" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT id FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
+    <select id="lockCredentialRuntimeVersion" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT credential_runtime_version FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
     <select id="riskConfigs" resultType="map" timeout="3"><![CDATA[SELECT max_open_positions FROM quant_risk_config WHERE credential_id=#{credentialId}]]></select>
     <select id="strategyLimits" resultType="map" timeout="3"><![CDATA[SELECT max_open_count, plugin_code FROM quant_strategy WHERE id=#{strategyId}]]></select>
     <select id="activePositions" resultType="map" timeout="3"><![CDATA[SELECT symbol, position_side, quantity

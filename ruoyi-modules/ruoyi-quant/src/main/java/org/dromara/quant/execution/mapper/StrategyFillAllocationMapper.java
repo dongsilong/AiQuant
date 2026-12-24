@@ -17,6 +17,12 @@ public interface StrategyFillAllocationMapper {
 
     List<QuantOrder> findFullNativeCloseForReplay(@Param("s") Scope scope);
 
+    /** Read-only proof that a full native hard stop has already been completely allocated. */
+    List<QuantOrder> findFullyAllocatedNativeCloseForRecovery(@Param("s") Scope scope);
+
+    /** Exact first-profit plus terminal native stop/step, with all original cycle fills attributed. */
+    List<QuantOrder> findFullyAllocatedNativeSplitCloseForRecovery(@Param("s") Scope scope);
+
     Map<String, Object> getAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
     /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */

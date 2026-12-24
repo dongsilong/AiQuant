@@ -59,6 +59,11 @@ public class StrictBinanceTradeCollector {
      */
     public List<ExchangeGateway.TradeSnapshot> collectByOrders(ExchangeGateway.Credential credential, String symbol,
                                                                  List<ExchangeGateway.OrderSnapshot> orders, Instant historyStart, Instant historyEnd) {
+        return collectByOrders(credential, symbol, orders, historyStart, historyEnd, false);
+    }
+
+    public List<ExchangeGateway.TradeSnapshot> collectByOrders(ExchangeGateway.Credential credential, String symbol,
+            List<ExchangeGateway.OrderSnapshot> orders, Instant historyStart, Instant historyEnd, boolean protectionCritical) {
         if (credential == null || symbol == null || symbol.isBlank() || orders == null || historyStart == null
             || historyEnd == null || historyStart.isAfter(historyEnd)) {
             throw new IllegalArgumentException("按历史订单收集成交的参数无效");
@@ -99,8 +104,9 @@ public class StrictBinanceTradeCollector {
                 if (++queryCount[0] > MAX_QUERIES) {
                     throw new IllegalStateException("Binance per-order trade query budget exceeded; history completeness unproven");
                 }
-                List<ExchangeGateway.TradeSnapshot> page =
-                    gateway.queryTradesByOrder(credential, symbol, order.orderId(), range, (long) LIMIT);
+                List<ExchangeGateway.TradeSnapshot> page = protectionCritical
+                    ? gateway.queryTradesByOrderForProtection(credential, symbol, order.orderId(), range, (long) LIMIT)
+                    : gateway.queryTradesByOrder(credential, symbol, order.orderId(), range, (long) LIMIT);
                 if (page == null) {
                     throw new IllegalStateException("Binance per-order trade response unavailable; history completeness unproven");
                 }

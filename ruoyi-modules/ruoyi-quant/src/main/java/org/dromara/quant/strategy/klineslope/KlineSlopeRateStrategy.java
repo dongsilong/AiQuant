@@ -36,7 +36,7 @@ import java.util.Optional;
  */
 @Slf4j
 @Component
-public final class KlineSlopeRateStrategy extends StepProtectionStrategy implements StrategyMarketDataCapability, StrategySlopeTelemetryCapability {
+public final class KlineSlopeRateStrategy extends StepProtectionStrategy implements StrategyMarketDataCapability, StrategySlopeTelemetryCapability, org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy {
     private static final long SLOPE_LOG_INTERVAL_MILLIS = 5_000L;
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> NEXT_SLOPE_LOG_AT = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> NEXT_MA_DIRECTION_LOG_AT = new java.util.concurrent.ConcurrentHashMap<>();
@@ -44,6 +44,13 @@ public final class KlineSlopeRateStrategy extends StepProtectionStrategy impleme
      * 斜率参考 K 线根数：1 表示往前第 1 根，2 表示往前第 2 根，3 表示往前第 3 根，最大是3。
      */
     public static final int SLOPE_LOOKBACK_BARS = 1;
+
+    @Override
+    public Map<String, Object> snapshotPositionParams(Map<String, Object> params) {
+        Map<String, Object> snapshot = super.snapshotPositionParams(params);
+        snapshot.put(PROTECTION_POLICY_VERSION_KEY, 4);
+        return snapshot;
+    }
 
     @Override
     public int referenceKlineLookbackBars(Map<String, Object> params) {

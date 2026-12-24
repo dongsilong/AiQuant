@@ -62,6 +62,30 @@ class AccountPositionSnapshotQueryTest {
     }
 
     @Test
+    void credentialRotationAtSameIdNeverJoinsAnOldAccountRead() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var changed = new ExchangeGateway.Credential("new-key", "new-secret", "HMAC", "LIVE");
+        var old = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", java.math.BigDecimal.ONE,
+            null, null, null, null, null, null, null, null));
+        when(gateway.queryPositions(credential, null)).thenAnswer(inv -> {
+            entered.countDown(); assertTrue(release.await(5, TimeUnit.SECONDS)); return old;
+        });
+        when(gateway.queryPositions(changed, null)).thenReturn(List.of());
+        var query = new AccountPositionSnapshotQuery(gateway);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> query.query(10L, credential));
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            try {
+                assertTrue(executor.submit(() -> query.query(10L, changed)).get(2, TimeUnit.SECONDS).isEmpty());
+            } finally { release.countDown(); }
+            assertEquals(old, first.get(2, TimeUnit.SECONDS));
+        }
+        verify(gateway).queryPositions(credential, null);
+        verify(gateway).queryPositions(changed, null);
+    }
+
+    @Test
     void differentCredentialsDoNotShareRequests() {
         var other = new ExchangeGateway.Credential("other", "secret", "HMAC", "TESTNET");
         when(gateway.queryPositions(any(), isNull())).thenReturn(List.of());

@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -162,11 +163,24 @@ public class MarketStreamHub {
      */
     public AutoCloseable subscribe(String runMode, String symbol, String interval, Consumer<ExchangeGateway.MarketEvent> listener,
                                    Consumer<Boolean> health, Predicate<ExchangeGateway.MarketEvent> filter) {
+        return subscribeInternal(runMode, symbol, interval, listener, health, filter, false);
+    }
+
+    /** Independent, fresh MARK-only protection channel sharing the existing upstream.
+     * Neither KLINE recovery nor TRADE sequence gaps are entry permission for this channel. */
+    public AutoCloseable subscribeProtectionMarks(String runMode, String symbol, String interval,
+                                                  Consumer<ExchangeGateway.MarketEvent> listener) {
+        return subscribeInternal(runMode, symbol, interval, listener, ignored -> {}, ignored -> false, true);
+    }
+
+    private AutoCloseable subscribeInternal(String runMode, String symbol, String interval,
+                                            Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health,
+                                            Predicate<ExchangeGateway.MarketEvent> filter, boolean protectionMarks) {
         Key key = new Key("TESTNET".equalsIgnoreCase(runMode) ? "TESTNET" : "LIVE", symbol.trim().toUpperCase(java.util.Locale.ROOT), interval.trim());
         UUID id = UUID.randomUUID();
         streams.compute(key, (ignored, current) -> {
             SharedStream stream = current == null ? new SharedStream(key) : current;
-            stream.add(id, listener, health, filter);
+            stream.add(id, listener, health, filter, protectionMarks);
             return stream;
         });
         logStreamSnapshot("SUBSCRIBE");
@@ -260,6 +274,7 @@ public class MarketStreamHub {
     private final class SharedStream {
         private final Key key;
         private final Map<UUID, StreamEventConsumer<Incoming>> listeners = new ConcurrentHashMap<>();
+        private final Set<UUID> protectionMarkListeners = ConcurrentHashMap.newKeySet();
         private final Map<UUID, Predicate<ExchangeGateway.MarketEvent>> listenerFilters = new ConcurrentHashMap<>();
         private final Map<UUID, Long> nextSubscriberDiagnosticAt = new ConcurrentHashMap<>();
         private final Map<UUID, Long> consumedTradeIds = new ConcurrentHashMap<>();
@@ -322,7 +337,7 @@ public class MarketStreamHub {
         }
 
         private synchronized void add(UUID id, Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health,
-                                      Predicate<ExchangeGateway.MarketEvent> filter) {
+                                      Predicate<ExchangeGateway.MarketEvent> filter, boolean protectionMarks) {
             healthListeners.put(id, health);
             listenerFilters.put(id, filter);
             health.accept(false);
@@ -331,6 +346,20 @@ public class MarketStreamHub {
                     return;
                 }
                 ExchangeGateway.MarketEvent event = delivery.event();
+                if (protectionMarks) {
+                    if (!"MARK".equals(event.type()) || event.replay() || event.stale()
+                        || !key.symbol().equalsIgnoreCase(event.symbol()) || !key.interval().equalsIgnoreCase(event.interval())
+                        || event.price() == null || event.price().signum() <= 0) {
+                        return;
+                    }
+                    Instant now = Instant.now();
+                    if (MarketEventFreshness.isFresh(event.eventTime(), event.receivedAt(), now,
+                        now.plusMillis(gateway.exchangeTimeOffsetMillis(key.runMode())), properties.getMarket().getMaxEventAgeMillis())
+                        && !closed && delivery.generation() == generation) {
+                        listener.accept(event);
+                    }
+                    return;
+                }
                 if ("TRADE_CURSOR".equals(event.type())) {
                     if (event.sequenceId() != null) {
                         consumedTradeIds.merge(id, event.sequenceId(), Math::max);
@@ -376,20 +405,33 @@ public class MarketStreamHub {
                     consumedKlineOpens.computeIfPresent(id, (ignored, consumed) -> event.kline().openTime().isAfter(consumed) ? event.kline().openTime() : consumed);
                 }
             }, ex -> {
-                log.error("行情消费者失败，暂停决策并从成功游标恢复: symbol={}, interval={}, listenerId={}", key.symbol(), key.interval(), id, ex);
-                scheduleDisconnect("行情消费者处理失败");
-            }, () -> scheduleDisconnect("下游消费队列溢出，暂停决策并恢复行情"));
-            if (lastTradeId != null) {
-                consumedTradeIds.put(id, lastTradeId);
-            }
-            if (lastKlineOpen != null) {
-                consumedKlineOpens.put(id, lastKlineOpen);
+                if (protectionMarks) {
+                    log.warn("独立保护MARK核验失败，保持入场流隔离 symbol={}", key.symbol(), ex);
+                } else {
+                    log.error("行情消费者失败，暂停决策并从成功游标恢复: symbol={}, interval={}, listenerId={}", key.symbol(), key.interval(), id, ex);
+                    scheduleDisconnect("行情消费者处理失败");
+                }
+            }, () -> {
+                if (protectionMarks) log.warn("独立保护MARK消费队列溢出，等待新鲜MARK或REST兜底 symbol={}", key.symbol());
+                else scheduleDisconnect("下游消费队列溢出，暂停决策并恢复行情");
+            });
+            if (protectionMarks) {
+                // MARK-only consumers never acknowledge TRADE/KLINE. Do not let their
+                // frozen cursors participate in ordinary subscribers' recovery watermark.
+                protectionMarkListeners.add(id);
+            } else {
+                if (lastTradeId != null) {
+                    consumedTradeIds.put(id, lastTradeId);
+                }
+                if (lastKlineOpen != null) {
+                    consumedKlineOpens.put(id, lastKlineOpen);
+                }
             }
             listeners.put(id, consumer);
             if (listeners.size() == 1) {
                 start();
                 watchdog = scheduler.scheduleAtFixedRate(this::checkHealth, 5, 5, TimeUnit.SECONDS);
-            } else {
+            } else if (!protectionMarks) {
                 // 持有共享流锁，保证参考回放先于该订阅者的实时事件和就绪通知入队。
                 for (ExchangeGateway.Kline kline : referenceKlines.values()) {
                     ExchangeGateway.MarketEvent event = withOneMinuteMa(new ExchangeGateway.MarketEvent("KLINE", key.symbol(), key.interval(), null, kline, Instant.now(), null,
@@ -455,6 +497,7 @@ public class MarketStreamHub {
 
         private void remove(UUID id) {
             StreamEventConsumer<Incoming> listener = listeners.remove(id);
+            protectionMarkListeners.remove(id);
             if (listener != null) {
                 listener.close();
             }
@@ -502,6 +545,13 @@ public class MarketStreamHub {
                             Instant expectedOpen = boundaryRecoveryOpen;
                             if (expectedOpen != null && expectedOpen.equals(event.kline().openTime())) {
                                 boundaryKlineIngressAt = ingressAt;
+                            }
+                        }
+                        if ("MARK".equals(event.type()) && !closed && attempt == generation) {
+                            // Raw MARK is evaluated by the dedicated consumer with its own exchange/local freshness checks.
+                            for (UUID id : protectionMarkListeners) {
+                                StreamEventConsumer<Incoming> protection = listeners.get(id);
+                                if (protection != null) protection.accept(new Incoming(attempt, event));
                             }
                         }
                         ingress.accept(new Incoming(attempt, event));
@@ -1033,12 +1083,7 @@ public class MarketStreamHub {
                         return;
                     }
                     if (!currentKlineValid(exchangeNow)) {
-                        // 当前周期K线尚未确认时立即关闭决策门禁；即使相邻周期成交先到，也不能沿用上一周期的健康状态。
-                        if (connected) {
-                            connected = false;
-                            signalUnhealthy();
-                            publish(status("CONNECTING"));
-                        }
+                        // The boundary/recovery branch below closes the gate under this same lock before publishing any cursor.
                         if (lastTradeId == null) {
                             lastTradeId = event.sequenceId() - 1;
                         }
@@ -1152,6 +1197,12 @@ public class MarketStreamHub {
                 return;
             }
             if (boundaryRecoveryTask != null && !boundaryRecoveryTask.isDone() && expectedOpen.equals(boundaryRecoveryOpen)) {
+                // Retain the fail-closed transition even if a caller observes a re-opened health gate.
+                if (connected) {
+                    connected = false;
+                    signalUnhealthy();
+                    publish(status("CONNECTING"));
+                }
                 return;
             }
             cancelBoundaryRecovery();
@@ -1246,7 +1297,13 @@ public class MarketStreamHub {
         private void publishTradeCursor(long attempt, ExchangeGateway.MarketEvent trade) {
             ExchangeGateway.MarketEvent cursorEvent = new ExchangeGateway.MarketEvent("TRADE_CURSOR", key.symbol(), key.interval(),
                 null, null, trade.eventTime(), trade.sequenceId(), trade.receivedAt(), true);
-            listeners.values().forEach(listener -> listener.accept(new Incoming(attempt, cursorEvent)));
+            listeners.forEach((id, listener) -> {
+                // Ordinary filtered listeners still need the ordered cursor marker;
+                // protection subscribers consume only raw MARK and cannot acknowledge it.
+                if (!protectionMarkListeners.contains(id)) {
+                    listener.accept(new Incoming(attempt, cursorEvent));
+                }
+            });
         }
 
         private synchronized void scheduleDisconnect(String message) {
@@ -1466,6 +1523,7 @@ public class MarketStreamHub {
             recoveryBuffer.clear();
             listeners.values().forEach(StreamEventConsumer::close);
             listeners.clear();
+            protectionMarkListeners.clear();
         }
 
         /**

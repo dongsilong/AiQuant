@@ -86,7 +86,11 @@ public class StrategyRuntimeDecisionService {
         List<RestProtectionPoll> polls = new ArrayList<>();
         for (ActiveRuntime runtime : activeRuntimes) {
             if (runtime != null) {
-                polls.add(new RestProtectionPoll(runtime, runtime.position, runtime.state, runtime.credential.getRunMode()));
+                // Best-effort only: collecting cache-reuse hints must not wait on a later runtime.
+                // The worker captures authoritative identity under its own lock before querying.
+                var first = RestProtectionIdentity.capture(runtime);
+                var second = RestProtectionIdentity.capture(runtime);
+                polls.add(new RestProtectionPoll(runtime, first.sameObservation(second) ? first : null));
             }
         }
         // 只复用本轮已完成的有效公开价格。其他账户的查询未完成或失败时，各自正常查询。
@@ -110,22 +114,26 @@ public class StrategyRuntimeDecisionService {
             try {
                 callbacks.executor().execute(() -> {
                     try {
-                        QuantPosition expectedPosition;
-                        QuantStrategyPositionState expectedState;
+                        RestProtectionIdentity expected;
                         String runMode;
+                        String symbol;
+                        boolean mark;
                         synchronized (runtime) {
                             if (!canEvaluateRestProtection(runtime)) {
                                 return;
                             }
-                            expectedPosition = runtime.position;
-                            expectedState = runtime.state;
-                            runMode = runtime.credential.getRunMode();
+                            expected = RestProtectionIdentity.capture(runtime);
+                            runMode = expected.runMode();
+                            symbol = runtime.symbol.getSymbol();
+                            mark = usesMarkProtection(runtime);
+                            // An independent live MARK may arrive while this REST worker waits in the queue.
+                            if (mark && !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) return;
                         }
-                        String symbol = runtime.symbol.getSymbol();
-                        boolean mark = usesMarkProtection(runtime);
                         var market = new RestProtectionMarket(runMode, symbol.toUpperCase(Locale.ROOT), mark);
-                        ExchangeGateway.PriceSnapshot snapshot = expectedPosition == poll.position() && expectedState == poll.state()
-                            && Objects.equals(runMode, poll.runMode()) ? roundPrices.get(market) : null;
+                        // Public prices shared across accounts must not be reused if this cycle/version changed
+                        // between the initial poll snapshot and worker capture.
+                        ExchangeGateway.PriceSnapshot snapshot = expected.sameObservation(poll.identity())
+                            ? roundPrices.get(market) : null;
                         if (!isUsableRestProtectionPrice(snapshot, runMode, symbol, maxEventAgeMillis, mark)) {
                             long requestStartedAt = System.nanoTime();
                             snapshot = mark ? gateway.queryMarkPriceForProtection(runMode, symbol) : gateway.queryLastTradePrice(runMode, symbol);
@@ -139,23 +147,49 @@ public class StrategyRuntimeDecisionService {
                         }
                         Instant observedAt = snapshot.observedAt();
                         BigDecimal price = mark ? snapshot.markPrice() : snapshot.lastTradePrice();
-                        StrategyContext context;
                         synchronized (runtime) {
-                            if (runtime.position != expectedPosition || runtime.state != expectedState
-                                || !Objects.equals(runMode, runtime.credential.getRunMode())
-                                || !canEvaluateRestProtection(runtime)
+                            if (!canEvaluateRestProtection(runtime) || !expected.matches(runtime)
                                 || !isMarketPriceStale(runtime, Instant.now(), maxEventAgeMillis)) {
                                 return;
                             }
-                            if (!mark && !positionService.updateRuntimeExtrema(callbacks, runtime, price)) {
+                            // Even if a newer WS MARK has since aged out, a delayed REST observation
+                            // must never rewind protection decisions within the same position cycle.
+                            var latestMark = runtime.market.latestMarkEvent();
+                            if (mark && isPositionMarkObservation(runtime, latestMark)
+                                && !observedAt.isAfter(latestMark.eventTime())) {
                                 return;
+                            }
+                            boolean markPeak = mark && contextService.usesMarkPricePeak(runtime);
+                            if (!contextService.isPositionPriceAfterEntry(runtime, observedAt)) {
+                                return;
+                            }
+                            int previousStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
+                            if (markPeak && positionPerformanceService.updateMaximumReturnRate(runtime, price)) {
+                                runtime.decision.nextProtectionSyncAt = 0L;
+                            }
+                            if (runtime.isStateRefreshRequired()) {
+                                callbacks.reconcile(runtime);
+                                return;
+                            }
+                            if ((!mark || markPeak) && !positionService.updateRuntimeExtrema(callbacks, runtime, price)) {
+                                return;
+                            }
+                            if (markPeak && runtime.state.getHighestStep() != null && runtime.state.getHighestStep() > previousStep) {
+                                runtime.decision.nextProtectionSyncAt = 0L;
                             }
                             ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent(mark ? "MARK" : "TRADE", runtime.symbol.getSymbol(),
                                 runtime.strategySymbol.getIntervalCode(), price, null, observedAt);
-                            context = contextService.buildContext(runtime, price, event, mark ? price : null);
+                            StrategyContext context = contextService.buildContext(runtime, price, event, mark ? price : null);
+                            // Keep verified cycle ownership, immutable context and exit intent in the same runtime critical section.
+                            // evaluateExit only prepares the exit and submits its asynchronous worker.
+                            executionServiceCoordinator.evaluateExit(callbacks, runtime, context);
+                            if (mark && contextService.usesMarkPricePeak(runtime) && expected.sameCycle(runtime)
+                                && !runtime.hasPendingAction() && !runtime.isExitCoordinating()
+                                && runtime.decision.nextProtectionSyncAt == 0L) {
+                                runtime.decision.nextProtectionSyncAt = System.currentTimeMillis() + 2000;
+                                protectionService.syncPluginProtections(callbacks, runtime, context);
+                            }
                         }
-                        // 只调用退出判断，不进入 evaluate()，因此不会触发开仓或普通策略信号。
-                        executionServiceCoordinator.evaluateExit(callbacks, runtime, context);
                     } catch (RuntimeException ex) {
                         long logNow = System.currentTimeMillis();
                         if (logNow >= runtime.decision.nextRestProtectionPriceLogAt) {
@@ -186,15 +220,76 @@ public class StrategyRuntimeDecisionService {
         return ageMillis >= 0 && ageMillis <= maxAgeMillis;
     }
 
-    private record RestProtectionPoll(ActiveRuntime runtime, QuantPosition position, QuantStrategyPositionState state,
-                                      String runMode) { }
+    private record RestProtectionPoll(ActiveRuntime runtime, RestProtectionIdentity identity) { }
+
+    /** Capture scalar cycle identity as well as references: a single-position state object is reused for a later cycle. */
+    private record RestProtectionIdentity(QuantPosition position, QuantStrategyPositionState state,
+            String cycleKey, Long statePositionId, Long positionId, String stateDirection, String positionDirection,
+            Integer version, BigDecimal stateQuantity, BigDecimal positionQuantity, BigDecimal entryPrice,
+            String pendingAction, Long credentialId, Long credentialVersion, String runMode,
+            long positionFactsGeneration, Long leaseEpoch) {
+        static RestProtectionIdentity capture(ActiveRuntime runtime) {
+            var p = runtime.position;
+            var s = runtime.state;
+            var lease = runtime.leaseSnapshot();
+            var credential = runtime.credential;
+            return new RestProtectionIdentity(p, s, s == null ? null : s.getPositionCycleKey(),
+                s == null ? null : s.getPositionId(), p == null ? null : p.getId(),
+                s == null ? null : s.getDirection(), p == null ? null : p.getPositionSide(),
+                s == null ? null : s.getVersion(), s == null ? null : s.getPositionQty(),
+                p == null ? null : p.getQuantity(), p == null ? null : p.getEntryPrice(), s == null ? null : s.getPendingAction(),
+                credential == null ? null : credential.getId(), credential == null ? null : credential.getCredentialRuntimeVersion(),
+                credential == null ? null : credential.getRunMode(), runtime.positionFactsGeneration(), lease == null ? null : lease.epoch());
+        }
+
+        boolean sameObservation(RestProtectionIdentity latest) {
+            return latest != null && position == latest.position && state == latest.state
+                && Objects.equals(cycleKey, latest.cycleKey) && Objects.equals(statePositionId, latest.statePositionId)
+                && Objects.equals(positionId, latest.positionId) && Objects.equals(stateDirection, latest.stateDirection)
+                && Objects.equals(positionDirection, latest.positionDirection) && Objects.equals(version, latest.version)
+                && sameDecimal(stateQuantity, latest.stateQuantity) && sameDecimal(positionQuantity, latest.positionQuantity)
+                && sameDecimal(entryPrice, latest.entryPrice) && Objects.equals(pendingAction, latest.pendingAction)
+                && Objects.equals(credentialId, latest.credentialId) && Objects.equals(credentialVersion, latest.credentialVersion)
+                && Objects.equals(runMode, latest.runMode) && positionFactsGeneration == latest.positionFactsGeneration
+                && Objects.equals(leaseEpoch, latest.leaseEpoch);
+        }
+
+        private static boolean sameDecimal(BigDecimal left, BigDecimal right) {
+            return left == null || right == null ? left == right : left.compareTo(right) == 0;
+        }
+
+        boolean matches(ActiveRuntime runtime) {
+            return sameObservation(capture(runtime));
+        }
+
+        // The current evaluation may itself have advanced the durable optimistic-lock version.
+        boolean sameCycle(ActiveRuntime runtime) {
+            return position == runtime.position && state == runtime.state && runtime.state != null && runtime.position != null
+                && Objects.equals(cycleKey, runtime.state.getPositionCycleKey())
+                && Objects.equals(statePositionId, runtime.state.getPositionId())
+                && Objects.equals(positionId, runtime.position.getId())
+                && Objects.equals(credentialId, runtime.credential.getId());
+        }
+    }
 
     private record RestProtectionMarket(String runMode, String symbol, boolean mark) { }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
         return runtime != null && !runtime.isClosed() && runtime.position != null && runtime.state != null
+            && !StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)
             && runtime.isPositionFactsReady() && !runtime.isPositionReconciling() && !runtime.isStateRefreshRequired()
-            && !runtime.hasPendingAction() && !runtime.isExitCoordinating() && runtime.ensureEventLease();
+            && (!runtime.hasPendingAction() || runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+                && "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))
+            && (!runtime.isExitCoordinating() || runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy)
+            && runtime.ensureEventLease();
+    }
+
+    private boolean canObservePendingFullExit(ActiveRuntime runtime) {
+        return runtime.position != null && runtime.state != null
+            && runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+            && "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction())
+            && !runtime.isStateRefreshRequired() && !StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)
+            && runtime.ensureEventLease();
     }
 
     private boolean usesMarkProtection(ActiveRuntime runtime) {
@@ -202,9 +297,6 @@ public class StrategyRuntimeDecisionService {
     }
 
     private boolean isMarketPriceStale(ActiveRuntime runtime, Instant localNow, long maxAgeMillis) {
-        if (!runtime.decision.isMarketReadyForDecision()) {
-            return true;
-        }
         final boolean markPolicy;
         try {
             markPolicy = usesMarkProtection(runtime);
@@ -213,8 +305,10 @@ public class StrategyRuntimeDecisionService {
         }
         if (markPolicy) {
             var mark = runtime.market.latestMarkEvent();
-            return mark == null || !org.dromara.quant.market.MarketEventFreshness.isFresh(mark.eventTime(), mark.receivedAt(), localNow,
-                localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())), maxAgeMillis);
+            // The protection MARK stream is independent of KLINE/TRADE entry readiness.
+            return !isPositionMarkObservation(runtime, mark)
+                || !org.dromara.quant.market.MarketEventFreshness.isFresh(mark.eventTime(), mark.receivedAt(), localNow,
+                    localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())), maxAgeMillis);
         }
         Instant latestTradeEventAt = runtime.market.latestTradeEventAt();
         if (!runtime.decision.isMarketReadyForDecision() || latestTradeEventAt == null) {
@@ -222,6 +316,15 @@ public class StrategyRuntimeDecisionService {
         }
         Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
         return isMarketPriceStale(true, true, latestTradeEventAt, exchangeNow, maxAgeMillis);
+    }
+
+    private boolean isPositionMarkObservation(ActiveRuntime runtime, ExchangeGateway.MarketEvent mark) {
+        var state = runtime.state;
+        var openedAt = state == null ? null : state.getOpenedAt();
+        return runtime.position != null && openedAt != null && mark != null && !mark.replay() && !mark.stale()
+            && "MARK".equalsIgnoreCase(mark.type()) && mark.price() != null && mark.price().signum() > 0
+            && runtime.symbol.getSymbol().equalsIgnoreCase(mark.symbol()) && mark.eventTime() != null
+            && !mark.eventTime().isBefore(openedAt.atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant());
     }
 
     public static boolean isMarketPriceStale(boolean marketHealthy, boolean marketStreamReady, Instant latestTradeEventAt, Instant exchangeNow,
@@ -283,8 +386,15 @@ public class StrategyRuntimeDecisionService {
         Thread.ofVirtual().name("quant-entry-ma-recovery").start(() -> {
             try {
                 synchronized (runtime) {
-                    if (!runtime.isClosed() && runtime.decision.latestDecisionMarketEvent == candidate) {
-                        onMarketEvent(callbacks, runtime, candidate);
+                    if (!runtime.isClosed() && runtime.position == null && !runtime.hasPendingAction()
+                        && runtime.market.crossover() == null && runtime.decision.latestDecisionMarketEvent == candidate
+                        && runtime.ensureEventLease()
+                        && marketDataReadinessService.marketEventFreshnessFailure(runtime, candidate) == null) {
+                        // The original TRADE was already accepted once. Re-evaluate the recovering MA gate,
+                        // not the market cursor (which correctly rejects duplicate sequences).
+                        runtime.decision.latestMaBlockedEntryEvent = null;
+                        long started = System.nanoTime();
+                        evaluate(callbacks, runtime, candidate, started, started, started, true);
                         if (runtime.decision.latestMaBlockedEntryEvent == candidate
                             && marketDataReadinessService.marketEventFreshnessFailure(runtime, candidate) == null) {
                             // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
@@ -301,12 +411,23 @@ public class StrategyRuntimeDecisionService {
     /**
      * 处理实时行情事件并驱动策略计算。
      */
+    public void onProtectionMarkEvent(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        // Never let an independent protection channel alter Kline/TRADE readiness or generate entry.
+        if (runtime == null || event == null || event.replay() || event.stale()
+            || !"MARK".equalsIgnoreCase(event.type()) || event.price() == null || event.price().signum() <= 0
+            || !runtime.symbol.getSymbol().equalsIgnoreCase(event.symbol())
+            || !runtime.strategySymbol.getIntervalCode().equalsIgnoreCase(event.interval())) {
+            return;
+        }
+        onMarketEvent(callbacks, runtime, event);
+    }
+
     public void onMarketEvent(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
         if (runtime == null || event == null) {
             return;
         }
-        if (!event.replay() && event.price() != null) {
-            log.info("策略收到实时行情 instanceId={} symbol={} price={} eventType={}", runtime.instance.getId(),
+        if (!event.replay() && event.price() != null && log.isDebugEnabled()) {
+            log.debug("策略收到实时行情 instanceId={} symbol={} price={} eventType={}", runtime.instance.getId(),
                 runtime.symbol.getSymbol(), event.price(), event.type());
         }
         long callbackStartedNanos = System.nanoTime();
@@ -343,6 +464,10 @@ public class StrategyRuntimeDecisionService {
                     // 必须保留交易门控，直到MarketStreamHub重新确认行情就绪。
                     runtime.decision.marketHealthy = false;
                     runtime.market.clearLivePrices();
+                    runtime.decision.latestDecisionMarketEvent = null;
+                    runtime.decision.latestDecisionPriceEvent = null;
+                    runtime.decision.latestDecisionPriceKlineOpen = null;
+                    runtime.decision.latestMaBlockedEntryEvent = null;
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
@@ -350,6 +475,10 @@ public class StrategyRuntimeDecisionService {
                     log.warn("策略行情流断开 instanceId={} symbol={} status={}", runtime.instance.getId(), runtime.symbol.getSymbol(), event.type());
                     runtime.decision.marketHealthy = false;
                     runtime.market.clearLivePrices();
+                    runtime.decision.latestDecisionMarketEvent = null;
+                    runtime.decision.latestDecisionPriceEvent = null;
+                    runtime.decision.latestDecisionPriceKlineOpen = null;
+                    runtime.decision.latestMaBlockedEntryEvent = null;
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, slopeBlockReasonForStreamStatus(event.type()), event.eventTime(), event.receivedAt());
                     return;
                 }
@@ -372,12 +501,8 @@ public class StrategyRuntimeDecisionService {
                 if (event.kline() != null) {
                     runtime.updateKline(event.kline(), event.eventTime());
                     // 下一周期成交可能先到并暂时关闭行情门禁。保留已通过新鲜度校验的收盘事实，派单仍需通过门禁。
-                    var window = runtime.market.crossover();
-                    if (window != null && !event.replay() && event.kline().closed() && runtime.state != null
-                        && (runtime.position != null || "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))
-                        && event.kline().openTime().equals(runtime.market.currentKlineOpen())) {
-                        window.closeExit(runtime.state.getDirection()).ifPresent(exit ->
-                            protectionService.recordFullExit(runtime, exit, event.kline().closeTime()));
+                    if (event.kline().closed()) {
+                        recordRecoveredCrossoverExit(runtime);
                     }
                 }
                 if (!event.replay() && "MARK".equalsIgnoreCase(event.type()) && event.price() != null && event.price().signum() > 0) {
@@ -392,46 +517,73 @@ public class StrategyRuntimeDecisionService {
                             runtimeTelemetryService.publishSlopeTelemetry(runtime, runtime.telemetry.latestContext(), runtime.entryMa.snapshot(), displaySnapshot);
                         }
                     }
-                    if (runtime.position != null && (!runtime.isExitCoordinating() || runtime.market.crossover() != null)) {
-                        positionPerformanceService.updateMaximumReturnRate(runtime, event.price());
+                    if (runtime.position != null && (!runtime.isExitCoordinating() || contextService.usesMarkPricePeak(runtime))
+                        && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
+                        if (positionPerformanceService.updateMaximumReturnRate(runtime, event.price())) {
+                            runtime.decision.nextProtectionSyncAt = 0L;
+                        }
+                        if (runtime.isStateRefreshRequired()) {
+                            callbacks.reconcile(runtime);
+                            return;
+                        }
                     }
                 }
                 if (event.replay()) {
                     // 成交补偿仅恢复开仓后的峰值，不产生回溯下单。
-                    Instant localEventTime = event.eventTime() == null ? null : event.eventTime().minusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-                    if (!runtime.isExitCoordinating() && event.price() != null && runtime.state != null && runtime.state.getOpenedAt() != null && localEventTime != null &&
-                        !localEventTime.isBefore(runtime.state.getOpenedAt().atZone(java.time.ZoneId.systemDefault()).toInstant())) {
+                    if (!runtime.isExitCoordinating() && "TRADE".equalsIgnoreCase(event.type()) && event.price() != null
+                        && runtime.position != null && runtime.state != null && runtime.state.getOpenedAt() != null
+                        && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
                         positionService.updateRuntimeExtrema(callbacks, runtime, event.price());
                     }
                     runtimeTelemetryService.publishSlopeUnavailable(runtime, "REPLAY_EVENT", event.eventTime(), event.receivedAt());
                     return;
                 }
+                boolean decisionQuote = "TRADE".equalsIgnoreCase(event.type()) || "KLINE".equalsIgnoreCase(event.type());
+                // Late closing candles may repair MA history above, but never become a new entry price.
+                if (decisionQuote && (event.eventTime() == null
+                    || runtime.position != null && !contextService.isPositionPriceAfterEntry(runtime, event.eventTime())
+                    || runtime.decision.latestDecisionMarketEvent != null
+                        && event.eventTime().isBefore(runtime.decision.latestDecisionMarketEvent.eventTime())
+                    || event.kline() != null && !event.kline().openTime().equals(runtime.market.currentKlineOpen()))) {
+                    return;
+                }
+                boolean tradeExtremaAlreadyProcessed = false;
                 if (event.price() != null && "TRADE".equals(event.type())) {
-                    runtime.market.recordTrade(event.price(), event.eventTime());
-                    if (runtime.position != null && !runtime.isExitCoordinating()) {
+                    if (runtime.market.currentKlineOpen() != null && !runtime.market.inCurrentCandle(event.eventTime())
+                        || !runtime.market.recordTrade(event.price(), event.eventTime(), event.sequenceId())) {
+                        return;
+                    }
+                    if (runtime.position != null && !runtime.isExitCoordinating()
+                        && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
                         int previousHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
                         if (!positionService.updateRuntimeExtrema(callbacks, runtime, event.price())) {
                             return;
                         }
+                        tradeExtremaAlreadyProcessed = true;
                         int currentHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
                         if (StrategyRuntimeContextService.protectionPolicy(runtime.plugin).supportsStepProtection(contextService.frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
                             protectionService.syncPluginProtections(callbacks, runtime, contextService.buildContext(runtime, event.price(), event));
                         }
                     }
-                    if (runtime.isExitCoordinating()) {
+                    if (runtime.isExitCoordinating() && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
                         runtime.recordExitWindowPrice(event.price());
                     }
                 }
                 if (event.price() != null || event.kline() != null) {
                     if (runtime.position != null && !runtime.isExitCoordinating() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
-                        && event.price() != null && (runtime.market.crossover() == null || "MARK".equals(event.type()))) {
+                        && event.price() != null && (!contextService.usesMarkPricePeak(runtime) || "MARK".equals(event.type()))) {
                         paperTradingService.updateMarkPrice(runtime.position, event.price());
                     }
                     if ("TRADE".equalsIgnoreCase(event.type()) || "KLINE".equalsIgnoreCase(event.type())) {
                         runtime.decision.latestDecisionMarketEvent = event;
+                        if (event.price() != null && event.price().signum() > 0) {
+                            runtime.decision.latestDecisionPriceEvent = event;
+                            runtime.decision.latestDecisionPriceKlineOpen = runtime.market.currentKlineOpen();
+                        }
                         runtime.decision.latestMaBlockedEntryEvent = null;
                     }
-                    evaluate(callbacks, runtime, event, callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos);
+                    evaluate(callbacks, runtime, event, callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos,
+                        tradeExtremaAlreadyProcessed);
                 }
             }
         } finally {
@@ -453,6 +605,19 @@ public class StrategyRuntimeDecisionService {
     /**
      * 根据共享行情流状态区分主行情决策门禁的阻断原因；只用于诊断，不改变门禁条件。
      */
+    public void recordRecoveredCrossoverExit(ActiveRuntime runtime) {
+        if (runtime.market.crossover() == null || runtime.state == null || runtime.position == null
+            || runtime.state.getOpenedAt() == null || "OPEN".equals(runtime.state.getPendingAction())
+            || StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)) {
+            return;
+        }
+        var exit = runtime.market.crossoverExitAfter(runtime.state.getDirection(),
+            runtime.state.getOpenedAt().atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant());
+        if (exit != null) {
+            protectionService.recordFullExit(runtime, exit.signal(), exit.closeTime());
+        }
+    }
+
     private static String marketDecisionBlockReason(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
         if (event.replay()) {
             return "REPLAY_EVENT";
@@ -502,7 +667,52 @@ public class StrategyRuntimeDecisionService {
     /**
      * 基于最新行情、持仓和策略状态执行一次决策。
      */
-    private void evaluate(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event, long callbackStartedNanos, long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos) {
+    /** A fresh exchange MARK can protect an owned position even while the entry Kline stream is recovering. */
+    private void evaluateMarkProtectionWhileEntryBlocked(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime,
+                                                          ExchangeGateway.MarketEvent event) {
+        if (event.price() == null || event.price().signum() <= 0
+            || marketDataReadinessService.marketEventFreshnessFailure(runtime, event) != null
+            || !(canEvaluateRestProtection(runtime) || canObservePendingFullExit(runtime))
+            || StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)
+            || !usesMarkProtection(runtime)
+            || !contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
+            return;
+        }
+        int previousStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
+        if (contextService.usesMarkPricePeak(runtime) && !runtime.isExitCoordinating()
+            && !positionService.updateRuntimeExtrema(callbacks, runtime, event.price())) {
+            return;
+        }
+        if (runtime.isStateRefreshRequired()) return;
+        StrategyContext context = contextService.buildContext(runtime, event.price(), event, event.price());
+        if (runtime.hasPendingAction() || runtime.isExitCoordinating()) {
+            if (runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+                && (!runtime.hasPendingAction() || "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))) {
+                var exits = protectionService.protectionExits(runtime, context);
+                if (!exits.isEmpty() && !exits.getFirst().markFirstTakeProfitTriggered()) {
+                    protectionService.recordFullExit(runtime, exits.getFirst(), event.eventTime());
+                }
+            }
+            if (runtime.hasPendingAction() && !runtime.isPositionReconciling()) callbacks.reconcile(runtime);
+            return;
+        }
+        executionServiceCoordinator.evaluateExit(callbacks, runtime, context);
+        if (runtime.position != null && !runtime.hasPendingAction() && !runtime.isExitCoordinating()
+            && (System.currentTimeMillis() >= runtime.decision.nextProtectionSyncAt
+                || runtime.state.getHighestStep() != null && runtime.state.getHighestStep() > previousStep)) {
+            runtime.decision.nextProtectionSyncAt = System.currentTimeMillis() + 2000;
+            protectionService.syncPluginProtections(callbacks, runtime, context);
+        }
+    }
+
+    private void evaluate(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event,
+                          long callbackStartedNanos, long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos) {
+        evaluate(callbacks, runtime, event, callbackStartedNanos, runtimeLockRequestedNanos, runtimeLockAcquiredNanos, false);
+    }
+
+    private void evaluate(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, ExchangeGateway.MarketEvent event,
+                          long callbackStartedNanos, long runtimeLockRequestedNanos, long runtimeLockAcquiredNanos,
+                          boolean tradeExtremaAlreadyProcessed) {
         long nowMillis = System.currentTimeMillis();
         long maxEventAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
         if (!event.replay()) {
@@ -513,6 +723,9 @@ public class StrategyRuntimeDecisionService {
             }
         }
         if (!runtime.decision.isMarketReadyForDecision() || event.replay()) {
+            if (!event.replay() && "MARK".equalsIgnoreCase(event.type())) {
+                evaluateMarkProtectionWhileEntryBlocked(callbacks, runtime, event);
+            }
             String marketBlockReason = marketDecisionBlockReason(runtime, event);
             // 只发布阻断原因，不携带价格/角度，避免把未通过行情门禁的数据展示成决策输入。
             if (!event.replay()) {
@@ -564,10 +777,22 @@ public class StrategyRuntimeDecisionService {
         }
         // 标记价只驱动实时保护，不参与均线交叉和收盘信号。
         if ("MARK".equalsIgnoreCase(event.type()) && runtime.market.crossover() == null) {
-            if (canEvaluateRestProtection(runtime) && usesMarkProtection(runtime)
+            if ((canEvaluateRestProtection(runtime) || canObservePendingFullExit(runtime)) && usesMarkProtection(runtime)
+                && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())
                 && event.price() != null && event.price().signum() > 0) {
-                executionServiceCoordinator.evaluateExit(callbacks, runtime,
-                    contextService.buildContext(runtime, event.price(), event, event.price()));
+                int previousStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
+                boolean markPeak = contextService.usesMarkPricePeak(runtime);
+                if (markPeak && !runtime.isExitCoordinating() && !positionService.updateRuntimeExtrema(callbacks, runtime, event.price())) {
+                    return;
+                }
+                StrategyContext markContext = contextService.buildContext(runtime, event.price(), event, event.price());
+                executionServiceCoordinator.evaluateExit(callbacks, runtime, markContext);
+                if (markPeak && !runtime.hasPendingAction() && !runtime.isExitCoordinating()
+                    && (runtime.decision.nextProtectionSyncAt == 0L
+                        || runtime.state.getHighestStep() != null && runtime.state.getHighestStep() > previousStep)) {
+                    runtime.decision.nextProtectionSyncAt = System.currentTimeMillis() + 2000;
+                    protectionService.syncPluginProtections(callbacks, runtime, markContext);
+                }
             }
             return;
         }
@@ -575,14 +800,22 @@ public class StrategyRuntimeDecisionService {
         if (!markProtection && !"TRADE".equalsIgnoreCase(event.type()) && !"KLINE".equalsIgnoreCase(event.type())) {
             return;
         }
-        BigDecimal price = !markProtection && event.price() != null ? event.price() : runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
+        LevelPrice levelPrice = runtime.position == null && runtime.market.crossover() == null
+            && runtimeTelemetryService.supports(runtime.plugin) && "KLINE".equalsIgnoreCase(event.type()) && event.price() == null
+            ? currentLevelPrice(runtime) : null;
+        boolean structuralLevelEvent = runtime.position == null && runtime.market.crossover() == null
+            && runtimeTelemetryService.supports(runtime.plugin) && "KLINE".equalsIgnoreCase(event.type()) && event.price() == null;
+        BigDecimal price = structuralLevelEvent ? levelPrice == null ? null : levelPrice.price()
+            : !markProtection && event.price() != null ? event.price() : runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis());
         if (price == null || price.signum() <= 0) {
             runtimeTelemetryService.publishSlopeUnavailable(runtime, "CURRENT_PRICE_MISSING", event.eventTime(), event.receivedAt());
             return;
         }
-        if (runtime.position != null && !runtime.isExitCoordinating()) {
+        if (runtime.position != null && !runtime.isExitCoordinating() && !tradeExtremaAlreadyProcessed
+            && contextService.isPositionPriceAfterEntry(runtime, event.eventTime())) {
             Integer previousStep = runtime.state == null ? null : runtime.state.getHighestStep();
-            if (!positionService.updateRuntimeExtrema(callbacks, runtime, price)) {
+            BigDecimal extremaPrice = markProtection ? event.price() : price;
+            if (!positionService.updateRuntimeExtrema(callbacks, runtime, extremaPrice)) {
                 return;
             }
             if (markProtection && runtime.state != null && runtime.state.getHighestStep() != null
@@ -596,22 +829,29 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         EntrySignal crossing = null;
+        org.dromara.quant.strategy.spi.RealtimeCrossoverPolicy.RejectedCross rejectedCross = null;
         var window = runtime.market.crossover();
         // 即使当前持仓或订单在途，也推进交叉基准，禁止恢复后补执行。
         if (window != null && "TRADE".equals(event.type())) {
             if (runtime.market.inCurrentCandle(event.eventTime())) {
                 crossing = window.trade(runtime.market.currentKlineOpen(), price, event.sequenceId()).orElse(null);
+                if (runtime.position == null && !runtime.hasPendingAction() && decisionLogs != null) {
+                    rejectedCross = window.rejectedCross().orElse(null);
+                }
             } else {
                 // 换根时迟到的上一周期成交不能作为新周期交叉基准。
                 window.resetTrade();
             }
         }
-        StrategyContext context = contextService.buildContext(runtime, price, event);
+        StrategyContext context = contextService.buildContext(runtime, price, levelPrice == null ? event : levelPrice.event());
+        if (rejectedCross != null) {
+            logRejectedCross(runtime, context, rejectedCross);
+        }
         EntryMaSnapshot decisionMaSnapshot = runtime.entryMa.snapshot();
         StrategySlopeEvaluation decisionSlope = runtimeTelemetryService.supports(runtime.plugin)
             ? runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params) : null;
-        if (decisionSlope != null) {
-            log.info("****** ++++策略实时斜率 instanceId={} symbol={} price={} slopePercent={} degrees={}",
+        if (decisionSlope != null && log.isDebugEnabled()) {
+            log.debug("****** ++++策略实时斜率 instanceId={} symbol={} price={} slopePercent={} degrees={}",
                 runtime.instance.getId(), runtime.symbol.getSymbol(), price,
                 decisionSlope.slopePercent(), decisionSlope.degrees());
         }
@@ -624,13 +864,16 @@ public class StrategyRuntimeDecisionService {
             log.debug("evaluate 到达遥测 instanceId={} symbol={} eventType={} price={} prevKlineOpen={} klineOpen={} klineClosed={}", runtime.instance.getId(),
             runtime.symbol.getSymbol(), event.type(), price, context.previousKlineOpenPrice(), context.klineOpenTime(), context.klineClosed());
         }
-        runtimeTelemetryService.publishSlopeTelemetry(runtime, context, event.receivedAt(), event.type(), decisionMaSnapshot, decisionSlope);
+        var decisionPriceEvent = levelPrice == null ? event : levelPrice.event();
+        runtimeTelemetryService.publishSlopeTelemetry(runtime, context, decisionPriceEvent.receivedAt(), decisionPriceEvent.type(),
+            decisionMaSnapshot, decisionSlope);
         fenceSnapshotClosedCandle(callbacks, runtime, context);
         protectionStatusService.clearProtectionDegradedAfterConfirmedFlat(runtime);
         // 待确认交易或退出协调会暂停本轮开仓、退出和保护同步；实时斜率仍随有效行情更新。
         if (runtime.hasPendingAction() || runtime.isExitCoordinating()) {
             // 首止盈等待交易所回报时，回撤可能仅持续一笔标记价。先记录全平，不并发派单。
-            if (markProtection && (!runtime.hasPendingAction() || "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))) {
+            if (runtime.position != null && runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+                && (!runtime.hasPendingAction() || "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))) {
                 var exits = protectionService.protectionExits(runtime, context);
                 if (!exits.isEmpty() && !exits.getFirst().markFirstTakeProfitTriggered()) {
                     protectionService.recordFullExit(runtime, exits.getFirst(), event.eventTime());
@@ -639,7 +882,7 @@ public class StrategyRuntimeDecisionService {
             if (runtime.hasPendingAction() && !runtime.isPositionReconciling()) {
                 callbacks.reconcile(runtime);
             }
-            logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复");
+            logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复", decisionSlope, true);
             long now = System.currentTimeMillis();
             if (now >= runtime.decision.nextPendingActionWarnAt) {
                 runtime.decision.nextPendingActionWarnAt = now + 30_000L;
@@ -653,8 +896,12 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         if (runtime.position == null) {
+            if (window != null && !window.ready()) {
+                logEntryDecision(runtime, context, "MA_HISTORY_WARMING", "MA history not yet continuous and ready", decisionSlope, true);
+                return;
+            }
             if (runtime.isPositionReconciling() && !runtime.isPositionFactsReady()) {
-                logEntryDecision(runtime, context, "POSITION_RECONCILING", "正在核实交易所持仓");
+                logEntryDecision(runtime, context, "POSITION_RECONCILING", "正在核实交易所持仓", decisionSlope, true);
                 long now = System.currentTimeMillis();
                 if (now >= runtime.decision.nextPositionReconcilingLogAt) {
                     runtime.decision.nextPositionReconcilingLogAt = now + 30_000L;
@@ -668,7 +915,7 @@ public class StrategyRuntimeDecisionService {
                 if (!runtime.isPositionReconciling()) {
                     callbacks.reconcile(runtime);
                 }
-                logEntryDecision(runtime, context, "POSITION_FACTS_UNVERIFIED", "账户持仓事实核验未完成，已请求重新核实账户持仓");
+                logEntryDecision(runtime, context, "POSITION_FACTS_UNVERIFIED", "账户持仓事实核验未完成，已请求重新核实账户持仓", decisionSlope, true);
                 long now = System.currentTimeMillis();
                 if (now >= runtime.decision.nextPositionReconcilingLogAt) {
                     runtime.decision.nextPositionReconcilingLogAt = now + 30_000L;
@@ -679,7 +926,7 @@ public class StrategyRuntimeDecisionService {
             // Allow bounded scheduler/network jitter while retaining fail-closed behavior for sustained staleness.
             long positionFactsMaxAgeMillis = Math.max(1, properties.getReconcile().getIntervalSeconds()) * 1_000L + 15_000L;
             if (System.currentTimeMillis() - runtime.positionFactsVerifiedAt() > positionFactsMaxAgeMillis) {
-                logEntryDecision(runtime, context, "POSITION_FACTS_STALE", "账户持仓事实已过期，等待新快照后再开仓");
+                logEntryDecision(runtime, context, "POSITION_FACTS_STALE", "账户持仓事实已过期，等待新快照后再开仓", decisionSlope, true);
                 // Staleness must actively trigger reconciliation; otherwise an idle or low-volume
                 // symbol can remain blocked indefinitely because no later event requests a refresh.
                 // requestReconciliation is bounded by nextReconcileAt and coalesces concurrent requests.
@@ -693,7 +940,7 @@ public class StrategyRuntimeDecisionService {
                 return;
             }
             if (!"RUNNING".equals(runtime.instance.getStatus())) {
-                logEntryDecision(runtime, context, "INSTANCE_NOT_RUNNING", "策略实例未处于 RUNNING 状态，是：" + runtime.instance.getStatus());
+                logEntryDecision(runtime, context, "INSTANCE_NOT_RUNNING", "策略实例未处于 RUNNING 状态，是：" + runtime.instance.getStatus(), decisionSlope, true);
                 log.warn("开仓暂停：策略实例状态不是 RUNNING instanceId={} symbol={} status={}", runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.instance.getStatus());
                 return;
             }
@@ -702,7 +949,7 @@ public class StrategyRuntimeDecisionService {
                 String recoveryMessage = "PROTECTION_CLEANUP_RECOVERY_REQUIRED".equals(recoveryBlockCode)
                     ? "持仓已确认关闭，旧周期保护单尚未完成交易所核验和清理"
                     : "遗留订单或持仓状态尚未完成恢复核实";
-                logEntryDecision(runtime, context, recoveryBlockCode, recoveryMessage);
+                logEntryDecision(runtime, context, recoveryBlockCode, recoveryMessage, decisionSlope, true);
                 if (shouldRequestEntryRecoveryVerification(runtime.state, runtime.isPositionReconciling())) {
                     callbacks.reconcile(runtime);
                 }
@@ -716,13 +963,13 @@ public class StrategyRuntimeDecisionService {
                         runtime.state.getPendingIdempotencyKey(), runtime.state.getRecoveryRequired(), runtime.state.getUnsafeRecovery(),
                         runtime.state.getOtherRecoveryRequired(), runtime.state.getOtherUnsafeRecovery(),
                         runtime.state.getProtectionRecoveryRequired(), runtime.state.getProtectionUnsafeRecovery(),
-                        runtime.protectionCleanupPending, runtime.protectionDegraded, runtime.isPositionFactsReady(),
+                        runtime.protection.isCleanupPending(), runtime.protection.isDegraded(), runtime.isPositionFactsReady(),
                         runtime.positionReconciliationBlockReason());
                 }
                 return;
             }
             if (runtime.state != null && !"CLOSED".equals(runtime.state.getStatus()) && runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0) {
-                logEntryDecision(runtime, context, "LOCAL_POSITION_PENDING", "本地存在尚未确认关闭的持仓");
+                logEntryDecision(runtime, context, "LOCAL_POSITION_PENDING", "本地存在尚未确认关闭的持仓", decisionSlope, true);
                 log.warn("计算是否产生开仓信号前判断问题4：{}，交易对：{}", "本地存在尚未确认关闭的持仓", runtime.symbol);
                 return;
             }
@@ -730,7 +977,7 @@ public class StrategyRuntimeDecisionService {
                 evaluateEntry(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing);
             }
         } else {
-            logEntryDecision(runtime, context, "POSITION_OPEN", "该策略实例已有持仓，不重复开仓");
+            logEntryDecision(runtime, context, "POSITION_OPEN", "该策略实例已有持仓，不重复开仓", decisionSlope, true);
             log.debug("持仓处理：跳过开仓并检查退出条件和保护单 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
             // 先处理已经越过阈值的本地退出，避免先挂已穿价的条件单。
             executionServiceCoordinator.evaluateExit(callbacks, runtime, context, decisionSlope);
@@ -751,7 +998,8 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         positionSettlementService.blockCloseCandle(runtime, context.klineOpenTime());
-        runtime.clearReconciliationBackoff();
+        // Fresh market ticks are not new execution facts; honor the bounded recovery retry delay.
+        // Private ORDER_TRADE_UPDATE and actual state invalidation retain their immediate wakeups.
         callbacks.reconcile(runtime);
     }
 
@@ -817,18 +1065,185 @@ public class StrategyRuntimeDecisionService {
     private void evaluateEntry(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                StrategySlopeEvaluation decisionSlope, EntrySignal crossing) {
         Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
+        if (strategySymbolId != null && !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+            && runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy) {
+            synchronized (runtime) {
+                if (runtime.isClosed() || runtime.position != null || runtime.hasPendingAction()
+                    || crossing == null && decisionSlope != null && !decisionSlope.entryApproved()
+                    || !runtime.tryBeginEntryEvaluation()) return;
+                var fence = EntryFence.capture(runtime, crossing);
+                try {
+                    runtime.publishEntryTask(callbacks.executor().submit(() -> {
+                        try {
+                            evaluateEntryWithLock(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing, fence);
+                        } catch (RuntimeException ex) {
+                            log.warn("Asynchronous entry interrupted instanceId={} errorType={}", runtime.instance.getId(), ex.getClass().getSimpleName());
+                        } finally {
+                            runtime.finishEntryEvaluation();
+                            if (!runtime.isClosed() && (runtime.hasPendingAction() || runtime.isReconciliationRequested())) {
+                                runtime.clearReconciliationBackoff();
+                                callbacks.reconcile(runtime);
+                            }
+                        }
+                    }));
+                } catch (java.util.concurrent.RejectedExecutionException ex) {
+                    runtime.finishEntryEvaluation();
+                }
+            }
+            return;
+        }
+        evaluateEntryWithLock(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing, null);
+    }
+
+    private record EntryFence(QuantStrategyPositionState state, Integer version, Object credential, Object strategy,
+                              Object binding, Object instance, Object parameters, long generation, long leaseEpoch,
+                              Object crossoverWindow, Long crossoverRevision, EntrySignal.Direction crossoverDirection) {
+        static EntryFence capture(ActiveRuntime runtime, EntrySignal crossing) {
+            var lease = runtime.leaseSnapshot();
+            return new EntryFence(runtime.state, runtime.state == null ? null : runtime.state.getVersion(),
+                runtime.credential, runtime.strategy, runtime.strategySymbol, runtime.instance, runtime.params,
+                runtime.positionFactsGeneration(), lease == null ? 0L : lease.epoch(),
+                crossing == null ? null : runtime.market.crossover(),
+                crossing == null || runtime.market.crossover() == null ? null : runtime.market.crossover().entryRevision(),
+                crossing == null ? null : crossing.direction());
+        }
+        boolean matches(ActiveRuntime runtime, StrategyContext context) {
+            var lease = runtime.leaseSnapshot();
+            return !runtime.isClosed() && runtime.isRuntimeEnabled() && !runtime.isProtectionOnly() && !runtime.isEntrySetupBlocked()
+                && runtime.position == null && !runtime.hasPendingAction() && runtime.isPositionFactsReady()
+                && !runtime.isPositionReconciling() && !runtime.isStateRefreshRequired()
+                && entryRecoveryBlockCode(runtime.state) == null && !runtime.protection.isSyncing()
+                && !runtime.protection.isCleanupPending() && !runtime.protection.isDegraded()
+                && runtime.state == state && Objects.equals(version, state == null ? null : state.getVersion())
+                && runtime.credential == credential && runtime.strategy == strategy && runtime.strategySymbol == binding
+                && runtime.instance == instance && runtime.params == parameters && runtime.positionFactsGeneration() == generation
+                && lease != null && lease.isValid() && lease.epoch() == leaseEpoch && runtime.decision.isMarketReadyForDecision()
+                && Objects.equals(runtime.market.currentKlineOpen(), context.klineOpenTime())
+                && (crossoverRevision == null || runtime.market.crossover() != null
+                    && runtime.market.crossover() == crossoverWindow
+                    && runtime.market.crossover().entryRevision() == crossoverRevision
+                    && runtime.market.crossover().entryStillApproved(crossoverDirection));
+        }
+    }
+
+    private record LevelCandidate(StrategyContext context, EntryMaSnapshot ma, StrategySlopeEvaluation slope) { }
+
+    private record LevelPrice(ExchangeGateway.MarketEvent event, BigDecimal price) { }
+
+    private boolean validLevelPriceEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        return event != null && !event.replay() && !event.stale() && event.eventTime() != null
+            && ("TRADE".equalsIgnoreCase(event.type()) || "KLINE".equalsIgnoreCase(event.type()))
+            && runtime.market.inCurrentCandle(event.eventTime())
+            && (event.kline() == null || Objects.equals(runtime.market.currentKlineOpen(), event.kline().openTime()))
+            && marketDataReadinessService.marketEventFreshnessFailure(runtime, event) == null;
+    }
+
+    /** A fresh structural KLINE must not discard a still-valid quote or extend an expired trade's age. */
+    private LevelPrice currentLevelPrice(ActiveRuntime runtime) {
+        var latest = runtime.decision.latestDecisionMarketEvent;
+        if (validLevelPriceEvent(runtime, latest) && latest.price() != null && latest.price().signum() > 0)
+            return new LevelPrice(latest, latest.price());
+        var priced = runtime.decision.latestDecisionPriceEvent;
+        if (Objects.equals(runtime.market.currentKlineOpen(), runtime.decision.latestDecisionPriceKlineOpen)
+            && validLevelPriceEvent(runtime, priced) && priced.price() != null && priced.price().signum() > 0)
+            return new LevelPrice(priced, priced.price());
+        // Binance KLINE frames carry the current candle's close separately from MarketEvent.price.
+        // In the absence of a valid trade, a live forming candle close has its own exchange observation time.
+        if (validLevelPriceEvent(runtime, latest) && "KLINE".equalsIgnoreCase(latest.type())
+            && latest.kline() != null && !latest.kline().closed() && latest.kline().close() != null
+            && latest.kline().close().signum() > 0)
+            return new LevelPrice(latest, latest.kline().close());
+        return null;
+    }
+
+    /** Level strategies may refresh a still-live candidate; a crossover is never reconstructed here. */
+    private LevelCandidate latestLevelCandidate(ActiveRuntime runtime, StrategyContext original) {
+        if (!runtime.decision.isMarketReadyForDecision() || runtime.market.crossover() != null
+            || !Objects.equals(runtime.market.currentKlineOpen(), original.klineOpenTime())
+            || !runtime.market.inCurrentCandle(Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()))))
+            return null;
+        var price = currentLevelPrice(runtime);
+        if (price == null || price.event().eventTime().isBefore(original.eventTime())) return null;
+        var context = contextService.buildContext(runtime, price.price(), price.event());
+        var ma = runtime.entryMa.snapshot();
+        var slope = runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
+        return slope == null ? null : new LevelCandidate(context, ma, slope);
+    }
+
+    /** Recheck the live level including plugin and MA requirements, without reconstructing a crossing. */
+    private LevelCandidate approvedLevelCandidate(ActiveRuntime runtime, StrategyContext original,
+            EntrySignal.Direction direction) {
+        LevelCandidate latest = latestLevelCandidate(runtime, original);
+        if (latest == null || !latest.slope().entryApproved()
+            || (latest.slope().rawDegrees() > 0 ? EntrySignal.Direction.LONG : EntrySignal.Direction.SHORT) != direction) return null;
+        var ma = latest.ma();
+        if (StrategyRuntimeContextService.requiresEntryMarketData(runtime.plugin, runtime.params)
+            && marketDataReadinessService.entryMaMarketBlockReason(runtime, ma) != null) return null;
+        var snapshot = new StrategyMarketDataSnapshot(ma.historyReady(), ma.streamReady(), ma.ma5(), ma.ma7(),
+            ma.closedKlines(), ma.eventTime(), ma.receivedAt(), ma.lastClosedKlineOpenTime());
+        if (evaluateEntry(runtime.plugin, latest.context(), runtime.params, snapshot)
+            .filter(entry -> entry.direction() == direction).isEmpty()) return null;
+        return latest;
+    }
+
+    /** Revalidate the current level and quantity, never resize an already prepared reservation. */
+    private StrategyContext validLevelDispatchContext(ActiveRuntime runtime, StrategyContext original,
+            EntrySignal.Direction direction, BigDecimal targetNotional, BigDecimal admittedQuantity) {
+        LevelCandidate latest = approvedLevelCandidate(runtime, original, direction);
+        if (latest == null) {
+            logEntryDecision(runtime, original, "LEVEL_SIGNAL_CHANGED", "最新斜率、均线、方向或行情时效已变化");
+            return null;
+        }
+        try {
+            BigDecimal proposed = targetNotional.divide(latest.context().currentPrice(), 16, RoundingMode.DOWN);
+            if (runtime.protectionRule != null) {
+                proposed = org.dromara.quant.exchange.QuantityNormalizer.quantity(proposed, runtime.protectionRule, "MARKET");
+            }
+            // A changed normalized quantity requires a new (not yet sent) candidate and capacity check.
+            if (proposed.compareTo(admittedQuantity) == 0) return latest.context();
+            logEntryDecision(runtime, latest.context(), "LEVEL_QUANTITY_CHANGED",
+                "最新报价导致归一数量变化，等待实时新信号：原数量=" + admittedQuantity.toPlainString()
+                    + "，最新数量=" + proposed.toPlainString() + "，原报价时间=" + original.eventTime());
+            return null;
+        } catch (IllegalArgumentException ex) {
+            logEntryDecision(runtime, latest.context(), "LEVEL_QUANTITY_INVALID", "最新报价计算的数量不符合交易规则");
+            return null;
+        }
+    }
+
+    private void evaluateEntryWithLock(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context,
+            EntryMaSnapshot decisionMaSnapshot, StrategySlopeEvaluation decisionSlope, EntrySignal crossing, EntryFence fence) {
+        Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
+        if (fence != null) {
+            synchronized (runtime) {
+                if (!fence.matches(runtime, context)) return;
+            }
+        }
         if (strategySymbolId == null) {
             // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing);
+                evaluateEntryLocked(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing, fence);
             }
             return;
         }
         RLock distributedLock = redissonClient.getLock(StrategyRuntimeKeys.strategySymbolLock(strategySymbolId));
-        distributedLock.lock();
+        if (fence == null) {
+            distributedLock.lock();
+        } else if (!distributedLock.tryLock()) {
+            return; // An old crossing must not wait behind another admission or a toggle operation.
+        }
         try {
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing);
+                if (fence != null && crossing == null && runtimeTelemetryService.supports(runtime.plugin)) {
+                    synchronized (runtime) {
+                        LevelCandidate latest = latestLevelCandidate(runtime, context);
+                        if (latest == null) return;
+                        context = latest.context();
+                        decisionMaSnapshot = latest.ma();
+                        decisionSlope = latest.slope();
+                    }
+                }
+                evaluateEntryLocked(callbacks, runtime, context, decisionMaSnapshot, decisionSlope, crossing, fence);
             }
         } finally {
             if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
@@ -837,7 +1252,7 @@ public class StrategyRuntimeDecisionService {
 
     /** 开仓决策与实际派单共用同一临界区，避免暂停请求与开仓请求交错。 */
     private void evaluateEntryLocked(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategySlopeEvaluation decisionSlope, EntrySignal crossing) {
+                                     StrategySlopeEvaluation decisionSlope, EntrySignal crossing, EntryFence fence) {
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.isRuntimeEnabled() || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
@@ -860,14 +1275,14 @@ public class StrategyRuntimeDecisionService {
             logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前K 线时间");
             return;
         }
-        if (runtime.protection.isSyncing() || runtime.protectionCleanupPending) {
-            if (runtime.protectionCleanupPending && !runtime.isPositionReconciling()) {
+        if (runtime.protection.isSyncing() || runtime.protection.isCleanupPending()) {
+            if (runtime.protection.isCleanupPending() && !runtime.isPositionReconciling()) {
                 callbacks.reconcile(runtime);
             }
             logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
             return;
         }
-        if (runtime.protectionDegraded) {
+        if (runtime.protection.isDegraded()) {
             logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
             return;
         }
@@ -1016,9 +1431,30 @@ public class StrategyRuntimeDecisionService {
             return;
         }
 
+        // Refresh a same-candle candidate once after preparation, before computing or freezing quantity.
+        boolean refreshLevel = fence != null && crossing == null && runtimeTelemetryService.supports(runtime.plugin);
+        StrategyContext sizingContext = context;
+        if (refreshLevel) {
+            synchronized (runtime) {
+                if (!fence.matches(runtime, context)) return;
+                if (!org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(),
+                    Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())),
+                    properties.getMarket().getMaxEventAgeMillis())) {
+                    logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准备期间原始信号已过期，等待实时新信号");
+                    return;
+                }
+                LevelCandidate latest = approvedLevelCandidate(runtime, context, signal.get().direction());
+                if (latest == null) {
+                    logEntryDecision(runtime, context, "LEVEL_SIGNAL_CHANGED", "资金准备后最新斜率、均线或方向已变化");
+                    return;
+                }
+                sizingContext = latest.context();
+            }
+        }
+        var quantityContext = sizingContext;
         BigDecimal targetMargin = availableBalance.multiply(openRatio);
         BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
+        BigDecimal quantity = targetNotional.divide(quantityContext.currentPrice(), 16, RoundingMode.DOWN);
         if (quantity.signum() <= 0) {
             logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
             log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
@@ -1029,10 +1465,11 @@ public class StrategyRuntimeDecisionService {
             try {
                 quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
                 firstCloseQuantity = StrategyRuntimeContextService.positionLifecyclePolicy(runtime.plugin).initialTakeProfitTargetQuantity(quantity, runtime.params);
-                // 允许小仓位省略无法交易的半仓单，实际目标由成交后的数量归一化确定。
-                if (firstCloseQuantity != null && crossing == null) {
+                if (firstCloseQuantity != null && !(runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy)) {
                     org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
                 }
+                // 允许小仓位省略无法交易的半仓单，实际目标由成交后的数量归一化确定。
+
             } catch (IllegalArgumentException ex) {
                 String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
                 logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
@@ -1043,7 +1480,7 @@ public class StrategyRuntimeDecisionService {
                 return;
             }
         }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
+        BigDecimal margin = quantity.multiply(quantityContext.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
         if (margin.signum() <= 0) {
             logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
             log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
@@ -1054,7 +1491,7 @@ public class StrategyRuntimeDecisionService {
         try {
             if (!runtime.entryRetryGate.allow(System.currentTimeMillis(), () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
              runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, StrategyRuntimeCalculations.effectiveMarginMode(runtime), runtime.credential.getRunMode(), balanceSnapshot))) {
+        retryQuantity, quantityContext.currentPrice(), leverage, StrategyRuntimeCalculations.effectiveMarginMode(runtime), runtime.credential.getRunMode(), balanceSnapshot))) {
                 return;
             }
         } catch (RuntimeException ex) {
@@ -1063,63 +1500,90 @@ public class StrategyRuntimeDecisionService {
         }
 
         // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
-        Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.decision.isMarketReadyForDecision() || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
-            log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
-             runtime.symbol.getSymbol(), runtime.decision.marketHealthy, runtime.decision.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
-            return;
-        }
-        // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
-        if (!protectionService.entryProtectionReadyForEvent(callbacks, runtime, context)) {
-            String blockReason = protectionService.entryProtectionBlockReason(runtime, context);
-            logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason);
-            log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
-                runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.protection.cleanupReady(), runtime.protection.cleanupRunning(),
-                runtime.protection.cleanupGeneration(), runtime.protection.cleanupProofGeneration(), runtime.protection.cleanupConfirmedAt(),
-                context.eventTime(), runtime.isPositionFactsReady(), runtime.hasPendingAction());
-            return;
-        }
-        // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
-        // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
-        // 生产 Runtime 必须有持久化绑定 ID；无 ID 仅用于单元测试/内部构造上下文，不能查询 null 主键并误判为绑定不存在。
-        Long persistedBindingId = runtime.strategySymbol.getId();
-        if (persistedBindingId != null) {
-            QuantStrategySymbol latestBinding;
-            try {
-                latestBinding = strategySymbolMapper.selectById(persistedBindingId);
-            } catch (RuntimeException ex) {
-                log.warn("开仓暂停：无法核实交易对运行开关 instanceId={} strategySymbolId={} errorType={}",
-                    runtime.instance.getId(), persistedBindingId, ex.getClass().getSimpleName());
+        Runnable deferredOpen = null;
+        synchronized (runtime) {
+            if (fence != null && !fence.matches(runtime, context)) return;
+            long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
+            Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
+            if (!runtime.decision.isMarketReadyForDecision() || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
+                properties.getMarket().getMaxEventAgeMillis())) {
+                logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
+                log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
+                 runtime.symbol.getSymbol(), runtime.decision.marketHealthy, runtime.decision.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
                 return;
             }
-            if (latestBinding == null || Boolean.FALSE.equals(latestBinding.getRuntimeEnabled())) {
-                runtime.setRuntimeEnabled(false);
-                runtime.strategySymbol.setRuntimeEnabled(false);
-                logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在");
+            // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
+            if (!protectionService.entryProtectionReadyForEvent(callbacks, runtime, context)) {
+                String blockReason = protectionService.entryProtectionBlockReason(runtime, context);
+                logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason);
+                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.protection.cleanupReady(), runtime.protection.cleanupRunning(),
+                    runtime.protection.cleanupGeneration(), runtime.protection.cleanupProofGeneration(), runtime.protection.cleanupConfirmedAt(),
+                    context.eventTime(), runtime.isPositionFactsReady(), runtime.hasPendingAction());
                 return;
             }
-            runtime.setRuntimeEnabled(true);
-            runtime.strategySymbol.setRuntimeEnabled(latestBinding.getRuntimeEnabled());
-        }
+            // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
+            // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
+            // 生产 Runtime 必须有持久化绑定 ID；无 ID 仅用于单元测试/内部构造上下文，不能查询 null 主键并误判为绑定不存在。
+            Long persistedBindingId = runtime.strategySymbol.getId();
+            if (persistedBindingId != null) {
+                QuantStrategySymbol latestBinding;
+                try {
+                    latestBinding = strategySymbolMapper.selectById(persistedBindingId);
+                } catch (RuntimeException ex) {
+                    log.warn("开仓暂停：无法核实交易对运行开关 instanceId={} strategySymbolId={} errorType={}",
+                        runtime.instance.getId(), persistedBindingId, ex.getClass().getSimpleName());
+                    return;
+                }
+                if (latestBinding == null || Boolean.FALSE.equals(latestBinding.getRuntimeEnabled())) {
+                    runtime.setRuntimeEnabled(false);
+                    runtime.strategySymbol.setRuntimeEnabled(false);
+                    logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在");
+                    return;
+                }
+                runtime.setRuntimeEnabled(true);
+                runtime.strategySymbol.setRuntimeEnabled(latestBinding.getRuntimeEnabled());
+            }
 
-        // 查单和读取绑定可能跨过收盘边界，不能把上一根的信号派到下一根。
-        if (crossing != null && (!runtime.decision.marketStreamReady || !runtime.decision.marketHealthy
-            || !runtime.market.inCurrentCandle(Instant.now().plusMillis(exchangeOffsetMillis)))) {
-            logEntryDecision(runtime, context, "CROSS_EXPIRED", "交叉所属周期已结束或行情未就绪");
-            return;
-        }
-        // 仅在开仓前置条件满足后占用本根 K 线；余额或持仓条件暂不满足时允许后续行情重新评估。
-        if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime())) {
-            logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录");
-            log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}", runtime.instance.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
-            return;
-        }
+            // 查单和读取绑定可能跨过收盘边界，不能把上一根的信号派到下一根。
+            if (crossing != null && (!runtime.decision.marketStreamReady || !runtime.decision.marketHealthy
+                || !runtime.market.inCurrentCandle(Instant.now().plusMillis(exchangeOffsetMillis)))) {
+                logEntryDecision(runtime, context, "CROSS_EXPIRED", "交叉所属周期已结束或行情未就绪");
+                return;
+            }
+            // 仅在开仓前置条件满足后占用本根 K 线；余额或持仓条件暂不满足时允许后续行情重新评估。
+            if (fence != null && !fence.matches(runtime, context)) return;
+            StrategyContext claimContext = context;
+            if (refreshLevel) {
+                claimContext = validLevelDispatchContext(runtime, quantityContext, signal.get().direction(), targetNotional, quantity);
+                if (claimContext == null) return;
+            }
+            if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime())) {
+                logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录");
+                log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}", runtime.instance.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+                return;
+            }
 
-        executionServiceCoordinator.dispatchOpen(callbacks, runtime, context, decisionSlope,
-            signal.get(), quantity, margin, leverage, openRatio, paper);
+            if (fence == null) {
+                executionServiceCoordinator.dispatchOpen(callbacks, runtime, context, decisionSlope,
+                    signal.get(), quantity, margin, leverage, openRatio, paper);
+            } else {
+                if (refreshLevel) {
+                    var admittedContext = claimContext;
+                    var admittedQuantity = quantity;
+                    var admittedDirection = signal.get().direction();
+                    var admittedMargin = admittedQuantity.multiply(admittedContext.currentPrice())
+                        .divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
+                    deferredOpen = executionServiceCoordinator.prepareDeferredSingleOpen(callbacks, runtime, admittedContext,
+                        signal.get(), admittedQuantity, admittedMargin, leverage,
+                        () -> validLevelDispatchContext(runtime, admittedContext, admittedDirection, targetNotional, admittedQuantity));
+                } else {
+                    deferredOpen = executionServiceCoordinator.prepareDeferredSingleOpen(callbacks, runtime, context, signal.get(),
+                        quantity, margin, leverage);
+                }
+            }
+        }
+        if (deferredOpen != null) deferredOpen.run();
     }
 
     static String formatStrategyExposureDetails(List<Map<String, Object>> exposures) {
@@ -1192,7 +1656,30 @@ public class StrategyRuntimeDecisionService {
             runtime.symbol.getSymbol(), runtime.credential.getRunMode(), runtime.strategy.getId(), runtime.credential.getId(), openCount, maxOpenCount, exposures);
     }
 
+    private void logRejectedCross(ActiveRuntime runtime, StrategyContext context,
+            org.dromara.quant.strategy.spi.RealtimeCrossoverPolicy.RejectedCross cross) {
+        try {
+            String reason = (cross.direction() == EntrySignal.Direction.LONG ? "金叉" : "死叉")
+                + "未通过过滤：MA60趋势=" + (cross.trendApproved() ? "通过" : "不通过")
+                + "，成交价位置=" + (cross.priceApproved() ? "通过" : "不通过")
+                + "；成交价=" + cross.price().stripTrailingZeros().toPlainString()
+                + "，MA5=" + cross.fastMa().stripTrailingZeros().toPlainString()
+                + "，MA60=" + cross.slowMa().stripTrailingZeros().toPlainString()
+                + "，前三根MA60=" + cross.historicalSlowMa().stripTrailingZeros().toPlainString();
+            String key = runtime.decision.decisionLogCursor.key(context.klineOpenTime(),
+                "MA_CROSS_FILTER:" + cross.direction() + ":" + cross.trendApproved() + ":" + cross.priceApproved());
+            decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context).eventKey(key)
+                .recordType("EVALUATION").operation("OPEN").direction(cross.direction().name()).status("BLOCKED")
+                .reasonCode("MA_CROSS_FILTER_REJECTED").reason(reason).build());
+        } catch (RuntimeException ignored) { /* Diagnostics cannot affect trading. */ }
+    }
+
     private void logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason) {
+        logEntryDecision(runtime, context, code, reason, null, false);
+    }
+
+    private void logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason,
+            StrategySlopeEvaluation evaluatedSlope, boolean alreadyEvaluated) {
         if (decisionLogs == null || !runtimeTelemetryService.supports(runtime.plugin)) {
             return;
         }
@@ -1208,12 +1695,12 @@ public class StrategyRuntimeDecisionService {
             return;
         }
         try {
-            var slope = runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
+            var slope = alreadyEvaluated ? evaluatedSlope : runtimeTelemetryService.evaluate(runtime.plugin, context, runtime.params);
             if (slope == null || !slope.entryApproved()) {
                 runtime.decision.resetDecisionLogCursor();
                 return;
             }
-            decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context).eventKey(runtime.decision.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
+            decisionLogs.record(runtimeTelemetryService.decisionSnapshot(runtime, context, slope).eventKey(runtime.decision.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
              ".\\d+)?", "#"))).recordType("EVALUATION").operation("OPEN").direction(slope.rawDegrees() > 0 ? "LONG" : "SHORT").status("BLOCKED").reasonCode(code).reason(reason).build());
         } catch (RuntimeException ignored) { /* 日志不能影响策略。 */ }
     }

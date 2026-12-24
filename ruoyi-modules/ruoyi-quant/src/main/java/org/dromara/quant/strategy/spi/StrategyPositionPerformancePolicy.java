@@ -16,6 +16,13 @@ public interface StrategyPositionPerformancePolicy {
 
     default boolean usesMarkPricePeak() { return false; }
 
+    default boolean usesMarkPricePeak(java.util.Map<String, Object> params) { return usesMarkPricePeak(); }
+
+    default BigDecimal positionPerformanceReturnRate(String direction, BigDecimal price, BigDecimal entryPrice,
+                                                     int leverage, java.util.Map<String, Object> params) {
+        return positionPerformanceReturnRate(direction, price, entryPrice, leverage);
+    }
+
     default BigDecimal positionPerformanceReturnRate(String direction, BigDecimal favorablePrice,
                                                      BigDecimal entryPrice, int leverage) {
         return null;

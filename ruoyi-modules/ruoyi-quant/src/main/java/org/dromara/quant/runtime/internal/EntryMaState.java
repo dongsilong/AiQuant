@@ -44,6 +44,10 @@ public final class EntryMaState {
         if (event.kline() != null) {
             market.updateKline(event.kline());
         }
+        // Historical closure may repair the window but must not overwrite a newer live MA snapshot.
+        if (eventTime != null && (event.replay() || event.eventTime() == null || event.eventTime().isBefore(eventTime))) {
+            return snapshot();
+        }
         if (event.kline() != null || "MARK".equalsIgnoreCase(event.type())) {
             ma5 = event.maReady() ? event.ma5() : null;
             ma7 = event.maReady() ? event.ma7() : null;

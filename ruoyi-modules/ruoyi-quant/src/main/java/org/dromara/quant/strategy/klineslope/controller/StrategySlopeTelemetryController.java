@@ -66,7 +66,7 @@ public class StrategySlopeTelemetryController {
             writer.close();
             cleaned.set(true);
             AutoCloseable monitor = monitorSubscription.getAndSet(null);
-            if (monitor != null && !cleaned.get()) {
+            if (monitor != null) {
                 try {
                     monitor.close();
                 } catch (Exception ignored) {

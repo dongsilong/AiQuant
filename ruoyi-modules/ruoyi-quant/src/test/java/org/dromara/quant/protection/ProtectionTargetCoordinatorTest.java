@@ -57,6 +57,21 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void onlyUnownedVersionZeroEmptyTargetIsPristine() {
+        var f=fixture(); var cycle=f.position.getProtectionCycleKey(); var id=f.position.getId();
+        assertTrue(f.first.isPristineCycle(1L,id,cycle,"LONG"));
+        try (var lease=f.first.acquire(1L,f.position,"HARD_STOP")) {
+            assertFalse(f.second.isPristineCycle(1L,id,cycle,"LONG"));
+        }
+        assertTrue(f.second.isPristineCycle(1L,id,cycle,"LONG"));
+        assertFalse(f.second.isPristineCycle(1L,id+1,cycle,"LONG"));
+        try (var lease=f.first.acquire(1L,f.position,"HARD_STOP")) {
+            lease.prepare(order(88),1,null,row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(),row.getClientOrderId()));
+        }
+        assertFalse(f.second.isPristineCycle(1L,id,cycle,"LONG"));
+    }
+
+    @Test
     void sameCycleIsExclusiveAndPendingIntentSurvivesRestart() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "STEP_TP")) {

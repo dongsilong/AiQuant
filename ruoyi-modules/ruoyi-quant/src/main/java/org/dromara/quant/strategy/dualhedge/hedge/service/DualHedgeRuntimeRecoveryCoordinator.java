@@ -50,6 +50,8 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     @Autowired
     private StrategyRuntimeExecutionCapability executionCapability;
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher positionEvents;
 
     @Autowired
     private StrategyOrderIntentMapper closeIntents;
@@ -77,6 +79,27 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final java.util.concurrent.ConcurrentMap<WaitingProtection, Long> waitingForSlot =
         new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** A completed zero-fill proof must wake round terminalization even when both legs are flat.
+     * No market fetch or order dispatch here; re-read exact round/leg identity and use the original transactional proof.
+     */
+    @org.springframework.context.event.EventListener
+    public void onVerifiedOpenNotExecuted(org.dromara.quant.execution.ExecutionRecoveryService.VerifiedOpenNotExecuted event) {
+        if (event == null || event.credentialId() == null || event.strategyId() == null || event.instanceId() == null
+            || event.symbol() == null || event.key() == null || event.clientOrderId() == null) return;
+        try {
+            var round = roundService.findActiveByScope(event.instanceId(), event.symbol());
+            if (round == null || round.getId() == null || !java.util.Objects.equals(event.credentialId(), round.getCredentialId())
+                || !java.util.Objects.equals(event.strategyId(), round.getStrategyId())
+                || !java.util.Objects.equals(event.instanceId(), round.getInstanceId())
+                || !event.symbol().equalsIgnoreCase(round.getSymbol())) return;
+            boolean sameLong = event.key().equals(round.getLongIdempotencyKey()) && event.clientOrderId().equals(round.getLongClientOrderId());
+            boolean sameShort = event.key().equals(round.getShortIdempotencyKey()) && event.clientOrderId().equals(round.getShortClientOrderId());
+            if (sameLong != sameShort) openingCoordinator.reconcileTerminalOpenFacts(round.getId());
+        } catch (RuntimeException deferred) {
+            log.warn("已核实未开仓轮次终态唤醒暂未成功，保留原轮次 instanceId={} symbol={}", event.instanceId(), event.symbol(), deferred);
+        }
+    }
+
     @org.springframework.context.event.EventListener
     public void onProtectionSlotReleased(org.dromara.quant.execution.LiveOrderDispatcher.SlotReleased released) {
         if (released == null || released.credentialId() == null || released.symbol() == null) return;
@@ -103,7 +126,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
     }
 
-    private record FillWake(Long roundId, long acceptedAtNanos, boolean dispatchClose) { }
+    private record FillWake(Long roundId, long acceptedAtNanos, boolean dispatchClose, String preferredLeg, long retryAfterNanos) {
+        FillWake(Long roundId, long acceptedAtNanos, boolean dispatchClose, String preferredLeg) {
+            this(roundId, acceptedAtNanos, dispatchClose, preferredLeg, 0);
+        }
+    }
 
     @Autowired
     public void setFillReconciliationExecutor(
@@ -117,7 +144,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             FillWake wake = event.perLeg()
                 ? pendingFillWakes.compute(event.instanceId(), (id, previous) ->
                     new FillWake(event.roundId(), System.nanoTime(), previous != null
-                        && previous.roundId().equals(event.roundId()) && previous.dispatchClose()))
+                        && previous.roundId().equals(event.roundId()) && previous.dispatchClose(), event.legKey()))
                 : retainFillWake(event.instanceId(), event.roundId());
             // A second TESTNET fill arriving during an in-flight check must survive that check's removal.
             submitFillWake(event.instanceId(), wake);
@@ -131,17 +158,47 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
     }
 
+    /** Release local ownership and immediately hand off a newer exact-leg/close wake, not the same failed wake. */
+    private void releaseAndSubmitNewerProtectionWake(Long instanceId, FillWake completedWake) {
+        reconcilingInstances.remove(instanceId);
+        FillWake pending = pendingFillWakes.get(instanceId);
+        if (pending != null && pending != completedWake && fillReconciliationExecutor != null
+            && (pending.dispatchClose() || pending.preferredLeg() != null)) {
+            try {
+                submitFillWake(instanceId, pending);
+            } catch (RuntimeException ex) {
+                log.debug("双向保护即时唤醒仍在队列中，等待后续重试 instanceId={}", instanceId, ex);
+            }
+        }
+    }
+
+    /** Emitted only after the transactional leg link commits; never from a naked FILLED receipt. */
+    public record PositionLinked(Long instanceId, Long credentialId, String symbol, Long roundId, String legKey, Long positionId) { }
+
+    private void wakeLocalProtection(QuantStrategyHedgeRound round, String leg, Long positionId) {
+        if (positionEvents == null || positionId == null) return;
+        try {
+            positionEvents.publishEvent(new PositionLinked(round.getInstanceId(), round.getCredentialId(), round.getSymbol(), round.getId(), leg, positionId));
+        } catch (RuntimeException ex) {
+            log.warn("双向本地保护即时唤醒失败，仍继续交易所保护和周期监督 roundId={} legKey={}", round.getId(), leg, ex);
+        }
+    }
+
     /** Only committed position facts may enqueue this bounded, exact-round protection refresh. */
-    public record ProtectionRefreshRequested(Long instanceId, Long roundId) {}
+    public record ProtectionRefreshRequested(Long instanceId, Long roundId, String legKey) {
+        public ProtectionRefreshRequested(Long instanceId, Long roundId) { this(instanceId, roundId, null); }
+    }
 
     @org.springframework.transaction.event.TransactionalEventListener(fallbackExecution = true)
     public void onProtectionRefreshRequested(ProtectionRefreshRequested event) {
         if (event.instanceId() == null || event.roundId() == null) return;
         // The market and reconciliation threads only enqueue. The existing one-second retry task
         // performs all REST and retains the original dispatch and position-ownership guards.
-        pendingFillWakes.compute(event.instanceId(), (id, previous) ->
+        FillWake wake = pendingFillWakes.compute(event.instanceId(), (id, previous) ->
             new FillWake(event.roundId(), System.nanoTime(), previous != null
-                && previous.roundId().equals(event.roundId()) && previous.dispatchClose()));
+                && previous.roundId().equals(event.roundId()) && previous.dispatchClose(),
+                event.legKey() != null ? event.legKey() : previous != null && previous.roundId().equals(event.roundId()) ? previous.preferredLeg() : null));
+        if (event.legKey() != null && fillReconciliationExecutor != null) submitFillWake(event.instanceId(), wake);
     }
 
     private FillWake retainFillWake(Long instanceId, Long roundId) {
@@ -153,7 +210,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (previous != null && previous.roundId().equals(roundId) && !dispatchClose) {
                 return previous;
             }
-            return new FillWake(roundId, System.nanoTime(), dispatchClose);
+            return new FillWake(roundId, System.nanoTime(), dispatchClose, previous != null && previous.roundId().equals(roundId) ? previous.preferredLeg() : null);
         });
     }
 
@@ -166,10 +223,14 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     }
 
     private void submitFillWake(Long instanceId, FillWake wake) {
-        if (pendingFillWakes.get(instanceId) != wake || !reconcilingInstances.add(instanceId)) {
+        long now = System.nanoTime();
+        if (pendingFillWakes.get(instanceId) != wake || (wake.retryAfterNanos() != 0 && now - wake.retryAfterNanos() < 0)
+            || !reconcilingInstances.add(instanceId)) {
             return;
         }
-        if (System.nanoTime() - wake.acceptedAtNanos() >= FILL_WAKE_WINDOW_NANOS) {
+        // A confirmed exact-leg fill/step must not lose its protection wake just because another leg
+        // occupied the instance for 15 seconds. Generic recovery still hands back to the periodic task.
+        if (now - wake.acceptedAtNanos() >= FILL_WAKE_WINDOW_NANOS && wake.preferredLeg() == null) {
             if (pendingFillWakes.remove(instanceId, wake)) {
                 log.warn("双向策略成交即时核验窗口结束，交由周期恢复 instanceId={} roundId={}", instanceId, wake.roundId());
             }
@@ -179,13 +240,23 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         try {
             fillReconciliationExecutor.execute(() -> {
                 try {
-                    if (reconcilePositionRounds(instanceId, wake.roundId(), wake.dispatchClose())) {
+                    if (reconcilePositionRounds(instanceId, wake.roundId(), wake.dispatchClose(), wake.preferredLeg())) {
                         pendingFillWakes.remove(instanceId, wake);
                     }
                 } catch (RuntimeException ex) {
                     log.debug("双向策略成交即时核验未完成，下轮继续 instanceId={} roundId={}", instanceId, wake.roundId(), ex);
                 } finally {
-                    reconcilingInstances.remove(instanceId);
+                    long age = System.nanoTime() - wake.acceptedAtNanos();
+                    if (wake.preferredLeg() != null && age >= FILL_WAKE_WINDOW_NANOS && pendingFillWakes.get(instanceId) == wake) {
+                        if (wake.retryAfterNanos() == 0) {
+                            log.warn("双向单腿保护即时核验超过15秒，保留精确轮次唤醒并短间隔重试 instanceId={} roundId={} legKey={}",
+                                instanceId, wake.roundId(), wake.preferredLeg());
+                        }
+                        long delay = java.util.concurrent.TimeUnit.SECONDS.toNanos(age >= java.util.concurrent.TimeUnit.MINUTES.toNanos(1) ? 5 : 2);
+                        pendingFillWakes.replace(instanceId, wake, new FillWake(wake.roundId(), wake.acceptedAtNanos(),
+                            wake.dispatchClose(), wake.preferredLeg(), System.nanoTime() + delay));
+                    }
+                    releaseAndSubmitNewerProtectionWake(instanceId, wake);
                 }
             });
         } catch (org.springframework.core.task.TaskRejectedException ex) {
@@ -208,10 +279,35 @@ public class DualHedgeRuntimeRecoveryCoordinator {
      * UNKNOWN 或其他未解决执行记录不会被重发，也不会被推断为已成交。
      */
     public DualHedgeRuntimeAdmissionFactsService.Inspection recoverBeforeAdmission(Long instanceId) {
+        return recoverBeforeAdmission(instanceId, () -> { });
+    }
+
+    /** The nonblocking local ownership is shared with periodic, private-fill and committed wake recovery. */
+    public DualHedgeRuntimeAdmissionFactsService.Inspection recoverBeforeAdmission(Long instanceId, Runnable reconcileStaleRounds) {
         if (instanceId == null) {
             throw new IllegalArgumentException("双向策略恢复必须提供有效实例 ID");
         }
 
+        if (!reconcilingInstances.add(instanceId)) {
+            // A busy result is not a certificate of flatness. The caller can retry at the next pass.
+            return new DualHedgeRuntimeAdmissionFactsService.Inspection(instanceId,
+                DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED, null, null, List.of(), List.of());
+        }
+        try {
+            var facts = recoverAdmissionFacts(instanceId);
+            reconcileStaleRounds.run();
+            return facts;
+        } finally {
+            // Exact protection and close wakes that raced admission do not wait for the retry tick.
+            releaseAndSubmitNewerProtectionWake(instanceId, null);
+        }
+    }
+
+    public boolean isRecoveryInProgress(Long instanceId) {
+        return instanceId != null && reconcilingInstances.contains(instanceId);
+    }
+
+    private DualHedgeRuntimeAdmissionFactsService.Inspection recoverAdmissionFacts(Long instanceId) {
         try {
             protectionCloseRecoveryService.reconcile(instanceId);
         } catch (RuntimeException ex) {
@@ -349,27 +445,43 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         if (!reconcilingInstances.add(instanceId)) {
             return;
         }
+        FillWake before = pendingFillWakes.get(instanceId);
         try {
-            reconcilePositionRounds(instanceId, triggeredRoundId, false);
+            reconcilePositionRounds(instanceId, triggeredRoundId, false, null);
         } finally {
-            reconcilingInstances.remove(instanceId);
+            releaseAndSubmitNewerProtectionWake(instanceId, before);
         }
     }
 
     boolean tryVerifyPrivateChild(org.dromara.quant.execution.PrivateReductionFillHint hint,
             org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.ProtectionWakeTarget target) {
         if (!reconcilingInstances.add(target.instanceId())) return false;
+        FillWake before = pendingFillWakes.get(target.instanceId());
         try {
             return protectionCloseRecoveryService.reconcilePrivateChild(hint, target);
         } finally {
-            reconcilingInstances.remove(target.instanceId());
+            releaseAndSubmitNewerProtectionWake(target.instanceId(), before);
         }
     }
 
     private void dispatchReservedCloses(Long instanceId, Long roundId) {
         var reservations = roundId == null ? closeReservationConsumer.claimReservedCloses(instanceId)
             : closeReservationConsumer.claimReservedCloses(instanceId, roundId);
-        if (closeReservationConsumer.dispatch(reservations)) {
+        boolean recheck = closeReservationConsumer.dispatch(reservations);
+        if (reservations != null) for (var claimed : reservations) {
+            var record = claimed.record();
+            // Successful CAS release clears only the claim; a terminal or entered dispatch never qualifies.
+            if (claimed.roundId() == null || record.getClaimToken() != null
+                || !"RESERVED".equals(record.getExecutionStatus())) continue;
+            pendingFillWakes.compute(instanceId, (id, previous) -> {
+                if (previous != null && (!previous.roundId().equals(claimed.roundId())
+                    || previous.dispatchClose() && previous.preferredLeg() != null)) return previous;
+                long now = System.nanoTime();
+                return new FillWake(claimed.roundId(), previous == null ? now : previous.acceptedAtNanos(),
+                    true, claimed.legKey(), now + java.util.concurrent.TimeUnit.SECONDS.toNanos(1));
+            });
+        }
+        if (recheck) {
             if (roundId == null) {
                 protectionCloseRecoveryService.reconcile(instanceId);
             } else {
@@ -378,7 +490,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
     }
 
-    private boolean reconcilePositionRounds(Long instanceId, Long triggeredRoundId, boolean dispatchClose) {
+    private boolean reconcilePositionRounds(Long instanceId, Long triggeredRoundId, boolean dispatchClose, String preferredLeg) {
         List<QuantStrategyHedgeRound> selected;
         if (triggeredRoundId == null) {
             try {
@@ -411,121 +523,148 @@ public class DualHedgeRuntimeRecoveryCoordinator {
                 continue;
             }
             String statusBeforeEarlyProtection = round.getStatus();
-            QuantStrategyHedgeRound current = recoverManagedOpenLeg(round, "LONG", positionSnapshot, triggeredRoundId != null);
-            Long newlyLinkedLongId = newlyLinkedPositionId(round, current, "LONG");
-            boolean deferLongTakeProfit = newlyLinkedLongId != null && mayChangeLegDuringRecovery(current, "SHORT");
-            boolean earlyLongProtected = false;
-            if (newlyLinkedLongId != null) {
-                if (deferLongTakeProfit) {
-                    try {
-                        protectionCoordinator.ensureEntryHardStopOnly(current.getId(), "LONG");
-                    } catch (RuntimeException ex) {
-                        log.warn("双向策略新开多腿硬止损暂未确认，继续核验空腿 roundId={}", current.getId(), ex);
-                    }
-                } else {
-                    earlyLongProtected = ensureOpenLegProtection(current, "LONG");
-                }
+            String firstLeg = "SHORT".equals(preferredLeg) ? "SHORT" : "LONG";
+            String secondLeg = "LONG".equals(firstLeg) ? "SHORT" : "LONG";
+            // Do not spend the fresh fill's recovery window rechecking an already linked sibling's TP.
+            if ("OPEN".equals(legStatus(round, firstLeg)) && legPositionId(round, firstLeg) != null
+                && mayChangeLegDuringRecovery(round, secondLeg)) {
+                String previouslyPreferred = firstLeg;
+                firstLeg = secondLeg;
+                secondLeg = previouslyPreferred;
             }
-            if (newlyLinkedLongId != null) {
-                current = latestRound(current);
-                if (deferLongTakeProfit && "CLOSING".equals(current.getLongLegStatus())
-                    && newlyLinkedLongId.equals(current.getLongPositionId())) {
-                    try {
-                        var credential = executionCapability.requireRuntimeCredential(current.getCredentialId());
-                        if (credential != null && "TESTNET".equalsIgnoreCase(credential.runMode())) {
-                            // A committed hard-stop exit must not wait for the other leg's fill and protection REST work.
-                            dispatchReservedCloses(instanceId, current.getId());
-                            current = latestRound(current);
+            // Read both exact FILLED order/trade proofs concurrently. Only this instance owner commits
+            // facts, changes a round, releases a dispatch ticket or mounts protection.
+            try (ParallelOpeningReads reads = startOpeningReads(round, triggeredRoundId != null, preferredLeg)) {
+                String readyLeg = reads.firstReadyLeg(firstLeg);
+                if (readyLeg != null && !readyLeg.equals(firstLeg)) {
+                    secondLeg = firstLeg;
+                    firstLeg = readyLeg;
+                }
+                QuantStrategyHedgeRound current = recoverManagedOpenLeg(round, firstLeg, positionSnapshot,
+                    triggeredRoundId != null, reads.proof(firstLeg));
+                Long newlyLinkedFirstId = newlyLinkedPositionId(round, current, firstLeg);
+                wakeLocalProtection(current, firstLeg, newlyLinkedFirstId);
+                Long earlyFirstId = newlyLinkedFirstId != null ? newlyLinkedFirstId
+                    : firstLeg.equals(preferredLeg) && "OPEN".equals(legStatus(current, firstLeg)) ? legPositionId(current, firstLeg) : null;
+                boolean deferFirstTakeProfit = earlyFirstId != null && (mayChangeLegDuringRecovery(current, secondLeg)
+                    || "RESERVED".equals(legStatus(current, secondLeg)));
+                boolean earlyFirstProtected = false;
+                if (earlyFirstId != null) {
+                    if (deferFirstTakeProfit) {
+                        try {
+                            protectionCoordinator.ensureEntryHardStopOnly(current.getId(), firstLeg);
+                        } catch (RuntimeException ex) {
+                            log.warn("New hedge leg's hard stop is not confirmed, roundId={} legKey={}", current.getId(), firstLeg, ex);
                         }
-                    } catch (RuntimeException ex) {
-                        log.warn("新开多腿止损预留未能提前派发，保留正常调度重试 roundId={}", current.getId(), ex);
+                    } else {
+                        earlyFirstProtected = ensureOpenLegProtection(current, firstLeg);
+                    }
+                    current = latestRound(current);
+                    if ((deferFirstTakeProfit || firstLeg.equals(preferredLeg)) && "CLOSING".equals(legStatus(current, firstLeg))
+                        && earlyFirstId.equals(legPositionId(current, firstLeg))) {
+                        try {
+                            var credential = executionCapability.requireRuntimeCredential(current.getCredentialId());
+                            if (credential != null && ("TESTNET".equalsIgnoreCase(credential.runMode())
+                                || "LIVE".equalsIgnoreCase(credential.runMode()))) {
+                                // Only the existing durable, exact-leg close dispatcher can claim and send.
+                                dispatchReservedCloses(instanceId, current.getId());
+                                current = latestRound(current);
+                            }
+                        } catch (RuntimeException ex) {
+                            log.warn("New hedge leg's stop-close remains reserved, roundId={} legKey={}", current.getId(), firstLeg, ex);
+                        }
                     }
                 }
-            }
+                QuantStrategyHedgeRound beforeSecond = current;
+                current = recoverManagedOpenLeg(current, secondLeg, positionSnapshot, triggeredRoundId != null, reads.proof(secondLeg));
+                Long newlyLinkedSecondId = newlyLinkedPositionId(beforeSecond, current, secondLeg);
+                wakeLocalProtection(current, secondLeg, newlyLinkedSecondId);
+                boolean earlySecondProtected = newlyLinkedSecondId != null && ensureOpenLegProtection(current, secondLeg);
+                if (newlyLinkedSecondId != null) {
+                    current = latestRound(current);
+                }
+                boolean longWasClosing = "CLOSING".equals(current.getLongLegStatus());
+                boolean shortWasClosing = "CLOSING".equals(current.getShortLegStatus());
+                boolean longClosePending = settleCloseIfConfirmed(current, "LONG");
+                boolean shortClosePending = settleCloseIfConfirmed(current, "SHORT");
 
-            QuantStrategyHedgeRound beforeShort = current;
-            current = recoverManagedOpenLeg(current, "SHORT", positionSnapshot, triggeredRoundId != null);
-            Long newlyLinkedShortId = newlyLinkedPositionId(beforeShort, current, "SHORT");
-            boolean earlyShortProtected = newlyLinkedShortId != null && ensureOpenLegProtection(current, "SHORT");
-            if (newlyLinkedShortId != null) {
-                current = latestRound(current);
-            }
-            boolean longWasClosing = "CLOSING".equals(current.getLongLegStatus());
-            boolean shortWasClosing = "CLOSING".equals(current.getShortLegStatus());
-            boolean longClosePending = settleCloseIfConfirmed(current, "LONG");
-            boolean shortClosePending = settleCloseIfConfirmed(current, "SHORT");
-
-            current = roundService.findById(round.getId());
-            if (current != null && !instanceId.equals(current.getInstanceId())) {
-                current = null;
-            }
-            if (current == null) {
-                continue;
-            }
-            String statusBeforeProtection = current.getStatus();
-            boolean earlyProtectionBeganBeforeClosing = (newlyLinkedLongId != null || newlyLinkedShortId != null)
-                && !"CLOSING".equals(statusBeforeEarlyProtection);
-            // A partial close settled in this pass can change the size even though the position ID is unchanged.
-            boolean longProtected = !deferLongTakeProfit && !longWasClosing
-                    && "OPEN".equals(current.getLongLegStatus()) && newlyLinkedLongId != null
-                    && newlyLinkedLongId.equals(current.getLongPositionId())
-                ? earlyLongProtected : ensureOpenLegProtection(current, "LONG");
-            boolean shortProtected = !shortWasClosing && "OPEN".equals(current.getShortLegStatus()) && newlyLinkedShortId != null
-                    && newlyLinkedShortId.equals(current.getShortPositionId())
-                ? earlyShortProtected : ensureOpenLegProtection(current, "SHORT");
-            // Protection coordination can atomically create a close reservation on -2021.
-            // Re-read the round before applying OPEN/DEGRADED transitions to avoid stale status writes.
-            current = roundService.findById(current.getId());
-            if (current == null || !instanceId.equals(current.getInstanceId())) {
-                continue;
-            }
-            if ((!"CLOSING".equals(statusBeforeProtection) || earlyProtectionBeganBeforeClosing)
-                && "CLOSING".equals(current.getStatus())) {
-                try {
-                    dispatchReservedCloses(instanceId, triggeredRoundId);
-                } catch (RuntimeException ex) {
-                    log.warn("止损触发平仓预留本周期派发失败，保留任务等待下一监督周期 instanceId={} roundId={}",
-                        instanceId, current.getId(), ex);
+                current = roundService.findById(round.getId());
+                if (current != null && !instanceId.equals(current.getInstanceId())) {
+                    current = null;
                 }
-            }
-            boolean bothLegsOpen = "OPEN".equals(current.getLongLegStatus())
-                && "OPEN".equals(current.getShortLegStatus());
-            if (bothLegsOpen && current.getVersion() != null) {
-                if (longProtected && shortProtected && "DEGRADED".equals(current.getStatus())) {
+                if (current == null) {
+                    continue;
+                }
+                String statusBeforeProtection = current.getStatus();
+                boolean earlyProtectionBeganBeforeClosing = (earlyFirstId != null || newlyLinkedSecondId != null)
+                    && !"CLOSING".equals(statusBeforeEarlyProtection);
+                boolean firstWasClosing = "LONG".equals(firstLeg) ? longWasClosing : shortWasClosing;
+                boolean secondWasClosing = "LONG".equals(secondLeg) ? longWasClosing : shortWasClosing;
+                // A partial close may change quantity without changing the position ID.
+                boolean firstProtected = !deferFirstTakeProfit && !firstWasClosing
+                        && "OPEN".equals(legStatus(current, firstLeg)) && earlyFirstId != null
+                        && earlyFirstId.equals(legPositionId(current, firstLeg))
+                    ? earlyFirstProtected : ensureOpenLegProtection(current, firstLeg);
+                boolean secondProtected = !secondWasClosing && "OPEN".equals(legStatus(current, secondLeg))
+                        && newlyLinkedSecondId != null && newlyLinkedSecondId.equals(legPositionId(current, secondLeg))
+                    ? earlySecondProtected : ensureOpenLegProtection(current, secondLeg);
+                boolean longProtected = "LONG".equals(firstLeg) ? firstProtected : secondProtected;
+                boolean shortProtected = "SHORT".equals(firstLeg) ? firstProtected : secondProtected;
+                // Protection coordination can atomically create a close reservation on -2021.
+                // Re-read the round before applying OPEN/DEGRADED transitions to avoid stale status writes.
+                current = roundService.findById(current.getId());
+                if (current == null || !instanceId.equals(current.getInstanceId())) {
+                    continue;
+                }
+                if ((!"CLOSING".equals(statusBeforeProtection) || earlyProtectionBeganBeforeClosing)
+                    && "CLOSING".equals(current.getStatus())) {
                     try {
-                        roundService.transition(current.getId(), "DEGRADED", "OPEN", current.getVersion());
+                        dispatchReservedCloses(instanceId, triggeredRoundId);
                     } catch (RuntimeException ex) {
-                        log.warn("双向策略两腿保护已确认但轮次OPEN状态推进冲突，等待下一监督周期重试 roundId={}",
-                            current.getId(), ex);
-                    }
-                } else if ((!longProtected || !shortProtected) && "OPEN".equals(current.getStatus())) {
-                    try {
-                        roundService.transition(current.getId(), "OPEN", "DEGRADED", current.getVersion());
-                    } catch (RuntimeException ex) {
-                        log.warn("双向策略保护未就绪但轮次降级状态推进冲突，保留保护阻断 roundId={}",
-                            current.getId(), ex);
+                        log.warn("止损触发平仓预留本周期派发失败，保留任务等待下一监督周期 instanceId={} roundId={}",
+                            instanceId, current.getId(), ex);
                     }
                 }
-            }
-            reconcileTerminalOpenFacts(current);
-            if (triggeredRoundId != null) {
-                // RESULT may be visible before all user trades, or may still be non-terminal.
-                // Keep this bounded wake until the exact round has settled, without re-sending claimed orders.
-                if (dispatchClose && ("CLOSING".equals(current.getLongLegStatus())
-                    || "CLOSING".equals(current.getShortLegStatus()))) {
-                    return false;
+                boolean bothLegsOpen = "OPEN".equals(current.getLongLegStatus())
+                    && "OPEN".equals(current.getShortLegStatus());
+                if (bothLegsOpen && current.getVersion() != null) {
+                    if (longProtected && shortProtected && "DEGRADED".equals(current.getStatus())) {
+                        try {
+                            roundService.transition(current.getId(), "DEGRADED", "OPEN", current.getVersion());
+                        } catch (RuntimeException ex) {
+                            log.warn("双向策略两腿保护已确认但轮次OPEN状态推进冲突，等待下一监督周期重试 roundId={}",
+                                current.getId(), ex);
+                        }
+                    } else if ((!longProtected || !shortProtected) && "OPEN".equals(current.getStatus())) {
+                        try {
+                            roundService.transition(current.getId(), "OPEN", "DEGRADED", current.getVersion());
+                        } catch (RuntimeException ex) {
+                            log.warn("双向策略保护未就绪但轮次降级状态推进冲突，保留保护阻断 roundId={}",
+                                current.getId(), ex);
+                        }
+                    }
                 }
-                return !(longClosePending && "CLOSING".equals(current.getLongLegStatus()))
-                    && !(shortClosePending && "CLOSING".equals(current.getShortLegStatus()))
-                    && !unprotectedEntryLeg(current.getLongLegStatus(), longProtected)
-                    && !unprotectedEntryLeg(current.getShortLegStatus(), shortProtected);
+                reconcileTerminalOpenFacts(current);
+                if (triggeredRoundId != null) {
+                    // RESULT may be visible before all user trades, or may still be non-terminal.
+                    // Keep this bounded wake until the exact round has settled, without re-sending claimed orders.
+                    if (dispatchClose && ("CLOSING".equals(current.getLongLegStatus())
+                        || "CLOSING".equals(current.getShortLegStatus()))) {
+                        return false;
+                    }
+                    return !(longClosePending && "CLOSING".equals(current.getLongLegStatus()))
+                        && !(shortClosePending && "CLOSING".equals(current.getShortLegStatus()))
+                        && !unprotectedEntryLeg(current.getLongLegStatus(), longProtected)
+                        && !unprotectedEntryLeg(current.getShortLegStatus(), shortProtected);
+                }
             }
         }
         return true;
     }
 
     private void reconcileTerminalOpenFacts(QuantStrategyHedgeRound r) {
-        if (r == null || !(mayHaveFailedOpen(r.getLongLegStatus()) || mayHaveFailedOpen(r.getShortLegStatus()))) return;
+        if (r == null || !(mayHaveFailedOpen(r.getLongLegStatus()) || mayHaveFailedOpen(r.getShortLegStatus())
+            || "CLOSED".equals(r.getLongLegStatus()) && "CLOSED".equals(r.getShortLegStatus()))) return;
         try { openingCoordinator.reconcileTerminalOpenFacts(r.getId()); }
         catch (RuntimeException ex) { log.warn("双向开仓终态核验失败，保留轮次等待恢复 roundId={}", r.getId(), ex); }
     }
@@ -534,11 +673,141 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         return "FAILED".equals(leg) || "DISPATCHING".equals(leg) || "UNKNOWN".equals(leg);
     }
 
+    private record OpeningRead(String leg, StrategyRuntimeExecutionCapability.PreparedHedgeOpen proof) { }
+
+    /** At most two scoped virtual read workers; their only output is immutable exact evidence. */
+    private final class ParallelOpeningReads implements AutoCloseable {
+        private final java.util.concurrent.ExecutorService executor;
+        private final java.util.concurrent.ExecutorCompletionService<OpeningRead> completion;
+        private final java.util.Map<String, StrategyRuntimeExecutionCapability.PreparedHedgeOpen> ready = new java.util.HashMap<>();
+        private final Set<String> submitted = new java.util.HashSet<>();
+        private final Long roundId;
+        private final Long instanceId;
+        private FillWake observedWake;
+        private int remaining;
+
+        private ParallelOpeningReads(QuantStrategyHedgeRound round, boolean eligible) {
+            roundId = round.getId(); instanceId = round.getInstanceId();
+            executor = eligible ? java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor() : null;
+            completion = executor == null ? null : new java.util.concurrent.ExecutorCompletionService<>(executor);
+            if (completion != null) {
+                for (String leg : List.of("LONG", "SHORT")) submit(round,leg);
+            }
+        }
+
+        private void submit(QuantStrategyHedgeRound round, String leg) {
+            if (completion == null || !openingReadCandidate(round,leg) || !submitted.add(leg)) return;
+            var credentialId = round.getCredentialId(); var symbol = round.getSymbol();
+            String key = "LONG".equals(leg) ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+            Long orderId = "LONG".equals(leg) ? round.getLongOrderId() : round.getShortOrderId();
+            completion.submit(() -> {
+                try {
+                    return new OpeningRead(leg, executionCapability.prepareHedgeOpenForRuntime(credentialId, instanceId, symbol, leg, key, orderId));
+                } catch (RuntimeException ex) {
+                    log.debug("双向单腿精确成交预读暂不可用，保留既有恢复路径 roundId={} legKey={}", roundId, leg, ex);
+                    return new OpeningRead(leg, null);
+                }
+            });
+            remaining++;
+        }
+
+        /** A staggered opposite FILLED wake can start its immutable read before the first read completes. */
+        private void acceptNewerWake() {
+            if (completion == null || submitted.size() >= 2) return;
+            FillWake wake = pendingFillWakes.get(instanceId);
+            if (wake == null || wake == observedWake || !roundId.equals(wake.roundId())) return;
+            observedWake = wake;
+            String leg = wake.preferredLeg();
+            if (!("LONG".equals(leg) || "SHORT".equals(leg)) || submitted.contains(leg)) return;
+            // No repeated DB polling: reload only on an actual new exact-leg wake.
+            var latest = roundService.findById(roundId);
+            if (latest != null && instanceId.equals(latest.getInstanceId())) submit(latest,leg);
+        }
+
+        private String receive() {
+            if (remaining == 0) return null;
+            try {
+                java.util.concurrent.Future<OpeningRead> completed;
+                do {
+                    acceptNewerWake();
+                    completed = submitted.size() >= 2 ? completion.take()
+                        : completion.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } while (completed == null);
+                OpeningRead result = completed.get();
+                remaining--;
+                ready.put(result.leg(), result.proof());
+                return result.proof() == null ? null : result.leg();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Opening proof reads interrupted", ex);
+            } catch (java.util.concurrent.ExecutionException ex) {
+                throw new IllegalStateException("Opening proof read failed", ex);
+            }
+        }
+
+        private String firstReadyLeg(String preferred) {
+            while (remaining > 0) {
+                String leg = receive();
+                if (leg != null) return leg;
+                // If the preferred leg cannot use pre-read facts, fall back immediately rather than
+                // delay its ordinary recovery behind a slower sibling's query.
+                if (ready.containsKey(preferred)) return preferred;
+            }
+            return null;
+        }
+
+        private StrategyRuntimeExecutionCapability.PreparedHedgeOpen proof(String leg) {
+            acceptNewerWake();
+            while (!ready.containsKey(leg) && remaining > 0 && submitted.contains(leg)) receive();
+            return ready.get(leg);
+        }
+
+        @Override public void close() {
+            if (executor != null) {
+                if (remaining > 0) executor.shutdownNow();
+                executor.close();
+            }
+        }
+    }
+
+    private boolean openingReadCandidate(QuantStrategyHedgeRound round, String leg) {
+        Long orderId = "LONG".equals(leg) ? round.getLongOrderId() : round.getShortOrderId();
+        // Unlinked OPEN legs require the existing account snapshot / flat proof path first.
+        return orderId != null && orderId > 0 && !"OPEN".equals(legStatus(round,leg)) && mayChangeLegDuringRecovery(round,leg);
+    }
+
+    private ParallelOpeningReads startOpeningReads(QuantStrategyHedgeRound round, boolean exactFillWake, String preferredLeg) {
+        boolean longCandidate = openingReadCandidate(round,"LONG");
+        boolean shortCandidate = openingReadCandidate(round,"SHORT");
+        Set<String> awaitingOpening = Set.of("RESERVED","DISPATCHING","ACCEPTED","PARTIALLY_FILLED","UNKNOWN");
+        boolean staggeredCandidate = longCandidate && "LONG".equals(preferredLeg) && round.getShortLegStatus() != null
+            && awaitingOpening.contains(round.getShortLegStatus())
+            || shortCandidate && "SHORT".equals(preferredLeg) && round.getLongLegStatus() != null
+            && awaitingOpening.contains(round.getLongLegStatus());
+        return new ParallelOpeningReads(round, exactFillWake && (longCandidate && shortCandidate || staggeredCandidate));
+    }
+
     private QuantStrategyHedgeRound recoverManagedOpenLeg(QuantStrategyHedgeRound round, String leg,
-            UnlinkedOpenLegSnapshotContext snapshot, boolean exactFillWake) {
-        if (exactFillWake && mayChangeLegDuringRecovery(round, leg)) {
+            UnlinkedOpenLegSnapshotContext snapshot, boolean exactFillWake,
+            StrategyRuntimeExecutionCapability.PreparedHedgeOpen prepared) {
+        ExchangeGateway.OrderSnapshot verifiedOpeningOrder = null;
+        Integer preparedFillCount = null;
+        if (prepared != null && mayChangeLegDuringRecovery(round,leg)) {
+            round = latestRound(round);
+            if (mayChangeLegDuringRecovery(round,leg)) {
+                try {
+                    boolean isLong = "LONG".equals(leg);
+                    preparedFillCount = executionCapability.commitHedgeOpenForRuntime(prepared, round.getCredentialId(), round.getInstanceId(),
+                        round.getSymbol(), leg, isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey(),
+                        isLong ? round.getLongOrderId() : round.getShortOrderId());
+                } catch (RuntimeException ex) {
+                    log.debug("双向单腿预读事实未能提交，保留原执行身份 roundId={} legKey={}", round.getId(), leg, ex);
+                }
+            }
+        }
+        if (preparedFillCount == null && exactFillWake && mayChangeLegDuringRecovery(round, leg)) {
             boolean isLong = "LONG".equals(leg);
-            recheckFilledLeg(round, leg, isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey(),
+            verifiedOpeningOrder = recheckFilledLeg(round, leg, isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey(),
                 isLong ? round.getLongOrderId() : round.getShortOrderId());
         }
         ConfirmedOpenLegRecoveryDecision decision = shouldRecoverConfirmedOpenLeg(round, leg, snapshot);
@@ -548,12 +817,20 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
         boolean mayChangeRound = mayChangeLegDuringRecovery(current, leg);
         try {
-            recoverLegIfConfirmed(current, leg);
+            recoverLegIfConfirmed(current, leg, verifiedOpeningOrder, preparedFillCount);
         } catch (RuntimeException ex) {
             log.warn("双向策略单腿成交恢复尚未满足条件，保留原执行身份并继续管理另一腿 roundId={} legKey={}",
                 current.getId(), leg, ex);
         }
         return mayChangeRound ? latestRound(current) : current;
+    }
+
+    private static String legStatus(QuantStrategyHedgeRound round, String leg) {
+        return "LONG".equals(leg) ? round.getLongLegStatus() : round.getShortLegStatus();
+    }
+
+    private static Long legPositionId(QuantStrategyHedgeRound round, String leg) {
+        return "LONG".equals(leg) ? round.getLongPositionId() : round.getShortPositionId();
     }
 
     private static Long newlyLinkedPositionId(QuantStrategyHedgeRound before, QuantStrategyHedgeRound after, String leg) {
@@ -570,16 +847,15 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         return status != null && RECOVERABLE_LEG_STATUSES.contains(status) && !protectedOnExchange;
     }
 
-    private void recheckFilledLeg(QuantStrategyHedgeRound round, String leg, String key, Long orderId) {
-        if (key == null || orderId == null) {
-            return;
-        }
+    private ExchangeGateway.OrderSnapshot recheckFilledLeg(QuantStrategyHedgeRound round, String leg, String key, Long orderId) {
+        if (key == null || orderId == null) return null;
         try {
-            executionCapability.recheckFilledHedgeOpenForRuntime(round.getCredentialId(), round.getInstanceId(),
+            return executionCapability.recheckFilledHedgeOpenForRuntime(round.getCredentialId(), round.getInstanceId(),
                 round.getSymbol(), leg, key, orderId);
         } catch (RuntimeException ex) {
             log.debug("双向开仓单腿即时复查暂未完成，等待周期核验 roundId={} legKey={} orderId={}",
                 round.getId(), leg, orderId, ex);
+            return null;
         }
     }
 
@@ -707,9 +983,19 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             } catch (DualHedgeProtectionPositionResolver.RemainingQuantityNotConfirmedException pending) {
                 return refreshAndResumeRemainingProtection(round, legKey, positionId, pending);
             }
+        } catch (org.dromara.quant.protection.ProtectionExecutionPendingException pending) {
+            // The wake already owns the instance. Recover exact native close facts here
+            // rather than blocking the private child-fill worker until the wake expires.
+            try {
+                protectionCloseRecoveryService.reconcile(round.getInstanceId(), round.getId(), legKey);
+            } catch (RuntimeException recoveryPending) {
+                log.debug("双向单腿保护成交仍待精确恢复 roundId={} legKey={}", round.getId(), legKey, recoveryPending);
+            }
+            log.debug("双向单腿保护成交正在核验，保留原保护 roundId={} legKey={}", round.getId(), legKey);
+            return false;
         } catch (RuntimeException ex) {
             retainBlockedProtection(round, ex);
-            log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
+            log.warn("双向策略持仓监督未能确认单腿保护，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
                 round.getId(), legKey, ex);
             return false;
         }
@@ -925,6 +1211,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     }
 
     private void recoverLegIfConfirmed(QuantStrategyHedgeRound round, String legKey) {
+        recoverLegIfConfirmed(round, legKey, null, null);
+    }
+
+    private void recoverLegIfConfirmed(QuantStrategyHedgeRound round, String legKey, ExchangeGateway.OrderSnapshot verifiedOpeningOrder,
+                                       Integer preparedFillCount) {
         if (round == null || round.getId() == null || round.getCredentialId() == null) {
             return;
         }
@@ -949,8 +1240,11 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return;
         }
         try {
-            int exchangeFillCount = executionCapability.reconcileOrderFillsForRuntime(
-                round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
+            Long expectedOrderId = isLong ? round.getLongOrderId() : round.getShortOrderId();
+            int exchangeFillCount = preparedFillCount != null && execution.getExchangeOrderId().equals(expectedOrderId)
+                ? preparedFillCount : verifiedOpeningOrder != null && execution.getExchangeOrderId().equals(verifiedOpeningOrder.orderId())
+                ? executionCapability.reconcileOrderFillsForRuntime(round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId(), verifiedOpeningOrder)
+                : executionCapability.reconcileOrderFillsForRuntime(round.getCredentialId(), round.getSymbol(), execution.getExchangeOrderId());
             log.info("双向策略订单成交明细同步完成（不代表策略成交分配成功） roundId={} legKey={} orderId={} exchangeFillCount={}",
                 round.getId(), legKey, execution.getExchangeOrderId(), exchangeFillCount);
         } catch (RuntimeException ex) {

@@ -49,6 +49,7 @@ class ExecutionRecoveryServiceTest {
         entry.setExchangeOrderStatus("FILLED");
         entry.setExchangeOrderId(91L);
         entry.setTargetQuantity(BigDecimal.ONE);
+        entry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1));
         when(records.find(8L, "entry")).thenReturn(entry);
         var credential = new QuantCredential();
         credential.setRunMode("TESTNET");
@@ -56,13 +57,74 @@ class ExecutionRecoveryServiceTest {
         var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "client-entry", "BUY", "MARKET", "FILLED",
             BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN, returnedSide,
             false, Instant.now(), false);
-        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"))).thenReturn(exact);
+        when(gateway.queryOrderForProtection(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"))).thenReturn(exact);
 
-        service.recheckFilledHedgeOpen(8L, 7L, "BTCUSDT", "LONG", "entry", 91L);
+        var verified = service.recheckFilledHedgeOpen(8L, 7L, "BTCUSDT", "LONG", "entry", 91L);
+        org.junit.jupiter.api.Assertions.assertEquals("LONG".equals(returnedSide) ? exact : null, verified);
 
         verify(records, times("LONG".equals(returnedSide) ? 1 : 0)).markRecovered(entry, 91L, "FILLED");
         verify(ledger, times("LONG".equals(returnedSide) ? 1 : 0)).syncSnapshot(8L, exact);
+        verify(gateway).queryOrderForProtection(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"));
+        verify(gateway, never()).queryOrder(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"));
         verifyNoInteractions(mapper);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"OK", "SIDE", "VERSION", "STATE", "CLIENT", "RECOVERED"})
+    void preparedFilledHedgeOrderIsReadOnlyAndRevalidatesExactIdentity(String variant) {
+        var mapper = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var service = new ExecutionRecoveryService(mapper, credentials, gateway, records, ledger, new QuantProperties());
+        var entry = new QuantExecutionRecord();
+        entry.setId(55L); entry.setStrategyId(3L); entry.setCredentialId(8L);
+        entry.setStrategyInstanceId(7L);
+        entry.setIdempotencyKey("entry");
+        entry.setClientOrderId("client-entry");
+        entry.setSymbol("BTCUSDT");
+        entry.setOperationType("OPEN");
+        entry.setExecutionStatus("RECOVERED".equals(variant) ? "RECOVERED" : "CONFIRMED");
+        entry.setExchangeOrderStatus("FILLED");
+        entry.setExchangeOrderId(91L);
+        entry.setTargetQuantity(BigDecimal.ONE);
+        entry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1));
+        when(records.find(8L, "entry")).thenReturn(entry);
+        var credential = new QuantCredential();
+        credential.setId(8L); credential.setCredentialRuntimeVersion(1L); credential.setRunMode("TESTNET");
+        when(credentials.selectById(8L)).thenReturn(credential);
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "client-entry", "BUY", "MARKET", "FILLED",
+            BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN, "SIDE".equals(variant) ? "SHORT" : "LONG",
+            false, Instant.now(), false);
+        when(gateway.queryOrderForProtection(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"))).thenReturn(exact);
+
+        var proof = service.prepareFilledHedgeOpen(8L, 7L, "BTCUSDT", "LONG", "entry", 91L);
+        verifyNoInteractions(ledger, mapper);
+        verify(records, never()).markRecovered(any(),anyLong(),anyString());
+        if ("SIDE".equals(variant)) {
+            org.junit.jupiter.api.Assertions.assertNull(proof);
+            return;
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(proof);
+        if ("VERSION".equals(variant)) credential.setCredentialRuntimeVersion(2L);
+        if ("STATE".equals(variant)) entry.setExecutionStatus("FAILED");
+        if ("CLIENT".equals(variant)) entry.setClientOrderId("different-client");
+        if ("OK".equals(variant)) {
+            org.junit.jupiter.api.Assertions.assertSame(entry,service.applyPreparedHedgeOpen(proof,credential));
+            verify(ledger).syncSnapshot(8L,exact);
+            verify(records).markRecovered(entry,91L,"FILLED");
+        } else if ("RECOVERED".equals(variant)) {
+            org.junit.jupiter.api.Assertions.assertSame(entry,service.applyPreparedHedgeOpen(proof,credential));
+            verifyNoInteractions(ledger);
+            verify(records, never()).markRecovered(any(),anyLong(),anyString());
+        } else {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,() -> service.applyPreparedHedgeOpen(proof,credential));
+            verifyNoInteractions(ledger);
+            verify(records, never()).markRecovered(any(),anyLong(),anyString());
+        }
+        verify(gateway).queryOrderForProtection(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"));
+        verify(gateway, never()).queryOrder(any(), eq("BTCUSDT"), eq(91L), eq("client-entry"));
     }
 
     @Test
@@ -419,8 +481,9 @@ class ExecutionRecoveryServiceTest {
         verify(gateway, never()).placeOrder(any());
     }
 
-    @Test
-    void secondVerifiedOpenAbsenceReleasesMatchingLiveTicketBeforeFinalizingExecution() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"LIVE", "TESTNET", "TESTNET_ORPHAN"})
+    void secondVerifiedOpenAbsenceReleasesMatchingTicketBeforeFinalizingExecution(String runMode) {
         var records = mock(QuantExecutionRecordMapper.class);
         var credentials = mock(QuantCredentialMapper.class);
         var gateway = mock(ExchangeGateway.class);
@@ -445,7 +508,8 @@ class ExecutionRecoveryServiceTest {
         var credential = new QuantCredential();
         credential.setApiKey("test");
         credential.setSecretKey("test");
-        credential.setRunMode("LIVE");
+        boolean orphan = "TESTNET_ORPHAN".equals(runMode);
+        credential.setRunMode(orphan ? "TESTNET" : runMode);
         when(credentials.selectById(1L)).thenReturn(credential);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-open-absence-live"))).thenReturn(null);
         when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
@@ -457,8 +521,15 @@ class ExecutionRecoveryServiceTest {
         when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(true);
         when(dispatcher.verifiedNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-open-absence-live"),
             eq("client-open-absence-live"), eq(3L), any()))
+            .thenAnswer(invocation -> !orphan && ((java.util.function.BooleanSupplier) invocation.getArgument(5)).getAsBoolean());
+        when(dispatcher.verifiedOrphanTestnetOpenNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-open-absence-live"),
+            eq("client-open-absence-live"), eq(3L), any()))
             .thenAnswer(invocation -> ((java.util.function.BooleanSupplier) invocation.getArgument(5)).getAsBoolean());
-        when(recordService.recordVerifiedAbsence(eq(record), anyString(), any())).thenReturn(true);
+        when(recordService.recordVerifiedAbsence(eq(record), anyString(), any())).thenAnswer(invocation -> {
+            record.setErrorMessage(ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON);
+            record.setExecutionStatus("FAILED");
+            return true;
+        });
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.setLiveOrderDispatcher(dispatcher);
@@ -466,8 +537,72 @@ class ExecutionRecoveryServiceTest {
 
         org.mockito.InOrder order = inOrder(dispatcher, recordService);
         order.verify(dispatcher).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
+        if (orphan) order.verify(dispatcher).verifiedOrphanTestnetOpenNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
         order.verify(recordService).recordVerifiedAbsence(any(), anyString(), any());
         verify(gateway, never()).placeOrder(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"valid", "exactPresent", "historyUnavailable",
+        "activeOrder", "position", "protection", "changedRecord", "liveMode", "wrongReason", "old"})
+    void strandedTestnetVerifiedAbsenceRequiresExactTerminalRecordAndFreshCompleteFlatProof(String scenario) {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var record = new QuantExecutionRecord();
+        record.setId(31L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("stranded-open");
+        record.setClientOrderId("stranded-open");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("FAILED");
+        record.setTargetQuantity(BigDecimal.ONE);
+        record.setErrorMessage("wrongReason".equals(scenario) ? "unrelated failure" : ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON);
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusDays("old".equals(scenario) ? 4 : 0).minusMinutes(10));
+        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2));
+        when(records.selectList(any())).thenReturn(List.of());
+        when(records.strandedVerifiedOpenAbsences(ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON)).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("liveMode".equals(scenario) ? "LIVE" : "TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("stranded-open")))
+            .thenReturn("exactPresent".equals(scenario) ? mock(ExchangeGateway.OrderSnapshot.class) : null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L)))
+            .thenReturn("historyUnavailable".equals(scenario) ? null : List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT")))
+            .thenReturn("activeOrder".equals(scenario) ? List.of(mock(ExchangeGateway.OrderSnapshot.class)) : List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT")))
+            .thenReturn("position".equals(scenario) ? java.util.Collections.singletonList(null) : List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT")))
+            .thenReturn("protection".equals(scenario) ? java.util.Collections.singletonList(null) : List.of());
+        when(records.findForUpdate(1L, "stranded-open")).thenReturn("changedRecord".equals(scenario) ? null : record);
+        when(dispatcher.verifiedOrphanTestnetOpenNotExecuted(eq(1L), eq("BTCUSDT"), eq("stranded-open"), eq("stranded-open"), eq(3L), any()))
+            .thenAnswer(invocation -> {
+                boolean current = ((java.util.function.BooleanSupplier) invocation.getArgument(5)).getAsBoolean();
+                org.junit.jupiter.api.Assertions.assertEquals("valid".equals(scenario), current);
+                return current;
+            });
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setLiveOrderDispatcher(dispatcher);
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        service.setEventPublisher(publisher);
+        service.recover();
+
+        verify(dispatcher, never()).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
+        verify(dispatcher, times("valid".equals(scenario) || "changedRecord".equals(scenario) ? 1 : 0))
+            .verifiedOrphanTestnetOpenNotExecuted(eq(1L), eq("BTCUSDT"), eq("stranded-open"), eq("stranded-open"), eq(3L), any());
+        verify(publisher, times("valid".equals(scenario) ? 1 : 0)).publishEvent(new ExecutionRecoveryService.VerifiedOpenNotExecuted(1L,2L,3L,"BTCUSDT","stranded-open","stranded-open"));
+        verify(gateway, never()).placeOrder(any());
+        verify(recordService, never()).recordVerifiedAbsence(any(), anyString(), any());
     }
 
     @Test

@@ -42,9 +42,10 @@ import java.util.function.Predicate;
 @Component
 @RequiredArgsConstructor
 public class KlineSlopeMonitorService implements StrategySlopeMonitor {
+    private static final String MA_CROSS_CODE = "ma_cross_step";
     @Override
     public boolean supports(String pluginCode) {
-        return KlineSlopeRateStrategy.CODE.equals(pluginCode);
+        return KlineSlopeRateStrategy.CODE.equals(pluginCode) || MA_CROSS_CODE.equals(pluginCode);
     }
     private final StrategySlopeTelemetryHub telemetryHub;
     private final MarketStreamHub marketStreamHub;
@@ -59,7 +60,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
      * 为一个 SSE 客户端加入策略/账户监控会话；同一策略和账户的多个客户端共享行情订阅。
      */
     public AutoCloseable subscribe(QuantStrategy strategy, RuntimeCredentialSnapshot credential, String fallbackInterval) {
-        if (strategy == null || credential == null || !KlineSlopeRateStrategy.CODE.equals(strategy.getPluginCode())) {
+        if (strategy == null || credential == null || !supports(strategy.getPluginCode())) {
             return () -> {
             };
         }
@@ -145,7 +146,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
                     ? binding.getLeverage()
                     : strategy.getDefaultLeverage() == null || strategy.getDefaultLeverage() <= 0 ? 1 : strategy.getDefaultLeverage();
                 Monitor monitor = new Monitor(strategy.getId(), credential.credentialId(), credential.runMode(),
-                    symbol.getSymbol(), interval, leverage, params);
+                    symbol.getSymbol(), interval, leverage, params, MA_CROSS_CODE.equals(strategy.getPluginCode()));
                 publish(monitor);
                 try {
                     monitor.subscriptions.add(marketStreamHub.subscribe(
@@ -157,7 +158,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
                             }
                         }, ignored -> {
                         }));
-                    if (!"1m".equalsIgnoreCase(interval)) {
+                    if (!monitor.marketOnly && !"1m".equalsIgnoreCase(interval)) {
                         Predicate<ExchangeGateway.MarketEvent> filter = event -> event != null
                             && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
                             || "KLINE_READY".equals(event.type()) || "CONNECTED".equals(event.type())
@@ -254,7 +255,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
                 displayEvaluation == null ? null : displayEvaluation.degrees(), displayReady, displayFreshForMillis);
         }
 
-        String maBlockReason = maBlockReason(monitor.ma, now, exchangeNow, maxAgeMillis);
+        String maBlockReason = monitor.marketOnly ? "FILTER_DISABLED" : maBlockReason(monitor.ma, now, exchangeNow, maxAgeMillis);
         boolean maReady = maBlockReason == null;
         long maFreshForMillis = maReady ? remainingFreshnessMillis(
             monitor.ma.eventTime, monitor.ma.receivedAt, now, exchangeNow, maxAgeMillis) : 0L;
@@ -262,7 +263,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
         // 是否仍可用于决策由实时事件新鲜度和最近已收盘 K 线时间共同判定。
         BigDecimal ma5 = maReady ? monitor.ma.ma5 : null;
         BigDecimal ma7 = maReady ? monitor.ma.ma7 : null;
-        if (diagnosticNow >= monitor.nextMaDiagnosticLogAt) {
+        if (!monitor.marketOnly && diagnosticNow >= monitor.nextMaDiagnosticLogAt) {
             monitor.nextMaDiagnosticLogAt = diagnosticNow + 30_000L;
             Instant currentMinuteOpen = exchangeNow.truncatedTo(ChronoUnit.MINUTES);
             Instant expectedLastClosedKlineOpenTime = currentMinuteOpen.minusSeconds(60L);
@@ -282,8 +283,8 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
             slopeReady ? evaluation.referenceOpenPrice() : null,
             slopeReady ? evaluation.slopePercent() : null,
             slopeReady ? evaluation.degrees() : null,
-            evaluation == null ? null : evaluation.entryThreshold(),
-            slopeReady && evaluation.entryApproved(),
+            monitor.marketOnly || evaluation == null ? null : evaluation.entryThreshold(),
+            !monitor.marketOnly && slopeReady && evaluation.entryApproved(),
             input == null ? null : input.context().eventTime(),
             input == null ? null : input.receivedAt(),
             sequences.computeIfAbsent(monitorKey, ignored -> new AtomicLong()).incrementAndGet(),
@@ -360,6 +361,7 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
         private final String interval;
         private final int leverage;
         private final Map<String, Object> params;
+        private final boolean marketOnly;
         private final MarketState market = new MarketState();
         private final MaState ma = new MaState();
         private final List<AutoCloseable> subscriptions = new ArrayList<>();
@@ -374,21 +376,22 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
         private long nextMaDiagnosticLogAt;
 
         private Monitor(Long strategyId, Long credentialId, String runMode, String symbol,
-                        String interval, int leverage, Map<String, Object> params) {
+                        String interval, int leverage, Map<String, Object> params, boolean marketOnly) {
             this.strategyId = strategyId;
             this.credentialId = credentialId;
             this.runMode = runMode;
             this.symbol = symbol;
             this.interval = interval;
             this.leverage = leverage;
-            this.params = params;
+            this.marketOnly = marketOnly;
+            this.params = marketOnly ? Map.of() : params;
         }
 
         private synchronized void onMarketEvent(ExchangeGateway.MarketEvent event) {
             if (closed || event == null) {
                 return;
             }
-            if ("1m".equalsIgnoreCase(interval)) {
+            if (!marketOnly && "1m".equalsIgnoreCase(interval)) {
                 onMaMarketEvent(event, false);
             }
             if (event.kline() != null) {
@@ -454,7 +457,8 @@ public class KlineSlopeMonitorService implements StrategySlopeMonitor {
             );
             SlopeInput input = new SlopeInput(context, event.receivedAt(), markEvent ? "MARK" : "TRADE_KLINE", event.type());
             latestDisplaySlopeInput = input;
-            if (!markEvent) {
+            // MA Cross has no slope entry rule: publish fresh market observations only.
+            if (!markEvent || marketOnly) {
                 latestSlopeInput = input;
             }
             slopeBlockReason = null;

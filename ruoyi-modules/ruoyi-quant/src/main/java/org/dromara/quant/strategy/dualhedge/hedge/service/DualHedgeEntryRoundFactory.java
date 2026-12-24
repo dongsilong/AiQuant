@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.MarketEventFreshness;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class DualHedgeEntryRoundFactory {
-    public enum EntryBlock { SNAPSHOT_SKEW, ZERO_QTY, BELOW_MIN_QTY, ABOVE_MAX_QTY, BELOW_MIN_NOTIONAL }
+    public enum EntryBlock { MARKET_STALE, SNAPSHOT_SKEW, ZERO_QTY, BELOW_MIN_QTY, ABOVE_MAX_QTY, BELOW_MIN_NOTIONAL }
 
     public static final class EntryBlocked extends IllegalStateException {
         private final EntryBlock reason;
@@ -59,20 +60,22 @@ public class DualHedgeEntryRoundFactory {
     private final AccountPositionCache positionCache;
     private final StrategyRuntimeTradingAccess tradingAccess;
     private final QuantStrategyHedgeRoundService roundService;
+    private final ExchangeGateway gateway;
 
-    public QuantStrategyHedgeRound create(StrategyRuntimeDefinitionSnapshot strategy, StrategyRuntimeInstanceSnapshot instance,
+    public QuantStrategyHedgeRound create(String runMode, StrategyRuntimeDefinitionSnapshot strategy, StrategyRuntimeInstanceSnapshot instance,
                                           QuantStrategySymbol strategySymbol,
                                           RuntimeTradingPreparationSnapshot prepared,
                                           DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
                                           long computeEpoch, Map<String, Object> params) {
-        return create(strategy, instance, strategySymbol, prepared, evaluatedSnapshot, computeEpoch, params, null);
+        return create(runMode, strategy, instance, strategySymbol, prepared, evaluatedSnapshot, computeEpoch, params, null);
     }
 
-    public QuantStrategyHedgeRound create(StrategyRuntimeDefinitionSnapshot strategy, StrategyRuntimeInstanceSnapshot instance,
+    public QuantStrategyHedgeRound create(String runMode, StrategyRuntimeDefinitionSnapshot strategy, StrategyRuntimeInstanceSnapshot instance,
                                           QuantStrategySymbol strategySymbol, RuntimeTradingPreparationSnapshot prepared,
                                           DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
                                           long computeEpoch, Map<String, Object> params, Long expiredOriginalId) {
-        if (computeEpoch <= 0 || strategy == null || strategy.id() == null
+        if (!("LIVE".equalsIgnoreCase(runMode) || "TESTNET".equalsIgnoreCase(runMode))
+            || computeEpoch <= 0 || strategy == null || strategy.id() == null
             || !DualHedgeSlopeSignalEvaluator.CODE.equals(strategy.pluginCode())
             || instance == null || instance.id() == null
             || !Objects.equals(strategy.id(), instance.strategyId())
@@ -95,7 +98,6 @@ public class DualHedgeEntryRoundFactory {
             || snapshot.replay() || snapshot.stale()
             || snapshot.markEventTime().isBefore(snapshot.klineOpenTime())
             || !snapshot.markEventTime().isBefore(snapshot.klineOpenTime().plusSeconds(15 * 60L))
-            || !isMarketSnapshotFresh(snapshot)
             || evaluation.currentPrice() == null || evaluation.referenceOpenPrice() == null
             || !evaluation.entryApproved()
             || !Objects.equals(snapshot.klineOpenTime(), evaluation.klineOpenTime())
@@ -103,6 +105,7 @@ public class DualHedgeEntryRoundFactory {
             || snapshot.klineOpenPrice().compareTo(evaluation.referenceOpenPrice()) != 0) {
             throw new IllegalArgumentException("双向策略入场信号未通过同一份有效15m行情快照核验");
         }
+        requireFreshMarketSnapshot(snapshot, runMode);
 
         if (prepared.positionMode() == null || !prepared.positionMode().hedgeMode()
             || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())
@@ -170,7 +173,7 @@ public class DualHedgeEntryRoundFactory {
         requireMarketQuantity(legQuantity, snapshot.markPrice(), prepared.rule().marketMinQuantity(),
             prepared.rule().marketMaxQuantity(), prepared.rule().minNotional());
         Map<String, Object> snapshotParams = new LinkedHashMap<>(params == null ? Map.of() : params);
-        snapshotParams.put("_executionSnapshot", Map.of(
+        Map<String, Object> executionSnapshot = new LinkedHashMap<>(Map.of(
             "marginMode", normalizedMarginMode(strategySymbol.getMarginMode()),
             "marketQuantityStep", marketStep,
             "marketMinQuantity", prepared.rule().marketMinQuantity() == null ? BigDecimal.ZERO : prepared.rule().marketMinQuantity(),
@@ -178,6 +181,8 @@ public class DualHedgeEntryRoundFactory {
             "minNotional", prepared.rule().minNotional(),
             "quantityPerLeg", legQuantity,
             "computeEpoch", computeEpoch));
+        DualHedgeFirstProfitPolicy.freeze(executionSnapshot, prepared.rule());
+        snapshotParams.put("_executionSnapshot", executionSnapshot);
         try {
             round.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(snapshotParams));
         } catch (Exception ex) {
@@ -202,20 +207,28 @@ public class DualHedgeEntryRoundFactory {
             || latestPositions.snapshotAtNanos() != entryContext.positionView().snapshotAtNanos()) {
             throw new IllegalStateException("双向策略创建入场轮次期间账户余额或持仓快照发生变化，拒绝保存轮次");
         }
-        if (!isMarketSnapshotFresh(snapshot)) {
-            throw new IllegalStateException("双向策略创建入场轮次期间MARK行情超过允许年龄，拒绝保存轮次");
-        }
+        requireFreshMarketSnapshot(snapshot, runMode);
         if (expiredOriginalId == null) return roundService.createNewSignal(round);
         return roundService.createAfterUnsentExpiry(expiredOriginalId, round, snapshot.markReceivedAt(), () ->
-            System.nanoTime() < entryContext.expiresAtNanos() && isMarketSnapshotFresh(snapshot)
-                && java.time.Instant.now().isBefore(snapshot.klineOpenTime().plusSeconds(900)));
+            System.nanoTime() < entryContext.expiresAtNanos() && marketFreshnessFailure(snapshot, runMode, true) == null);
 
     }
 
-    private boolean isMarketSnapshotFresh(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
+    private void requireFreshMarketSnapshot(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot, String runMode) {
+        String failure = marketFreshnessFailure(snapshot, runMode, false);
+        if (failure != null) throw new EntryBlocked(EntryBlock.MARKET_STALE, failure);
+    }
+
+    private String marketFreshnessFailure(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot, String runMode,
+                                          boolean requireCurrentCandle) {
         java.time.Instant now = java.time.Instant.now();
-        return MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
-            now, now, properties.getMarket().getMaxEventAgeMillis());
+        // Exchange event/candle time is calibrated per environment; local receive age keeps its own clock.
+        java.time.Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runMode));
+        String rejection = MarketEventFreshness.rejectionReason(snapshot.markEventTime(), snapshot.markReceivedAt(),
+            now, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+        if (rejection != null) return rejection;
+        return requireCurrentCandle && !exchangeNow.isBefore(snapshot.klineOpenTime().plusSeconds(900))
+            ? "KLINE_EXPIRED" : null;
     }
 
     private static String normalizedMarginMode(String mode) {

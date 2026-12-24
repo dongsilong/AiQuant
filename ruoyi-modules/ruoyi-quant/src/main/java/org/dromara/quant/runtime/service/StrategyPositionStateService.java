@@ -79,6 +79,38 @@ public class StrategyPositionStateService {
             .last("FOR UPDATE"));
     }
 
+    /** Load both hedge legs in one local query; SINGLE state is deliberately excluded. */
+    public java.util.List<QuantStrategyPositionState> findHedgeLegs(Long instanceId) {
+        if (instanceId == null) return java.util.List.of();
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .in(QuantStrategyPositionState::getLegKey, java.util.List.of("LONG", "SHORT")));
+    }
+
+    /**
+     * One immediate durable update for an owned SINGLE mark peak. Bump the full-state version
+     * so a concurrently loaded full-state writer cannot regress these facts.
+     */
+    public int updateSingleMarkPeak(QuantStrategyPositionState state, BigDecimal markPrice, BigDecimal rate, int step) {
+        if (state == null || state.getId() == null || state.getInstanceId() == null
+            || state.getPositionId() == null || state.getPositionCycleKey() == null
+            || !"SINGLE".equals(normalizeLegKey(state.getLegKey())) || state.getVersion() == null
+            || !("LONG".equals(state.getDirection()) || "SHORT".equals(state.getDirection()))
+            || markPrice == null || markPrice.signum() <= 0 || rate == null || step < 0) return 0;
+        Object lock = locks.computeIfAbsent(new PositionStateKey(state.getInstanceId(), "SINGLE"), ignored -> new Object());
+        synchronized (lock) {
+            Integer expectedVersion = state.getVersion();
+            LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+            int updated = mapper.updateSingleMarkPeak(state.getId(), state.getInstanceId(), state.getPositionId(),
+                state.getPositionCycleKey(), state.getDirection(), expectedVersion, markPrice, rate, step, now);
+            if (updated == 1) {
+                state.setVersion(Math.addExact(expectedVersion, 1));
+                state.setUpdatedAt(now);
+            }
+            return updated;
+        }
+    }
+
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
     @Transactional(rollbackFor = Exception.class)
     public int updateMaximumReturnRate(Long instanceId, Long positionId, String cycleKey, BigDecimal rate) {
@@ -184,13 +216,22 @@ public class StrategyPositionStateService {
     }
 
     public java.util.List<QuantStrategyPositionState> findUnclosed(String legKey) {
-        String normalizedLegKey = normalizeLegKey(legKey);
-        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
+        return mapper.selectList(unclosedQuery(legKey));
+    }
+
+    /** Supervisor discovery needs only the instance identity, not persisted protection snapshots. */
+    public java.util.List<Long> findUnclosedInstanceIds() {
+        return mapper.selectList(unclosedQuery("SINGLE").select(QuantStrategyPositionState::getInstanceId))
+            .stream().map(QuantStrategyPositionState::getInstanceId).toList();
+    }
+
+    private LambdaQueryWrapper<QuantStrategyPositionState> unclosedQuery(String legKey) {
+        return new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, normalizeLegKey(legKey))
             .ne(QuantStrategyPositionState::getStatus, "CLOSED")
             .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
                 .or().isNotNull(QuantStrategyPositionState::getPendingAction)
-                .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+                .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP"));
     }
 
     /** Keyset pagination prevents permanently failing early rows from starving later notification facts. */

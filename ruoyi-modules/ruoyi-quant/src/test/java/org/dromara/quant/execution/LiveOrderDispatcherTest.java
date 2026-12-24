@@ -32,7 +32,7 @@ public class LiveOrderDispatcherTest {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at TIMESTAMP,
+              active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8), updated_at TIMESTAMP,
               PRIMARY KEY(credential_id,symbol))
             """);
         jdbc.execute("""
@@ -97,6 +97,11 @@ public class LiveOrderDispatcherTest {
               lease_type VARCHAR(16) NOT NULL, scope_strategy_id BIGINT NOT NULL,
               owner_token VARCHAR(80), lease_epoch BIGINT, lease_until TIMESTAMP,
               PRIMARY KEY(credential_id,symbol,lease_type,scope_strategy_id))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_protection_order (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), client_order_id VARCHAR(80),
+              status VARCHAR(24), exchange_order_id BIGINT, executed_quantity DECIMAL(20,8), position_cycle_key VARCHAR(36))
             """);
         var config = new Configuration();
         config.addMapper(LiveOrderDispatchMapper.class);
@@ -471,6 +476,25 @@ public class LiveOrderDispatcherTest {
     }
 
     @Test
+    void redundantCancelOfSupersededCreateNeedsExactLocalAndPriorTicketProof() throws Exception {
+        var f = fixture();
+        var create = f.first().begin(1L, "BTCUSDT", "old-create", "PROTECT_CREATE", "QSTOP_old", null, null);
+        f.first().unknown(create);
+        assertTrue(f.first().supersedeProtectionCreate(1L, "BTCUSDT", "old-create", "QSTOP_old"));
+        var cancel = f.first().begin(1L, "BTCUSDT", "obsolete-cancel", "PROTECT_CANCEL", "QSTOP_old", null, null);
+        f.first().unknown(cancel);
+        assertFalse(f.other().supersedeObsoleteProtectionCancel(1L, "BTCUSDT", "obsolete-cancel", "QSTOP_old"));
+        f.jdbc().update("INSERT INTO quant_protection_order VALUES (1,1,'BTCUSDT','QSTOP_old','WORKING',NULL,0,'old-cycle')");
+        assertFalse(f.other().supersedeObsoleteProtectionCancel(1L, "BTCUSDT", "obsolete-cancel", "QSTOP_old"));
+        f.jdbc().update("UPDATE quant_protection_order SET status='SUPERSEDED' WHERE id=1");
+        assertFalse(f.other().supersedeObsoleteProtectionCancel(1L, "BTCUSDT", "obsolete-cancel", "wrong"));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "obsolete-cancel"));
+        assertTrue(f.other().supersedeObsoleteProtectionCancel(1L, "BTCUSDT", "obsolete-cancel", "QSTOP_old"));
+        assertEquals("SUPERSEDED", f.mapper().ticketStatus(1L, "obsolete-cancel"));
+        assertNull(f.jdbc().queryForObject("SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    @Test
     void exactVerifiedExchangeFactReleasesUnknownAndRejectsWrongClientId() throws Exception {
         var f = fixture();
         var ticket = f.first().begin(1L, "BTCUSDT", "uncertain", "OPEN", "cid-correct", null, null);
@@ -668,6 +692,117 @@ public class LiveOrderDispatcherTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private Fixture hedgeFixture() throws Exception {
+        var f = fixture();
+        f.jdbc().execute("ALTER TABLE quant_strategy ADD COLUMN plugin_code VARCHAR(32)");
+        f.jdbc().update("INSERT INTO quant_strategy(id,default_leverage,default_margin_mode,plugin_code) VALUES(9,10,'ISOLATED','dual_hedge_slope')");
+        f.jdbc().update("INSERT INTO quant_symbol(id,symbol) VALUES(5,'BTCUSDT')");
+        f.jdbc().update("INSERT INTO quant_strategy_symbol(id,strategy_id,symbol_id,status,leverage,margin_mode) VALUES(99,9,5,'0',10,'ISOLATED')");
+        f.jdbc().update("INSERT INTO quant_strategy_instance(id,strategy_id,strategy_symbol_id,credential_id) VALUES(7,9,99,1)");
+        f.jdbc().execute("""
+            CREATE TABLE quant_strategy_hedge_round(id BIGINT PRIMARY KEY,credential_id BIGINT,symbol VARCHAR(32),
+                 strategy_id BIGINT,instance_id BIGINT,status VARCHAR(16),
+                 long_idempotency_key VARCHAR(160),short_idempotency_key VARCHAR(160),
+                 long_leg_status VARCHAR(16),short_leg_status VARCHAR(16),long_position_id BIGINT,short_position_id BIGINT)
+            """);
+        f.jdbc().update("INSERT INTO quant_strategy_hedge_round VALUES(81,1,'BTCUSDT',9,7,'OPENING','long-open','short-open','DISPATCHING','DISPATCHING',NULL,NULL)");
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease VALUES
+            (7,1,'BTCUSDT','TRADE',0,'trade',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP)),
+            (7,1,'BTCUSDT','COMPUTE',9,'compute',5,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_position_state VALUES
+              (7,'LONG',11,'cycle-long','LONG','OPEN_PENDING','OPEN','long-open','cid-long'),
+              (7,'SHORT',12,'cycle-short','SHORT','OPEN_PENDING','OPEN','short-open','cid-short')
+            """);
+        return f;
+    }
+
+    @Test
+    void onlyExactOppositeLegCanJoinAndUnknownCannotBlockVerifiedOtherLegProtection() throws Exception {
+        var f = hedgeFixture();
+        var longTicket=f.first().beginParallelHedgeOpen(1L,"BTCUSDT","long-open","short-open","cid-long",9L,7L,3L,5L,"LONG","BUY");
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class, () ->
+            f.other().beginParallelHedgeOpen(1L,"BTCUSDT","short-open","wrong-sibling","cid-short",9L,7L,3L,5L,"SHORT","SELL"));
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class, () ->
+            f.other().beginParallelHedgeOpen(1L,"BTCUSDT","short-open","long-open","cid-short",9L,7L,3L,4L,"SHORT","SELL"));
+        var shortTicket=f.other().beginParallelHedgeOpen(1L,"BTCUSDT","short-open","long-open","cid-short",9L,7L,3L,5L,"SHORT","SELL");
+        assertEquals("long-open",f.first().activeDispatch(1L,"BTCUSDT").dispatchKey());
+        assertEquals("short-open",f.first().activeDispatchByKey(1L,"BTCUSDT","short-open").dispatchKey());
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class, () ->
+            f.other().begin(1L,"BTCUSDT","unrelated","CANCEL","cancel-id",null,null));
+        assertThrows(RuntimeException.class, () ->
+            f.other().beginParallelHedgeOpen(1L,"BTCUSDT","short-open","long-open","cid-short",9L,7L,3L,5L,"SHORT","SELL"));
+        f.first().unknown(longTicket);
+        f.other().acknowledged(shortTicket,501L);
+        assertEquals("UNKNOWN",f.mapper().ticketStatus(1L,"long-open"));
+        assertNull(f.first().activeDispatchByKey(1L,"BTCUSDT","short-open"));
+        f.jdbc().update("UPDATE quant_strategy_position_state SET status='OPEN',pending_action=NULL,pending_idempotency_key=NULL WHERE leg_key='SHORT'");
+        f.jdbc().update("UPDATE quant_strategy_hedge_round SET short_leg_status='OPEN',short_position_id=12 WHERE id=81");
+        assertNull(f.first().beginHedgeProtection(1L,"BTCUSDT","wrong-protection","PROTECT_CREATE","wrong-id",12L,"wrong-cycle","SHORT"));
+        var protection=f.other().beginHedgeProtection(1L,"BTCUSDT","short-protection","PROTECT_CREATE","short-algo",12L,"cycle-short","SHORT");
+        assertNotNull(protection);
+        assertEquals("short-protection",f.first().activeProtectionTicket(1L,"BTCUSDT","short-algo","PROTECT_CREATE"));
+        assertEquals(1,f.first().activeProtectionDispatches(1L,"BTCUSDT").size());
+        f.other().acknowledged(protection,502L);
+        assertNotNull(f.first().activeDispatch(1L,"BTCUSDT"));
+        assertTrue(f.first().recoveredFromExchange(1L,"BTCUSDT","long-open","cid-long",503L));
+        assertNull(f.first().activeDispatch(1L,"BTCUSDT"));
+    }
+
+    @Test
+    void simultaneousClaimsAcrossNodesAndPrimaryReleasePromoteUnresolvedSibling() throws Exception {
+        var f=hedgeFixture();var pool=Executors.newFixedThreadPool(2);
+        var start=new CountDownLatch(1);
+        try {
+            var l=pool.submit(()->{start.await();return f.first().beginParallelHedgeOpen(1L,"BTCUSDT","long-open","short-open","cid-long",9L,7L,3L,5L,"LONG","BUY");});
+            var r=pool.submit(()->{start.await();return f.other().beginParallelHedgeOpen(1L,"BTCUSDT","short-open","long-open","cid-short",9L,7L,3L,5L,"SHORT","SELL");});
+            start.countDown();var longTicket=l.get(10,TimeUnit.SECONDS);var shortTicket=r.get(10,TimeUnit.SECONDS);
+            String primary=f.first().activeDispatch(1L,"BTCUSDT").dispatchKey();
+            var first="long-open".equals(primary)?longTicket:shortTicket;
+            var second="long-open".equals(primary)?shortTicket:longTicket;
+            f.first().acknowledged(first,700L);
+            assertEquals(second.key(),f.first().activeDispatch(1L,"BTCUSDT").dispatchKey());
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,()->f.other().begin(1L,"BTCUSDT","third","CANCEL","third-cid",null,null));
+            f.other().notSent(second);
+            assertNull(f.first().activeDispatch(1L,"BTCUSDT"));
+            assertNull(f.jdbc().queryForObject("SELECT parallel_round_id FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'",Long.class));
+        } finally {pool.shutdownNow();}
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"valid", "liveMode", "occupied", "paired", "wrongClient", "wrongInstance",
+        "callbackFalse", "exchangeId", "wrongOperation", "wrongStatus", "oldParallel"})
+    void orphanTestnetOpenTicketTerminalizesOnlyWithVacantGuardAndExactProof(String scenario) throws Exception {
+        var f = fixture();
+        f.jdbc().execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY, run_mode VARCHAR(16))");
+        f.jdbc().update("INSERT INTO quant_credential VALUES (?,?)", 1L, "liveMode".equals(scenario) ? "LIVE" : "TESTNET");
+        String active = "occupied".equals(scenario) ? "another-key" : null;
+        String paired = "paired".equals(scenario) ? "another-key" : null;
+        Long parallel = "oldParallel".equals(scenario) ? 99L : null;
+        f.jdbc().update("INSERT INTO quant_live_dispatch_guard(credential_id,symbol,active_dispatch_key,paired_dispatch_key,parallel_round_id,updated_at) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)",
+            1L, "BTCUSDT", active, paired, parallel);
+        String status = "wrongStatus".equals(scenario) ? "DISPATCHING" : "UNKNOWN";
+        f.jdbc().update("""
+            INSERT INTO quant_order_dispatch_ticket(credential_id,symbol,idempotency_key,operation_type,client_order_id,
+                strategy_instance_id,dispatch_status,exchange_order_id,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+            """, 1L,"BTCUSDT","old-open","wrongOperation".equals(scenario) ? "CLOSE" : "OPEN",
+            "wrongClient".equals(scenario) ? "other-client" : "old-client", "wrongInstance".equals(scenario) ? 8L : 7L,
+            status, "exchangeId".equals(scenario) ? 123L : null);
+        AtomicBoolean called = new AtomicBoolean();
+        boolean result = f.first().verifiedOrphanTestnetOpenNotExecuted(1L,"BTCUSDT","old-open","old-client",7L,() -> {
+            called.set(true);
+            return !"callbackFalse".equals(scenario);
+        });
+        assertEquals("valid".equals(scenario), result);
+        assertEquals("valid".equals(scenario) || "callbackFalse".equals(scenario), called.get());
+        assertEquals("valid".equals(scenario) ? "VERIFIED_NOT_EXECUTED" : status,f.mapper().ticketStatus(1L,"old-open"));
+        assertEquals(active,f.jdbc().queryForObject("SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'",String.class));
+        assertEquals(paired,f.jdbc().queryForObject("SELECT paired_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'",String.class));
     }
 
     private record Fixture(LiveOrderDispatcher first, LiveOrderDispatcher other, LiveOrderDispatchMapper mapper, JdbcTemplate jdbc) {

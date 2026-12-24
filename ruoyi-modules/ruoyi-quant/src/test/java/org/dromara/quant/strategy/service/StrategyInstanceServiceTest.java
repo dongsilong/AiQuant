@@ -58,6 +58,26 @@ class StrategyInstanceServiceTest {
     }
 
     @Test
+    void bindingGuardRejectsUnresolvedAffectedInstanceAndAllowsFlatOnes() {
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L); instance.setStatus("STOPPED");
+        when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
+        when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L), "ma_cross_step")).thenReturn(true, false);
+        assertThrows(ServiceException.class, () -> service.assertBindingChangeSafe(20L, "ma_cross_step", Set.of(31L)));
+        assertDoesNotThrow(() -> service.assertBindingChangeSafe(20L, "ma_cross_step", Set.of(31L)));
+    }
+
+    @Test
+    void bindingGuardDoesNotStopARunningInstanceOrCheckUnrelatedBindings() {
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L); instance.setStatus("RUNNING");
+        when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
+        assertThrows(ServiceException.class, () -> service.assertBindingChangeSafe(20L, "ma_cross_step", Set.of(31L)));
+        verify(runtimeService, never()).invalidateInstance(any());
+        assertDoesNotThrow(() -> service.assertBindingChangeSafe(20L, "ma_cross_step", Set.of()));
+    }
+
+    @Test
     void deletionGuardRejectsInstancesWithUnresolvedPositionFacts() {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);

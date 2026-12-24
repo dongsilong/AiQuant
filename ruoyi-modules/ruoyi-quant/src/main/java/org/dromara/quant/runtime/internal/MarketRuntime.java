@@ -42,8 +42,17 @@ public final class MarketRuntime {
     Instant lastClosedKlineOpenTime;
     BigDecimal latestTradePrice;
     Instant latestTradeEventAt;
-    private ExchangeGateway.MarketEvent latestMarkEvent;
+    private Long latestTradeSequenceId;
+    private volatile ExchangeGateway.MarketEvent latestMarkEvent;
     RealtimeCrossoverPolicy.Window crossover;
+    final java.util.Map<String, CrossoverExit> lastCrossoverExits = new java.util.HashMap<>();
+
+    public record CrossoverExit(org.dromara.quant.strategy.ExitSignal signal, Instant closeTime) {}
+
+    public CrossoverExit crossoverExitAfter(String direction, Instant openedAt) {
+        CrossoverExit exit = lastCrossoverExits.get(direction);
+        return openedAt != null && exit != null && exit.closeTime().isAfter(openedAt) ? exit : null;
+    }
 
     public RealtimeCrossoverPolicy.Window crossover() {
         return crossover;
@@ -87,19 +96,31 @@ public final class MarketRuntime {
         if (kline == null) {
             return;
         }
-        if (currentKline != null && kline.openTime().isBefore(currentKline.openTime())) {
+        boolean olderThanCurrent = currentKline != null && kline.openTime().isBefore(currentKline.openTime());
+        if (olderThanCurrent && crossover == null) {
             return;
         }
         if (kline.closed() && kline.close() != null && kline.close().signum() > 0
             && (lastClosedKlineOpenTime == null || kline.openTime().isAfter(lastClosedKlineOpenTime))) {
             if (crossover != null) {
                 crossover.close(kline.openTime(), kline.close());
+                for (String direction : java.util.List.of("LONG", "SHORT")) {
+                    crossover.closeExit(direction).ifPresent(exit ->
+                        lastCrossoverExits.put(direction, new CrossoverExit(exit, kline.closeTime())));
+                }
             }
             closedKlineCloses.addLast(kline.close());
             while (closedKlineCloses.size() > 7) {
                 closedKlineCloses.removeFirst();
             }
             lastClosedKlineOpenTime = kline.openTime();
+        }
+        if (olderThanCurrent) {
+            return;
+        }
+        if (currentKline != null && currentKline.openTime().equals(kline.openTime())
+            && currentKline.closed() && !kline.closed()) {
+            return; // delayed forming candle must not reopen an already closed candle
         }
         if (currentKline != null && !currentKline.openTime().equals(kline.openTime())) {
             thirdPreviousKlineOpen = secondPreviousKlineOpen;
@@ -153,9 +174,36 @@ public final class MarketRuntime {
             && !time.isBefore(currentKline.openTime()) && !time.isAfter(currentKline.closeTime());
     }
 
-    public void recordTrade(BigDecimal price, Instant eventTime) {
+    public boolean recordTrade(BigDecimal price, Instant eventTime) {
+        return recordTrade(price, eventTime, null);
+    }
+
+    public boolean recordTrade(BigDecimal price, Instant eventTime, Long sequenceId) {
+        if (price == null || price.signum() <= 0 || eventTime == null
+            || latestTradeEventAt != null && (eventTime.isBefore(latestTradeEventAt)
+                || eventTime.equals(latestTradeEventAt) && sequenceId != null && latestTradeSequenceId != null
+                    && sequenceId <= latestTradeSequenceId)) {
+            return false;
+        }
         latestTradePrice = price;
         latestTradeEventAt = eventTime;
+        latestTradeSequenceId = sequenceId;
+        return true;
+    }
+
+    public Instant lastClosedKlineOpenTime() {
+        return lastClosedKlineOpenTime;
+    }
+
+    /** Replace only the verified MA window; public quote and current candle stay live. */
+    public void replaceCrossoverHistory(MarketRuntime verified) {
+        if (verified == null || verified.crossover == null) {
+            throw new IllegalArgumentException("Missing verified crossover history");
+        }
+        crossover = verified.crossover;
+        crossover.resetTrade();
+        verified.lastCrossoverExits.forEach((direction, latest) ->
+            lastCrossoverExits.merge(direction, latest, (a, z) -> a.closeTime().isAfter(z.closeTime()) ? a : z));
     }
 
     public boolean recordMarkEvent(ExchangeGateway.MarketEvent event) {
@@ -172,6 +220,7 @@ public final class MarketRuntime {
         }
         latestTradePrice = null;
         latestTradeEventAt = null;
+        latestTradeSequenceId = null;
         latestMarkEvent = null;
     }
 

@@ -125,7 +125,7 @@ class DualHedgeOpenReservationConsumerTest {
             .thenAnswer(invocation -> {
                 String side = invocation.getArgument(1);
                 if ("SHORT".equals(side) && "FILLED".equals(status)) {
-                    verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+                    verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "LONG"));
                 }
                 return new ExecutionResult(true, status,
                     "LONG".equals(side) ? 991L : 992L,
@@ -151,17 +151,18 @@ class DualHedgeOpenReservationConsumerTest {
         verify(rounds).attachExecutionOrder(11L, "SHORT", 992L, "short-open", "short-open");
         verify(rounds, times(2)).updateLegStatus(eq(11L), anyString(), eq("ACCEPTED"), eq(4));
         verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
-        verify(events, times("FILLED".equals(status) ? 2 : 0)).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+        verify(events, times("FILLED".equals(status) ? 1 : 0)).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "LONG"));
+        verify(events, times("FILLED".equals(status) ? 1 : 0)).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "SHORT"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"FAILED", "UNKNOWN"})
-    void testnetSuccessfulLegWakesProtectionWhileOtherLegStillAwaitsItsResult(String outcome) throws Exception {
+    @org.junit.jupiter.params.provider.CsvSource({"TESTNET,FAILED", "TESTNET,UNKNOWN", "LIVE,FAILED", "LIVE,UNKNOWN"})
+    void parallelSuccessfulLegWakesProtectionWhileOtherLegStillAwaitsItsResult(String mode, String outcome) throws Exception {
         var events = mock(org.springframework.context.ApplicationEventPublisher.class);
         consumer.setApplicationEventPublisher(events);
         var round = round("OPENING");
         when(rounds.findById(11L)).thenReturn(round);
-        when(execution.requireRuntimeCredential(8L)).thenReturn(credential());
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L, mode, "0", 3L));
         when(opening.claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "long-open", "long-open"))
             .thenReturn(claim("LONG", "long-open", "long-token"));
         when(opening.claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "short-open", "short-open"))
@@ -171,7 +172,7 @@ class DualHedgeOpenReservationConsumerTest {
         var overlapped = new java.util.concurrent.atomic.AtomicBoolean();
         var protectedBeforeShortFinished = new java.util.concurrent.atomic.AtomicBoolean();
         doAnswer(call -> { longProtectionSignaled.countDown(); return null; })
-            .when(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+            .when(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "LONG"));
         when(executionRecords.find(8L, "short-open")).thenReturn(executionRecord("short-open", outcome));
         when(opening.clearFailedUnsentOpenPending(eq(7L), eq("SHORT"), any())).thenReturn(true);
         when(execution.openPreapprovedHedgeLegByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(), anyString(),
@@ -198,7 +199,7 @@ class DualHedgeOpenReservationConsumerTest {
         verify(rounds, times("UNKNOWN".equals(outcome) ? 1 : 0)).updateLegStatus(11L, "SHORT", outcome, 4);
         verify(opening, times("FAILED".equals(outcome) ? 1 : 0)).reconcileTerminalOpenFacts(11L);
         verify(opening).claimReservedOpenForDispatch(8L, 9L, 7L, "BTCUSDT", "short-open", "short-open");
-        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "LONG"));
     }
 
     @Test
@@ -303,7 +304,7 @@ class DualHedgeOpenReservationConsumerTest {
 
         verify(opening, never()).claimReservedOpenForDispatch(any(), any(), any(), any(), eq("short-open"), eq("short-open"));
         verify(opening).abandonUnsentOpenForExpiredSignal(11L, "SHORT", expires);
-        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true));
+        verify(events).publishEvent(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L, 11L, true, "LONG"));
     }
 
 

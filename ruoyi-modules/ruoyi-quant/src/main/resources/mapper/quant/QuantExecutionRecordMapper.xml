@@ -95,6 +95,30 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
   AND execution_status='RESERVED' AND claim_token=#{claimToken}
   AND claim_until > #{now} AND exchange_order_id IS NULL]]></update>
+    <select id="countProvenUnsentClose" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_execution_record e
+WHERE e.id=#{record.id} AND e.credential_id=#{record.credentialId} AND e.strategy_id=#{record.strategyId}
+  AND e.strategy_instance_id=#{record.strategyInstanceId} AND e.symbol=#{record.symbol} AND e.position_id=#{record.positionId}
+  AND e.position_cycle_key=#{record.positionCycleKey} AND e.target_quantity=#{record.targetQuantity}
+  AND e.idempotency_key=#{record.idempotencyKey} AND e.client_order_id=#{record.clientOrderId}
+  AND e.operation_type='CLOSE' AND e.execution_status='RESERVED' AND e.claim_token=#{claimToken} AND e.claim_until>#{now}
+  AND e.exchange_order_id IS NULL AND (e.exchange_order_status IS NULL OR e.exchange_order_status='')
+  AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket d WHERE d.credential_id=e.credential_id AND d.symbol=e.symbol
+      AND (d.idempotency_key=e.idempotency_key OR d.client_order_id=e.client_order_id))
+  AND NOT EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i WHERE i.credential_id=e.credential_id AND i.symbol=e.symbol
+      AND (i.idempotency_key=e.idempotency_key OR i.client_order_id=e.client_order_id))
+  AND NOT EXISTS (SELECT 1 FROM quant_order o WHERE o.credential_id=e.credential_id AND o.symbol=e.symbol
+      AND (o.idempotency_key=e.idempotency_key OR o.client_order_id=e.client_order_id))]]></select>
+    <update id="releaseReservedManualCloseClaim" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND symbol=#{symbol} AND position_id=#{positionId}
+  AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
     <update id="failReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='FAILED', error_message=#{message}, claim_token=NULL, claim_until=NULL, updated_at=#{now}
 WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
@@ -223,7 +247,7 @@ WHERE id=#{id} AND operation_type='CLOSE' AND execution_status='CONFIRMED'
 FROM quant_execution_record e
 JOIN quant_live_dispatch_guard g
   ON g.credential_id=e.credential_id AND g.symbol=e.symbol
-  AND g.active_dispatch_key=e.idempotency_key
+  AND (g.active_dispatch_key=e.idempotency_key OR g.paired_dispatch_key=e.idempotency_key)
 JOIN quant_order_dispatch_ticket t
   ON t.credential_id=e.credential_id AND t.symbol=e.symbol
   AND t.idempotency_key=e.idempotency_key
@@ -233,6 +257,29 @@ WHERE e.execution_status='RECOVERED'
   AND t.operation_type IN ('OPEN','CLOSE','CANCEL')
 ORDER BY g.updated_at ASC
 LIMIT 100]]></select>
+    <select id="strandedVerifiedOpenAbsences" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[
+ SELECT e.id,e.credential_id AS credentialId,e.symbol,e.strategy_id AS strategyId,
+        e.strategy_instance_id AS strategyInstanceId,e.idempotency_key AS idempotencyKey,
+        e.client_order_id AS clientOrderId,e.execution_status AS executionStatus,
+        e.operation_type AS operationType,e.error_message AS errorMessage,e.position_id AS positionId,
+        e.position_cycle_key AS positionCycleKey,e.exchange_order_id AS exchangeOrderId,
+        e.exchange_order_status AS exchangeOrderStatus,e.target_quantity AS targetQuantity,
+        e.created_at AS createdAt,e.updated_at AS updatedAt
+ FROM quant_execution_record e
+ JOIN quant_live_dispatch_guard g
+   ON g.credential_id=e.credential_id AND g.symbol=e.symbol
+   AND g.active_dispatch_key IS NULL AND g.paired_dispatch_key IS NULL
+   AND g.parallel_round_id IS NULL AND g.active_hedge_leg IS NULL
+ JOIN quant_credential c ON c.id=e.credential_id AND c.run_mode='TESTNET'
+ JOIN quant_order_dispatch_ticket t
+   ON t.credential_id=e.credential_id AND t.symbol=e.symbol
+   AND t.idempotency_key=e.idempotency_key AND t.client_order_id=e.client_order_id
+   AND t.strategy_instance_id=e.strategy_instance_id
+ WHERE e.execution_status='FAILED' AND e.operation_type='OPEN' AND e.error_message=#{reason}
+   AND e.exchange_order_id IS NULL AND e.exchange_order_status IS NULL AND e.position_id IS NULL
+   AND t.operation_type='OPEN' AND t.dispatch_status='UNKNOWN' AND t.exchange_order_id IS NULL
+   AND e.created_at >= UTC_TIMESTAMP() - INTERVAL 3 DAY + INTERVAL 1 MINUTE
+ ORDER BY g.updated_at ASC LIMIT 10]]></select>
     <select id="findForUpdate" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord"><![CDATA[
 SELECT * FROM quant_execution_record
         WHERE credential_id = #{credentialId} AND idempotency_key = #{idempotencyKey}

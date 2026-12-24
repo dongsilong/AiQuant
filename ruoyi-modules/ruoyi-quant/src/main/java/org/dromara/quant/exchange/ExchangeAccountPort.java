@@ -33,6 +33,11 @@ public interface ExchangeAccountPort {
 
     ExchangeGateway.PositionMode queryPositionMode(ExchangeGateway.Credential credential);
 
+    /** Protection placement needs the same authenticated mode fact without waiting behind UI/account requests. */
+    default ExchangeGateway.PositionMode queryPositionModeForProtection(ExchangeGateway.Credential credential) {
+        return queryPositionMode(credential);
+    }
+
     /**
      * 设置账户持仓模式。
      */

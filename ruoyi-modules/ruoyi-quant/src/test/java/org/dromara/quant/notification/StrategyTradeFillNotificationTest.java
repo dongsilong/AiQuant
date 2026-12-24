@@ -28,6 +28,7 @@ class StrategyTradeFillNotificationTest {
                 inserted.add(notification);
                 return 1;
             }
+            if ("selectCount".equals(method)) return 0L;
             return 0;
         });
         var properties = new QuantProperties();
@@ -46,6 +47,28 @@ class StrategyTradeFillNotificationTest {
         assertEquals("EMAIL", inserted.get(1).getChannel());
         assertEquals(inserted.get(0).getEventKey(), inserted.get(1).getEventKey());
         assertTrue(inserted.get(0).getContent().contains("交易所未确认硬止损"));
+    }
+
+    @Test
+    void replayedProtectionFailureUsesExistingPerRecipientIdentityWithoutNewInsert() {
+        var mapper = org.mockito.Mockito.mock(QuantNotificationMapper.class);
+        org.mockito.Mockito.when(mapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(0L, 0L, 1L, 1L);
+        org.mockito.Mockito.when(mapper.insert(org.mockito.ArgumentMatchers.any(QuantNotification.class))).thenReturn(1);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("ops@example.test");
+        var service = new QuantTradeNotificationService(
+            proxy(QuantRiskConfigMapper.class, (method, args) -> null), mapper, properties,
+            proxy(MessageService.class, (method, args) -> null),
+            proxy(QuantTradeNotificationQueryMapper.class, (method, args) -> null),
+            proxy(org.dromara.quant.exchange.ExchangeGateway.class, (method, args) -> null),
+            command -> { });
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertEquals(Boolean.TRUE, org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+                "send", 10L, "protection", "pending", "fixed-event"));
+        }
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).insert(org.mockito.ArgumentMatchers.any(QuantNotification.class));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(4)).selectCount(org.mockito.ArgumentMatchers.argThat(wrapper ->
+            wrapper.getSqlSegment().contains("event_identity = SHA2")));
     }
 
     @SuppressWarnings("unchecked")

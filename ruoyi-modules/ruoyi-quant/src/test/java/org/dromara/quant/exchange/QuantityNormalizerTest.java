@@ -14,6 +14,33 @@ class QuantityNormalizerTest {
     }
 
     @Test
+    void partialCloseChoosesLargestExecutableQuantityThatPreservesMinimumRemainder() {
+        var rule = splitRule("2", "2", "4", "4");
+        assertEquals(0, new BigDecimal("6").compareTo(QuantityNormalizer.executablePartialCloseQuantity(
+            new BigDecimal("9"), BigDecimal.TEN, rule)));
+        assertEquals(0, BigDecimal.TEN.compareTo(QuantityNormalizer.executablePartialCloseQuantity(
+            BigDecimal.TEN, BigDecimal.TEN, rule)));
+        assertEquals(0, new BigDecimal("4").compareTo(QuantityNormalizer.executablePartialCloseQuantity(
+            new BigDecimal("5.5"), BigDecimal.TEN, rule)));
+        assertEquals(BigDecimal.ZERO, QuantityNormalizer.executablePartialCloseQuantity(
+            new BigDecimal("3"), BigDecimal.TEN, rule));
+    }
+
+    @Test
+    void partialCloseDoesNotLeaveAnOffGridRemainderOrMaskMalformedGrid() {
+        assertEquals(BigDecimal.ZERO, QuantityNormalizer.executablePartialCloseQuantity(
+            new BigDecimal("3.5"), new BigDecimal("7"), splitRule("2", "2", "3", "3")));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.executablePartialCloseQuantity(
+            new BigDecimal("3"), new BigDecimal("7"), splitRule("2", "4", "3", "4")));
+    }
+
+    private ExchangeGateway.SymbolRule splitRule(String lot, String market, String lotMin, String marketMin) {
+        return new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 2, 2, new BigDecimal("0.01"),
+            new BigDecimal(lot), new BigDecimal(market), new BigDecimal("100"), new BigDecimal("100"),
+            BigDecimal.ONE, "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal(lotMin), new BigDecimal(marketMin));
+    }
+
+    @Test
     void protectionPriceRoundsTowardEarlierTriggerForEachSideAndOrderType() {
         var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 2, 8, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("1000"), new BigDecimal("1000"),

@@ -62,6 +62,11 @@ class ManualCloseReservationMySqlIntegrationTest {
                         position_id BIGINT NULL,
                         position_cycle_key VARCHAR(36) NULL,
                         target_quantity DECIMAL(32,16) NULL,
+                        close_trigger_mark_price DECIMAL(32,16) NULL,
+                        close_trigger_at_epoch_ms BIGINT NULL,
+                        close_trigger_leverage INT NULL,
+                        close_trigger_return_rate DECIMAL(38,16) NULL,
+                        close_trigger_source VARCHAR(32) NULL,
                         requested_by BIGINT NULL,
                         claim_token VARCHAR(64) NULL,
                         claim_until DATETIME NULL,
@@ -100,6 +105,7 @@ class ManualCloseReservationMySqlIntegrationTest {
         }
         var configuration = new org.apache.ibatis.session.Configuration(
             new Environment("manual-close-reservation-mysql-test", new JdbcTransactionFactory(), dataSource));
+        configuration.setMapUnderscoreToCamelCase(true);
         try (InputStream xml = getClass().getClassLoader().getResourceAsStream("mapper/quant/QuantExecutionRecordMapper.xml")) {
             if (xml == null) throw new IllegalStateException("未找到 QuantExecutionRecordMapper.xml");
             new XMLMapperBuilder(xml, configuration, "mapper/quant/QuantExecutionRecordMapper.xml",
@@ -248,6 +254,82 @@ class ManualCloseReservationMySqlIntegrationTest {
             assertNull(result.getTimestamp(3));
             assertNull(result.getObject(4));
             assertEquals("预检发现持仓数量变化，未发送", result.getString(5));
+        }
+    }
+
+    @Test
+    void releasedUnsentClaimIsImmediatelyReclaimableAndCannotReleaseNewOwnerOrPending() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("node-a", now, now.plusMinutes(2)));
+        assertEquals(0, release("node-b", "manual-close-cycle", now.plusSeconds(1)));
+        assertEquals(0, release("node-a", "wrong-cycle", now.plusSeconds(1)));
+        assertEquals(1, release("node-a", "manual-close-cycle", now.plusSeconds(1)));
+        assertEquals(0, promote("node-a", now.plusSeconds(2)));
+        assertTrue(claim("node-b", now.plusSeconds(2), now.plusMinutes(2)));
+        assertEquals(0, release("node-a", "manual-close-cycle", now.plusSeconds(3)));
+        assertEquals(1, promote("node-b", now.plusSeconds(3)));
+        assertEquals(0, release("node-b", "manual-close-cycle", now.plusSeconds(4)));
+        assertEquals(0, claim("node-c", now.plusSeconds(5), now.plusMinutes(2)) ? 1 : 0);
+    }
+
+    @Test
+    void releaseCannotClearExpiredOrExchangeEvidencedReservation() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("node-a", now, now.plusMinutes(2)));
+        assertEquals(0, release("node-a", "manual-close-cycle", now.plusMinutes(3)));
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET exchange_order_status='NEW' WHERE id=" + RECORD_ID);
+        }
+        assertEquals(0, release("node-a", "manual-close-cycle", now.plusSeconds(1)));
+    }
+
+    @Test
+    void exactTriggerFactsSurviveClaimReleaseAndPromotionAndAreReadableBySettlement() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        try (Connection c = dataSource.getConnection(); Statement stmt = c.createStatement()) {
+            stmt.executeUpdate("UPDATE quant_execution_record SET close_trigger_mark_price=98, close_trigger_at_epoch_ms=1798040000000, "
+                + "close_trigger_leverage=10, close_trigger_return_rate=-0.2040816327, close_trigger_source='PRECHECK_MARK' WHERE id=" + RECORD_ID);
+        }
+        assertTrue(claim("node-a", now, now.plusMinutes(2)));
+        assertEquals(1, release("node-a", "manual-close-cycle", now.plusSeconds(1)));
+        assertTrue(claim("node-b", now.plusSeconds(2), now.plusMinutes(2)));
+        assertEquals(1, promote("node-b", now.plusSeconds(3)));
+        try (SqlSession session = sessionFactory.openSession()) {
+            var record = session.getMapper(QuantExecutionRecordMapper.class).findForUpdate(CREDENTIAL_ID, "manual-close-mysql-idempotency");
+            assertEquals("PENDING", record.getExecutionStatus());
+            assertEquals(0, new BigDecimal("98").compareTo(record.getCloseTriggerMarkPrice()));
+            assertEquals(1798040000000L, record.getCloseTriggerAtEpochMs()); assertEquals(10, record.getCloseTriggerLeverage());
+            assertEquals(0, new BigDecimal("-0.2040816327").compareTo(record.getCloseTriggerReturnRate()));
+            assertEquals("PRECHECK_MARK", record.getCloseTriggerSource());
+            session.rollback();
+        }
+    }
+
+    @Test
+    void provesNeverSentOnlyWithoutAnyExactExternalDispatchFact() throws Exception {
+        LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("node-proof", now, now.plusMinutes(2)));
+        try (SqlSession session=sessionFactory.openSession(true); Statement stmt=session.getConnection().createStatement()) {
+            for (String table: List.of("quant_order_dispatch_ticket","quant_strategy_pre_dispatch_intent","quant_order"))
+                stmt.execute("CREATE TEMPORARY TABLE "+table+" (credential_id BIGINT, symbol VARCHAR(32), idempotency_key VARCHAR(128), client_order_id VARCHAR(128))");
+            var mapper=session.getMapper(QuantExecutionRecordMapper.class);
+            var record=mapper.findForUpdate(CREDENTIAL_ID,"manual-close-mysql-idempotency");
+            assertEquals(1L, mapper.countProvenUnsentClose(record,"node-proof",now.plusSeconds(1)));
+            assertEquals(0L, mapper.countProvenUnsentClose(record,"wrong-owner",now.plusSeconds(1)));
+            for (String table: List.of("quant_order_dispatch_ticket","quant_strategy_pre_dispatch_intent","quant_order")) {
+                stmt.executeUpdate("INSERT INTO "+table+" VALUES ("+CREDENTIAL_ID+",'BTCUSDT','unrelated-key','manual-close-mysql-client')");
+                session.clearCache();
+                assertEquals(0L, mapper.countProvenUnsentClose(record,"node-proof",now.plusSeconds(1)));
+                stmt.executeUpdate("DELETE FROM "+table); session.clearCache();
+            }
+        }
+    }
+
+    private int release(String token, String cycle, LocalDateTime now) {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            return session.getMapper(QuantExecutionRecordMapper.class).releaseReservedManualCloseClaim(
+                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
+                cycle, new BigDecimal("0.25"), "manual-close-mysql-idempotency", "manual-close-mysql-client", token, now);
         }
     }
 

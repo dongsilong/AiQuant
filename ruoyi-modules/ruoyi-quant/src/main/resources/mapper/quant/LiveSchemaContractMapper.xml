@@ -87,6 +87,9 @@ FROM information_schema.columns
 WHERE table_schema=DATABASE()
   AND (
     (table_name='quant_risk_config' AND column_name IN ('credential_id','max_open_positions'))
+    OR (table_name='quant_execution_record' AND column_name IN ('close_trigger_mark_price','close_trigger_at_epoch_ms',
+      'close_trigger_leverage','close_trigger_return_rate','close_trigger_source'))
+    OR (table_name='quant_live_dispatch_guard' AND column_name IN ('paired_dispatch_key','parallel_round_id','active_hedge_leg'))
     OR (table_name='quant_strategy_symbol' AND column_name IN ('strategy_id','symbol_id'))
     OR (table_name='quant_symbol' AND column_name IN (
       'symbol','price_tick_size','quantity_step','market_quantity_step','min_notional'

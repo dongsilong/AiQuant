@@ -30,7 +30,7 @@ public class StrategyRuntimeProtectionStatusService {
                 Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
         }
         // 保留运行时监管和本地退出能力，仅阻止下一次开仓。
-        runtime.protectionDegraded = true;
+        runtime.protection.setDegraded(true);
         if (isProtectionStatePending(ex)) {
             log.warn("{}：保护事实尚待交易所核实，保持开仓阻断 instanceId={} symbol={} detail={}", reason, runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
             return;
@@ -45,8 +45,8 @@ public class StrategyRuntimeProtectionStatusService {
         QuantStrategyPositionState state = runtime.state;
         if (runtime.position == null && state != null && "CLOSED".equals(state.getStatus()) && !runtime.hasPendingAction()
             && !Boolean.TRUE.equals(state.getRecoveryRequired()) && !Boolean.TRUE.equals(state.getUnsafeRecovery())
-            && !runtime.protectionCleanupPending && !runtime.protection.protectionSyncing.get()) {
-            runtime.protectionDegraded = false;
+            && !runtime.protection.isCleanupPending() && !runtime.protection.protectionSyncing.get()) {
+            runtime.protection.setDegraded(false);
         }
     }
 

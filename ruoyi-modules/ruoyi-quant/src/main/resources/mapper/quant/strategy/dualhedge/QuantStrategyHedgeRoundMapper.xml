@@ -389,7 +389,7 @@ SELECT (
        AND NOT EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
            WHERE i.credential_id=#{r.credentialId} AND i.idempotency_key=#{key})))
  AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=#{r.credentialId}
-          AND g.symbol=#{r.symbol} AND g.active_dispatch_key=#{key})
+          AND g.symbol=#{r.symbol} AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key}))
  AND NOT EXISTS (SELECT 1 FROM quant_order q WHERE q.credential_id=#{r.credentialId}
           AND q.symbol=#{r.symbol} AND (q.client_order_id=#{key} OR q.idempotency_key=#{key}))
  AND NOT EXISTS (SELECT 1 FROM quant_strategy_order_intent oi WHERE oi.credential_id=#{r.credentialId}
@@ -430,7 +430,8 @@ UPDATE quant_strategy_hedge_round SET status=#{target},version=version+1,updated
  WHERE id=#{r.id} AND version=#{r.version} AND status IN ('DEGRADED','CLOSING','OPENING')
  AND ((#{target}='ABORTED' AND long_leg_status='FAILED' AND short_leg_status='FAILED')
    OR (#{target}='CLOSED' AND ((long_leg_status='FAILED' AND short_leg_status='CLOSED')
-                            OR (short_leg_status='FAILED' AND long_leg_status='CLOSED'))))
+                            OR (short_leg_status='FAILED' AND long_leg_status='CLOSED')
+                             OR (long_leg_status='CLOSED' AND short_leg_status='CLOSED'))))
  AND 2=(SELECT COUNT(*) FROM quant_strategy_position_state s WHERE s.instance_id=#{r.instanceId}
       AND s.leg_key IN ('LONG','SHORT') AND s.direction=s.leg_key AND s.status='CLOSED' AND s.position_qty=0
       AND s.pending_action IS NULL AND s.pending_idempotency_key IS NULL AND s.pending_client_order_id IS NULL AND s.pending_order_id IS NULL
@@ -463,17 +464,23 @@ UPDATE quant_strategy_hedge_round SET status=#{target},version=version+1,updated
        WHERE p.strategy_id=#{r.strategyId} AND p.strategy_instance_id=#{r.instanceId}
          AND cur.instance_id=p.strategy_instance_id AND cur.leg_key=p.position_side AND cur.direction=cur.leg_key
          AND NULLIF(TRIM(cur.position_cycle_key),'') IS NOT NULL AND NULLIF(TRIM(p.position_cycle_key),'') IS NOT NULL
-         AND p.position_cycle_key<>cur.position_cycle_key
-         AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state s
-                         WHERE s.instance_id=cur.instance_id AND s.position_cycle_key=p.position_cycle_key)
+         -- A closed current cycle may also retain an intent proved never sent; this is not a filled protection.
+         AND ((p.position_cycle_key<>cur.position_cycle_key
+              AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state s
+                              WHERE s.instance_id=cur.instance_id AND s.position_cycle_key=p.position_cycle_key))
+           OR (p.status='NOT_SENT' AND p.position_cycle_key=cur.position_cycle_key
+              AND cur.status='CLOSED' AND cur.position_qty=0
+              AND p.position_id=cur.position_id
+              AND ((p.position_side='LONG' AND cur.position_id=#{r.longPositionId})
+                   OR (p.position_side='SHORT' AND cur.position_id=#{r.shortPositionId}))))
          AND ((p.status='NOT_SENT' AND p.exchange_order_id IS NULL AND p.executed_quantity=0
-               AND p.trigger_time_epoch_millis IS NULL AND NULLIF(TRIM(p.client_order_id),'') IS NOT NULL
+               AND p.trigger_time_epoch_ms IS NULL AND NULLIF(TRIM(p.client_order_id),'') IS NOT NULL
                AND EXISTS (SELECT 1 FROM quant_order_dispatch_ticket sent WHERE sent.credential_id=p.credential_id
                        AND sent.symbol=p.symbol AND sent.client_order_id=p.client_order_id AND sent.operation_type='PROTECT_CREATE'
                        AND sent.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
                        AND sent.dispatch_status='FAILED_NOT_SENT' AND sent.exchange_order_id IS NULL)
                AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=p.credential_id AND g.symbol=p.symbol
-                       AND g.active_dispatch_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!')
+                       AND (g.active_dispatch_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!' OR g.paired_dispatch_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'))
                AND NOT EXISTS (SELECT 1 FROM quant_order q WHERE q.credential_id=p.credential_id AND q.symbol=p.symbol
                        AND (q.client_order_id=p.client_order_id OR q.idempotency_key LIKE CONCAT('PROTECTION!_CHILD:',p.id,':%') ESCAPE '!'))
                AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id

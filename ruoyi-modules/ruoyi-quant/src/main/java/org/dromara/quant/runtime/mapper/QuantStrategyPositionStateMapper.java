@@ -17,6 +17,12 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
                                      @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                      @Param("rate") BigDecimal rate);
 
+    int updateSingleMarkPeak(@Param("id") Long id, @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+                             @Param("cycleKey") String cycleKey, @Param("direction") String direction,
+                             @Param("version") Integer version, @Param("markPrice") BigDecimal markPrice,
+                             @Param("rate") BigDecimal rate, @Param("step") int step,
+                             @Param("updatedAt") java.time.LocalDateTime updatedAt);
+
     int updateHedgeLadderState(@Param("id") Long id, @Param("positionId") Long positionId,
                                @Param("cycleKey") String cycleKey, @Param("markPrice") BigDecimal markPrice,
                                @Param("maximumReturnRate") BigDecimal maximumReturnRate,

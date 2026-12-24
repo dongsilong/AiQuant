@@ -55,6 +55,20 @@ public interface LiveOrderDispatchMapper {
                                   @Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,
                                   @Param("tradeEpoch") Long tradeEpoch, @Param("computeEpoch") Long computeEpoch);
 
+    java.util.List<Long> findHedgeOpenRound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("key") String key,
+        @Param("siblingKey") String siblingKey, @Param("leg") String leg);
+
+    java.util.List<Long> findHedgePositionRound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+        @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey, @Param("leg") String leg);
+
+    int claimHedgeLane(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
+        @Param("roundId") Long roundId, @Param("leg") String leg, @Param("instanceId") Long instanceId,
+        @Param("strategyId") Long strategyId, @Param("tradeEpoch") Long tradeEpoch, @Param("computeEpoch") Long computeEpoch);
+
+    java.util.Map<String, Object> activeDispatchByKey(@Param("credentialId") Long credentialId,
+        @Param("symbol") String symbol, @Param("key") String key);
+
     int insertTicket(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("operation") String operation, @Param(
         "clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
 
@@ -88,11 +102,21 @@ public interface LiveOrderDispatchMapper {
     int supersedeProtectionCreate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key,
                                   @Param("clientOrderId") String clientOrderId);
 
+    long countSupersededProtectionCreate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                         @Param("clientOrderId") String clientOrderId);
+
+    int supersedeObsoleteProtectionCancel(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                          @Param("key") String key, @Param("clientOrderId") String clientOrderId);
+
     int notSent(@Param("credentialId") Long credentialId, @Param("key") String key);
 
     int unknown(@Param("credentialId") Long credentialId, @Param("key") String key);
 
     int release(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key);
+
+    int markOrphanTestnetOpenNotExecuted(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                           @Param("key") String key, @Param("clientOrderId") String clientOrderId,
+                                           @Param("instanceId") Long instanceId);
 
     int markNotExecuted(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                         @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId);

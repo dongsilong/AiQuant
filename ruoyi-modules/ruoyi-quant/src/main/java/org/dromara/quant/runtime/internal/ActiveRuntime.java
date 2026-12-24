@@ -44,6 +44,8 @@ public final class ActiveRuntime {
     /** 独立维护 1 分钟 MA 状态，不参与 ActiveRuntime 主锁。 */
     public final EntryMaState entryMa = new EntryMaState();
     private final AtomicBoolean exitCoordinating = new AtomicBoolean();
+    private final AtomicBoolean entryEvaluating = new AtomicBoolean();
+    private volatile java.util.concurrent.Future<?> entryTask;
     private final AtomicBoolean reconciling = new AtomicBoolean();
     private final AtomicBoolean leaseRenewing = new AtomicBoolean();
     /** Serializes database lease acquisition/renewal with the final release during shutdown. */
@@ -97,6 +99,7 @@ public final class ActiveRuntime {
      * 当前 Runtime 持有的行情订阅句柄。
      */
     private volatile AutoCloseable subscription;
+    private volatile AutoCloseable protectionMarkSubscription;
     private volatile AutoCloseable entryMaSubscription;
     private volatile AutoCloseable userSubscription;
     private volatile java.util.concurrent.Future<?> manualCloseTask;
@@ -104,7 +107,6 @@ public final class ActiveRuntime {
     public ExchangeGateway.SymbolRule protectionRule;
     private BigDecimal exitWindowHigh;
     private BigDecimal exitWindowLow;
-    public volatile boolean protectionCleanupPending;
     public boolean extremaPersistencePending;
     public boolean maximumReturnRatePersistencePending;
     public boolean extremaPriceEventPending;
@@ -117,8 +119,6 @@ public final class ActiveRuntime {
     /** 最近一次未完成的持仓核验阶段，用于解释开仓门控并安排独立重试。 */
     private volatile String positionReconciliationBlockReason = "NOT_STARTED";
     private volatile long positionFactsVerifiedAt;
-    public volatile boolean protectionDegraded;
-    public boolean partialOpenProtectionVerified;
     private volatile long nextReconcileAt;
 
     /**
@@ -145,6 +145,7 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
         this.plugin = plugin;
         this.params = params;
         this.market.crossover = initial.crossover;
+        this.market.lastCrossoverExits.putAll(initial.lastCrossoverExits);
         this.market.previousClosedClose = initial.previousClosedClose;
         this.market.previousKlineOpen = initial.previousKlineOpen;
         this.market.secondPreviousKlineOpen = initial.secondPreviousKlineOpen;
@@ -167,8 +168,10 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
      */
     public void updateKline(ExchangeGateway.Kline kline, Instant eventTime) {
         market.updateKline(kline);
-        market.lastKlineEventAt = eventTime;
-        if (kline != null) {
+        if (kline != null && kline.openTime().equals(market.currentKlineOpen())) {
+            if (market.lastKlineEventAt == null || eventTime != null && !eventTime.isBefore(market.lastKlineEventAt)) {
+                market.lastKlineEventAt = eventTime;
+            }
             lastEvaluatedKlineOpenTime = kline.openTime();
         }
     }
@@ -294,6 +297,10 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
         subscription = handle;
     }
 
+    public void registerProtectionMarkSubscription(AutoCloseable handle) {
+        protectionMarkSubscription = handle;
+    }
+
     public void registerUserSubscription(AutoCloseable handle) {
         userSubscription = handle;
     }
@@ -315,6 +322,8 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
     public void closeSubscriptions() {
         closeSubscription(subscription);
         subscription = null;
+        closeSubscription(protectionMarkSubscription);
+        protectionMarkSubscription = null;
         closeEntryMaSubscription();
         closeSubscription(userSubscription);
         userSubscription = null;
@@ -328,6 +337,12 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
             }
         }
     }
+
+    public boolean tryBeginEntryEvaluation() { return entryEvaluating.compareAndSet(false, true); }
+    public boolean isEntryEvaluating() { return entryEvaluating.get(); }
+    public void finishEntryEvaluation() { entryEvaluating.set(false); }
+    public java.util.concurrent.Future<?> entryTask() { return entryTask; }
+    public void publishEntryTask(java.util.concurrent.Future<?> task) { entryTask = task; }
 
     public boolean isExitCoordinating() {
         return exitCoordinating.get();

@@ -78,6 +78,19 @@ class ProtectionTargetCoordinatorMySqlIntegrationTest {
     }
 
     @Test
+    void mysqlDistinguishesPristineUnownedShellFromPendingOrMismatchedTarget() {
+        var f=fixture(); var cycle=f.position.getProtectionCycleKey(); var id=f.position.getId();
+        try {
+            assertTrue(f.first.isPristineCycle(1L,id,cycle,"LONG"));
+            try (var lease=f.first.acquire(1L,f.position,"HARD_STOP")) { assertFalse(f.second.isPristineCycle(1L,id,cycle,"LONG")); }
+            assertTrue(f.second.isPristineCycle(1L,id,cycle,"LONG"));
+            assertFalse(f.second.isPristineCycle(1L,id+1,cycle,"LONG"));
+            try (var lease=f.first.acquire(1L,f.position,"HARD_STOP")) { lease.prepare(order(1003),1,null,ignored -> {}); }
+            assertFalse(f.second.isPristineCycle(1L,id,cycle,"LONG"));
+        } finally { f.jdbc.update("DELETE FROM quant_protection_target WHERE position_cycle_key=?",cycle); }
+    }
+
+    @Test
     void concurrentNodesAcquireOnlyOneProtectionTargetLease() throws Exception {
         var f = fixture();
         var ready = new CountDownLatch(2);

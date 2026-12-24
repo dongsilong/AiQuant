@@ -47,7 +47,8 @@ class DualHedgeEntryRoundFactoryTest {
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
     private final StrategyRuntimeTradingAccess tradingAccess = mock(StrategyRuntimeTradingAccess.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingAccess, rounds);
+    private final ExchangeGateway gateway = mock(ExchangeGateway.class);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingAccess, rounds, gateway);
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() throws Exception {
@@ -56,7 +57,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
 
         var evaluatedSnapshot = signal();
-        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
+        QuantStrategyHedgeRound round = factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
             17L, Map.of("marginRatio", new BigDecimal("0.10")));
 
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
@@ -66,6 +67,8 @@ class DualHedgeEntryRoundFactoryTest {
         var executionSnapshot = org.dromara.quant.util.QuantJsonMapper.readMap(round.getStrategyParamsSnapshot())
             .get("_executionSnapshot");
         assertNotNull(executionSnapshot);
+        assertEquals(2, ((Map<?, ?>) executionSnapshot).get("firstProfitQuantityPolicyVersion"));
+        assertEquals(0, new BigDecimal("0.001").compareTo(new BigDecimal(((Map<?, ?>) executionSnapshot).get("lotQuantityStep").toString())));
         assertEquals("ISOLATED", ((Map<?, ?>) executionSnapshot).get("marginMode"));
         assertEquals(17, new BigDecimal(((Number) ((Map<?, ?>) executionSnapshot).get("computeEpoch")).toString()).intValueExact());
         assertEquals(new BigDecimal("90.909"), new BigDecimal(((Number) ((Map<?, ?>) executionSnapshot).get("quantityPerLeg")).toString()));
@@ -100,7 +103,7 @@ class DualHedgeEntryRoundFactoryTest {
             new BigDecimal("100"),new BigDecimal("125"),now,now,false,false);
         var ev=new DualHedgeSlopeSignalEvaluator.LiveEvaluation(s.klineOpenTime(),s.markPrice(),s.klineOpenPrice(),
             new BigDecimal("25"),new BigDecimal("64"),new BigDecimal("45"),true);
-        var r=factory.create(strategy(),instance(),strategySymbol(),prepared(),new DualHedgeSignalSession.EvaluatedSnapshot(s,ev),
+        var r=factory.create("TESTNET", strategy(),instance(),strategySymbol(),prepared(),new DualHedgeSignalSession.EvaluatedSnapshot(s,ev),
             31L,Map.of("marginRatio",new BigDecimal("0.10")),91L);
         assertEquals(0,new BigDecimal("8000").compareTo(r.getEntryEquitySnapshot()));
         assertEquals(new BigDecimal("125"),r.getReferencePrice()); assertEquals(DualHedgeSlopeSignalEvaluator.evaluateLive(s,Map.of()).orElseThrow().angleDegrees(),r.getEntryAngleDegrees());
@@ -110,7 +113,7 @@ class DualHedgeEntryRoundFactoryTest {
     }
 
     @Test void staleApprovalAgainstAnOldThresholdCannotCreateARecheck() {
-        assertThrows(IllegalArgumentException.class,()->factory.create(strategy(),instance(),strategySymbol(),prepared(),signal(),
+        assertThrows(IllegalArgumentException.class,()->factory.create("TESTNET", strategy(),instance(),strategySymbol(),prepared(),signal(),
             31L,Map.of("entryAngleDegrees",new BigDecimal("89.9")),91L));
         verifyNoInteractions(rounds);
     }
@@ -121,8 +124,8 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
 
-        var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
-        var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
+        var first = factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
+        var second = factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
 
         assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
         assertEquals(first.getLongIdempotencyKey(), second.getLongIdempotencyKey());
@@ -138,7 +141,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -153,10 +156,51 @@ class DualHedgeEntryRoundFactoryTest {
             stale.evaluation());
 
         assertThrows(IllegalArgumentException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), invalid, 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), invalid, 17L, Map.of()));
         verifyNoInteractions(balances, rounds);
     }
 
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs={-3750L,3750L})
+    void calibratedTestnetMarkUsesExchangeClockRatherThanLocalClock(long offsetMillis) {
+        when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(offsetMillis);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+        when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
+        Instant localNow = Instant.now();
+        Instant exchangeEvent = localNow.plusMillis(offsetMillis);
+        Instant open = exchangeEvent.minusSeconds(30);
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT","15m",open,
+            new BigDecimal("100"),new BigDecimal("110"),exchangeEvent,localNow,false,false);
+        var evaluated = new DualHedgeSignalSession.EvaluatedSnapshot(snapshot,
+            DualHedgeSlopeSignalEvaluator.evaluateLive(snapshot,Map.of()).orElseThrow());
+        assertNotNull(factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), evaluated, 17L, Map.of()));
+        verify(gateway, atLeast(2)).exchangeTimeOffsetMillis("TESTNET");
+        verify(gateway, never()).exchangeTimeOffsetMillis("LIVE");
+    }
+
+    @Test
+    void calibratedClockDoesNotPermitStaleLocalReceiveOrCrossEnvironmentReuse() {
+        when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(-3750L);
+        Instant localNow = Instant.now();
+        Instant exchangeEvent = localNow.minusMillis(3750);
+        Instant open = exchangeEvent.minusSeconds(30);
+        var staleReceive = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT","15m",open,
+            new BigDecimal("100"),new BigDecimal("110"),exchangeEvent,localNow.minusSeconds(4),false,false);
+        var stale = new DualHedgeSignalSession.EvaluatedSnapshot(staleReceive,
+            DualHedgeSlopeSignalEvaluator.evaluateLive(staleReceive,Map.of()).orElseThrow());
+        var failure = assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), stale, 17L, Map.of()));
+        assertEquals("LOCAL_RECEIVE_STALE",failure.getMessage());
+        var fresh = new DualHedgeSlopeSignalEvaluator.MarketSnapshot("BTCUSDT","15m",open,
+            new BigDecimal("100"),new BigDecimal("110"),exchangeEvent,localNow,false,false);
+        var evaluated = new DualHedgeSignalSession.EvaluatedSnapshot(fresh,
+            DualHedgeSlopeSignalEvaluator.evaluateLive(fresh,Map.of()).orElseThrow());
+        assertEquals("EXCHANGE_EVENT_STALE",assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> factory.create("LIVE", strategy(), instance(), strategySymbol(), prepared(), evaluated, 17L, Map.of())).getMessage());
+        verifyNoInteractions(balances, positions, rounds);
+    }
 
     @Test
     void oldMarkEventIsRejectedEvenWhenSubscriptionDidNotMarkItStale() {
@@ -174,8 +218,10 @@ class DualHedgeEntryRoundFactoryTest {
             current.evaluation().entryThresholdDegrees(), true);
         var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, evaluation);
 
-        assertThrows(IllegalArgumentException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, 17L, Map.of()));
+        var failure = assertThrows(DualHedgeEntryRoundFactory.EntryBlocked.class,
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), staleByAge, 17L, Map.of()));
+        assertEquals(DualHedgeEntryRoundFactory.EntryBlock.MARKET_STALE, failure.reason());
+        assertEquals("EXCHANGE_EVENT_STALE", failure.getMessage());
         verifyNoInteractions(balances, positions, rounds);
     }
 
@@ -189,7 +235,7 @@ class DualHedgeEntryRoundFactoryTest {
         });
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -204,7 +250,7 @@ class DualHedgeEntryRoundFactoryTest {
             positionViewAt(1L, sampledAt - TimeUnit.SECONDS.toNanos(31)));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -216,7 +262,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(original, changed);
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -228,7 +274,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
+            () -> factory.create("TESTNET", strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 

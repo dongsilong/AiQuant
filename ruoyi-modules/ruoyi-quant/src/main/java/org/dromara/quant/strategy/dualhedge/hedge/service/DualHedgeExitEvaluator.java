@@ -33,7 +33,7 @@ public final class DualHedgeExitEvaluator {
         BigDecimal effectiveMaximumRoi = maximumRoi == null || maximumRoi.compareTo(currentRoi) < 0
             ? currentRoi : maximumRoi;
 
-        if (currentRoi.compareTo(HARD_STOP_ROI) <= 0) {
+        if (hardStopTriggered(currentRoi)) {
             return new Decision(Action.CLOSE_ALL, positionQuantity, HARD_STOP_ROI);
         }
 
@@ -61,6 +61,10 @@ public final class DualHedgeExitEvaluator {
         return new Decision(Action.NONE, BigDecimal.ZERO, null);
     }
 
+    public boolean hardStopTriggered(BigDecimal currentRoi) {
+        return currentRoi != null && currentRoi.compareTo(HARD_STOP_ROI) <= 0;
+    }
+
     /** 双向策略自己的阶梯编号；不读取其他策略的阶梯状态。ROI 单位为百分比。 */
     public int highestStep(BigDecimal maximumRoi) {
         if (maximumRoi == null || maximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) < 0) {
@@ -69,7 +73,8 @@ public final class DualHedgeExitEvaluator {
         if (maximumRoi.compareTo(TEN) < 0) {
             return 1;
         }
-        return maximumRoi.divideToIntegralValue(TEN).intValue() + 1;
+        return maximumRoi.divideToIntegralValue(TEN).add(BigDecimal.ONE)
+            .min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValueExact();
     }
 
     /** 首次减半后使用的双向策略回撤保护 ROI 阈值。 */

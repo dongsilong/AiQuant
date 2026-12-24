@@ -69,6 +69,19 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
                                    @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
                                    @Param("claimToken") String claimToken, @Param("now") LocalDateTime now);
 
+    /** Release the exact unsent, still-owned claim, not the reservation. */
+    Long countProvenUnsentClose(@Param("record") QuantExecutionRecord record, @Param("claimToken") String claimToken,
+        @Param("now") LocalDateTime now);
+
+    int releaseReservedManualCloseClaim(@Param("id") Long id, @Param("credentialId") Long credentialId,
+                                @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                                @Param("symbol") String symbol, @Param("positionId") Long positionId,
+                                @Param("positionCycleKey") String positionCycleKey,
+                                @Param("targetQuantity") java.math.BigDecimal targetQuantity,
+                                @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
+                                @Param("claimToken") String claimToken,
+                                @Param("now") LocalDateTime now);
+
     /** 仅在副作用边界之前，原子终止未派发且仍由当前领取者持有的 RESERVED 命令。 */
     int failReservedManualClose(@Param("id") Long id, @Param("credentialId") Long credentialId,
                                 @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
@@ -138,6 +151,9 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
      * selects exact matching active tickets, NOT all historical recovered orders.
      */
     java.util.List<QuantExecutionRecord> strandedRecoveredDispatches();
+
+    /** Exact completed OPEN absence proof with a still-held dispatch ticket. */
+    java.util.List<QuantExecutionRecord> strandedVerifiedOpenAbsences(@Param("reason") String reason);
 
     int recordRecoveryAttempt(@Param("id") Long id, @Param("now") LocalDateTime now);
 

@@ -90,8 +90,10 @@ public class QuantNotificationEventOutboxConverter implements org.springframewor
         notification.setContent(event.getContent());
         notification.setStatus("PENDING");
         notification.setRetryCount(0);
-        notification.setNextRetryAt(LocalDateTime.now(ZoneOffset.UTC));
-        notification.setCreatedAt(event.getCreatedAt());
+        // The event outbox is UTC; the existing delivery table and claim clock use system-local time.
+        notification.setNextRetryAt(LocalDateTime.now());
+        notification.setCreatedAt(event.getCreatedAt() == null ? null : event.getCreatedAt()
+            .atOffset(ZoneOffset.UTC).atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime());
         try {
             if (notificationMapper.insert(notification) != 1) {
                 throw new IllegalStateException("交易通知 Outbox 写入失败 eventKey=" + event.getEventKey());

@@ -137,6 +137,81 @@ public final class QuantityNormalizer {
         return normalized;
     }
 
+    /**
+     * A discretionary partial close must leave either no position or an independently executable remainder.
+     * Preserve the largest executable quantity not exceeding the requested target; never round the remainder away.
+     */
+    public static BigDecimal executablePartialCloseQuantity(BigDecimal requested, BigDecimal positionQuantity,
+                                                            ExchangeGateway.SymbolRule rule) {
+        if (requested == null || requested.signum() < 0 || positionQuantity == null || positionQuantity.signum() <= 0
+            || rule == null || negative(rule.stepSize()) || negative(rule.marketStepSize())
+            || negative(rule.minQuantity()) || negative(rule.marketMinQuantity())
+            || negative(rule.maxQuantity()) || negative(rule.marketMaxQuantity())) {
+            throw new IllegalArgumentException("部分平仓数量或交易所过滤规则无效");
+        }
+        BigDecimal minimum = positiveOrZero(rule.minQuantity()).max(positiveOrZero(rule.marketMinQuantity()));
+        BigDecimal maximum = minPositive(rule.maxQuantity(), rule.marketMaxQuantity());
+        if (maximum.signum() > 0 && maximum.compareTo(minimum) < 0) {
+            throw new IllegalArgumentException("市价数量上下限不相容");
+        }
+        if (maximum.signum() > 0 && partialCandidate(maximum, rule).signum() == 0) {
+            throw new IllegalArgumentException("市价数量限制内不存在可执行数量");
+        }
+        BigDecimal requestedCap = requested.min(positionQuantity);
+        if (maximum.signum() > 0) requestedCap = requestedCap.min(maximum);
+        BigDecimal close = partialCandidate(requestedCap, rule);
+        if (close.signum() == 0) return close;
+        BigDecimal remainder = positionQuantity.subtract(close);
+        if (remainder.signum() == 0) return close;
+
+        // All valid candidates differ by the common step. Derive the smallest positive valid quantity
+        // from the already normalized candidate; no exhaustive search or guessed filter anchor.
+        BigDecimal step = commonMarketStep(positiveOrZero(rule.stepSize()), positiveOrZero(rule.marketStepSize()));
+        BigDecimal smallest = minimum;
+        if (step.signum() > 0) {
+            smallest = close.subtract(close.subtract(minimum).divide(step, 0, RoundingMode.FLOOR).multiply(step));
+            if (smallest.signum() == 0) smallest = step;
+        }
+        if (remainder.compareTo(smallest) < 0) {
+            close = partialCandidate(requestedCap.min(positionQuantity.subtract(smallest)), rule);
+            if (close.signum() == 0) return close;
+            remainder = positionQuantity.subtract(close);
+        }
+        if (maximum.signum() > 0 && remainder.compareTo(maximum) > 0) return BigDecimal.ZERO;
+        return remainder.signum() == 0 || partialCandidate(remainder, rule).compareTo(remainder) == 0
+            ? close : BigDecimal.ZERO;
+    }
+
+    private static boolean negative(BigDecimal value) {
+        return value != null && value.signum() < 0;
+    }
+
+    private static BigDecimal commonMarketStep(BigDecimal lot, BigDecimal market) {
+        if (lot.signum() == 0) return market;
+        if (market.signum() == 0) return lot;
+        int scale = Math.max(0, Math.max(lot.scale(), market.scale()));
+        BigInteger a = lot.movePointRight(scale).toBigIntegerExact();
+        BigInteger b = market.movePointRight(scale).toBigIntegerExact();
+        return new BigDecimal(a.divide(a.gcd(b)).multiply(b), scale);
+    }
+
+    private static BigDecimal partialCandidate(BigDecimal candidate, ExchangeGateway.SymbolRule rule) {
+        if (candidate.signum() <= 0) return BigDecimal.ZERO;
+        try {
+            return quantity(candidate, rule, "MARKET");
+        } catch (IllegalArgumentException ex) {
+            String message = ex.getMessage();
+            if (message != null && (message.startsWith("订单数量低于交易所最小允许数量")
+                || message.startsWith("订单数量无法满足 LOT_SIZE 与 MARKET_LOT_SIZE 的共同步进")
+                || message.startsWith("订单数量按步进取整后低于最小允许数量")
+                || message.startsWith("订单数量不满足 MARKET_LOT_SIZE")
+                    && candidate.compareTo(positiveOrZero(rule.marketMinQuantity()).add(positiveOrZero(rule.stepSize()))) < 0)) {
+                return BigDecimal.ZERO;
+            }
+            throw ex;
+        }
+    }
+
     /** Match a fully filled close against precisely the same normalizer used to submit it. */
     public static boolean matchesFilledMarketClose(String symbol, String type, String status, BigDecimal target,
             BigDecimal original, BigDecimal executed, ExchangeGateway.SymbolRule rule) {

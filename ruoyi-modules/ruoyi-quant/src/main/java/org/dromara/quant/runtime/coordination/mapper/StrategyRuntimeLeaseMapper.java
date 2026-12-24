@@ -31,6 +31,10 @@ public interface StrategyRuntimeLeaseMapper {
     Long countRunningInstance(@Param("instanceId") Long instanceId, @Param("strategyId") Long strategyId,
                               @Param("credentialId") Long credentialId);
 
+    int releaseUnstartedTrade(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
+                              @Param("symbol") String symbol, @Param("ownerToken") String ownerToken,
+                              @Param("epoch") long epoch);
+
     int release(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                 @Param("leaseType") String leaseType, @Param("scopeStrategyId") Long scopeStrategyId,
                 @Param("ownerToken") String ownerToken);

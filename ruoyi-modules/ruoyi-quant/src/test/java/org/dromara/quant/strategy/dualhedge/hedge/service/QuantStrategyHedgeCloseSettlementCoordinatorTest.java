@@ -47,8 +47,9 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
     }
 
-    @Test
-    void confirmedCloseEnqueuesOneLogicalCloseNotification() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void confirmedCloseEnqueuesOneLogicalCloseNotification(boolean hasTrigger) {
         var facts = facts("LONG", new BigDecimal("3"));
         var round = new QuantStrategyHedgeRound();
         round.setCredentialId(3L);
@@ -64,6 +65,12 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var execution = new QuantExecutionRecord();
         execution.setExchangeOrderId(500L);
         execution.setTargetQuantity(new BigDecimal("7"));
+        execution.setPositionId(101L); execution.setPositionCycleKey("cycle-a");
+        if (hasTrigger) {
+            execution.setCloseTriggerMarkPrice(new BigDecimal("98"));
+            execution.setCloseTriggerAtEpochMs(1798040000000L); execution.setCloseTriggerLeverage(10);
+            execution.setCloseTriggerReturnRate(new BigDecimal("-0.2040816327")); execution.setCloseTriggerSource("REALTIME_MARK");
+        }
         var symbol = new QuantSymbol();
         symbol.setQuoteAsset("USDT");
         when(verifier.verify(7L, "LONG")).thenReturn(facts);
@@ -77,7 +84,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
         verify(notificationService).notifyCloseByOrderDeferred(any(QuantStrategy.class), eq(3L), eq("BTCUSDT"),
             eq("LONG"), eq(new BigDecimal("7")), eq(new BigDecimal("100")), eq(500L), eq("USDT"),
-            eq(new BigDecimal("0.12")), any(), isNull(), eq("CLOSE"), eq("双向策略平仓"),
+            eq(new BigDecimal("0.12")), eq(java.time.Instant.parse("2026-12-01T10:00:00Z")), eq(hasTrigger ? new BigDecimal("-0.2040816327") : null), eq("CLOSE"), eq("双向策略平仓"),
             eq("DUAL_HEDGE_CLOSE:close-key"));
     }
 

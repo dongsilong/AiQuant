@@ -104,7 +104,7 @@ public class DualHedgeCloseReservationConsumer {
             LocalDateTime claimUntil = now.plusMinutes(2);
             if (executionRecordService.claimReservedManualClose(execution, claimToken, now, claimUntil)) {
                 claimed.add(new ClaimedClose(execution, match.legKey(), claimToken, state.getPositionQty(),
-                    DualHedgeStopCloseIntent.isProtectionRecovery(state)));
+                    DualHedgeStopCloseIntent.isProtectionRecovery(state), round.getId()));
             }
         }
         return List.copyOf(claimed);
@@ -112,7 +112,7 @@ public class DualHedgeCloseReservationConsumer {
 
     /**
      * 在领取事务提交后，重新核对当前可信交易所持仓快照和 TRADE 租约，再进入统一执行入口。
-     * 快照缺失或数量不一致时保留 RESERVED，等待租约过期后重新核验；绝不盲目派发。
+     * 快照缺失时保留 RESERVED 并释放未发送领取；进入统一执行入口后不主动释放，绝不盲目派发。
      */
     public boolean dispatch(List<ClaimedClose> reservations) {
         if (reservations == null || reservations.isEmpty()) {
@@ -121,6 +121,7 @@ public class DualHedgeCloseReservationConsumer {
         boolean recheckProtection = false;
         for (ClaimedClose claimed : reservations) {
             QuantExecutionRecord record = claimed.record();
+            boolean enteredExecution = false;
             try {
                 RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(record.getCredentialId());
                 if (credential == null || credential.credentialRuntimeVersion() == null
@@ -135,9 +136,10 @@ public class DualHedgeCloseReservationConsumer {
                 boolean stopClose = DualHedgeStopCloseIntent.hasIdentity(record.getPositionId(), record.getPositionCycleKey(),
                     record.getIdempotencyKey(), record.getClientOrderId());
                 boolean protectionRecovery = stopClose || claimed.protectionRecovery();
-                if (protectionRecovery && !stopClose && !protectionService.hasRejectedHardStop(
-                    credential.credentialId(), record.getPositionId(), record.getPositionCycleKey())) {
-                    log.warn("双向策略尚未核实硬止损拒单，保留平仓预留 instanceId={} legKey={} executionRecordId={}",
+                boolean pristineRecovery = protectionRecovery && !stopClose && !protectionService.hasRejectedHardStop(
+                    credential.credentialId(), record.getPositionId(), record.getPositionCycleKey());
+                if (pristineRecovery && !pristineLocalClose(claimed, credential)) {
+                    log.warn("双向策略尚未核实硬止损拒单或未挂载证明，保留平仓预留 instanceId={} legKey={} executionRecordId={}",
                         record.getStrategyInstanceId(), claimed.legKey(), record.getId());
                     continue;
                 }
@@ -147,11 +149,15 @@ public class DualHedgeCloseReservationConsumer {
                     continue;
                 }
                 // Never let an exchange first-TP and a local close reduce the same leg concurrently.
-                var firstProfit = protectionService.quiesceHedgeFirstTakeProfit(credential.credentialId(), record.getPositionId(),
-                    record.getPositionCycleKey(), record.getSymbol(), claimed.legKey());
-                if (firstProfit != StrategyProtectionCapability.HedgeFirstProfitQuiescence.NONE
-                    && firstProfit != StrategyProtectionCapability.HedgeFirstProfitQuiescence.QUIESCED) {
-                    continue;
+                // A proven pristine recovery has NO local intent and must not cancel anything; its stricter
+                // all-orders check below plus the repeated pristine proof fail closed on any newer intent.
+                if (!pristineRecovery) {
+                    var firstProfit = protectionService.quiesceHedgeFirstTakeProfit(credential.credentialId(), record.getPositionId(),
+                        record.getPositionCycleKey(), record.getSymbol(), claimed.legKey());
+                    if (firstProfit != StrategyProtectionCapability.HedgeFirstProfitQuiescence.NONE
+                        && firstProfit != StrategyProtectionCapability.HedgeFirstProfitQuiescence.QUIESCED) {
+                        continue;
+                    }
                 }
                 if (protectionRecovery) {
                     if (!readyForProtectionClose(claimed)) {
@@ -159,8 +165,18 @@ public class DualHedgeCloseReservationConsumer {
                             record.getStrategyInstanceId(), claimed.legKey(), record.getId());
                         continue;
                     }
-                    if (protectionService.hasActiveProtectionOrdersForPositionSide(
-                        credential.credentialId(), record.getSymbol(), claimed.legKey())) {
+                    if (pristineRecovery) {
+                        var proofState = positionStateService.findByInstance(record.getStrategyInstanceId(), claimed.legKey());
+                        if (!matchesPositionState(proofState, record, claimed.legKey()) || !pristineLocalClose(claimed, credential)
+                            || !hasHardStopEvidence(claimed, credential, proofState)) {
+                            log.warn("双向未挂载恢复缺少同周期可信硬止损触发事实，保留未发送预留 executionRecordId={}", record.getId());
+                            continue;
+                        }
+                    }
+                    if (pristineRecovery ? protectionService.hasAnyActiveOrderForPositionSide(
+                        credential.credentialId(), record.getSymbol(), claimed.legKey())
+                        : protectionService.hasActiveProtectionOrdersForPositionSide(
+                            credential.credentialId(), record.getSymbol(), claimed.legKey())) {
                         // 仅明确触发拒单创建的专用预留可撤本腿同周期的保护；旧的或外部委托仍阻断。
                         if (!stopClose || !protectionService.quiesceHedgeStopCloseProtections(
                             credential.credentialId(), record.getPositionId(), record.getPositionCycleKey(),
@@ -180,8 +196,8 @@ public class DualHedgeCloseReservationConsumer {
                     }
                 }
                 // Recheck after protection reads/cancellations: the venue can fill a stop while those requests run.
-                var current = exchangeLegQuantity(executionService.queryClosePositionsForRuntime(
-                    record.getCredentialId(), record.getSymbol()), record.getSymbol(), claimed.legKey());
+                var finalSnapshots = executionService.queryClosePositionsForRuntime(record.getCredentialId(), record.getSymbol());
+                var current = exchangeLegQuantity(finalSnapshots, record.getSymbol(), claimed.legKey());
                 if (current == null) {
                     continue;
                 }
@@ -195,6 +211,12 @@ public class DualHedgeCloseReservationConsumer {
                     || state.getPositionQty().compareTo(current) != 0) {
                     continue;
                 }
+                if (pristineRecovery && (!pristineLocalClose(claimed, credential)
+                    || !matchesPristineExchangeIdentity(finalSnapshots, record, state, claimed.legKey()))) {
+                    log.warn("双向未挂载恢复的持仓身份或未发送证明已变化，保留未发送预留 executionRecordId={}", record.getId());
+                    continue;
+                }
+                enteredExecution = true;
                 executionService.closeReservedByRuntime(record, claimed.legKey(), claimed.claimToken(),
                     credential.credentialRuntimeVersion(), null);
                 log.info("双向策略平仓预留已提交统一执行入口 instanceId={} symbol={} legKey={} executionRecordId={}",
@@ -209,9 +231,18 @@ public class DualHedgeCloseReservationConsumer {
                         record.getStrategyInstanceId(), claimed.legKey(), record.getId(), ex);
                 }
             } catch (RuntimeException ex) {
-                // RESERVED 在升级前失败可在领取租约过期后重试；PENDING/UNKNOWN 不会再次出现在 RESERVED 扫描中。
+                // 仅统一执行入口前的失败主动释放；进入入口后的不确定结果仍由原恢复机制处理。
                 log.warn("双向策略平仓预留暂未能派发，保留账本状态等待恢复 instanceId={} legKey={} executionRecordId={}",
                     record.getStrategyInstanceId(), claimed.legKey(), record.getId(), ex);
+            } finally {
+                if (!enteredExecution) {
+                    try {
+                        executionRecordService.releaseReservedManualCloseClaim(record, claimed.claimToken());
+                    } catch (RuntimeException releaseFailure) {
+                        // An unavailable database must not block other legs; the original crash lease remains the fallback.
+                        log.warn("双向未发送平仓领取释放失败，保留租约到期恢复 executionRecordId={}", record.getId(), releaseFailure);
+                    }
+                }
             }
         }
         return recheckProtection;
@@ -226,6 +257,48 @@ public class DualHedgeCloseReservationConsumer {
         }
         var matches = snapshots.stream().filter(position -> legKey.equalsIgnoreCase(position.side())).toList();
         return matches.isEmpty() ? BigDecimal.ZERO : matches.size() == 1 ? matches.getFirst().quantity().abs() : null;
+    }
+
+    private boolean pristineLocalClose(ClaimedClose claimed, RuntimeCredentialSnapshot credential) {
+        QuantExecutionRecord record = claimed.record();
+        // Never grant the ordinary local reservation authority to cancel an active native order.
+        return record.getIdempotencyKey() != null && record.getIdempotencyKey().startsWith("dh-exit:")
+            && readyForProtectionClose(claimed)
+            && executionRecordService.provesNeverSentClose(record, claimed.claimToken())
+            && protectionService.provesPristineHedgeProtection(credential.credentialId(), record.getPositionId(),
+                record.getPositionCycleKey(), record.getSymbol(), claimed.legKey());
+    }
+
+    private static boolean matchesPristineExchangeIdentity(
+            List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> snapshots, QuantExecutionRecord record,
+            QuantStrategyPositionState state, String leg) {
+        if (snapshots == null || state.getEntryPrice() == null || state.getFrozenLeverage() == null) return false;
+        var rows = snapshots.stream().filter(p -> p != null && record.getSymbol().equalsIgnoreCase(p.symbol())
+            && leg.equalsIgnoreCase(p.side())).toList();
+        return rows.size()==1 && rows.getFirst().entryPrice()!=null
+            && state.getEntryPrice().compareTo(rows.getFirst().entryPrice())==0
+            && state.getFrozenLeverage().equals(rows.getFirst().leverage());
+    }
+
+    private boolean hasHardStopEvidence(ClaimedClose claimed, RuntimeCredentialSnapshot credential, QuantStrategyPositionState state) {
+        var record = claimed.record();
+        // A new durable real-time signal is sufficient even if the price has subsequently recovered.
+        if (record.getCloseTriggerAtEpochMs() != null && "REALTIME_MARK".equals(record.getCloseTriggerSource())
+            && java.util.Objects.equals(state.getFrozenLeverage(), record.getCloseTriggerLeverage())) {
+            var fact = new org.dromara.quant.runtime.telemetry.CloseTriggerFacts(record.getPositionId(), record.getPositionCycleKey(),
+                record.getCloseTriggerMarkPrice(), record.getCloseTriggerAtEpochMs(), record.getCloseTriggerLeverage(),
+                record.getCloseTriggerReturnRate(), record.getCloseTriggerSource());
+            if (fact.validFor(state.getPositionId(), state.getPositionCycleKey())
+                && (state.getOpenedAt() == null || fact.markAtEpochMs() >= state.getOpenedAt().toInstant(java.time.ZoneOffset.UTC).toEpochMilli())
+                && new DualHedgeExitEvaluator().hardStopTriggered(fact.returnRate().movePointRight(2))) return true;
+        }
+        // Historical commands did not retain the original MARK. Only an independent fresh crossing may resume them.
+        var mark = protectionService.freshHedgeRecoveryMark(credential.runMode(), record.getSymbol());
+        if (mark == null || mark.observedAt() == null || state.getOpenedAt() != null
+            && mark.observedAt().isBefore(state.getOpenedAt().toInstant(java.time.ZoneOffset.UTC))) return false;
+        var roi = org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate.calculate(claimed.legKey(),
+            state.getPositionQty(), state.getEntryPrice(), mark.price(), state.getFrozenLeverage());
+        return new DualHedgeExitEvaluator().hardStopTriggered(roi);
     }
 
     private boolean matchesExchangePosition(ClaimedClose claimed) {
@@ -336,9 +409,12 @@ public class DualHedgeCloseReservationConsumer {
     }
 
     public record ClaimedClose(QuantExecutionRecord record, String legKey, String claimToken,
-                               BigDecimal positionQuantity, boolean protectionRecovery) {
+                               BigDecimal positionQuantity, boolean protectionRecovery, Long roundId) {
+        public ClaimedClose(QuantExecutionRecord record, String legKey, String claimToken, BigDecimal positionQuantity, boolean protectionRecovery) {
+            this(record, legKey, claimToken, positionQuantity, protectionRecovery, null);
+        }
         public ClaimedClose(QuantExecutionRecord record, String legKey, String claimToken, BigDecimal positionQuantity) {
-            this(record, legKey, claimToken, positionQuantity, false);
+            this(record, legKey, claimToken, positionQuantity, false, null);
         }
     }
 

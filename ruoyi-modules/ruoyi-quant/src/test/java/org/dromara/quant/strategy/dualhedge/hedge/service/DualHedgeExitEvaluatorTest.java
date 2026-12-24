@@ -99,4 +99,8 @@ class DualHedgeExitEvaluatorTest {
         assertEquals(new BigDecimal("98.039215686275"), evaluator.protectionPrice(
             "SHORT", new BigDecimal("100"), 5, new BigDecimal("10")));
     }
+    @Test
+    void extremeShortPeakCannotOverflowStepIndex() {
+        assertEquals(Integer.MAX_VALUE, evaluator.highestStep(new BigDecimal("100000000000000000000000")));
+    }
 }

@@ -157,7 +157,8 @@ public class StrategyRuntimeNotificationService {
                 notificationService.notifyClosePaper(runtime.strategy, runtime.credential.getId(), runtime.symbol.getSymbol(), direction, quantity, entryPrice,
                     closePrice, profitAmount, runtime.symbol.getQuoteAsset(), account == null ? null : account.getBalance(),
                     account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(), maximumReturnRate,
-                    openTime, Instant.now(), profitRate, closeType, reason, eventKey);
+                    openTime, Instant.now(), profitRate, closeType, reason, eventKey,
+                    runtime.state == null ? null : runtime.state.getFrozenLeverage());
             } else {
                 Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
                 if (confirmedProtectionOrderIds != null && !confirmedProtectionOrderIds.isEmpty()) {

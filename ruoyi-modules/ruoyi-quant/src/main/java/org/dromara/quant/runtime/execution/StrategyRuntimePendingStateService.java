@@ -34,7 +34,7 @@ public class StrategyRuntimePendingStateService {
         PositionProtectionState.startCycle(state, leverage, runtime.strategySymbol.getStopLossRatio(), price);
         stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
         runtime.protection.clearTarget();
-        runtime.partialOpenProtectionVerified = false;
+        runtime.protection.setPartialOpenVerified(false);
         state.setStatus("OPEN_PENDING");
         state.setDirection(direction);
         state.setEntryPrice(price);
@@ -43,7 +43,8 @@ public class StrategyRuntimePendingStateService {
         state.setMaximumReturnRate(BigDecimal.ZERO);
         runtime.maximumReturnRatePersistencePending = false;
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP));
-        Map<String, Object> snapshotParams = lifecyclePolicy.snapshotPositionParams(runtime.params);
+        Map<String, Object> snapshotParams = lifecyclePolicy.snapshotPositionParams(runtime.params,
+            runtime.strategySymbol.getStopLossRatio(), runtime.strategy.getDefaultStopLossRatio());
         state.setStrategyParamsSnapshot(StrategyRuntimeContextService.writeParams(snapshotParams));
         BigDecimal frozenStopLossRatio = lifecyclePolicy.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio == null ? hardStopRatio.get() : frozenStopLossRatio);

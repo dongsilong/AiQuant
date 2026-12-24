@@ -16,6 +16,17 @@ import java.math.BigDecimal;
  * <p>策略只提供持仓和策略保护参数；保护单身份、创建、撤销、交易所核实和恢复由公共保护服务负责。</p>
  */
 public interface StrategyProtectionCapability {
+    record CloseDecisionMark(BigDecimal price, java.time.Instant observedAt) { }
+
+    /** Optional local MARK evidence at the rejection decision. Never queries the exchange or changes dispatch. */
+    default CloseDecisionMark recentCloseDecisionMark(String runMode, String symbol) { return null; }
+
+    /** Local evidence only: no protection order prepared and no non-pristine/owned target or active dispatch. */
+    default boolean provesPristineHedgeProtection(Long credentialId, Long positionId, String cycleKey, String symbol, String side) { return false; }
+
+    /** Strict read-only fresh MARK for the exceptional recovery of a never-dispatched hard-stop close. */
+    default CloseDecisionMark freshHedgeRecoveryMark(String runMode, String symbol) { return null; }
+
 
     QuantProtectionOrder ensureMarginHardStop(
         Long credentialId, QuantPosition position, BigDecimal marginLossRatio, boolean live
@@ -39,6 +50,17 @@ public interface StrategyProtectionCapability {
         List<ProtectionSignal> desiredSignals, BigDecimal firstRemaining,
         BigDecimal firstLocalExecuted, boolean live
     );
+
+    /** True only if this pass verified every supplied executable protection target. */
+    boolean syncStrategyProtections(
+        Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity,
+        List<ProtectionSignal> desiredSignals, BigDecimal firstRemaining,
+        BigDecimal firstLocalExecuted, boolean live, boolean enforceExecutableSplit
+    );
+
+    /** Calculate the executable dual-leg half-profit fallback from the already-confirmed remaining target. */
+    BigDecimal executableFirstProfitFallbackQuantity(Long credentialId, QuantPosition position,
+        BigDecimal initialQuantity, BigDecimal accounted, BigDecimal left);
 
     boolean isHardStopWorking(Long credentialId, QuantPosition position);
 
@@ -94,6 +116,9 @@ public interface StrategyProtectionCapability {
 
     /** 查询指定方向是否仍存在活动的交易所保护单或旧版普通条件单；查询不完整时必须抛错。 */
     boolean hasActiveProtectionOrdersForPositionSide(Long credentialId, String symbol, String positionSide);
+
+    /** Exceptional no-native-protection recovery must also block ordinary active orders of the same leg. */
+    default boolean hasAnyActiveOrderForPositionSide(Long credentialId, String symbol, String positionSide) { return true; }
 
     boolean cancelActiveProtectionOrders(Long credentialId, Long positionId, boolean live);
 

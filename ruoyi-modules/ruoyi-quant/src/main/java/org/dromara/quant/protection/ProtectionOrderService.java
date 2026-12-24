@@ -166,6 +166,31 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return rejectedHardStop;
     }
 
+    @Override
+    public boolean provesPristineHedgeProtection(Long credentialId, Long positionId, String cycleKey, String symbol, String side) {
+        if (credentialId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || symbol == null || symbol.isBlank() || !("LONG".equals(side) || "SHORT".equals(side))
+            || targets == null || liveOrderDispatcher == null) return false;
+        // All rows of this credential/cycle, including mismatched local identities, must be absent.
+        return Long.valueOf(0L).equals(mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)))
+            && targets.isPristineCycle(credentialId, positionId, cycleKey, side)
+            && requireLiveDispatcher().activeDispatch(credentialId, symbol) == null;
+    }
+
+    @Override
+    public StrategyProtectionCapability.CloseDecisionMark freshHedgeRecoveryMark(String mode, String symbol) {
+        if (!("LIVE".equalsIgnoreCase(mode) || "TESTNET".equalsIgnoreCase(mode))) return null;
+        var local = recentCloseDecisionMark(mode, symbol);
+        if (local != null) return local;
+        try {
+            var rest = gateway.queryMarkPriceForProtection(mode, symbol);
+            var now = java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(mode));
+            return rest != null && symbol.equalsIgnoreCase(rest.symbol()) && freshProtectionMark(rest.markPrice(), rest.observedAt(), now)
+                ? new StrategyProtectionCapability.CloseDecisionMark(rest.markPrice(), rest.observedAt()) : null;
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
     private LiveOrderDispatcher requireLiveDispatcher() {
         var value = liveOrderDispatcher;
         if (value == null) {
@@ -504,7 +529,15 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return recovered;
         }
         LiveOrderDispatcher.ActiveDispatch active = requireLiveDispatcher().activeDispatch(credentialId, symbol);
-        return recoverProtectionDispatch(active) ? 1 : 0;
+        int recovered = recoverProtectionDispatch(active) ? 1 : 0;
+        var paired = requireLiveDispatcher().activeProtectionDispatches(credentialId, symbol);
+        if (paired != null) {
+            for (var ticket : paired) {
+                if ((active == null || !Objects.equals(active.dispatchKey(), ticket.dispatchKey()))
+                    && recoverProtectionDispatch(ticket)) recovered++;
+            }
+        }
+        return recovered;
     }
 
     /**
@@ -516,7 +549,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             || dispatchKey == null || dispatchKey.isBlank() || clientOrderId == null || clientOrderId.isBlank()) {
             throw new IllegalArgumentException("派发核查缺少完整票据身份");
         }
-        LiveOrderDispatcher.ActiveDispatch active = requireLiveDispatcher().activeDispatch(credentialId, symbol);
+        var primary = requireLiveDispatcher().activeDispatch(credentialId, symbol);
+        final LiveOrderDispatcher.ActiveDispatch active = primary != null && dispatchKey.equals(primary.dispatchKey())
+            ? primary : requireLiveDispatcher().activeDispatchByKey(credentialId, symbol, dispatchKey);
         if (active == null || !dispatchKey.equals(active.dispatchKey()) || !clientOrderId.equals(active.clientOrderId())) {
             return false;
         }
@@ -607,6 +642,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 log.warn("未决保护撤单身份校验未通过，继续占用派发门禁 accountId={} symbol={} dispatchKey={} clientAlgoId={} operationType={} localClientAlgoId={}",
                     active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId(), active.operationType(), local.getClientOrderId());
                 return false;
+            }
+            if ("TESTNET".equals(credential.runMode()) && "SUPERSEDED".equals(local.getStatus())) {
+                return recoverSupersededProtectionCancel(active, local, credential);
             }
             stage = "QUERY_EXCHANGE_PROTECTION";
             ExchangeGateway.ProtectionOrderSnapshot current = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
@@ -764,19 +802,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return replacement;
     }
 
-    /**
-     * 创建或替换固定硬止损条件单。
-     */
-    public QuantProtectionOrder placeMarginHardStop(Long credentialId, QuantPosition position, BigDecimal marginLossRatio, boolean live) {
-        return ensureMarginHardStop(credentialId, position, marginLossRatio, live);
-    }
-
     private static boolean isUnifiedProtection(QuantPosition position) {
         return position.getProtectionPolicyVersion() != null && position.getProtectionPolicyVersion() >= 2;
     }
 
     private static String protectionWorkingType(QuantPosition position) {
-        return Integer.valueOf(3).equals(position.getProtectionPolicyVersion()) ? "MARK_PRICE" : "CONTRACT_PRICE";
+        return Integer.valueOf(3).equals(position.getProtectionPolicyVersion()) || Integer.valueOf(4).equals(position.getProtectionPolicyVersion()) ? "MARK_PRICE" : "CONTRACT_PRICE";
     }
 
     /**
@@ -790,7 +821,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             && position.getProtectionStopLossPrice().signum() > 0) {
             return position.getProtectionStopLossPrice();
         }
-        BigDecimal price = Integer.valueOf(3).equals(position.getProtectionPolicyVersion())
+        BigDecimal price = "MARK_PRICE".equals(protectionWorkingType(position))
             ? StrategyProtectionPolicy.markPriceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
                 position.getLeverage() == null ? 1 : position.getLeverage())
             : StrategyProtectionPolicy.contractPriceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
@@ -821,17 +852,26 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /** V2 首平创建前核对新鲜交易所累计成交，并扣除本地已确认成交，防止旧工作快照重建已完成目标。 */
     public void syncStrategyProtections(Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity, List<ProtectionSignal> desiredSignals,
                                         BigDecimal firstRemaining, BigDecimal firstLocalExecuted, boolean live) {
+        syncStrategyProtections(credentialId, position, initialPositionQuantity, desiredSignals, firstRemaining,
+            firstLocalExecuted, live, true);
+    }
+
+    public boolean syncStrategyProtections(Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity, List<ProtectionSignal> desiredSignals,
+                                        BigDecimal firstRemaining, BigDecimal firstLocalExecuted, boolean live, boolean enforceExecutableSplit) {
         if (!validPosition(position)) {
-            return;
+            return false;
         }
         List<ProtectionSignal> desired = desiredSignals == null ? List.of() : desiredSignals;
-        if (targets != null && confirmedStep(credentialId, position) > 0
-            && desired.stream().noneMatch(signal -> signal != null
-                && Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type()))) {
+        if (targets != null && ((desired.stream().noneMatch(signal -> signal != null && Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type()))
+                && confirmedStep(credentialId, position) > 0)
+            || (Integer.valueOf(3).equals(position.getProtectionPolicyVersion())
+                && desired.stream().noneMatch(signal -> signal != null && "DUAL_HEDGE_STEP_SL".equals(signal.type()))
+                && confirmedProtectionStep(credentialId, position, "DUAL_HEDGE_STEP_SL") > 0))) {
             throw new IllegalStateException("已确认阶梯保护不能被移除，先核实阶梯状态事实");
         }
         Set<String> desiredTypes = new HashSet<>();
         RuntimeException syncFailure = null;
+        boolean confirmed = true;
         for (ProtectionSignal signal : desired) {
             if (signal == null || signal.type() == null || !STRATEGY_PROTECTION_TYPES.contains(signal.type())) {
                 continue;
@@ -849,10 +889,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                         continue;
                     }
                 }
-                coordinated(credentialId, position, signal.type(), () -> {
-                    syncStrategyProtectionTarget(credentialId, position, initialPositionQuantity, signal, firstRemaining, firstLocalExecuted, live);
-                    return null;
-                });
+                confirmed &= coordinated(credentialId, position, signal.type(), () ->
+                    syncStrategyProtectionTarget(credentialId, position, initialPositionQuantity, signal, firstRemaining, firstLocalExecuted, live, enforceExecutableSplit));
             } catch (RuntimeException ex) {
                 if (syncFailure == null) {
                     syncFailure = ex;
@@ -884,6 +922,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (live) {
             pruneCoveredStops(credentialId, position);
         }
+        return confirmed && !desiredTypes.isEmpty();
     }
 
     /** 只比较同一持仓周期的止损；不跨周期复用，也不把分批止盈当成整仓保护。 */
@@ -952,15 +991,15 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     /**
      * 协调保护目标的持久意图、下单确认和旧单清理顺序。
      */
-    private void syncStrategyProtectionTarget(Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity, ProtectionSignal signal, BigDecimal firstRemaining,
-                                              BigDecimal firstLocalExecuted, boolean live) {
+    private boolean syncStrategyProtectionTarget(Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity, ProtectionSignal signal, BigDecimal firstRemaining,
+                                              BigDecimal firstLocalExecuted, boolean live, boolean enforceExecutableSplit) {
         BigDecimal baseQty = signal.quantityBase() == ProtectionSignal.QuantityBase.INITIAL && initialPositionQuantity != null ? initialPositionQuantity : position.getQuantity();
         BigDecimal targetQty = baseQty.multiply(signal.quantityRate() == null ? BigDecimal.ONE : signal.quantityRate());
         boolean firstWasWorking = false;
         FirstProfitFacts firstFacts = null;
         if ("FIRST_TP".equals(signal.type())) {
             if (firstRemaining != null && firstRemaining.signum() <= 0) {
-                return;
+                return false;
             }
             if (live && isUnifiedProtection(position)) {
                 if (firstLocalExecuted == null || firstLocalExecuted.signum() < 0) {
@@ -973,21 +1012,58 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 if (firstRemaining != null) {
                     targetQty = targetQty.min(firstRemaining);
                 }
-            } else if (firstRemaining != null) {
-                targetQty = firstRemaining;
+                if (Integer.valueOf(3).equals(position.getProtectionPolicyVersion()) && enforceExecutableSplit
+                    && firstRemaining != null && firstRemaining.signum() > 0 && targetQty.signum() == 0
+                    && !firstFacts.working() && firstFacts.executed().signum() > 0) {
+                    // Native first-profit was proved; the strategy ledger has not yet consumed it.
+                    // Do not report a missing first-profit order or create a replacement.
+                    throw new ProtectionExecutionPendingException("首次止盈已成交，等待本周期成交归属与余仓核验",
+                        firstFacts.oldestExecutedTriggerMillis());
+                }
+            } else {
+                BigDecimal originalTarget = targetQty;
+                if (firstRemaining != null) {
+                    targetQty = firstRemaining;
+                }
+                // Legacy positions also emitted FIRST_TP. Repair historical MISSING markers before a replacement,
+                // and keep accounting for any recovered partial fill if the legacy strategy state still lags.
+                if (live && position.getProtectionCycleKey() != null
+                    && (enforceExecutableSplit ? targetQty.signum() > 0
+                        : normalizeQuantity(credentialId, position.getSymbol(), targetQty.min(position.getQuantity()), true).signum() > 0)
+                    && mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
+                        .eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId, position.getId())
+                        .eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey())
+                        .eq(QuantProtectionOrder::getProtectionType, "FIRST_TP")
+                        .and(q -> q.eq(QuantProtectionOrder::getStatus, "MISSING").or()
+                            .in(QuantProtectionOrder::getStatus, "FINISHED", "CANCELED", "EXPIRED")
+                            .gt(QuantProtectionOrder::getExecutedQuantity, BigDecimal.ZERO))) > 0L) {
+                    firstFacts = firstProfitFacts(credentialId, position);
+                    firstWasWorking = firstFacts.working();
+                    BigDecimal remaining = normalizeQuantity(credentialId, position.getSymbol(), originalTarget, true)
+                        .subtract(firstFacts.executed())
+                        .subtract(firstLocalExecuted == null ? BigDecimal.ZERO : firstLocalExecuted.max(BigDecimal.ZERO))
+                        .max(BigDecimal.ZERO);
+                    targetQty = targetQty.min(remaining);
+                }
             }
         }
         targetQty = targetQty.min(position.getQuantity());
         if (targetQty.signum() <= 0) {
-            return;
+            return false;
         }
-        targetQty = normalizeQuantity(credentialId, position.getSymbol(), targetQty, live);
+        // The exact first-profit lookup above remains mandatory. If the residual cannot be
+        // independently executed, leave any existing intent untouched and keep other protection targets.
+        targetQty = live && enforceExecutableSplit && "FIRST_TP".equals(signal.type())
+            ? QuantityNormalizer.executablePartialCloseQuantity(targetQty, position.getQuantity(), rule(credentialId, position.getSymbol()))
+            : normalizeQuantity(credentialId, position.getSymbol(), targetQty, live);
+        if (targetQty.signum() == 0) return false;
         BigDecimal triggerPrice = normalizeProtectionPrice(credentialId, position, signal.triggerPrice(), signal.orderType(), live);
         if (targetQty.signum() <= 0 || triggerPrice == null || triggerPrice.signum() <= 0) {
-            return;
+            return false;
         }
 
         QuantProtectionOrder existing = findActive(credentialId, position, signal.type());
+        int effectiveStep = signal.stepIndex();
         if (existing == null && firstWasWorking) {
             // 查询时仍活动的首平突然离开活动集合，可能刚成交；下一轮重核终态，绝不能创建第二份意图。
             throw new ProtectionExecutionPendingException();
@@ -997,6 +1073,26 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         boolean working = existing != null && (!live || (verifiedFirstProfit == null
             ? confirmOnExchange(credentialId, existing, true, position.getQuantity())
             : confirmVerifiedActiveProtection(credentialId, existing, verifiedFirstProfit)));
+        if ("DUAL_HEDGE_STEP_SL".equals(signal.type())) {
+            int existingStep = existing == null || existing.getStepIndex() == null ? 0 : existing.getStepIndex();
+            var durable = targetLease.get() == null ? null : targetLease.get().state();
+            int confirmedStep = durable == null ? 0 : durable.confirmedStep();
+            int previousStep = Math.max(existingStep, confirmedStep);
+            BigDecimal previousPrice = existing != null && existingStep > 0 ? existing.getStopPrice() : null;
+            if (durable != null && confirmedStep > 0 && durable.stepIndex() == confirmedStep && durable.triggerPrice() != null) {
+                previousPrice = previousPrice == null ? durable.triggerPrice() : "SHORT".equalsIgnoreCase(position.getPositionSide())
+                    ? previousPrice.min(durable.triggerPrice()) : previousPrice.max(durable.triggerPrice());
+            }
+            if (previousStep > 0 && previousPrice == null && effectiveStep <= previousStep) {
+                throw new IllegalStateException("已确认阶梯缺少精确原触发价，拒绝降阶或盲目重挂");
+            }
+            if (previousPrice != null) {
+                // Same or lower rung keeps the old price; upgrades can only tighten. Quantity repairs keep that price.
+                triggerPrice = effectiveStep <= previousStep ? previousPrice : "SHORT".equalsIgnoreCase(position.getPositionSide())
+                    ? triggerPrice.min(previousPrice) : triggerPrice.max(previousPrice);
+            }
+            effectiveStep = Math.max(effectiveStep, previousStep);
+        }
         if (working && existing.getStopPrice() != null && (signal.orderType() == null || signal.orderType().equalsIgnoreCase(existing.getOrderType()))) {
             if (!Set.of("STEP_TP", "DUAL_HEDGE_STEP_SL").contains(signal.type())) {
                 triggerPrice = existing.getStopPrice();
@@ -1005,16 +1101,18 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 triggerPrice = "SHORT".equalsIgnoreCase(position.getPositionSide()) ? triggerPrice.min(existing.getStopPrice()) : triggerPrice.max(existing.getStopPrice());
             }
         }
-        if (working && targetLease.get() != null) {
-            targetLease.get().confirmed(existing, existing.getStepIndex() == null ? 0 : existing.getStepIndex());
-            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), existing.getId(), live);
-        }
         if (working && sameTarget(existing, signal.orderType(), targetQty, triggerPrice)) {
             if (targetLease.get() != null) {
-                targetLease.get().confirmed(existing, signal.stepIndex());
+                targetLease.get().confirmed(existing, Math.max(effectiveStep, existing.getStepIndex() == null ? 0 : existing.getStepIndex()));
             }
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), existing.getId(), live);
-            return;
+            return true;
+        }
+        if (working && targetLease.get() != null) {
+            // A previous replacement can still have an unconfirmed cleanup. Keep the current
+            // strongest order in place, resolve prior duplicates before reserving another version.
+            targetLease.get().confirmed(existing, existing.getStepIndex() == null ? 0 : existing.getStepIndex());
+            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), existing.getId(), live);
         }
         logReplacement(position, signal.type(), existing, targetQty, triggerPrice, working);
         if ("FIRST_TP".equals(signal.type()) && existing != null) {
@@ -1027,11 +1125,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             }
             existing = null;
         }
-        QuantProtectionOrder replacement = placeProtection(credentialId, position, signal.type(), signal.orderType(), targetQty, triggerPrice, live, signal.stepIndex());
+        QuantProtectionOrder replacement = placeProtection(credentialId, position, signal.type(), signal.orderType(), targetQty, triggerPrice, live, effectiveStep);
         if (existing != null && !cancelOne(credentialId, existing, live)) {
             throw new IllegalStateException("新保护已生效，旧保护撤销失败: " + signal.type());
         }
         cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), replacement.getId(), live);
+        return !live || "WORKING".equals(replacement.getStatus());
     }
 
     /**
@@ -1128,7 +1227,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 }
                 log.info("止盈止损模拟设置完成: symbol={}, protectionType={}, clientAlgoId={}, quantity={}, triggerPrice={}", entity.getSymbol(), protectionType, clientAlgoId, quantity,
                     stopPrice);
-            } else if (!confirmOnExchange(credentialId, entity)) {
+            } else if (!confirmOnExchange(credentialId, entity, true)) {
                 throw new IllegalStateException("Binance 保护单尚未确认生效");
             }
         } catch (RuntimeException ex) {
@@ -1175,8 +1274,18 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return gateway.placeProtectionOrder(request);
         }
         var dispatcher = requireLiveDispatcher();
-        var ticket = dispatcher.begin(credentialId, local.getSymbol(), "PROT_CREATE:" + local.getId() + ":" + UUID.randomUUID(), "PROTECT_CREATE", local.getClientOrderId(), null
-            , null);
+        String dispatchKey = "PROT_CREATE:" + local.getId() + ":" + UUID.randomUUID();
+        LiveOrderDispatcher.Ticket ticket;
+        try {
+            ticket = "LIVE".equalsIgnoreCase(runMode)
+                ? dispatcher.beginHedgeProtection(credentialId, local.getSymbol(), dispatchKey, "PROTECT_CREATE",
+                    local.getClientOrderId(), local.getPositionId(), local.getPositionCycleKey(), local.getPositionSide())
+                : null;
+            if (ticket == null) ticket = dispatcher.begin(credentialId, local.getSymbol(), dispatchKey, "PROTECT_CREATE", local.getClientOrderId(), null, null);
+        } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
+            if ("TESTNET".equals(runMode)) recoverObsoleteCancelBlockingProtection(credentialId, local.getSymbol(), request.credential());
+            throw blocked; // new protection was not sent; next exact wake re-evaluates its target
+        }
         boolean attempted = false;
         boolean finished = false;
         try {
@@ -1235,14 +1344,29 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
     }
 
+    @Override
+    public StrategyProtectionCapability.CloseDecisionMark recentCloseDecisionMark(String mode, String symbol) {
+        if (!("LIVE".equalsIgnoreCase(mode) || "TESTNET".equalsIgnoreCase(mode)) || marketStreamHub == null) return null;
+        try {
+            Long offset = gateway.cachedExchangeTimeOffsetMillis(mode);
+            if (offset == null) return null;
+            var now = java.time.Instant.now().plusMillis(offset);
+            var sample = marketStreamHub.protectionPriceAt(mode, symbol, now);
+            return sample != null && freshProtectionMark(sample.markPrice(), sample.markPriceTime(), now)
+                ? new StrategyProtectionCapability.CloseDecisionMark(sample.markPrice(), sample.markPriceTime()) : null;
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
     private void verifyHardStopNotAlreadyCrossed(ExchangeGateway.ProtectionOrderRequest request) {
         BigDecimal mark;
+        java.time.Instant observedAt;
         try {
             String mode = request.credential().runMode();
             var now = java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(mode));
             var stream = marketStreamHub == null ? null : marketStreamHub.protectionPriceAt(mode, request.symbol(), now);
             if (stream != null && freshProtectionMark(stream.markPrice(), stream.markPriceTime(), now)) {
                 mark = stream.markPrice();
+                observedAt = stream.markPriceTime();
             } else {
                 var rest = gateway.queryMarkPriceForProtection(mode, request.symbol());
                 now = java.time.Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(mode));
@@ -1251,6 +1375,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                     return;
                 }
                 mark = rest.markPrice();
+                observedAt = rest.observedAt();
             }
         } catch (RuntimeException unavailable) {
             // A missing quote is not evidence of a stop crossing; leave the exchange's rejection guard intact.
@@ -1259,7 +1384,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         int comparison = mark.compareTo(request.stopPrice());
         if (("SELL".equals(request.side()) && comparison <= 0) || ("BUY".equals(request.side()) && comparison >= 0)) {
-            throw new HardStopAlreadyCrossedException();
+            throw new HardStopAlreadyCrossedException(mark, observedAt);
         }
     }
 
@@ -1269,9 +1394,16 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     }
 
     public static final class HardStopAlreadyCrossedException extends org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException {
-        public HardStopAlreadyCrossedException() {
+        private final BigDecimal mark;
+        private final java.time.Instant observedAt;
+        public HardStopAlreadyCrossedException() { this(null, null); }
+        public HardStopAlreadyCrossedException(BigDecimal mark, java.time.Instant observedAt) {
             super("提交前的新鲜标记价已越过硬止损线，未发送条件委托");
+            this.mark = mark;
+            this.observedAt = observedAt;
         }
+        public BigDecimal mark() { return mark; }
+        public java.time.Instant observedAt() { return observedAt; }
     }
 
     private void checkTargetLeaseBeforeDispatch() {
@@ -1326,6 +1458,24 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 return false;
             }
         }
+        if ("TESTNET".equals(runMode) && local.getId() != null && local.getExchangeOrderId() == null) {
+            // A previous sibling in this loop can have completed the UNKNOWN create.
+            // Never use the stale list element to start a new cancel of a terminal intent.
+            var persisted = mapper.selectById(local.getId());
+            if (persisted != null && "SUPERSEDED".equals(persisted.getStatus())) {
+                if (!sameFlatSiblingScope(local, persisted) || !Objects.equals(local.getClientOrderId(), persisted.getClientOrderId())
+                    || persisted.getExchangeOrderId() != null || persisted.getExecutedQuantity() == null
+                    || persisted.getExecutedQuantity().signum() != 0) return false;
+                var dispatcher = requireLiveDispatcher();
+                if (dispatcher.activeProtectionTicket(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CREATE") != null) return false;
+                String cancel = dispatcher.activeProtectionTicket(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CANCEL");
+                if (cancel != null && !recoverSupersededProtectionCancel(
+                    dispatcher.activeDispatchByKey(credentialId, local.getSymbol(), cancel), persisted, credential)) return false;
+                markTerminalTargetReference(credentialId, persisted);
+                return true;
+            }
+            if ("SUPERSEDED".equals(local.getStatus())) return false;
+        }
         boolean exchangeBacked = !"PAPER".equals(runMode);
         if (!exchangeBacked) {
             gateway.cancelProtectionOrder(new ExchangeGateway.CancelProtectionOrderRequest(credential, local.getExchangeOrderId(), local.getClientOrderId(), false));
@@ -1337,12 +1487,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             return true;
         }
         var dispatcher = requireLiveDispatcher();
-        // Never resend a cancel when this precise algo order has an unresolved
-        // dispatch ticket. First query and reconcile the exchange terminal fact.
+        // Recover the same ticket and exact order. Only a verified unfilled working
+        // order and an UNKNOWN (not DISPATCHING) ticket permit retrying its cancellation.
         String unresolved = dispatcher.activeProtectionTicket(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CANCEL");
         if (unresolved != null) {
             try {
-                Long terminalAlgoId = persistVerifiedCancelledProtection(credentialId, local, credential, allowedTerminalStatuses, requireUnfilled);
+                Long terminalAlgoId = persistVerifiedCancelledProtection(credentialId, local, credential, allowedTerminalStatuses, requireUnfilled, unresolved);
                 if (terminalAlgoId == null) {
                     log.warn("未知保护撤单尚无可释放派发票据的精确终态事实: accountId={}, symbol={}, clientAlgoId={}, runMode={}", credentialId, local.getSymbol(),
                         local.getClientOrderId(), credential.runMode());
@@ -1358,12 +1508,19 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         }
         final LiveOrderDispatcher.Ticket ticket;
         try {
-            ticket = dispatcher.begin(credentialId, local.getSymbol(), "PROT_CANCEL:" + local.getId() + ":" + UUID.randomUUID(), "PROTECT_CANCEL", local.getClientOrderId(), null,
-                null);
+            String dispatchKey = "PROT_CANCEL:" + local.getId() + ":" + UUID.randomUUID();
+            var scoped = "LIVE".equalsIgnoreCase(credential.runMode())
+                ? dispatcher.beginHedgeProtection(credentialId, local.getSymbol(), dispatchKey, "PROTECT_CANCEL",
+                    local.getClientOrderId(), local.getPositionId(), local.getPositionCycleKey(), local.getPositionSide())
+                : null;
+            ticket = scoped != null ? scoped : dispatcher.begin(credentialId, local.getSymbol(), dispatchKey, "PROTECT_CANCEL", local.getClientOrderId(), null, null);
         } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
             // Recover the ticket that owns this account-symbol slot, not the new cancel request.
             // The exchange request for the new cancel has not been sent.
             int recovered = recoverUnresolvedProtectionCancels(credentialId, local.getSymbol());
+            if (recovered == 0 && "TESTNET".equals(runMode) && recoverFlatSiblingWhileCreateUnknown(credentialId, local, credential)) {
+                return true;
+            }
             log.warn("保护撤单被账户交易对派发门禁阻止，未发送 Binance 请求: accountId={}, symbol={}, clientAlgoId={}, runMode={}", credentialId, local.getSymbol(),
                 local.getClientOrderId(), credential.runMode());
             if (recovered > 0) {
@@ -1375,6 +1532,15 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         try {
             try {
                 gateway.cancelProtectionOrder(new ExchangeGateway.CancelProtectionOrderRequest(credential, local.getExchangeOrderId(), local.getClientOrderId(), true));
+            } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException
+                     | org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException notSent) {
+                // Scheduler rejected before chain.proceed(): no cancel was sent. Keep the
+                // old order and its target reference; only release this new dispatch ticket.
+                dispatcher.notSent(ticket);
+                finished = true;
+                log.info("保护撤单请求明确未发送，保留旧保护单并等待重试 accountId={} symbol={} clientAlgoId={}",
+                    credentialId, local.getSymbol(), local.getClientOrderId());
+                return false;
             } catch (RuntimeException ex) {
                 // A cancel can race with a fill: the exact Binance snapshot decides,
                 // not the transport exception or absence from an open-order list.
@@ -1415,6 +1581,14 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
 
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
                                                      ExchangeGateway.ProtectionOrderSnapshot actual) {
+        return persistVerifiedTriggeredProtection(credentialId, local, credential, actual,
+            () -> gateway.queryOrder(credential, local.getSymbol(), actual.actualOrderId(), null));
+    }
+
+    /** Reuse an exact child read only within the same terminal Algo verification, never across cycles or calls. */
+    private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
+                                                     ExchangeGateway.ProtectionOrderSnapshot actual,
+                                                     java.util.function.Supplier<ExchangeGateway.OrderSnapshot> childReader) {
         if (actual == null || !"FINISHED".equalsIgnoreCase(actual.status()) || actual.algoId() == null || actual.algoId() <= 0
             || actual.actualOrderId() == null || actual.actualOrderId() <= 0
             || !Objects.equals(local.getClientOrderId(), actual.clientAlgoId())
@@ -1442,7 +1616,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 + "; algoCreateTime=" + actual.createTime());
         }
 
-        ExchangeGateway.OrderSnapshot child = gateway.queryOrder(credential, local.getSymbol(), actual.actualOrderId(), null);
+        ExchangeGateway.OrderSnapshot child = childReader.get();
         BigDecimal childExecuted = child == null ? null : child.executedQuantity();
         BigDecimal childOriginal = child == null ? null : child.originalQuantity();
         String childStatus = child == null ? null : child.status();
@@ -1668,6 +1842,142 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         return "LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide);
     }
 
+    private void recoverObsoleteCancelBlockingProtection(Long credentialId, String symbol, ExchangeGateway.Credential credential) {
+        try {
+            var active = requireLiveDispatcher().activeDispatch(credentialId, symbol);
+            if (active == null || !"PROTECT_CANCEL".equals(active.operationType()) || !"UNKNOWN".equals(active.dispatchStatus())) return;
+            var old = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getSymbol, symbol)
+                .eq(QuantProtectionOrder::getClientOrderId, active.clientOrderId()).last("LIMIT 1"));
+            if (old != null && "SUPERSEDED".equals(old.getStatus())) recoverSupersededProtectionCancel(active, old, credential);
+        } catch (RuntimeException failure) {
+            log.debug("已终结旧保护的重复撤单仍待核验，保留派发门禁 accountId={} symbol={}", credentialId, symbol, failure);
+        }
+    }
+
+    private boolean recoverSupersededProtectionCancel(LiveOrderDispatcher.ActiveDispatch active, QuantProtectionOrder old,
+                                                      ExchangeGateway.Credential credential) {
+        if (active == null || old == null || !"TESTNET".equals(credential.runMode()) || !"PROTECT_CANCEL".equals(active.operationType())
+            || !"UNKNOWN".equals(active.dispatchStatus()) || active.exchangeOrderId() != null
+            || !"SUPERSEDED".equals(old.getStatus()) || old.getExchangeOrderId() != null
+            || old.getExecutedQuantity() == null || old.getExecutedQuantity().signum() != 0
+            || old.getPositionCycleKey() == null || old.getPositionCycleKey().isBlank()
+            || !Objects.equals(active.credentialId(), old.getCredentialId()) || !Objects.equals(active.symbol(), old.getSymbol())
+            || !Objects.equals(active.clientOrderId(), old.getClientOrderId())) return false;
+        try {
+            gateway.queryProtectionOrder(credential, null, old.getClientOrderId(), old.getSymbol(), old.getCreatedAtEpochMillis());
+            return false;
+        } catch (org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException absent) {
+            // An old terminal intent still needs exact complete absence proof before retiring its redundant cancel ticket.
+        }
+        var open = gateway.queryProtectionOrders(credential, old.getSymbol());
+        if (open == null || open.stream().anyMatch(remote -> remote == null || !Objects.equals(old.getSymbol(), remote.symbol())
+            || remote.clientAlgoId() == null || remote.clientAlgoId().isBlank()
+            || Objects.equals(remote.clientAlgoId(), old.getClientOrderId()))) return false;
+        boolean recovered = requireLiveDispatcher().supersedeObsoleteProtectionCancel(active.credentialId(), active.symbol(),
+            active.dispatchKey(), active.clientOrderId());
+        if (recovered) log.info("已终结保护意图的重复撤单票据已按精确缺失事实终结，未宣称交易所撤单成功 accountId={} symbol={} clientAlgoId={}",
+            active.credentialId(), active.symbol(), active.clientOrderId());
+        return recovered;
+    }
+
+    /**
+     * Narrow TESTNET recovery for a closed cycle: the unknown create owns the symbol slot,
+     * yet a known old sibling must be removed before that create can be superseded.
+     * Keep the original durable slot throughout. Repeating an exact cancel is idempotent;
+     * no new trade or create is admitted and no absent history is treated as a cancel.
+     */
+    private boolean recoverFlatSiblingWhileCreateUnknown(Long credentialId, QuantProtectionOrder sibling,
+                                                         ExchangeGateway.Credential credential) {
+        if (sibling == null || sibling.getId() == null || sibling.getPositionId() == null
+            || sibling.getPositionCycleKey() == null || sibling.getPositionCycleKey().isBlank()
+            || sibling.getExchangeOrderId() == null || sibling.getExchangeOrderId() <= 0
+            || sibling.getExecutedQuantity() == null || sibling.getExecutedQuantity().signum() != 0
+            || !Set.of("WORKING", "NEW", "ACCEPTED", "CANCEL_FAILED").contains(Objects.toString(sibling.getStatus(), ""))
+            || !Objects.equals(credentialId, sibling.getCredentialId()) || !"TESTNET".equals(credential.runMode())) return false;
+        var dispatcher = requireLiveDispatcher();
+        var active = dispatcher.activeDispatch(credentialId, sibling.getSymbol());
+        if (active == null || !"PROTECT_CREATE".equals(active.operationType()) || !"UNKNOWN".equals(active.dispatchStatus())
+            || active.dispatchKey() == null || active.clientOrderId() == null || active.exchangeOrderId() != null
+            || Objects.equals(active.clientOrderId(), sibling.getClientOrderId())
+            || !Objects.equals(credentialId, active.credentialId()) || !Objects.equals(sibling.getSymbol(), active.symbol())) return false;
+        try {
+            var unresolved = dispatcher.activeProtectionDispatches(credentialId, sibling.getSymbol());
+            if (unresolved == null || unresolved.size() != 1 || !active.equals(unresolved.getFirst())) return false;
+            var create = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                .eq(QuantProtectionOrder::getSymbol, sibling.getSymbol())
+                .eq(QuantProtectionOrder::getClientOrderId, active.clientOrderId()).last("LIMIT 1"));
+            if (!sameFlatSiblingScope(sibling, create) || !Objects.equals(active.clientOrderId(), create.getClientOrderId())
+                || !"UNKNOWN".equals(create.getStatus()) || create.getExchangeOrderId() != null
+                || create.getExecutedQuantity() == null || create.getExecutedQuantity().signum() != 0
+                || !flatLocalSiblingPosition(sibling)) return false;
+            try {
+                gateway.queryProtectionOrder(credential, null, create.getClientOrderId(), create.getSymbol(), create.getCreatedAtEpochMillis());
+                // Only the adapter's explicit complete absence proof qualifies; null is not proof.
+                return false;
+            } catch (org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException absent) {
+                // Exact query plus complete history proved the original client identity absent.
+            }
+            var exchangePositions = gateway.queryPositions(credential, sibling.getSymbol());
+            var exchangeOrders = gateway.queryOrders(credential, sibling.getSymbol());
+            var exchangeProtections = gateway.queryProtectionOrders(credential, sibling.getSymbol());
+            if (exchangePositions == null || !exchangePositions.isEmpty()
+                || exchangeOrders == null || !exchangeOrders.isEmpty() || exchangeProtections == null) return false;
+            var cycleOrders = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId, sibling.getPositionId())
+                .eq(QuantProtectionOrder::getPositionCycleKey, sibling.getPositionCycleKey()));
+            if (cycleOrders == null || exchangeProtections.stream().anyMatch(remote -> cycleOrders.stream()
+                .noneMatch(known -> sameFlatSiblingScope(sibling, known) && known.getExchangeOrderId() != null
+                    && matchesProtectionIdentity(known, remote)))) return false;
+            var exact = gateway.queryProtectionOrder(credential, sibling.getExchangeOrderId(), sibling.getClientOrderId(),
+                sibling.getSymbol(), sibling.getCreatedAtEpochMillis());
+            if (!matchesProtectionIdentity(sibling, exact)) return false;
+            if (isExactUnfilledWorkingProtection(sibling, exact)) {
+                if (exact.actualOrderId() != null && exact.actualOrderId() > 0
+                    || exchangeProtections.stream().noneMatch(remote -> matchesProtectionIdentity(sibling, remote))
+                    || !flatLocalSiblingPosition(sibling) || !active.equals(dispatcher.activeDispatch(credentialId, sibling.getSymbol()))) return false;
+                checkTargetLease();
+                try {
+                    gateway.cancelProtectionOrder(new ExchangeGateway.CancelProtectionOrderRequest(credential,
+                        sibling.getExchangeOrderId(), sibling.getClientOrderId(), true));
+                } catch (RuntimeException pending) {
+                    // Retain the create slot, verify the same cancellation rather than treating timeout as success.
+                    log.debug("空仓同周期旧保护撤单仍待精确核验 clientAlgoId={}", sibling.getClientOrderId(), pending);
+                }
+            } else if (!Set.of("CANCELED", "EXPIRED", "REJECTED").contains(Objects.toString(exact.status(), ""))) {
+                return false;
+            }
+            Long terminal = persistVerifiedCancelledProtection(credentialId, sibling, credential, Set.of("CANCELED", "EXPIRED", "REJECTED"), true);
+            if (terminal == null || !Set.of("CANCELED", "EXPIRED", "REJECTED").contains(sibling.getStatus())) return false;
+            // Do not release the slot here: use the existing independent flat-and-idle proof.
+            if (active.equals(dispatcher.activeDispatch(credentialId, sibling.getSymbol()))) recoverProtectionCreate(active);
+            log.info("空仓同周期旧保护已精确核实撤销，未知创建票据按原流程核验 accountId={} symbol={} clientAlgoId={}",
+                credentialId, sibling.getSymbol(), sibling.getClientOrderId());
+            return true;
+        } catch (RuntimeException pending) {
+            log.debug("空仓同周期保护清理仍待核验，保留原派发门禁 accountId={} symbol={}", credentialId, sibling.getSymbol(), pending);
+            return false;
+        }
+    }
+
+    private boolean flatLocalSiblingPosition(QuantProtectionOrder sibling) {
+        var position = positionMapper == null ? null : positionMapper.selectById(sibling.getPositionId());
+        return position != null && Objects.equals(position.getId(), sibling.getPositionId())
+            && Objects.equals(position.getCredentialId(), sibling.getCredentialId())
+            && Objects.equals(position.getSymbol(), sibling.getSymbol())
+            && Objects.equals(position.getPositionSide(), sibling.getPositionSide())
+            && position.getQuantity() != null && position.getQuantity().signum() == 0;
+    }
+
+    private static boolean sameFlatSiblingScope(QuantProtectionOrder sibling, QuantProtectionOrder other) {
+        return other != null && Objects.equals(sibling.getCredentialId(), other.getCredentialId())
+            && Objects.equals(sibling.getPositionId(), other.getPositionId())
+            && Objects.equals(sibling.getPositionCycleKey(), other.getPositionCycleKey())
+            && Objects.equals(sibling.getSymbol(), other.getSymbol())
+            && Objects.equals(sibling.getPositionSide(), other.getPositionSide());
+    }
+
     private static boolean matchesProtectionIdentity(QuantProtectionOrder local, ExchangeGateway.ProtectionOrderSnapshot actual) {
         if (local == null || actual == null || local.getPositionSide() == null) {
             return false;
@@ -1698,7 +2008,30 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
 
     private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential, Set<String> allowedStatuses,
                                                     boolean requireUnfilled) {
+        return persistVerifiedCancelledProtection(credentialId, local, credential, allowedStatuses, requireUnfilled, null);
+    }
+
+    private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
+            Set<String> allowedStatuses, boolean requireUnfilled, String unresolvedCancelKey) {
         var actual = readProtectionSnapshot(credential, local);
+        if (unresolvedCancelKey != null && isExactUnfilledWorkingProtection(local, actual)) {
+            // Same identity as recoverProtectionCancel; never cancel a different order
+            // or retry an in-flight dispatch. Require the target lease before retry.
+            var active = requireLiveDispatcher().activeDispatchByKey(credentialId, local.getSymbol(), unresolvedCancelKey);
+            if (active != null && "UNKNOWN".equals(active.dispatchStatus())
+                && "PROTECT_CANCEL".equals(active.operationType()) && Objects.equals(active.credentialId(), credentialId)
+                && Objects.equals(active.symbol(), local.getSymbol()) && Objects.equals(active.dispatchKey(), unresolvedCancelKey)
+                && Objects.equals(active.clientOrderId(), local.getClientOrderId())) {
+                checkTargetLease();
+                try {
+                    gateway.cancelProtectionOrder(new ExchangeGateway.CancelProtectionOrderRequest(credential, local.getExchangeOrderId(), local.getClientOrderId(), true));
+                } catch (RuntimeException retryFailure) {
+                    log.debug("精确保护撤单重试未获明确回执 accountId={} symbol={} clientAlgoId={}",
+                        credentialId, local.getSymbol(), local.getClientOrderId());
+                }
+                actual = readProtectionSnapshot(credential, local);
+            }
+        }
         if (actual == null) {
             log.warn("保护单终态查询没有返回精确记录，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}", credentialId, local.getSymbol(), local.getClientOrderId(),
                 credential.runMode());
@@ -1762,13 +2095,6 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
     }
 
     /**
-     * 确认实际订单字段，未知结果不得当作保护生效。
-     */
-    private boolean confirmOnExchange(Long credentialId, QuantProtectionOrder local) {
-        return confirmOnExchange(credentialId, local, true);
-    }
-
-    /**
      * 按订单 ID 或客户端 ID 精确查询保护单；未知结果不盲目重发。
      */
     private boolean confirmOnExchange(Long credentialId, QuantProtectionOrder local, boolean allowResubmit) {
@@ -1788,6 +2114,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             // 已取得交易所订单 ID，说明创建请求已被交易所受理；历史索引暂时查空不能证明订单不存在。
             // 此时必须等待后续精确核查，禁止把同一意图再次提交到交易所。
             boolean exchangeOrderAccepted = local.getExchangeOrderId() != null && local.getExchangeOrderId() > 0;
+            if ("FIRST_TP".equals(local.getProtectionType())) {
+                if (!hasUnresolvedFirstProfitDispatch(credentialId, local) && hasPersistedSingleFirstProfitTerminal(local)) {
+                    return false;
+                }
+                throw new ProtectionExecutionPendingException("首止盈精确查询未命中且缺少既有终态证据，禁止重新发送");
+            }
             definitelyAbsent = !exchangeOrderAccepted;
             if (definitelyAbsent && allowResubmit && ("PENDING".equals(local.getStatus()) || "UNKNOWN".equals(local.getStatus()) || "REJECTED".equals(local.getStatus()))) {
                 if (!"PAPER".equalsIgnoreCase(credential.runMode())
@@ -1973,10 +2305,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         List<QuantProtectionOrder> older =
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 positionId).eq(cycleKey != null, QuantProtectionOrder::getPositionCycleKey, cycleKey).eq(QuantProtectionOrder::getProtectionType, type).ne(QuantProtectionOrder::getId, keepId).in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
-        for (QuantProtectionOrder order : older) {
-            if (!cancelOne(credentialId, order, live)) {
-                throw new IllegalStateException("旧保护单仍需撤销对账");
-            }
+        if (!cancelKnownProtections(credentialId, older, live)) {
+            throw new IllegalStateException("旧保护单仍需撤销对账");
         }
         if (targetLease.get() != null) {
             targetLease.get().cleaned();
@@ -1996,6 +2326,20 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         ExchangeTradingRuleCache cache = tradingRuleCache;
         return cache == null ? gateway.queryTradingRule(credential, symbol)
             : cache.getForProtection(credential.runMode(), credential, symbol);
+    }
+
+    @Override
+    public BigDecimal executableFirstProfitFallbackQuantity(Long credentialId, QuantPosition position,
+        BigDecimal initialQuantity, BigDecimal accounted, BigDecimal left) {
+        if (!validPosition(position) || initialQuantity == null || initialQuantity.signum() <= 0
+            || accounted == null || accounted.signum() < 0 || left == null || left.signum() < 0) {
+            throw new IllegalArgumentException("Missing exact first-profit quantity facts");
+        }
+        if (left.signum() == 0) return BigDecimal.ZERO;
+        var marketRule = rule(credentialId, position.getSymbol());
+        var requested = QuantityNormalizer.quantity(initialQuantity.multiply(new BigDecimal("0.5")), marketRule, "MARKET")
+            .subtract(accounted).max(BigDecimal.ZERO).min(left);
+        return QuantityNormalizer.executablePartialCloseQuantity(requested, position.getQuantity(), marketRule);
     }
 
     /**
@@ -2133,17 +2477,20 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      * 条件单触发后，普通子订单也必须确认终态；不能仅凭算法订单 FINISHED 再发减仓。
      */
     private ExchangeGateway.ProtectionOrderSnapshot readProtectionSnapshot(ExchangeGateway.Credential credential, QuantProtectionOrder order) {
-        return readProtectionSnapshot(credential, order, null);
+        return readProtectionEvidence(credential, order, null).snapshot();
     }
 
-    private ExchangeGateway.ProtectionOrderSnapshot readProtectionSnapshot(ExchangeGateway.Credential credential, QuantProtectionOrder order, long[] queryTimes) {
+    private record ProtectionRead(ExchangeGateway.ProtectionOrderSnapshot algo, ExchangeGateway.OrderSnapshot child,
+                                  ExchangeGateway.ProtectionOrderSnapshot snapshot) {}
+
+    private ProtectionRead readProtectionEvidence(ExchangeGateway.Credential credential, QuantProtectionOrder order, long[] queryTimes) {
         long startedAt = System.nanoTime();
         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, order.getExchangeOrderId(), order.getClientOrderId(), order.getSymbol(), order.getCreatedAtEpochMillis());
         if (queryTimes != null) {
             queryTimes[0] += (System.nanoTime() - startedAt) / 1_000_000L;
         }
         if (actual == null || actual.actualOrderId() == null || actual.actualOrderId() <= 0) {
-            return actual;
+            return new ProtectionRead(actual, null, actual);
         }
         startedAt = System.nanoTime();
         ExchangeGateway.OrderSnapshot child = gateway.queryOrder(credential, order.getSymbol(), actual.actualOrderId(), null);
@@ -2157,9 +2504,9 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (child == null || child.executedQuantity() == null || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())) {
             throw new ProtectionExecutionPendingException();
         }
-        return new ExchangeGateway.ProtectionOrderSnapshot(actual.symbol(), actual.algoId(), actual.clientAlgoId(), "FINISHED", actual.side(), actual.positionSide(),
+        return new ProtectionRead(actual, child, new ExchangeGateway.ProtectionOrderSnapshot(actual.symbol(), actual.algoId(), actual.clientAlgoId(), "FINISHED", actual.side(), actual.positionSide(),
             actual.type(), actual.quantity(), actual.triggerPrice(), actual.updateTime(), child.executedQuantity(), actual.reduceOnly(), actual.closePosition(),
-            actual.actualOrderId(), child.averagePrice(), actual.createTime(), actual.triggerTime(), actual.workingType());
+            actual.actualOrderId(), child.averagePrice(), actual.createTime(), actual.triggerTime(), actual.workingType()));
     }
 
     /**
@@ -2169,7 +2516,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if ("PAPER".equalsIgnoreCase(credential.runMode())) {
             return localDirection;
         }
-        return gateway.queryPositionMode(credential).hedgeMode() ? localDirection : "BOTH";
+        return gateway.queryPositionModeForProtection(credential).hedgeMode() ? localDirection : "BOTH";
     }
 
     /**
@@ -2394,7 +2741,8 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         });
     }
 
-    private record FirstProfitFacts(BigDecimal executed, boolean working, Map<Long, ExchangeGateway.ProtectionOrderSnapshot> workingOrders) { }
+    private record FirstProfitFacts(BigDecimal executed, boolean working, Map<Long, ExchangeGateway.ProtectionOrderSnapshot> workingOrders,
+                                    long oldestExecutedTriggerMillis) { }
 
     private record FirstProfitQueryKey(Long credentialId, Long positionId, String positionCycleKey) { }
 
@@ -2445,37 +2793,34 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         boolean working = false;
         Map<Long, ExchangeGateway.ProtectionOrderSnapshot> workingOrders = new HashMap<>();
         for (QuantProtectionOrder order : orders) {
-            if ("MISSING".equals(order.getStatus())) {
-                total = total.add(order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity());
+            // MISSING is an unresolved historical marker, not a terminal execution fact.
+            if (recoverNeverSentIntent(credentialId, order)) {
                 continue;
             }
-            if (recoverNeverSentIntent(credentialId, order)
-                || Set.of("NOT_SENT", "REJECTED").contains(order.getStatus()) && order.getExchangeOrderId() == null
-                    && (order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() == 0)) {
+            if (Set.of("NOT_SENT", "REJECTED").contains(Objects.toString(order.getStatus(), ""))
+                && order.getExchangeOrderId() == null
+                && (order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() == 0)) {
+                if (hasUnresolvedFirstProfitDispatch(credentialId, order)) {
+                    throw new ProtectionExecutionPendingException("首止盈本地未发送记录与未决派发票据冲突，等待精确对账");
+                }
                 continue;
             }
             long[] queryTimes = new long[2];
             phaseStartedAt = System.nanoTime();
+            ProtectionRead evidence;
             ExchangeGateway.ProtectionOrderSnapshot actual;
             try {
-                actual = readProtectionSnapshot(credential, order, queryTimes);
+                evidence = readProtectionEvidence(credential, order, queryTimes);
+                actual = evidence.snapshot();
             } catch (org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException absent) {
-                String activeTicket = requireLiveDispatcher().activeProtectionTicket(
-                    credentialId, order.getSymbol(), order.getClientOrderId(), "PROTECT_CREATE");
-                if (activeTicket != null || (order.getExchangeOrderId() != null && order.getExchangeOrderId() > 0
-                    && "dual_hedge_slope".equals(mapper.ownerPlugin(order.getId())))) {
-                    throw new ProtectionExecutionPendingException("首止盈订单历史未命中，但原创建派发票据仍未决，保留原意图等待对账");
+                if (hasUnresolvedFirstProfitDispatch(credentialId, order) || !hasPersistedSingleFirstProfitTerminal(order)) {
+                    // An empty history lookup does not prove that an accepted or uncertain order never executed.
+                    throw new ProtectionExecutionPendingException("首止盈精确查询未命中且缺少既有终态证据，保留原意图等待对账");
                 }
-                BigDecimal executed = order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity();
-                order.setStatus("MISSING");
-                phaseStartedAt = System.nanoTime();
-                if (mapper.updateById(order) != 1) {
-                    throw new IllegalStateException("首止盈订单明确缺失，但本地状态更新失败，禁止重建目标");
-                }
-                dbUpdateMs += (System.nanoTime() - phaseStartedAt) / 1_000_000L;
+                // A previously persisted exact terminal fact remains valid even after history retention expires.
                 queriedOrderCount++;
-                total = total.add(executed);
-                if (targetLease.get() != null) {
+                total = total.add(order.getExecutedQuantity());
+                if (order.getExecutedQuantity().signum() == 0 && targetLease.get() != null) {
                     targetLease.get().terminal(order);
                 }
                 continue;
@@ -2504,8 +2849,18 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             }
             boolean active = Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status());
             if ("FINISHED".equals(actual.status()) && "dual_hedge_slope".equals(mapper.ownerPlugin(order.getId()))) {
-                // The hedge recovery requires the proved child and exchange trigger time, not just a FINISHED status.
-                persistVerifiedTriggeredProtection(credentialId, order, credential);
+                // A normalized snapshot can synthesize FINISHED and substitute the child's quantity.
+                // Only reuse the original independent terminal Algo and exact child facts, with all strict checks.
+                if (evidence.child() != null && "FINISHED".equalsIgnoreCase(evidence.algo().status())) {
+                    persistVerifiedTriggeredProtection(credentialId, order, credential, evidence.algo(), evidence::child);
+                    // Strict terminal persistence already wrote the same id, status and monotonic executed quantity.
+                    // Do not publish a second identical update from the synthesized snapshot.
+                    total = total.add(order.getExecutedQuantity());
+                    continue;
+                } else {
+                    // The raw Algo is not terminal yet: keep the original fresh verification.
+                    persistVerifiedTriggeredProtection(credentialId, order, credential);
+                }
             }
             if (!active && (!Set.of("FINISHED", "CANCELED", "EXPIRED", "REJECTED").contains(actual.status())
                 || actual.executedQuantity() == null && !"REJECTED".equals(actual.status()))) {
@@ -2516,6 +2871,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 workingOrders.put(order.getId(), actual);
             }
             BigDecimal executed = actual.executedQuantity() == null ? BigDecimal.ZERO : actual.executedQuantity();
+            order.setExchangeOrderId(actual.algoId());
             order.setExecutedQuantity(executed.max(order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity()));
             order.setStatus(active ? "WORKING" : actual.status());
             phaseStartedAt = System.nanoTime();
@@ -2531,7 +2887,31 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 credentialId, position.getSymbol(), position.getId(), orders.size(), queriedOrderCount, dbQueryMs, credentialMs,
                 algoQueryMs, childQueryMs, dbUpdateMs, totalMs, total, working);
         }
-        return new FirstProfitFacts(total, working, Map.copyOf(workingOrders));
+        // Missing or old trigger evidence must not suppress a real/persistent protection alarm.
+        long oldestTrigger = orders.stream().filter(o -> o.getExecutedQuantity() != null && o.getExecutedQuantity().signum() > 0)
+            .mapToLong(o -> o.getTriggerTimeEpochMillis() == null ? 0L : o.getTriggerTimeEpochMillis()).min().orElse(0L);
+        return new FirstProfitFacts(total, working, Map.copyOf(workingOrders), oldestTrigger);
+    }
+
+    private boolean hasUnresolvedFirstProfitDispatch(Long credentialId, QuantProtectionOrder order) {
+        var dispatcher = requireLiveDispatcher();
+        return dispatcher.activeProtectionTicket(credentialId, order.getSymbol(), order.getClientOrderId(), "PROTECT_CREATE") != null
+            || dispatcher.activeProtectionTicket(credentialId, order.getSymbol(), order.getClientOrderId(), "PROTECT_CANCEL") != null;
+    }
+
+    /** Only previously persisted, independent single-leg terminal facts may survive an absent history lookup. */
+    private boolean hasPersistedSingleFirstProfitTerminal(QuantProtectionOrder order) {
+        BigDecimal executed = order.getExecutedQuantity();
+        if (order.getId() == null || order.getExchangeOrderId() == null || order.getExchangeOrderId() <= 0
+            || executed == null || executed.signum() < 0 || order.getQuantity() == null || order.getQuantity().signum() <= 0
+            || executed.compareTo(order.getQuantity()) > 0 || "dual_hedge_slope".equals(mapper.ownerPlugin(order.getId()))) {
+            return false;
+        }
+        String status = Objects.toString(order.getStatus(), "");
+        // Historical FINISHED rows can lack final child quantity; never infer a partial/zero fill from them.
+        return Set.of("CANCELED", "EXPIRED").contains(status)
+            || "REJECTED".equals(status) && executed.signum() == 0
+            || "FINISHED".equals(status) && executed.compareTo(order.getQuantity()) == 0;
     }
 
     /**
@@ -2544,7 +2924,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 position.getId()).eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey()).in(QuantProtectionOrder::getProtectionType, "HARD_STOP",
                 "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").in(QuantProtectionOrder::getStatus, statuses));
-        return quiesceKnownProtections(credentialId, orders);
+        return cancelKnownProtections(credentialId, orders, true);
     }
 
     @Override
@@ -2563,7 +2943,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             .eq(QuantProtectionOrder::getPositionSide, positionSide)
             .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "DUAL_HEDGE_STEP_SL", "FIRST_TP")
             .in(QuantProtectionOrder::getStatus, statuses));
-        return quiesceKnownProtections(credentialId, orders);
+        return cancelKnownProtections(credentialId, orders, true);
     }
 
     @Override
@@ -2586,12 +2966,12 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (orders.isEmpty()) {
             return HedgeFirstProfitQuiescence.NONE;
         }
-        return quiesceKnownProtections(credentialId, orders) ? HedgeFirstProfitQuiescence.QUIESCED : HedgeFirstProfitQuiescence.PENDING;
+        return cancelKnownProtections(credentialId, orders, true) ? HedgeFirstProfitQuiescence.QUIESCED : HedgeFirstProfitQuiescence.PENDING;
     }
 
-    private boolean quiesceKnownProtections(Long credentialId, List<QuantProtectionOrder> orders) {
+    private boolean cancelKnownProtections(Long credentialId, List<QuantProtectionOrder> orders, boolean live) {
         for (QuantProtectionOrder order : orders) {
-            if (!cancelOne(credentialId, order, true)) {
+            if (!cancelOne(credentialId, order, live)) {
                 return false;
             }
         }
@@ -2636,6 +3016,15 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
      */
     @Override
     public boolean hasActiveProtectionOrdersForPositionSide(Long credentialId, String symbol, String positionSide) {
+        return hasActiveOrdersForPositionSide(credentialId, symbol, positionSide, false);
+    }
+
+    @Override
+    public boolean hasAnyActiveOrderForPositionSide(Long credentialId, String symbol, String positionSide) {
+        return hasActiveOrdersForPositionSide(credentialId, symbol, positionSide, true);
+    }
+
+    private boolean hasActiveOrdersForPositionSide(Long credentialId, String symbol, String positionSide, boolean includeOrdinary) {
         if (credentialId == null || symbol == null || symbol.isBlank() || positionSide == null || positionSide.isBlank()) {
             throw new IllegalArgumentException("保护单方向查询参数无效");
         }
@@ -2659,7 +3048,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
         if (legacyOrders == null) throw new IllegalStateException("交易所旧版条件委托查询结果不完整");
         for (ExchangeGateway.OrderSnapshot order : legacyOrders) {
             if (order == null || order.symbol() == null) throw new IllegalStateException("交易所旧版委托身份不完整");
-            if (!symbol.equalsIgnoreCase(order.symbol()) || !LEGACY_PROTECTION_ORDER_TYPES.contains(
+            if (!symbol.equalsIgnoreCase(order.symbol()) || !includeOrdinary && !LEGACY_PROTECTION_ORDER_TYPES.contains(
                 order.type() == null ? "" : order.type().toUpperCase(java.util.Locale.ROOT))) continue;
             if (order.positionSide() == null) throw new IllegalStateException("交易所旧版条件委托缺少持仓方向");
             String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
@@ -2688,12 +3077,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 positionId).eq(cycleKey != null, QuantProtectionOrder::getPositionCycleKey, cycleKey).in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP",
                 "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL").and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
-        for (QuantProtectionOrder order : orders) {
-            if (!cancelOne(credentialId, order, live)) {
-                return false;
-            }
-        }
-        return true;
+        return cancelKnownProtections(credentialId, orders, live);
     }
 
     /**
@@ -2710,12 +3094,7 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
                 .eq(QuantProtectionOrder::getSymbol, symbol)
                 .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "DUAL_HEDGE_STEP_SL")
                 .and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
-        for (QuantProtectionOrder order : orders) {
-            if (!cancelOne(credentialId, order, live)) {
-                return false;
-            }
-        }
-        return true;
+        return cancelKnownProtections(credentialId, orders, live);
     }
 
     /**
@@ -2991,6 +3370,10 @@ public class ProtectionOrderService implements StrategyProtectionCapability {
 
         protected ProtectionExecutionPendingException(String message) {
             super(message);
+        }
+
+        protected ProtectionExecutionPendingException(String message, long confirmedFirstProfitTriggerMillis) {
+            super(message, confirmedFirstProfitTriggerMillis);
         }
     }
 

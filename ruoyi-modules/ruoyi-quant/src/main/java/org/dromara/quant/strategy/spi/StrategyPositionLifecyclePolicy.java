@@ -26,6 +26,12 @@ public interface StrategyPositionLifecyclePolicy {
         return new LinkedHashMap<>(params);
     }
 
+    /** New cycles may freeze a strategy-specific stop loss from the configured binding/default. */
+    default Map<String, Object> snapshotPositionParams(Map<String, Object> params, BigDecimal bindingStopLossRatio,
+                                                       BigDecimal defaultStopLossRatio) {
+        return snapshotPositionParams(params);
+    }
+
     default Map<String, Object> legacyPositionParams(Map<String, Object> params) {
         return new LinkedHashMap<>(params);
     }

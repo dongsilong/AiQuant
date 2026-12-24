@@ -37,6 +37,8 @@ class TerminalPositionLadderMapperTest {
             s.execute("INSERT INTO quant_strategy VALUES (31,'dual_hedge_slope'),(32,'kline_slope_rate')");
             s.execute("INSERT INTO quant_strategy_instance VALUES (21,10,31),(22,10,32),(29,90,31)");
             s.execute("INSERT INTO quant_strategy_position_state VALUES (21,11,'cycle-now','OPEN','SHORT','SHORT',3,2,18.5,1.9,2,10,3,1),(22,12,'cycle-long','OPEN','SINGLE','LONG',3,2,0,2,2.2,10,0,0),(21,11,'old','CLOSED','SHORT','SHORT',3,2,99,1.9,2,10,8,8),(29,11,'foreign','OPEN','SHORT','SHORT',3,2,99,1.9,2,10,9,9)");
+            s.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN strategy_params_snapshot VARCHAR(500)");
+            s.execute("UPDATE quant_strategy_position_state SET strategy_params_snapshot='{\"_quantProtectionPolicyVersion\":4}' WHERE instance_id=22");
             s.execute("INSERT INTO quant_protection_target VALUES (11,10,'cycle-now','SHORT','DUAL_HEDGE_STEP_SL',42,2),(11,10,'old','SHORT','DUAL_HEDGE_STEP_SL',43,9),(12,10,'cycle-long','LONG','STEP_TP',NULL,0)");
             s.execute("INSERT INTO quant_protection_order VALUES (42,10,11,'BTCUSDT','SHORT','cycle-now','DUAL_HEDGE_STEP_SL',31,21,'WORKING',1.91,1),(43,10,11,'BTCUSDT','SHORT','old','DUAL_HEDGE_STEP_SL',31,21,'WORKING',9,9)");
         }
@@ -45,6 +47,7 @@ class TerminalPositionLadderMapperTest {
             var mapper = session.getMapper(TerminalPositionLadderMapper.class);
             var rows = mapper.selectActive(10L, List.of("BTCUSDT"));
             assertEquals(2, rows.size());
+            assertEquals("{\"_quantProtectionPolicyVersion\":4}", rows.stream().filter(row -> "LONG".equals(row.getDirection())).findFirst().orElseThrow().getStrategyParamsSnapshot());
             var shortLeg = rows.stream().filter(row -> "SHORT".equals(row.getDirection())).findFirst().orElseThrow();
             assertEquals("cycle-now", shortLeg.getCycleKey());
             assertEquals(3, shortLeg.getHighestStep());

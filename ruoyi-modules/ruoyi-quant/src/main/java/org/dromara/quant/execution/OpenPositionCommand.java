@@ -31,7 +31,18 @@ public record OpenPositionCommand(Long credentialId, Long strategyId, Long strat
                                   BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                   Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
                                   java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch,
-                                  ExecutionRuleSnapshot executionRuleSnapshot) {
+                                  ExecutionRuleSnapshot executionRuleSnapshot,
+                                  @com.fasterxml.jackson.annotation.JsonIgnore java.util.function.BooleanSupplier dispatchApproval) {
+    public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential,
+                               String symbol, String side, String type, BigDecimal quantity, BigDecimal price, String positionSide,
+                               String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule, Integer leverage,
+                               String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
+                               java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch,
+                               ExecutionRuleSnapshot executionRuleSnapshot) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide,
+            idempotencyKey, runMode, symbolRule, leverage, marginMode, safety, notional, validUntil, signalEventTime,
+            credentialRuntimeVersion, computeEpoch, executionRuleSnapshot, null);
+    }
     public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,

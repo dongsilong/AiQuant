@@ -45,6 +45,7 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
         String version = String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY));
         if ("2".equals(version)) return 2;
         if ("3".equals(version)) return 3;
+        if ("4".equals(version)) return 4;
         throw new IllegalStateException("不支持的持仓保护规则版本，保留已有保护并等待核实");
     }
 
@@ -114,13 +115,37 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
     /** 判断冻结快照是否启用统一保护规则；运行时不会直接信任客户端提供的版本标识。 */
     public static boolean unifiedProtection(Map<String, Object> params) {
         return params != null && ("2".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY)))
-            || "3".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY))));
+            || "3".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY))) || markPeakVersion(params));
     }
 
     /** V3 将交易所保护单触发价统一换算为 MARK_PRICE ROI 口径；V2 历史周期继续使用 CONTRACT_PRICE。 */
     public static boolean markPriceProtection(Map<String, Object> params) {
-        return params != null && "3".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY)));
+        return params != null && ("3".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY))) || markPeakVersion(params));
     }
+
+    private static boolean markPeakVersion(Map<String, Object> params) {
+        return params != null && "4".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY)));
+    }
+
+    @Override
+    public boolean usesMarkPricePeak(Map<String, Object> params) {
+        return usesMarkPricePeak() || markPeakVersion(params);
+    }
+
+    @Override
+    public BigDecimal positionPerformanceReturnRate(String direction, BigDecimal price, BigDecimal entryPrice,
+                                                     int leverage, Map<String, Object> params) {
+        if (!markPeakVersion(params)) return positionPerformanceReturnRate(direction, price, entryPrice, leverage);
+        return markLeveragedReturn(direction, price, entryPrice, leverage);
+    }
+
+    @Override
+    public int stepFromMarkPeak(BigDecimal peakPercent, Map<String, Object> params) {
+        return markPeakVersion(params)
+            ? rateStep(peakPercent == null ? null : peakPercent.movePointLeft(2), rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO))
+            : stepFromMarkPeak(peakPercent);
+    }
+
 
     /** 新周期硬止损比例与策略参数共用校验、默认值及历史别名。 */
     public static BigDecimal localStopLossRate(Map<String, Object> params) {
@@ -194,6 +219,12 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
     /**
      * 按 LONG/SHORT 方向计算价格收益率，并乘以杠杆得到策略使用的回报率。
      */
+    public static BigDecimal markLeveragedReturn(String direction, BigDecimal price, BigDecimal entryPrice, int leverage) {
+        if (price == null || price.signum() <= 0 || entryPrice == null || entryPrice.signum() <= 0) return null;
+        BigDecimal delta = "SHORT".equalsIgnoreCase(direction) ? entryPrice.subtract(price) : price.subtract(entryPrice);
+        return delta.multiply(BigDecimal.valueOf(Math.max(1, leverage))).divide(price, 16, RoundingMode.DOWN);
+    }
+
     public static BigDecimal leveragedReturn(String direction, BigDecimal currentPrice, BigDecimal entryPrice, int leverage) {
         BigDecimal delta = "SHORT".equalsIgnoreCase(direction) ? entryPrice.subtract(currentPrice) : currentPrice.subtract(entryPrice);
         return delta.divide(entryPrice, 12, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(Math.max(1, leverage)));
@@ -222,6 +253,11 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
             return Math.max(0, context == null ? 0 : context.highestStep());
         }
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
+        if (markPeakVersion(params)) {
+            BigDecimal mark = context.markPrice();
+            BigDecimal favorable = markLeveragedReturn(context.direction(), mark, context.entryPrice(), leverage(context));
+            return Math.max(Math.max(0, context.highestStep()), rateStep(favorable, step));
+        }
         BigDecimal favorable = maxFavorableReturn(context, params);
         if (!markPriceProtection(params)) {
             favorable = favorable.max(leveragedReturn(context.direction(), context.currentPrice(), context.entryPrice(), leverage(context)));
@@ -322,11 +358,11 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
         BigDecimal firstProfit = rate(params, "firstProfitTakingRate", "FirstProfitTakingRate", DEFAULT_FIRST_PROFIT_TAKING_RATE);
         BigDecimal firstClose = rate(params, "firstClosePositionRate", "FirstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
-        if (usesMarkPricePeak() && (context.markPrice() == null || context.markPrice().signum() <= 0)) {
+        if (usesMarkPricePeak(params) && (context.markPrice() == null || context.markPrice().signum() <= 0)) {
             return List.of();
         }
         BigDecimal currentReturn = positionPerformanceReturnRate(context.direction(),
-            usesMarkPricePeak() ? context.markPrice() : context.currentPrice(), context.entryPrice(), leverage(context));
+            usesMarkPricePeak(params) ? context.markPrice() : context.currentPrice(), context.entryPrice(), leverage(context), params);
 
         if (currentReturn.compareTo(localStop.negate()) <= 0) {
             return List.of(new ExitSignal(EXIT_LOCAL_STOP, BigDecimal.ONE, "本地兜底止损触发，止损阈值=-" + percent(localStop) + "，触发时回报率=" + percent(currentReturn), false, PROTECTION_LOCAL_STOP,
@@ -334,7 +370,7 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
         }
         int stepIndex = reachedProtectionStep(context, params);
         if (stepIndex > 0) {
-            String peak = usesMarkPricePeak() ? "第" + stepIndex + "阶" : "阶梯实际最高回报率=" + percent(maxFavorableReturn(context, params));
+            String peak = usesMarkPricePeak(params) ? "第" + stepIndex + "阶" : "阶梯实际最高回报率=" + percent(maxFavorableReturn(context, params));
             BigDecimal locked = step.multiply(BigDecimal.valueOf(Math.max(0, stepIndex - 1L)));
             if (currentReturn.compareTo(locked) <= 0) {
                 return List.of(new ExitSignal(EXIT_STEP_TP, BigDecimal.ONE, "阶梯追踪止盈触发，" + peak + "，触发时回报率=" + percent(currentReturn) + "，回撤保护比例=" + percent(locked), false, PROTECTION_STEP_TP,
@@ -373,7 +409,7 @@ public abstract class StepProtectionStrategy implements StrategyPlugin, Strategy
         }
         int stepIndex = reachedProtectionStep(context, params);
         if (stepIndex > 0) {
-            String peak = usesMarkPricePeak() ? "" : "，最高回报率=" + percent(maxFavorableReturn(context, params));
+            String peak = usesMarkPricePeak(params) ? "" : "，最高回报率=" + percent(maxFavorableReturn(context, params));
             BigDecimal locked = step.multiply(BigDecimal.valueOf(Math.max(0, stepIndex - 1L)));
             result.add(new ProtectionSignal(PROTECTION_STEP_TP, "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, protectionPrice(context.entryPrice(),
                 context.direction(), locked, leverage, params), "Binance 阶梯追踪止盈，第" + stepIndex + "阶" + peak + "，锁定回报率=" + percent(locked), stepIndex));

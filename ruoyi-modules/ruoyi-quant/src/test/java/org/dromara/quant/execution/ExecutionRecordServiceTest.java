@@ -17,6 +17,20 @@ class ExecutionRecordServiceTest {
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
 
     @Test
+    void reservedHedgeClosePersistsExactTriggerFactsWithoutChangingReservationIdentity() {
+        var fact = new org.dromara.quant.runtime.telemetry.CloseTriggerFacts(5L, "cycle-1", new java.math.BigDecimal("98"),
+            1798040000000L, 10, new java.math.BigDecimal("-0.2040816327"), "PRECHECK_MARK");
+        when(mapper.insert(any(QuantExecutionRecord.class))).thenReturn(1);
+        var r = service.tryCreateReservedHedgeClose(2L, 4L, 3L, "JCTUSDT", java.math.BigDecimal.ONE, "key", "client", 5L, "cycle-1", fact);
+        assertEquals("RESERVED", r.getExecutionStatus()); assertEquals(fact.returnRate(), r.getCloseTriggerReturnRate());
+        assertEquals(fact.markPrice(), r.getCloseTriggerMarkPrice()); assertEquals(fact.markAtEpochMs(), r.getCloseTriggerAtEpochMs());
+        assertEquals(fact.leverage(), r.getCloseTriggerLeverage()); assertEquals(fact.source(), r.getCloseTriggerSource());
+        assertNull(r.getExchangeOrderId());
+        var wrong = service.tryCreateReservedHedgeClose(2L, 4L, 3L, "JCTUSDT", java.math.BigDecimal.ONE, "key2", "client2", 5L, "cycle-2", fact);
+        assertEquals("RESERVED", wrong.getExecutionStatus()); assertNull(wrong.getCloseTriggerReturnRate());
+    }
+
+    @Test
     void findsUnresolvedExecutionIntentsForTheRequestedStrategyInstance() {
         var expected = java.util.List.of(closeRecord());
         when(mapper.findUnresolvedByStrategyInstance(3L)).thenReturn(expected);
@@ -274,6 +288,45 @@ class ExecutionRecordServiceTest {
         record.setTargetQuantity(new java.math.BigDecimal("0.25"));
         record.setExecutionStatus("RESERVED");
         return record;
+    }
+
+    @Test
+    void releaseOnlyTheExactStillOwnedUnsentCloseClaim() {
+        var r = reservedCloseRecord();
+        r.setClaimToken("claim-a");
+        r.setClaimUntil(LocalDateTime.now(java.time.ZoneOffset.UTC).plusMinutes(2));
+        when(mapper.releaseReservedManualCloseClaim(eq(1L), eq(2L), eq(4L), eq(3L), eq("JCTUSDT"),
+            eq(5L), eq("cycle-1"), eq(new java.math.BigDecimal("0.25")), eq("key"), eq("client"), eq("claim-a"), any()))
+            .thenReturn(0, 1);
+        assertFalse(service.releaseReservedManualCloseClaim(r, "stale-token"));
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        assertEquals("claim-a", r.getClaimToken());
+        assertTrue(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        assertEquals("RESERVED", r.getExecutionStatus());
+        assertNull(r.getClaimToken()); assertNull(r.getClaimUntil());
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"PENDING", "UNKNOWN", "CONFIRMED", "FAILED"})
+    void cannotReleasePotentiallySentOrTerminalClose(String status) {
+        var r = reservedCloseRecord(); r.setExecutionStatus(status);
+        r.setClaimToken("claim-a"); r.setClaimUntil(LocalDateTime.now(java.time.ZoneOffset.UTC).plusMinutes(2));
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void cannotReleaseWithExchangeEvidenceOrExpiredClaim() {
+        var r = reservedCloseRecord(); r.setClaimToken("claim-a");
+        r.setClaimUntil(LocalDateTime.now(java.time.ZoneOffset.UTC).plusMinutes(2));
+        r.setExchangeOrderId(99L);
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        r.setExchangeOrderId(null); r.setExchangeOrderStatus("NEW");
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        r.setExchangeOrderStatus(null); r.setClaimUntil(LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(1));
+        assertFalse(service.releaseReservedManualCloseClaim(r, "claim-a"));
+        verifyNoInteractions(mapper);
     }
 
     @Test

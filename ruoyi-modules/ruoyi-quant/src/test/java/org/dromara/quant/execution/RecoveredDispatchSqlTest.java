@@ -32,7 +32,7 @@ class RecoveredDispatchSqlTest {
         db.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT, symbol VARCHAR(32),
-              active_dispatch_key VARCHAR(160), updated_at TIMESTAMP)
+              active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8), updated_at TIMESTAMP)
             """);
         db.execute("""
             CREATE TABLE quant_order_dispatch_ticket (
@@ -48,7 +48,7 @@ class RecoveredDispatchSqlTest {
               (4,11,'SOLUSDT','key4','cid4',57,'OPEN','UNKNOWN')
             """);
         db.update("""
-            INSERT INTO quant_live_dispatch_guard VALUES
+            INSERT INTO quant_live_dispatch_guard(credential_id,symbol,active_dispatch_key,updated_at) VALUES
               (11,'BTCUSDT','key1',CURRENT_TIMESTAMP),
               (11,'ETHUSDT','other-key',CURRENT_TIMESTAMP),
               (12,'BTCUSDT','key3',CURRENT_TIMESTAMP),

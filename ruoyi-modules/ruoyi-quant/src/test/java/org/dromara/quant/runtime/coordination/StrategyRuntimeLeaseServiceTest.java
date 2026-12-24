@@ -66,6 +66,26 @@ class StrategyRuntimeLeaseServiceTest {
     }
 
     @Test
+    void rejectedStartupReleasesOnlyItsOwnTradeEpoch() throws Exception {
+        var mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        var valid = new StrategyRuntimeLeaseService.LeaseSnapshot(17L, System.nanoTime() + 1_000_000_000L);
+        when(mapper.releaseUnstartedTrade(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(17L))).thenReturn(1);
+        assertTrue(service.releaseUnstartedTrade(1L, 2L, "btcusdt", valid));
+        assertFalse(service.releaseUnstartedTrade(1L, 2L, "BTCUSDT",
+            new StrategyRuntimeLeaseService.LeaseSnapshot(16L, System.nanoTime() - 1L)));
+        verify(mapper).releaseUnstartedTrade(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(17L));
+        verify(mapper, never()).release(anyLong(), anyString(), anyString(), anyLong(), anyString());
+        try (var input = getClass().getResourceAsStream("/mapper/quant/StrategyRuntimeLeaseMapper.xml")) {
+            String xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            String sql = xml.substring(xml.indexOf("<update id=\"releaseUnstartedTrade\""), xml.indexOf("<update id=\"release\""));
+            assertTrue(sql.contains("instance_id=#{instanceId}"));
+            assertTrue(sql.contains("owner_token=#{ownerToken} AND lease_epoch=#{epoch}"));
+            assertTrue(sql.contains("lease_type='TRADE' AND scope_strategy_id=0"));
+        }
+    }
+
+    @Test
     void databaseErrorFailsClosed() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         doThrow(new IllegalStateException("database timeout")).when(mapper).ensureRow(anyLong(), anyLong(), anyString(),

@@ -33,6 +33,7 @@ import org.dromara.quant.runtime.lifecycle.StrategySymbolRuntimeToggleService;
 import org.dromara.quant.runtime.market.StrategyEntryMarketDataService;
 import org.dromara.quant.runtime.market.StrategyRuntimeContextService;
 import org.dromara.quant.runtime.market.StrategyRuntimeDecisionService;
+import org.dromara.quant.runtime.market.StrategyCrossoverHistoryRecoveryService;
 import org.dromara.quant.runtime.position.StrategyRuntimePositionService;
 import org.dromara.quant.runtime.protection.StrategyRuntimeProtectionService;
 import org.dromara.quant.runtime.recovery.StrategyClosedProtectionCleanupRecoveryService;
@@ -73,6 +74,7 @@ public class StrategyRuntimeService {
     private final StrategyRuntimeExecutionRecoveryService recoveryService;
     private final StrategyRuntimeProtectionService protectionService;
     private final StrategyRuntimeDecisionService decisionService;
+    private final StrategyCrossoverHistoryRecoveryService crossoverHistoryRecovery;
     private final StrategyRuntimeExecutionService executionServiceCoordinator;
     private final StrategyRuntimePositionService positionService;
     private final StrategyRuntimeContextService contextService;
@@ -306,10 +308,14 @@ public class StrategyRuntimeService {
         // 停止开仓不等于停止已有持仓的保护，重启后仍恢复未平仓实例。
         Set<Long> discovered = new HashSet<>();
         instances.forEach(instance -> discovered.add(instance.getId()));
-        appendDiscoveredInstances(instances, discovered,
-            stateService.findUnclosed().stream().map(QuantStrategyPositionState::getInstanceId).toList(), true);
         // 独立策略使用自己的持仓/执行事实，不一定在公共 PositionState 中留下记录。
-        appendDiscoveredInstances(instances, discovered, runtimeExtensionCoordinator.unresolvedInstanceIds(), false);
+        List<Long> positionOwners = stateService.findUnclosedInstanceIds();
+        Set<Long> unresolvedExtensions = runtimeExtensionCoordinator.unresolvedInstanceIds();
+        appendDiscoveredInstances(instances, discovered, positionOwners, unresolvedExtensions);
+        // Stable ordering: recovery/position owners must get the first opportunity to renew their lease.
+        Set<Long> managed = new HashSet<>(positionOwners);
+        managed.addAll(unresolvedExtensions);
+        instances.sort(java.util.Comparator.comparing(instance -> !managed.contains(instance.getId())));
         log.debug("策略运行时监督任务发现运行/持仓保护实例数量={}", instances.size());
         Set<Long> activeIds = new HashSet<>();
         for (QuantStrategyInstance instance : instances) {
@@ -326,6 +332,9 @@ public class StrategyRuntimeService {
                 log.warn("账户持仓快照已被更新事件覆盖，等待只读重试 instanceId={} credentialId={} message={}",
                     instance.getId(), instance.getCredentialId(), ex.getMessage());
             } catch (RuntimeException ex) {
+                if (retainOwnedProtectionAfterSupervisionFailure(instance.getId())) {
+                    activeIds.add(instance.getId());
+                }
                 positionService.recordError(instance, ex);
             }
         }
@@ -342,9 +351,47 @@ public class StrategyRuntimeService {
         recoverClosedProtectionCleanup();
     }
 
+    /** Keep only previously owned protection/recovery alive after a failed configuration read. */
+    private boolean retainOwnedProtectionAfterSupervisionFailure(Long instanceId) {
+        ActiveRuntime runtime = activeRuntimes.get(instanceId);
+        if (runtime == null) return false;
+        QuantCredential credential;
+        String symbol;
+        StrategyRuntimeLeaseService.LeaseSnapshot snapshot;
+        synchronized (runtime) {
+            if (runtime.isClosed() || runtime.position == null && !hasPositionManagementFacts(runtime.state)) {
+                return false;
+            }
+            credential = runtime.credential;
+            symbol = runtime.symbol.getSymbol();
+            snapshot = runtime.leaseSnapshot();
+            runtime.enterProtectionOnlyMode();
+            runtime.blockEntrySetup();
+        }
+        if (snapshot == null || !snapshot.isValid()) return false;
+        try {
+            if (leaseService.requireCurrentEpoch(instanceId, credential.getId(), symbol,
+                credential.getCredentialRuntimeVersion()) != snapshot.epoch()) return false;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        synchronized (runtime) {
+            var current = runtime.leaseSnapshot();
+            return activeRuntimes.get(instanceId) == runtime && !runtime.isClosed()
+                && runtime.credential == credential && Objects.equals(symbol, runtime.symbol.getSymbol())
+                && current != null && current.isValid() && current.epoch() == snapshot.epoch()
+                && (runtime.position != null || hasPositionManagementFacts(runtime.state));
+        }
+    }
+
     private void appendDiscoveredInstances(List<QuantStrategyInstance> instances, Set<Long> discovered,
-                                           Collection<Long> instanceIds, boolean stoppedOnly) {
-        List<Long> newIds = instanceIds.stream().filter(discovered::add).toList();
+                                           Collection<Long> publicStateIds, Collection<Long> extensionIds) {
+        // Preserve the source priority even when the public-state row has a missing or
+        // non-STOPPED instance: its discovery must not be relaxed by the extension source.
+        List<Long> stoppedOnly = publicStateIds.stream().filter(discovered::add).toList();
+        List<Long> extensionOnly = extensionIds.stream().filter(discovered::add).toList();
+        List<Long> newIds = new ArrayList<>(stoppedOnly);
+        newIds.addAll(extensionOnly);
         if (newIds.isEmpty()) {
             return;
         }
@@ -352,10 +399,15 @@ public class StrategyRuntimeService {
         for (QuantStrategyInstance instance : instanceMapper.selectByIds(newIds)) {
             byId.put(instance.getId(), instance);
         }
-        // 保持两类恢复来源原有的优先顺序及状态条件，即使实例记录已缺失也保留发现事实。
-        for (Long instanceId : newIds) {
+        for (Long instanceId : stoppedOnly) {
             QuantStrategyInstance instance = byId.get(instanceId);
-            if (instance != null && (!stoppedOnly || "STOPPED".equals(instance.getStatus()))) {
+            if (instance != null && "STOPPED".equals(instance.getStatus())) {
+                instances.add(instance);
+            }
+        }
+        for (Long instanceId : extensionOnly) {
+            QuantStrategyInstance instance = byId.get(instanceId);
+            if (instance != null) {
                 instances.add(instance);
             }
         }
@@ -618,23 +670,48 @@ public class StrategyRuntimeService {
 
         ActiveRuntime current = activeRuntimes.get(instance.getId());
         if (current != null && current.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())) {
+            boolean configValid;
             synchronized (current) {
-                Map<String, Object> refreshed = mergedParams(strategy, strategySymbol);
-                current.plugin.validateConfig(refreshed);
-                validateProtectionRatios(strategy, strategySymbol);
-                current.instance = instance;
-                current.strategy = strategy;
-                current.strategySymbol = strategySymbol;
-                current.setRuntimeEnabled(!Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()));
-                current.credential = credential;
-                current.params = refreshed;
-                current.setProtectionOnly(protectionOnly);
+                Map<String, Object> refreshed = null;
+                try {
+                    refreshed = mergedParams(strategy, strategySymbol);
+                    current.plugin.validateConfig(refreshed);
+                    validateProtectionRatios(strategy, strategySymbol);
+                    configValid = true;
+                } catch (RuntimeException failure) {
+                    // Never replace the validated configuration used by an existing position.
+                    // This exception path cannot renew or rescue a runtime from another ownership generation.
+                    var previousLease = current.leaseSnapshot();
+                    boolean sameGeneration = "PAPER".equalsIgnoreCase(credential.getRunMode())
+                        || previousLease != null && leaseSnapshot.isValid()
+                            && previousLease.epoch() == leaseSnapshot.epoch();
+                    if (current.isClosed() || !sameGeneration
+                        || !Objects.equals(current.credential.getRunMode(), credential.getRunMode())
+                        || !Objects.equals(current.credential.getCredentialRuntimeVersion(), credential.getCredentialRuntimeVersion())
+                        || !hasOpenPosition) {
+                        throw failure;
+                    }
                     current.updateLeaseSnapshot(leaseSnapshot);
+                    current.enterProtectionOnlyMode();
+                    retainPositionManagementAfterEntryFailure(current, failure);
+                    configValid = false;
+                }
+                if (configValid) {
+                    current.instance = instance;
+                    current.strategy = strategy;
+                    current.strategySymbol = strategySymbol;
+                    current.setRuntimeEnabled(!Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()));
+                    current.credential = credential;
+                    current.params = refreshed;
+                    current.setProtectionOnly(protectionOnly);
+                    current.updateLeaseSnapshot(leaseSnapshot);
+                }
             }
-            if (configureEntryMaMarket(current)) {
+            if (configValid && configureEntryMaMarket(current)) {
                 prepareTrading(current);
             }
             resumeRecoveryIfNeeded(current);
+            scheduleCrossoverHistoryRecovery(current);
             return true;
         }
         if (current != null) {
@@ -647,7 +724,30 @@ public class StrategyRuntimeService {
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
         plugin.validateConfig(params);
         validateProtectionRatios(strategy, strategySymbol);
-        MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
+        var persistedState = stateService.findByInstance(instance.getId());
+        if (plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+            && cleanUnstartedAdmissionState(persistedState)) {
+            // A clean, flat instance cannot own a nonzero position of this symbol. Avoid warming
+            // history before rejecting that foreign position. The final position read below remains mandatory.
+            List<ExchangeGateway.PositionSnapshot> admissionSnapshots = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
+                reconciliationService.runtimePositionSnapshot(credential).stream()
+                    .filter(snapshot -> snapshot != null && symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())).toList();
+            if (positionService.loadPosition(credential, symbol.getSymbol(), ExchangeCredentialFactory.from(credential), admissionSnapshots) != null) {
+                releaseRejectedStartup(instance, credential, symbol, leaseSnapshot);
+                return false;
+            }
+        }
+        Map<String, Object> marketParams = params;
+        if (plugin instanceof RealtimeCrossoverPolicy policy && persistedState != null && persistedState.getOpenedAt() != null
+            && !"CLOSED".equals(persistedState.getStatus())) {
+            long intervalSeconds = "15m".equals(strategySymbol.getIntervalCode()) ? 900L : 3600L;
+            long elapsed = Math.max(0L, java.time.Duration.between(
+                persistedState.getOpenedAt().atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant(), java.time.Instant.now()).getSeconds());
+            long wanted = Math.min(1000L, policy.requiredCloses() + 2L + elapsed / intervalSeconds);
+            marketParams = new HashMap<>(params);
+            marketParams.put("historyLimit", Math.max(wanted, positiveInt(params.get("historyLimit"), 50)));
+        }
+        MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), marketParams,
             StrategyRuntimeContextService.referenceKlineLookbackBars(plugin, params),
             plugin instanceof RealtimeCrossoverPolicy policy ? policy : null);
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
@@ -659,14 +759,18 @@ public class StrategyRuntimeService {
         if (!"PAPER".equalsIgnoreCase(credential.getRunMode()) && runtime.protectionRule == null) {
             throw new IllegalStateException("交易规则未就绪，拒绝启动策略");
         }
-        runtime.state = stateService.findByInstance(instance.getId());
+        runtime.state = persistedState;
         List<ExchangeGateway.PositionSnapshot> startupPositionSnapshot = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
             reconciliationService.runtimePositionSnapshot(credential).stream()
                 .filter(snapshot -> snapshot != null && symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())).toList();
         runtime.position = positionService.loadPosition(credential, symbol.getSymbol(), ExchangeCredentialFactory.from(credential), startupPositionSnapshot);
         if (StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)) {
             if (!runtime.hasPendingAction()) {
-                log.info("交易对存在非本轮持仓，暂缓启动 instanceId={} symbol={}", instance.getId(), symbol.getSymbol());
+                if (cleanUnstartedAdmissionState(persistedState)) {
+                    releaseRejectedStartup(instance, credential, symbol, leaseSnapshot);
+                } else {
+                    log.info("交易对存在非本轮持仓，保留未决恢复租约 instanceId={} symbol={}", instance.getId(), symbol.getSymbol());
+                }
                 return false;
             }
             // 未确认的开仓只能由原订单的成交证据恢复归属。
@@ -678,7 +782,7 @@ public class StrategyRuntimeService {
             && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                 || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()))) {
             // protectionCleanupPending 是内存字段；从持久化状态重建，防止重启后丢失保护单清理重试。
-            runtime.protectionCleanupPending = true;
+            runtime.protection.setCleanupPending(true);
         }
         if (runtime.position != null && runtime.state == null) {
             runtime.state = positionService.recoverState(runtime);
@@ -705,11 +809,22 @@ public class StrategyRuntimeService {
                 }
                 if (runtime.position != null) {
                     protectionService.ensureHardStop(callbacks, runtime);
+                    decisionService.recordRecoveredCrossoverExit(runtime);
                 }
-                runtime.registerMarketSubscription(marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), event -> decisionService.onMarketEvent(callbacks, runtime,
-            event), ready -> {
-                runtime.decision.onMarketStreamReadinessChanged(ready);
-            }));
+                if (plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy) {
+                    // Both subscriptions share the same physical upstream. Only the independent
+                    // channel delivers MARK, so each sample is evaluated once, even during Kline recovery.
+                    runtime.registerMarketSubscription(marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(),
+                        strategySymbol.getIntervalCode(), event -> decisionService.onMarketEvent(callbacks, runtime, event),
+                        runtime.decision::onMarketStreamReadinessChanged, event -> !"MARK".equalsIgnoreCase(event.type())));
+                    runtime.registerProtectionMarkSubscription(marketStreamHub.subscribeProtectionMarks(credential.getRunMode(),
+                        symbol.getSymbol(), strategySymbol.getIntervalCode(),
+                        event -> decisionService.onProtectionMarkEvent(callbacks, runtime, event)));
+                } else {
+                    runtime.registerMarketSubscription(marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(),
+                        strategySymbol.getIntervalCode(), event -> decisionService.onMarketEvent(callbacks, runtime, event),
+                        runtime.decision::onMarketStreamReadinessChanged));
+                }
                 entryMarketConfigured = configureEntryMaMarket(runtime);
                 if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                     runtime.registerUserSubscription(userDataStreamHub.subscribe(credential, event -> {
@@ -736,6 +851,7 @@ public class StrategyRuntimeService {
             throw ex;
         }
         resumeRecoveryIfNeeded(runtime);
+        scheduleCrossoverHistoryRecovery(runtime);
         protectionService.warmEntryProtectionCleanupIfReady(callbacks, runtime);
         log.info("策略运行时已启动 instanceId={} strategy={} plugin={} symbol={} interval={} mode={} protectionOnly={}", instance.getId(), strategy.getStrategyName(),
                 strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getRunMode(), protectionOnly);
@@ -746,6 +862,16 @@ public class StrategyRuntimeService {
      * 对持久化的恢复阻断立即触发账户事实对账，不能只等待后续行情事件。
      * 空仓时恢复内存中的保护单清理重试标志；真正解除阻断仍须通过交易所核实。
      */
+    private void scheduleCrossoverHistoryRecovery(ActiveRuntime runtime) {
+        if (!(runtime.plugin instanceof RealtimeCrossoverPolicy)) return;
+        try {
+            crossoverHistoryRecovery.schedule(callbacks, runtime);
+        } catch (RuntimeException ex) {
+            // Historic MA repair cannot stop protection of an already-owned position.
+            log.warn("MA history recovery scheduling deferred instanceId={} errorType={}", runtime.instance.getId(), ex.getClass().getSimpleName());
+        }
+    }
+
     private void resumeRecoveryIfNeeded(ActiveRuntime runtime) {
         boolean recoveryNeeded;
         synchronized (runtime) {
@@ -753,15 +879,15 @@ public class StrategyRuntimeService {
                 return;
             }
             // Runtime 重建后从持久化来源恢复保护降级标志，确保保护同步成功时能够清除本来源门禁。
-            runtime.protectionDegraded = runtime.protectionDegraded
+            runtime.protection.setDegraded(runtime.protection.isDegraded()
                 || Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired())
-                || Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery());
+                || Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
             recoveryNeeded = runtime.hasPendingAction()
                 || Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                 || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                 || "PROTECTION_CLEANUP".equals(runtime.state.getStatus());
             if (recoveryNeeded && runtime.position == null && !runtime.hasPendingAction()) {
-                runtime.protectionCleanupPending = true;
+                runtime.protection.setCleanupPending(true);
             }
         }
         if (recoveryNeeded) {
@@ -787,6 +913,23 @@ public class StrategyRuntimeService {
             }
         }
         runtime.markEntrySetupReady();
+    }
+
+    private static boolean cleanUnstartedAdmissionState(QuantStrategyPositionState state) {
+        return state == null || "CLOSED".equals(state.getStatus())
+            && (state.getPositionQty() == null || state.getPositionQty().signum() == 0)
+            && state.getPendingAction() == null
+            && !Boolean.TRUE.equals(state.getRecoveryRequired()) && !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getOtherRecoveryRequired()) && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()) && !Boolean.TRUE.equals(state.getProtectionUnsafeRecovery());
+    }
+
+    private void releaseRejectedStartup(QuantStrategyInstance instance, QuantCredential credential, QuantSymbol symbol,
+                                        StrategyRuntimeLeaseService.LeaseSnapshot snapshot) {
+        boolean released = !activeRuntimes.containsKey(instance.getId())
+            && leaseService.releaseUnstartedTrade(instance.getId(), credential.getId(), symbol.getSymbol(), snapshot);
+        log.info("交易对存在非本轮持仓，暂缓启动 instanceId={} symbol={} unusedLeaseReleased={}",
+            instance.getId(), symbol.getSymbol(), released);
     }
 
     private static boolean hasPositionManagementFacts(QuantStrategyPositionState state) {
@@ -845,12 +988,21 @@ public class StrategyRuntimeService {
             minimumHistoryBars = policy.requiredCloses() + 1;
         }
         int limit = Math.max(minimumHistoryBars, positiveInt(params.get("historyLimit"), 50));
-        List<ExchangeGateway.Kline> history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit) : gateway.queryKlines(symbol, interval,
-            limit);
+        List<ExchangeGateway.Kline> history;
+        try {
+            history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit)
+                : gateway.queryKlines(symbol, interval, limit);
+        } catch (RuntimeException ex) {
+            if (policy == null) throw ex;
+            // No MA entries until enough exact closed bars arrive. Still initialize the runtime so
+            // existing owned positions retain the independent MARK protection and retry history.
+            log.warn("MA history temporarily unavailable symbol={} interval={} errorType={}", symbol, interval, ex.getClass().getSimpleName());
+            history = List.of();
+        }
         if (requireSlopeReference && (history == null || history.size() < referenceKlineLookbackBars + 1)) {
             throw new IllegalStateException("策略参考K线不足，等待历史预热: symbol=" + symbol + " interval=" + interval);
         }
-        history = history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
+        history = history == null ? List.of() : history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
         MarketRuntime runtime = MarketRuntime.fromHistory(history, window);
         if (requireSlopeReference) {
             BigDecimal reference = runtime.previousKlineOpenPrice(referenceKlineLookbackBars);

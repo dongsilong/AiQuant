@@ -299,7 +299,12 @@ public class StrategyRuntimeTelemetryService {
      * 构造决策日志快照，只保存本次判断所需的行情与策略上下文。
      */
     public DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context) {
-        var slope = evaluate(runtime.plugin, context, runtime.params);
+        return decisionSnapshot(runtime, context, evaluate(runtime.plugin, context, runtime.params));
+    }
+
+    /** Reuse only the exact, already evaluated event context; no cross-event caching. */
+    public DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context,
+            StrategySlopeEvaluation slope) {
         return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 }

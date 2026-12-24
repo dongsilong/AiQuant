@@ -235,6 +235,16 @@ public class StrategyRuntimeLeaseService {
         }
     }
 
+    /** A rejected startup never published a runtime or started any exchange task. */
+    public boolean releaseUnstartedTrade(Long instanceId, Long credentialId, String symbol, LeaseSnapshot snapshot) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank()
+            || snapshot == null || !snapshot.isValid()) {
+            return false;
+        }
+        return mapper.releaseUnstartedTrade(instanceId, credentialId, symbol.toUpperCase(Locale.ROOT),
+            ownerToken(instanceId), snapshot.epoch()) == 1;
+    }
+
     public void release(Long instanceId, Long credentialId, String symbol) {
         release(instanceId, credentialId, symbol, LeaseType.TRADE, null);
     }

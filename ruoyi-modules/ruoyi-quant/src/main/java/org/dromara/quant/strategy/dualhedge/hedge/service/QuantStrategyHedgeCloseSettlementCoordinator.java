@@ -10,7 +10,7 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.dualhedge.DualHedgeStopCloseIntent;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -217,16 +217,29 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
                 return;
             }
             java.time.Instant openTime = state.getOpenedAt() == null ? null
-                : state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                : state.getOpenedAt().toInstant(ZoneOffset.UTC);
             boolean firstTakeProfit = "FIRST_TAKE_PROFIT".equals(facts.pendingAction());
+            var triggerRate = verifiedTriggerRate(execution, facts.positionId(), facts.positionCycleKey());
             notificationService.notifyCloseByOrderDeferred(strategy, round.getCredentialId(), round.getSymbol(),
                 facts.legKey(), execution.getTargetQuantity(), state.getEntryPrice(), facts.exchangeOrderId(),
-                symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(), openTime, null,
+                symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(), openTime, triggerRate,
                 firstTakeProfit ? "FIRST_TAKE_PROFIT" : "CLOSE",
-                firstTakeProfit ? "双向策略首次止盈" : "双向策略平仓", "DUAL_HEDGE_CLOSE:" + facts.pendingIdempotencyKey());
+                (firstTakeProfit ? "双向策略首次止盈" : "双向策略平仓")
+                    + ("REJECTION_MARK".equals(execution.getCloseTriggerSource())
+                        && triggerRate != null ? "（拒单时本地MARK决策）" : ""),
+                "DUAL_HEDGE_CLOSE:" + facts.pendingIdempotencyKey());
         } catch (RuntimeException ex) {
             log.error("双向策略平仓通知处理失败，不影响已确认持仓结算 roundId={} legKey={} eventKey={}",
                 facts.roundId(), facts.legKey(), facts.pendingIdempotencyKey(), ex);
         }
     }
+    static java.math.BigDecimal verifiedTriggerRate(QuantExecutionRecord record, Long positionId, String cycleKey) {
+        if (!java.util.Objects.equals(positionId, record.getPositionId()) || !java.util.Objects.equals(cycleKey, record.getPositionCycleKey())
+            || record.getCloseTriggerAtEpochMs() == null) return null;
+        var fact = new org.dromara.quant.runtime.telemetry.CloseTriggerFacts(record.getPositionId(), record.getPositionCycleKey(),
+            record.getCloseTriggerMarkPrice(), record.getCloseTriggerAtEpochMs(), record.getCloseTriggerLeverage(),
+            record.getCloseTriggerReturnRate(), record.getCloseTriggerSource());
+        return fact.validFor(positionId, cycleKey) ? fact.returnRate() : null;
+    }
+
 }

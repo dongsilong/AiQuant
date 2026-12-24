@@ -61,6 +61,23 @@ public interface QuantTradeNotificationQueryMapper {
                                       @Param("symbol") String symbol,
                                       @Param("orderId") Long orderId);
 
+    /** 首次开仓成交必须由同一精确订单、执行意图和完整成交量共同证明。 */
+    LocalDateTime selectVerifiedOpenFillTime(@Param("credentialId") Long credentialId,
+                                             @Param("strategyId") Long strategyId,
+                                             @Param("instanceId") Long instanceId,
+                                             @Param("symbol") String symbol,
+                                             @Param("orderId") Long orderId,
+                                             @Param("clientOrderId") String clientOrderId,
+                                             @Param("idempotencyKey") String idempotencyKey,
+                                             @Param("direction") String direction,
+                                             @Param("side") String side,
+                                             @Param("quantity") java.math.BigDecimal quantity);
+
+    /** Opening leverage from the exact close-order cycle, never current strategy configuration. */
+    Integer selectCloseOpeningLeverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                       @Param("direction") String direction, @Param("orderIds") List<Long> orderIds,
+                                       @Param("orderCount") int orderCount);
+
     Long selectCredentialOwnerId(@Param("credentialId") Long credentialId);
 
     int clearNotificationLastError(@Param("notificationId") Long notificationId);

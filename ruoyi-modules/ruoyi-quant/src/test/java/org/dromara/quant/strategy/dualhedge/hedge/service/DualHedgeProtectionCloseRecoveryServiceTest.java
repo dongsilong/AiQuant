@@ -109,18 +109,20 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         var symbol = new org.dromara.quant.market.domain.QuantSymbol();
         symbol.setQuoteAsset("USDT");
         when(symbols.selectOne(any())).thenReturn(symbol);
+        state.setFrozenLeverage(10);
         var first = new BigDecimal("0.8");
         var second = new BigDecimal("1.2");
         when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), any()))
             .thenReturn(new ProtectionOrderJournalService.ConfirmedProtectionFill(new BigDecimal("2"), BigDecimal.TEN,
-                Instant.now(), List.of(91L, 92L), first, java.util.Map.of(91L, first, 92L, second)));
+                Instant.now(), List.of(91L, 92L), first, java.util.Map.of(91L, first, 92L, second),
+                 java.util.Map.of(91L, new BigDecimal("125"))));
 
         service.reconcile(7L);
 
         var order = inOrder(rounds, notifications, transactions);
         order.verify(rounds).reconcileProtectionTriggeredLeg(51L, "LONG", 11L, "CLOSED", 8);
         order.verify(notifications).notifyCloseByOrderDeferred(strategy, 3L, "BTCUSDT", "LONG", first,
-            new BigDecimal("100"), 91L, "USDT", null, state.getOpenedAt().toInstant(ZoneOffset.UTC), null,
+            new BigDecimal("100"), 91L, "USDT", null, state.getOpenedAt().toInstant(ZoneOffset.UTC), new BigDecimal("2.000000000000"),
             "交易所保护单触发", "交易所保护子订单成交已核实", null);
         order.verify(notifications).notifyCloseByOrderDeferred(strategy, 3L, "BTCUSDT", "LONG", second,
             new BigDecimal("100"), 92L, "USDT", null, state.getOpenedAt().toInstant(ZoneOffset.UTC), null,
@@ -267,7 +269,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionEvents", publisher);
 
         service.reconcile(7L);
-        verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 51L));
+        verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 51L, "SHORT"));
 
         verify(positions).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates).reconcileProtectionTriggeredClose(
@@ -331,7 +333,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(execution.requireRuntimeCredential(3L)).thenReturn(
             new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
         when(positions.selectById(22L)).thenReturn(position(22L, "SHORT"));
-        when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
+        when(execution.queryClosePositionsForRuntime(3L, "BTCUSDT")).thenReturn(List.of());
         when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(BigDecimal.ONE))).thenReturn(protectionFill(BigDecimal.ONE));
         when(fillAllocations.summarizeHedgePositionCycleFills(3L, 4L, 7L, "BTCUSDT", "SHORT", "short-cycle"))
@@ -462,7 +464,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(execution.requireRuntimeCredential(3L)).thenReturn(
             new RuntimeCredentialSnapshot(3L, "TESTNET", "0", 1L));
         when(positions.selectById(11L)).thenReturn(position(11L, "LONG"));
-        when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
+        when(execution.queryClosePositionsForRuntime(3L, "BTCUSDT")).thenReturn(List.of());
         when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             eq(BigDecimal.ONE))).thenReturn(null);
 
@@ -473,6 +475,50 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
             anyLong(), anyString(), anyLong(), anyString(), anyString(), any(), anyInt(),
             any(), any(), any(), any());
         verify(rounds, never()).findByIdForUpdate(anyLong());
+    }
+
+    @Test
+    void skipsExchangeReadForUnlinkedOrTerminalLegs() {
+        var round = round("OPENING", "OPEN", "FAILED", "LONG", null);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        service.reconcile(7L);
+        verifyNoInteractions(execution, protections);
+    }
+
+    @Test
+    void queriesOnlyOneExactSymbolForLinkedCandidates() {
+        var round = round("OPEN", "OPEN", "CLOSED", "LONG", 11L);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(execution.requireRuntimeCredential(3L)).thenReturn(new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
+        when(execution.queryClosePositionsForRuntime(3L, "BTCUSDT")).thenReturn(List.of());
+        service.reconcile(7L);
+        verify(execution).queryClosePositionsForRuntime(3L, "BTCUSDT");
+        verify(execution, never()).queryPositionsForRuntime(any());
+    }
+
+    @Test
+    void usesFullAccountWhenCandidateSymbolsDiffer() {
+        var btc = round("OPEN", "OPEN", "CLOSED", "LONG", 11L);
+        var eth = round("CLOSING", "CLOSING", "CLOSED", "LONG", 21L);
+        eth.setId(52L);
+        eth.setSymbol("ETHUSDT");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(btc, eth));
+        when(execution.requireRuntimeCredential(3L)).thenReturn(new RuntimeCredentialSnapshot(3L, "LIVE", "0", 1L));
+        when(execution.queryPositionsForRuntime(3L)).thenReturn(List.of());
+        service.reconcile(7L);
+        verify(execution).queryPositionsForRuntime(3L);
+        verify(execution, never()).queryClosePositionsForRuntime(any(), any());
+    }
+
+    @Test
+    void rejectsMixedCredentialRoundsBeforeAnyExchangeRead() {
+        var valid = round("OPEN", "OPEN", "CLOSED", "LONG", 11L);
+        var other = round("OPENING", "NOT_STARTED", "NOT_STARTED", "LONG", null);
+        other.setId(52L);
+        other.setCredentialId(4L);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(valid, other));
+        service.reconcile(7L);
+        verifyNoInteractions(execution, protections);
     }
 
     private void prepare(QuantStrategyHedgeRound round, QuantStrategyPositionState state,
@@ -490,7 +536,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         when(positions.selectById(state.getPositionId())).thenReturn(localPosition);
         when(positions.update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class)))
             .thenReturn(1);
-        when(execution.queryPositionsForRuntime(3L)).thenReturn(exchangePositions);
+        when(execution.queryClosePositionsForRuntime(3L, "BTCUSDT")).thenReturn(exchangePositions);
         when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()),
             argThat((BigDecimal quantity) -> quantity != null
                 && quantity.compareTo(confirmedProtectionQuantity) == 0)))
@@ -514,8 +560,8 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         round.setStatus(status);
         round.setLongLegStatus(longStatus);
         round.setShortLegStatus(shortStatus);
-        round.setLongPositionId("LONG".equals(legKey) ? positionId : 12L);
-        round.setShortPositionId("SHORT".equals(legKey) ? positionId : 13L);
+        round.setLongPositionId("LONG".equals(legKey) ? positionId : Long.valueOf(12L));
+        round.setShortPositionId("SHORT".equals(legKey) ? positionId : Long.valueOf(13L));
         round.setVersion(8);
         return round;
     }

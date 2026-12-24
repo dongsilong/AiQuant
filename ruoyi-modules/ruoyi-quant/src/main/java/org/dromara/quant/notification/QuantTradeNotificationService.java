@@ -197,6 +197,22 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         return ratio == null ? "待核实" : percentage(ratio.multiply(BigDecimal.valueOf(100)));
     }
 
+    static String realizedCloseReturnRate(BigDecimal pnl, BigDecimal entryPrice, BigDecimal quantity, Integer leverage) {
+        if (pnl == null || entryPrice == null || entryPrice.signum() <= 0 || quantity == null
+            || quantity.signum() <= 0 || leverage == null || leverage <= 0) return "待核实";
+        return pnl.multiply(BigDecimal.valueOf(leverage)).multiply(BigDecimal.valueOf(100))
+            .divide(entryPrice.multiply(quantity), 2, RoundingMode.HALF_UP).toPlainString() + "%";
+    }
+
+    private Integer closeOpeningLeverage(Long credentialId, String symbol, String direction, List<Long> orderIds) {
+        try {
+            return tradeNotificationQueryMapper.selectCloseOpeningLeverage(credentialId, symbol, direction, orderIds, orderIds.size());
+        } catch (RuntimeException ex) {
+            log.warn("平仓回报率历史杠杆核验失败 credentialId={} symbol={} orderIds={}", credentialId, symbol, orderIds, ex);
+            return null;
+        }
+    }
+
     private static String amount2(BigDecimal value) {
         return value == null ? "待核实" : value.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
@@ -216,7 +232,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     /**
      * 开仓时间以该订单最早一笔实际成交为准；订单更新时间不能代替成交时间。
      */
-    private Instant resolveOpenFillTime(QuantCredential credential, String symbol, String direction, Long orderId) {
+    private Instant resolveOpenFillTime(QuantCredential credential, String symbol, String direction, Long orderId, ConfirmedOpenExecution execution) {
         if (credential == null || orderId == null || symbol == null || direction == null) {
             return null;
         }
@@ -230,6 +246,30 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             || !Set.of("FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH").contains(order.status().toUpperCase(java.util.Locale.ROOT))
             || order.executedQuantity() == null || order.executedQuantity().signum() <= 0) {
             return null;
+        }
+        // A fresh exact Binance order proves the currently configured account identity. Prefer its
+        // complete committed trade ledger over a second potentially delayed historical REST query.
+        if (execution != null && execution.credentialId().equals(credential.getId())
+            && execution.runMode().equalsIgnoreCase(credential.getRunMode())
+            && execution.clientOrderId() != null && execution.clientOrderId().equals(order.clientOrderId())
+            && execution.orderExecutedQuantity() != null && execution.orderExecutedQuantity().compareTo(order.executedQuantity()) == 0
+            && direction.equalsIgnoreCase(order.positionSide())
+            && ("SHORT".equalsIgnoreCase(direction) ? "SELL" : "BUY").equalsIgnoreCase(order.side())
+            && !Boolean.TRUE.equals(order.reduceOnly()) && !Boolean.TRUE.equals(order.closePosition())) {
+            LocalDateTime local = tradeNotificationQueryMapper.selectVerifiedOpenFillTime(execution.credentialId(), execution.strategyId(),
+                execution.strategyInstanceId(), symbol, orderId, execution.clientOrderId(), execution.idempotencyKey(), direction,
+                "SHORT".equalsIgnoreCase(direction) ? "SELL" : "BUY", execution.orderExecutedQuantity());
+            if (local != null) {
+                Instant fillTime = local.toInstant(java.time.ZoneOffset.UTC);
+                if ((order.createTime() == null || !fillTime.isBefore(order.createTime().minusSeconds(1)))
+                    && (order.updateTime() == null || !fillTime.isAfter(order.updateTime().plusSeconds(1)))) {
+                    log.info("开仓通知复用已提交精确成交时间 credentialId={} symbol={} orderId={}", credential.getId(),symbol,orderId);
+                    return fillTime;
+                }
+            }
+        }
+        if (order.createTime() != null && !order.createTime().isBefore(from) && !order.createTime().isAfter(to)) {
+            from = order.createTime();
         }
         List<ExchangeGateway.TradeSnapshot> fills = gateway.queryTradesByOrder(
             exchangeCredential, symbol, orderId, new ExchangeGateway.TimeRange(from, to), 1000L);
@@ -284,8 +324,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         long minuteBucket = System.currentTimeMillis() / 60_000L;
         String subjectKey = positionId == null ? "ROUND:" + roundId + ":" + safe(legKey) : "POSITION:" + positionId;
         String eventKey = "PROTECTION_FAILURE:DUAL_HEDGE:" + subjectKey + ":" + minuteBucket;
-        String subject = "双向策略硬止损保护异常 - " + safe(symbol) + " " + safe(legKey);
-        String content = "双向策略硬止损保护未能确认\n"
+        String subject = "双向策略保护单异常 - " + safe(symbol) + " " + safe(legKey);
+        String content = "双向策略保护单未能确认\n"
             + "轮次 ID: " + safe(String.valueOf(roundId)) + "\n"
             + "持仓 ID: " + safe(String.valueOf(positionId)) + "\n"
             + "持仓腿: " + safe(legKey) + "\n"
@@ -362,6 +402,15 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     }
 
     @Override
+    public void notifyCloseByOrder(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                   BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
+                                   BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                                   String closeType, String reason, String eventKey, Integer leverage) {
+        notifyCloseByOrder(strategy, notificationCredential(credentialId), symbol, direction, requestedQuantity,
+            entryPrice, orderId, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey, leverage);
+    }
+
+    @Override
     public void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
                                  BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
                                  String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
@@ -372,8 +421,19 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             openTime, closeTime, triggerReturnRate, closeType, reason, eventKey);
     }
 
+    @Override
+    public void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                                 BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
+                                 String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
+                                 BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
+                                 BigDecimal triggerReturnRate, String closeType, String reason, String eventKey, Integer leverage) {
+        notifyClosePaper(strategy, notificationCredential(credentialId), symbol, direction, quantity, entryPrice,
+            closePrice, realizedPnl, quoteAsset, walletBalance, availableBalance, unrealizedPnl, maximumReturnRate,
+            openTime, closeTime, triggerReturnRate, closeType, reason, eventKey, leverage);
+    }
+
     /**
-     * 把实盘闸门拒绝原因推送到管理员的顶部工作消息。
+     * 把开仓拒绝原因及账户模式推送到管理员的顶部工作消息。
      */
     public void notifyLiveBlocked(QuantCredential credential, String symbol, String reason) {
         long now = System.currentTimeMillis();
@@ -392,16 +452,18 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         if (blockedNoticeTimes.size() > 1024) {
             blockedNoticeTimes.entrySet().removeIf(entry -> now - entry.getValue() > 60_000L);
         }
+        String mode = credential == null ? null : credential.getRunMode();
+        String prefix = "LIVE".equalsIgnoreCase(mode) ? "实盘" : "TESTNET".equalsIgnoreCase(mode) ? "模拟盘" : "PAPER".equalsIgnoreCase(mode) ? "本地模拟" : "";
         String content =
-            "实盘开仓已阻止\n账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n交易对: " + safe(symbol) + "\n原因: " + safe(reason) + "\n时间: " + LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+            prefix + "开仓已阻止\n账户模式: " + safe(mode) + "\n账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n交易对: " + safe(symbol) + "\n原因: " + safe(reason) + "\n时间: " + LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         try {
             List<Long> adminIds = tradeNotificationQueryMapper.selectActiveAdminUserIds();
             if (!adminIds.isEmpty()) {
                 messageService.publishMessage(adminIds, PushPayloadDTO.of(PushTypeEnum.MESSAGE, PushSourceEnum.WORKFLOW, content, null, "/quant/terminal/index"));
             }
-            log.warn("实盘开仓已阻止信息：{}", content);
+            log.warn("开仓已阻止信息：{}", content);
         } catch (RuntimeException ex) {
-            log.error("实盘闸门原因推送管理员消息失败 symbol={}", symbol, ex);
+            log.error("开仓拒绝原因推送管理员消息失败 symbol={}", symbol, ex);
         }
     }
 
@@ -886,6 +948,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "实际平仓均价: " + plain(averageClosePrice) + "\n"
             + "平仓时间: " + tradeTime(closeTime) + "\n"
             + "平仓触发时回报率: " + returnRatePercentage(triggerReturnRate) + "\n"
+            + "平仓成交回报率（未扣手续费）: " + realizedCloseReturnRate(realizedPnl, entryPrice, filledQuantity,
+                closeOpeningLeverage(credential.getId(), symbol, direction, orderIds)) + "\n"
             + "最大回报率: " + percentage(maximumReturnRate) + "\n"
             + "交易所已实现盈亏（未扣手续费）: " + amount2(realizedPnl) + " " + asset + "\n"
             + "手续费: " + feeText + "\n"
@@ -893,7 +957,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "钱包余额: " + (account == null ? "待核实" : amount2(account.walletBalance()) + " " + asset) + "\n"
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
-            + "时间: " + LocalDateTime.now();
+            + "时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.now(NOTIFICATION_ZONE));
         return sendTradeNotification(credential.getId(), eventKey, "CLOSE", symbol, direction, subject, content);
     }
 
@@ -938,6 +1002,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     public void notifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
                                   BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
                                   BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
+            maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey, null);
+    }
+
+    public void notifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
+                                  BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                  BigDecimal triggerReturnRate, String closeType, String reason, String eventKey, Integer leverage) {
         if (credential == null || orderId == null || entryPrice == null || entryPrice.signum() <= 0) {
             log.warn("平仓成交通知暂缓：缺少账户、订单或开仓价 credentialId={} symbol={} orderId={}",
                 credential == null ? null : credential.getId(), symbol, orderId);
@@ -945,7 +1016,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         }
         String resolvedEventKey = eventKey == null || eventKey.isBlank() ? "CLOSE:ORDER:" + orderId : eventKey;
         QuantNotification pendingTask = enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity, entryPrice,
-            orderId, null, null, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey);
+            orderId, null, null, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey, leverage);
         if (pendingTask == null) {
             log.error("平仓通知待核验任务未能持久化，跳过即时核验以避免产生不可恢复的通知事实 credentialId={} symbol={} orderId={}",
                 credential.getId(), symbol, orderId);
@@ -953,7 +1024,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         }
         try {
             if (tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
-                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey)) {
+                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey, leverage)) {
                 markCloseFactSent(pendingTask);
             } else {
                 log.warn("平仓成交事实暂未完整确认，保留后台补偿任务 credentialId={} symbol={} orderId={}",
@@ -1017,6 +1088,13 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
     private boolean tryNotifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
                                           BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
                                           BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        return tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId,
+            quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey, null);
+    }
+
+    private boolean tryNotifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
+                                          BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                          BigDecimal triggerReturnRate, String closeType, String reason, String eventKey, Integer leverage) {
         if (credential == null || orderId == null || entryPrice == null || entryPrice.signum() <= 0 || requestedQuantity == null
             || requestedQuantity.signum() <= 0) {
             return false;
@@ -1146,6 +1224,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "实际平仓均价: " + plain(averageClosePrice) + "\n"
             + "平仓时间: " + tradeTime(closeTime) + "\n"
             + "平仓触发时回报率: " + returnRatePercentage(triggerReturnRate) + "\n"
+            + "平仓成交回报率（未扣手续费）: " + realizedCloseReturnRate(realizedPnl, entryPrice, filledQuantity,
+                leverage == null ? closeOpeningLeverage(credential.getId(), symbol, direction, List.of(orderId)) : leverage) + "\n"
             + "最大回报率: " + percentage(maximumReturnRate) + "\n"
             + "交易所已实现盈亏（未扣手续费）: " + amount2(realizedPnl) + " " + asset + "\n"
             + "手续费: " + feeText + "\n"
@@ -1153,7 +1233,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "钱包余额: " + (account == null ? "待核实" : amount2(account.walletBalance()) + " " + asset) + "\n"
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
-            + "时间: " + LocalDateTime.now();
+            + "时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.now(NOTIFICATION_ZONE));
         return sendTradeNotification(credential.getId(), eventKey, "CLOSE", symbol, direction, subject, content);
     }
 
@@ -1584,6 +1664,14 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                                                        BigDecimal entryPrice, Long orderId, Long strategyInstanceId, String positionCycleKey, String quoteAsset,
                                                        BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate, String closeType, String reason,
                                                        String eventKey) {
+        return enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId,
+            strategyInstanceId, positionCycleKey, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey, null);
+    }
+
+    private QuantNotification enqueuePendingCloseFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
+                                                       BigDecimal entryPrice, Long orderId, Long strategyInstanceId, String positionCycleKey, String quoteAsset,
+                                                       BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate, String closeType, String reason,
+                                                       String eventKey, Integer leverage) {
         if (credential == null || credential.getId() == null || entryPrice == null || entryPrice.signum() <= 0
             || orderId == null && strategyInstanceId == null) {
             log.error("平仓通知无法建立待核验任务：缺少账户、订单或策略身份 credentialId={} symbol={} orderId={} strategyInstanceId={}",
@@ -1615,6 +1703,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             task.put("direction", direction);
             task.put("requestedQuantity", requestedQuantity == null ? null : requestedQuantity.toPlainString());
             task.put("entryPrice", entryPrice.toPlainString());
+            if (leverage != null && leverage > 0) task.put("closeLeverage", leverage);
             task.put("orderId", orderId == null ? null : String.valueOf(orderId));
             task.put("quoteAsset", quoteAsset);
             task.put("maximumReturnRate", maximumReturnRate == null ? null : maximumReturnRate.toPlainString());
@@ -1944,7 +2033,8 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                 boolean sent = orderId != null && tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity,
                     decimal(data.get("entryPrice")), orderId, String.valueOf(data.get("quoteAsset")),
                     decimal(data.get("maximumReturnRate")), data.get("openTime") == null ? null : Instant.parse(String.valueOf(data.get("openTime"))),
-                    decimal(data.get("triggerReturnRate")), String.valueOf(data.get("closeType")), String.valueOf(data.get("reason")), eventKey);
+                    decimal(data.get("triggerReturnRate")), String.valueOf(data.get("closeType")), String.valueOf(data.get("reason")), eventKey,
+                    data.get("closeLeverage") instanceof Number n ? n.intValue() : null);
                 if (sent) {
                     task.setStatus("SENT");
                     task.setSentAt(LocalDateTime.now());
@@ -2013,6 +2103,14 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
                                  BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl, String quoteAsset,
                                  BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl, BigDecimal maximumReturnRate,
                                  Instant openTime, Instant closeTime, BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        notifyClosePaper(strategy, credential, symbol, direction, quantity, entryPrice, closePrice, realizedPnl, quoteAsset,
+            walletBalance, availableBalance, unrealizedPnl, maximumReturnRate, openTime, closeTime, triggerReturnRate, closeType, reason, eventKey, null);
+    }
+
+    public void notifyClosePaper(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                 BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl, String quoteAsset,
+                                 BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl, BigDecimal maximumReturnRate,
+                                 Instant openTime, Instant closeTime, BigDecimal triggerReturnRate, String closeType, String reason, String eventKey, Integer leverage) {
         String asset = safe(quoteAsset);
         BigDecimal marginBalance = walletBalance == null || unrealizedPnl == null ? null : walletBalance.add(unrealizedPnl);
         String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
@@ -2029,6 +2127,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "开仓时间: " + tradeTime(openTime) + "\n"
             + "平仓时间: " + tradeTime(closeTime) + "\n"
             + "平仓触发时回报率: " + returnRatePercentage(triggerReturnRate) + "\n"
+            + "平仓成交回报率（未扣手续费）: " + realizedCloseReturnRate(realizedPnl, entryPrice, quantity, leverage) + "\n"
             + "最大回报率: " + percentage(maximumReturnRate) + "\n"
             + "模拟账本已实现盈亏: " + amount2(realizedPnl) + " " + asset + "\n"
             + "手续费: PAPER 模式未计入交易所手续费\n"
@@ -2036,7 +2135,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             + "钱包余额: " + amount2(walletBalance) + " " + asset + "\n"
             + "账户权益: " + amount2(marginBalance) + " " + asset + "\n"
             + "可用余额: " + amount2(availableBalance) + " " + asset + "\n"
-            + "时间: " + LocalDateTime.now();
+            + "时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.now(NOTIFICATION_ZONE));
         sendTradeNotification(credential == null ? null : credential.getId(), eventKey, "CLOSE",
             symbol, direction, subject, content);
     }
@@ -2072,7 +2171,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         systemNotification.setNextRetryAt(LocalDateTime.now());
         systemNotification.setCreatedAt(LocalDateTime.now());
         try {
-            int inserted = notificationMapper.insert(systemNotification);
+            int inserted = notificationAlreadyExists(systemNotification) ? 1 : notificationMapper.insert(systemNotification);
             if (inserted != 1) {
                 persisted = false;
             } else if (systemNotification.getId() != null) {
@@ -2109,7 +2208,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             notification.setNextRetryAt(LocalDateTime.now());
             notification.setCreatedAt(LocalDateTime.now());
             try {
-                int inserted = notificationMapper.insert(notification);
+                int inserted = notificationAlreadyExists(notification) ? 1 : notificationMapper.insert(notification);
                 if (inserted != 1) {
                     persisted = false;
                 } else if (notification.getId() != null) {
@@ -2125,6 +2224,19 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
             }
         }
         return persisted;
+    }
+
+    private boolean notificationAlreadyExists(QuantNotification notification) {
+        if (notification.getEventKey() == null) {
+            return false;
+        }
+        // Match the generated unique event_identity exactly and use its index; neither
+        // a minute-bucket event replay nor an SMTP retry should insert another row.
+        var key = new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<QuantNotification>()
+            .apply("event_identity = SHA2(CONCAT({0}, ':', CHAR_LENGTH({1}), ':', {1}, CHAR_LENGTH({2}), ':', {2}, CHAR_LENGTH({3}), ':', {3}), 256)",
+                Objects.toString(notification.getCredentialId(), "NULL"), notification.getChannel(),
+                notification.getEventKey(), notification.getRecipient());
+        return notificationMapper.selectCount(key) > 0;
     }
 
     private boolean recordConfirmedTradeEvent(Long credentialId, String eventKey, String eventType,
@@ -2293,7 +2405,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         if (orderId == null) {
             return false;
         }
-        Instant openTime = resolveOpenFillTime(credential, symbol, direction, orderId);
+        Instant openTime = resolveOpenFillTime(credential, symbol, direction, orderId, notification == null ? null : notification.execution());
         if (openTime == null) {
             return false;
         }

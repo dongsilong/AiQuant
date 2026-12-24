@@ -31,7 +31,7 @@ public class LiveDispatchRecoveryGuardSqlTest {
         db.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at TIMESTAMP,
+              active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8), updated_at TIMESTAMP,
               PRIMARY KEY(credential_id,symbol))
             """);
         db.execute("""
@@ -42,7 +42,7 @@ public class LiveDispatchRecoveryGuardSqlTest {
               exchange_order_id BIGINT, updated_at TIMESTAMP,
               PRIMARY KEY(credential_id,idempotency_key))
             """);
-        db.update("INSERT INTO quant_live_dispatch_guard VALUES (11,'BTCUSDT','other-key',CURRENT_TIMESTAMP)");
+        db.update("INSERT INTO quant_live_dispatch_guard(credential_id,symbol,active_dispatch_key,updated_at) VALUES (11,'BTCUSDT','other-key',CURRENT_TIMESTAMP)");
         db.update("""
             INSERT INTO quant_order_dispatch_ticket VALUES
             (11,'BTCUSDT','key1','cid1','OPEN','UNKNOWN',NULL,CURRENT_TIMESTAMP)

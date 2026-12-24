@@ -4,12 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.exception.ServiceException;
-import org.dromara.quant.account.domain.QuantTrade;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
-import org.dromara.quant.finance.domain.QuantFinancialEvent;
 import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -25,7 +23,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.List;
 
 /**
  * 交易前风险引擎。所有策略开仓都必须通过本服务，策略本身不实现风险限制。
@@ -179,22 +176,12 @@ public class RiskDecisionService {
             LocalDate today = LocalDate.now(zoneId);
             LocalDateTime startOfDay = today.atStartOfDay(zoneId).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
             LocalDateTime startOfNextDay = today.plusDays(1).atStartOfDay(zoneId).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
-            List<QuantFinancialEvent> events = financialEventMapper.selectList(new LambdaQueryWrapper<QuantFinancialEvent>().select(QuantFinancialEvent::getAmount,
-                QuantFinancialEvent::getEventType).eq(QuantFinancialEvent::getCredentialId, credentialId).ge(QuantFinancialEvent::getEventTime, startOfDay)
-                .lt(QuantFinancialEvent::getEventTime, startOfNextDay).in(QuantFinancialEvent::getEventType, "REALIZED_PNL", "COMMISSION", "FUNDING_FEE"));
-            BigDecimal realized = BigDecimal.ZERO;
-            if (!events.isEmpty()) {
-                for (QuantFinancialEvent event : events) {
-                    realized = realized.add(event.getAmount() == null ? BigDecimal.ZERO : event.getAmount());
-                }
-            } else {
-                // 兼容刚升级、Income History 尚未首次对账的数据库。
-                List<QuantTrade> trades =
-                    tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>().select(QuantTrade::getRealizedPnl, QuantTrade::getFundingFee).eq(QuantTrade::getCredentialId,
-                        credentialId).ge(QuantTrade::getTradeTime, startOfDay).lt(QuantTrade::getTradeTime, startOfNextDay));
-                for (QuantTrade trade : trades) {
-                    realized = realized.add(trade.getRealizedPnl() == null ? BigDecimal.ZERO : trade.getRealizedPnl()).add(trade.getFundingFee() == null ? BigDecimal.ZERO :
-                        trade.getFundingFee());
+            BigDecimal realized = financialEventMapper.sumDailyRiskIncome(credentialId, startOfDay, startOfNextDay);
+            if (realized == null) {
+                // Preserve the legacy fallback only when no matching income event exists.
+                realized = tradeMapper.sumLegacyDailyRiskPnl(credentialId, startOfDay, startOfNextDay);
+                if (realized == null) {
+                    throw new IllegalStateException("当日损益聚合查询未返回结果");
                 }
             }
             boolean blocked = realized.compareTo(risk.getDailyLossLimit().negate()) <= 0;

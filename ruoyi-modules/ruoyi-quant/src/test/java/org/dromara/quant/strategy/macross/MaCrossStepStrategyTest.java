@@ -32,14 +32,105 @@ class MaCrossStepStrategyTest {
     }
 
     @Test
-    void registrationAndFixedParameters() {
+    void extremeMarkReturnNeverWrapsStepToNegative() {
+        assertEquals(Integer.MAX_VALUE, strategy.stepFromMarkPeak(new BigDecimal("999999999999999999999")));
+        assertEquals(0, strategy.stepFromMarkPeak(new BigDecimal("-100")));
+        assertEquals(2, strategy.stepFromMarkPeak(new BigDecimal("20")));
+    }
+
+    @Test
+    void restartHistoryRetainsAnExitEvenWhenLaterCandleRecovers() {
+        var bars = new java.util.ArrayList<org.dromara.quant.exchange.ExchangeGateway.Kline>();
+        for (int age = 64; age >= 0; age--) {
+            Instant open = OPEN.minusSeconds(age * 900L);
+            BigDecimal close = age == 1 ? BASE.subtract(BigDecimal.TEN) : BASE;
+            bars.add(new org.dromara.quant.exchange.ExchangeGateway.Kline(open, open.plusSeconds(900).minusMillis(1),
+                BASE, BASE, close, close, BigDecimal.ONE, true));
+        }
+        var market = org.dromara.quant.runtime.internal.MarketRuntime.fromHistory(bars, strategy.newWindow("15m"));
+        Instant previousClose = OPEN.minusMillis(1);
+        assertEquals(previousClose, market.crossoverExitAfter("LONG", OPEN.minusSeconds(1800)).closeTime());
+        assertNull(market.crossoverExitAfter("LONG", previousClose));
+        assertNull(market.crossoverExitAfter("LONG", OPEN));
+    }
+
+    @Test
+    void registrationAndEditableValidatedParameters() {
         var registry = new StrategyPluginRegistry(List.of(strategy));
         assertSame(strategy, registry.require("ma_cross_step"));
         strategy.validateConfig(strategy.descriptor().paramsExample());
         strategy.validateConfig(Map.of());
-        assertThrows(IllegalArgumentException.class, () -> strategy.validateConfig(Map.of("stepRatio", 0.2)));
+        strategy.validateConfig(Map.of("stepRatio", 0.2, "firstProfitTakingRate", 0.15, "firstClosePositionRate", 0.25, "localStopLossRate", 0.04));
+        assertThrows(IllegalArgumentException.class, () -> strategy.validateConfig(Map.of("stepRatio", 0)));
+        assertThrows(IllegalArgumentException.class, () -> strategy.validateConfig(Map.of("firstClosePositionRate", 1)));
+        assertThrows(IllegalArgumentException.class, () -> strategy.validateConfig(Map.of("firstProfitTakingRate", -0.1)));
+        assertThrows(IllegalArgumentException.class, () -> strategy.validateConfig(Map.of("unknown", 0.1)));
         assertThrows(IllegalArgumentException.class, () -> strategy.newWindow("1m"));
         assertThrows(IllegalArgumentException.class, () -> strategy.newWindow("4h"));
+    }
+
+    @Test
+    void newCycleFreezesBindingStopBeforeDefaultAndKeepsOtherRules() {
+        var params = strategy.descriptor().paramsExample();
+        var old = strategy.snapshotPositionParams(params);
+        var bound = strategy.snapshotPositionParams(params, new BigDecimal("0.03"), new BigDecimal("0.07"));
+        var inherited = strategy.snapshotPositionParams(params, null, new BigDecimal("0.07"));
+        var fallback = strategy.snapshotPositionParams(params, null, null);
+        assertEquals(new BigDecimal("0.03"), strategy.frozenStopLossRatio(bound));
+        assertEquals(new BigDecimal("0.07"), strategy.frozenStopLossRatio(inherited));
+        assertEquals(new BigDecimal("0.05"), strategy.frozenStopLossRatio(fallback));
+        assertEquals(new BigDecimal("0.05"), strategy.frozenStopLossRatio(old));
+        assertEquals(new BigDecimal("0.05"), params.get("localStopLossRate"));
+        assertEquals(old.get("stepRatio"), bound.get("stepRatio"));
+        assertEquals(old.get("firstProfitTakingRate"), bound.get("firstProfitTakingRate"));
+        assertEquals(old.get("firstClosePositionRate"), bound.get("firstClosePositionRate"));
+        assertEquals(strategy.protectionPolicyVersion(old), strategy.protectionPolicyVersion(bound));
+        assertThrows(IllegalArgumentException.class, () -> strategy.snapshotPositionParams(params, BigDecimal.ZERO, new BigDecimal("0.05")));
+        assertThrows(IllegalArgumentException.class, () -> strategy.snapshotPositionParams(params, null, BigDecimal.ONE));
+    }
+
+    @Test
+    void editableProfitParametersDriveBothMarkPeakAndProtectionOrders() {
+        var config = Map.<String, Object>of("localStopLossRate", "0.04", "firstProfitTakingRate", "0.15",
+            "firstClosePositionRate", "0.25", "stepRatio", "0.05");
+        strategy.validateConfig(config);
+        var params = strategy.snapshotPositionParams(config, null, null);
+        assertEquals(new BigDecimal("0.04"), strategy.frozenStopLossRatio(params));
+        assertEquals(new BigDecimal("0.03"), strategy.frozenStopLossRatio(
+            strategy.snapshotPositionParams(config, new BigDecimal("0.03"), new BigDecimal("0.07"))));
+        assertEquals(0, strategy.stepFromMarkPeak(new BigDecimal("14.99"), params));
+        assertEquals(3, strategy.stepFromMarkPeak(new BigDecimal("15.00"), params));
+        assertEquals(4, strategy.stepFromMarkPeak(new BigDecimal("21"), params));
+        assertEquals(0, new BigDecimal("2.5").compareTo(strategy.initialTakeProfitTargetQuantity(BigDecimal.TEN, params)));
+        for (String direction : List.of("LONG", "SHORT")) {
+            int sign = "LONG".equals(direction) ? 1 : -1;
+            BigDecimal mark = BigDecimal.valueOf(100);
+            BigDecimal entry = BigDecimal.valueOf(100 - 2 * sign);
+            var context = new StrategyContext("BTCUSDT", direction, entry, mark, BASE, BASE, OPEN, false, OPEN,
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, entry.max(mark), entry.min(mark), false, 0, mark);
+            assertEquals(4, strategy.reachedProtectionStep(context, params));
+            assertEquals(2, strategy.reachedProtectionStep(context, strategy.snapshotPositionParams(Map.of())));
+            var nativeOrders = strategy.evaluateProtection(context, params);
+            var first = nativeOrders.stream().filter(order -> "FIRST_TP".equals(order.type())).findFirst().orElseThrow();
+            assertEquals(0, new BigDecimal("0.25").compareTo(first.quantityRate()));
+            assertEquals(0, strategy.protectionPrice(entry, direction, new BigDecimal("0.15"), 10, params).compareTo(first.triggerPrice()));
+            var step = nativeOrders.stream().filter(order -> "STEP_TP".equals(order.type())).findFirst().orElseThrow();
+            assertEquals(4, step.stepIndex());
+            assertEquals(0, strategy.protectionPrice(entry, direction, new BigDecimal("0.15"), 10, params).compareTo(step.triggerPrice()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"LONG", "SHORT"})
+    void configuredStopTriggersLocalExitWithoutChangingFirstProfit(String direction) {
+        int sign = "LONG".equals(direction) ? 1 : -1;
+        var params = strategy.snapshotPositionParams(strategy.descriptor().paramsExample(), new BigDecimal("0.03"), null);
+        BigDecimal mark = new BigDecimal("100").subtract(new BigDecimal("0.4").multiply(BigDecimal.valueOf(sign)));
+        var context = new StrategyContext("BTCUSDT", direction, BASE, mark, BASE, BASE, OPEN, false, OPEN,
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, BASE.max(mark), BASE.min(mark), false, 0, mark);
+        assertEquals("LOCAL_STOP_LOSS", strategy.evaluateExit(context, params).getFirst().type());
+        assertTrue(strategy.evaluateExit(context, strategy.snapshotPositionParams(Map.of())).isEmpty());
+        assertEquals(0, strategy.initialTakeProfitTargetQuantity(BigDecimal.TEN, params).compareTo(new BigDecimal("5")));
     }
 
     @ParameterizedTest
@@ -55,6 +146,48 @@ class MaCrossStepStrategyTest {
         window.close(OPEN, BASE.subtract(BigDecimal.ONE));
         assertEquals("MA60_EXIT", window.closeExit("LONG").orElseThrow().type());
         assertTrue(window.closeExit("SHORT").isEmpty());
+    }
+
+    @Test
+    void filteredGoldCrossRecordsOnlyActualEdgeAndNeverTurnsLaterPriceIntoEntry() {
+        Window window = strategy.newWindow("15m");
+        // The fifth-last close puts closed MA5 below MA60; the live gold cross is genuinely opposite.
+        for (int age = 63; age > 0; age--) {
+            window.close(OPEN.minusSeconds(age * 900L), BigDecimal.valueOf(age == 5 ? 80 : age >= 60 ? 90 : age <= 4 ? 101 : 100));
+        }
+        assertTrue(window.trade(OPEN, BigDecimal.valueOf(93), 10L).isEmpty());
+        assertTrue(window.rejectedCross().isEmpty());
+        assertTrue(window.trade(OPEN, BigDecimal.valueOf(95), 11L).isEmpty());
+        var rejected = window.rejectedCross().orElseThrow();
+        assertEquals(EntrySignal.Direction.LONG, rejected.direction());
+        assertTrue(rejected.trendApproved());
+        assertFalse(rejected.priceApproved());
+        assertTrue(window.trade(OPEN, BigDecimal.valueOf(101), 12L).isEmpty());
+        assertTrue(window.rejectedCross().isEmpty());
+        assertTrue(window.trade(OPEN, BigDecimal.valueOf(95), 14L).isEmpty());
+        assertTrue(window.rejectedCross().isEmpty(), "A gap is not a proven crossover");
+    }
+
+    @Test
+    void asyncCandidateRevisionInvalidatesOnOppositeCrossOrLostContinuity() {
+        Window window = history("15m", 63, 100, 100);
+        window.trade(OPEN, BASE, 1L);
+        var longSignal = window.trade(OPEN, BASE.add(BigDecimal.ONE), 2L).orElseThrow();
+        long firstRevision = window.entryRevision();
+        assertTrue(window.entryStillApproved(longSignal.direction()));
+        assertTrue(window.trade(OPEN, BASE.add(BigDecimal.TEN), 3L).isEmpty());
+        assertEquals(firstRevision, window.entryRevision());
+        assertEquals(EntrySignal.Direction.SHORT,
+            window.trade(OPEN, BASE.subtract(BigDecimal.ONE), 4L).orElseThrow().direction());
+        assertNotEquals(firstRevision, window.entryRevision());
+        assertFalse(window.entryStillApproved(longSignal.direction()));
+        assertEquals(EntrySignal.Direction.LONG,
+            window.trade(OPEN, BASE.add(BigDecimal.ONE), 5L).orElseThrow().direction());
+        assertNotEquals(firstRevision, window.entryRevision());
+        long nextRevision = window.entryRevision();
+        assertTrue(window.trade(OPEN, BASE.add(BigDecimal.TEN), 7L).isEmpty());
+        assertNotEquals(nextRevision, window.entryRevision());
+        assertFalse(window.entryStillApproved(EntrySignal.Direction.LONG));
     }
 
     @Test
@@ -90,6 +223,56 @@ class MaCrossStepStrategyTest {
             assertTrue(window.trade(OPEN, BigDecimal.valueOf(100 - 3 * movement), 2L).isEmpty());
             assertTrue(window.trade(OPEN, BigDecimal.valueOf(100 + movement), 3L).isEmpty());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, -1})
+    void failedIntrabarCrossCannotTurnReturnToClosedTrendIntoEntry(int sign) {
+        Window window = history("15m", 63, 100 - 10 * sign, 100 + sign);
+        BigDecimal original = BigDecimal.valueOf(100 + sign);
+        BigDecimal opposite = BigDecimal.valueOf(100 - 5 * sign);
+        assertTrue(window.trade(OPEN, original, 1L).isEmpty());
+        assertTrue(window.trade(OPEN, opposite, 2L).isEmpty());
+        assertEquals(sign > 0 ? EntrySignal.Direction.SHORT : EntrySignal.Direction.LONG,
+            window.rejectedCross().orElseThrow().direction());
+        assertTrue(window.trade(OPEN, original, 3L).isEmpty(), "return to the last closed MA side is not an entry");
+        assertFalse(window.entryStillApproved(sign > 0 ? EntrySignal.Direction.LONG : EntrySignal.Direction.SHORT));
+        window.resetTrade();
+        assertTrue(window.trade(OPEN, opposite, 8L).isEmpty());
+        assertTrue(window.trade(OPEN, original, 9L).isEmpty(), "reconnection retains closed MA side");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, -1})
+    void freshCrossAgainstClosedTrendCanBeReevaluatedAfterRejection(int sign) {
+        Window window = history("15m", 63, 100 + 10 * sign, 100 + sign);
+        BigDecimal original = BigDecimal.valueOf(100 + sign);
+        BigDecimal opposite = BigDecimal.valueOf(100 - 5 * sign);
+        var direction = sign > 0 ? EntrySignal.Direction.SHORT : EntrySignal.Direction.LONG;
+        assertTrue(window.trade(OPEN, original, 1L).isEmpty());
+        assertEquals(direction, window.trade(OPEN, opposite, 2L).orElseThrow().direction());
+        long revision = window.entryRevision();
+        assertTrue(window.trade(OPEN, opposite, 3L).isEmpty());
+        assertEquals(revision, window.entryRevision());
+        assertTrue(window.trade(OPEN, original, 4L).isEmpty());
+        assertFalse(window.entryStillApproved(direction));
+        assertNotEquals(revision, window.entryRevision());
+        assertEquals(direction, window.trade(OPEN, opposite, 5L).orElseThrow().direction());
+        assertTrue(window.entryStillApproved(direction));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, -1})
+    void confirmedNewCloseReplacesAnchorForNextCandle(int sign) {
+        Window window = history("15m", 63, 100 + 10 * sign, 100 + sign);
+        BigDecimal original = BigDecimal.valueOf(100 + sign);
+        BigDecimal opposite = BigDecimal.valueOf(100 - 5 * sign);
+        window.trade(OPEN, original, 1L);
+        assertTrue(window.trade(OPEN, opposite, 2L).isPresent());
+        window.close(OPEN, opposite);
+        Instant next = OPEN.plusSeconds(900);
+        assertTrue(window.trade(next, BigDecimal.valueOf(100 + 5 * sign), 3L).isEmpty());
+        assertTrue(window.trade(next, opposite, 4L).isEmpty(), "new closed trend becomes the anchor");
     }
 
     @Test

@@ -10,9 +10,10 @@ SELECT #{caseId}, g.credential_id, g.symbol, t.idempotency_key,
        t.exchange_order_id, t.client_order_id, 'PENDING', UTC_TIMESTAMP(6)
 FROM quant_live_dispatch_guard g
 JOIN quant_order_dispatch_ticket t ON t.credential_id=g.credential_id
-   AND t.symbol=g.symbol AND t.idempotency_key=g.active_dispatch_key
+   AND t.symbol=g.symbol AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key)
 WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
-  AND g.active_dispatch_key=#{dispatchKey}
+  AND (g.active_dispatch_key=#{dispatchKey} OR g.paired_dispatch_key=#{dispatchKey})
+  AND t.idempotency_key=#{dispatchKey}
   AND t.dispatch_status IN ('UNKNOWN','DISPATCHING')
   AND t.operation_type IN ('OPEN','CLOSE','CANCEL')
   AND NOT EXISTS (
@@ -69,10 +70,11 @@ WHERE case_id=#{caseId} AND state='PENDING'
       JOIN quant_order_dispatch_ticket t
         ON t.credential_id=g.credential_id
        AND t.symbol=g.symbol
-       AND t.idempotency_key=g.active_dispatch_key
+       AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key)
       WHERE g.credential_id=quant_live_recovery_case.credential_id
         AND g.symbol=quant_live_recovery_case.symbol
-        AND g.active_dispatch_key=quant_live_recovery_case.dispatch_key
+        AND (g.active_dispatch_key=quant_live_recovery_case.dispatch_key OR g.paired_dispatch_key=quant_live_recovery_case.dispatch_key)
+        AND t.idempotency_key=quant_live_recovery_case.dispatch_key
         AND t.operation_type=quant_live_recovery_case.operation_type
         AND t.client_order_id=quant_live_recovery_case.expected_client_order_id
         AND (t.exchange_order_id <=> quant_live_recovery_case.expected_exchange_order_id)
@@ -140,10 +142,11 @@ WHERE case_id=#{caseId} AND state='APPROVED'
     SELECT 1 FROM quant_live_dispatch_guard g
     JOIN quant_order_dispatch_ticket t
       ON t.credential_id=g.credential_id AND t.symbol=g.symbol
-     AND t.idempotency_key=g.active_dispatch_key
+     AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key)
     WHERE g.credential_id=quant_live_recovery_case.credential_id
       AND g.symbol=quant_live_recovery_case.symbol
-      AND g.active_dispatch_key=quant_live_recovery_case.dispatch_key
+      AND (g.active_dispatch_key=quant_live_recovery_case.dispatch_key OR g.paired_dispatch_key=quant_live_recovery_case.dispatch_key)
+        AND t.idempotency_key=quant_live_recovery_case.dispatch_key
       AND t.operation_type=quant_live_recovery_case.operation_type
       AND t.client_order_id=quant_live_recovery_case.expected_client_order_id
       AND (t.exchange_order_id <=> quant_live_recovery_case.expected_exchange_order_id)

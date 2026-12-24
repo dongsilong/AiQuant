@@ -5,6 +5,19 @@
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND leg_key = 'SINGLE' AND status <> 'CLOSED']]></update>
     <update id="updateMaximumReturnRateByLeg">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="updateSingleMarkPeak" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET highest_price_since_entry=CASE WHEN direction='LONG' THEN GREATEST(COALESCE(highest_price_since_entry, #{markPrice}), #{markPrice}) ELSE highest_price_since_entry END,
+    lowest_price_since_entry=CASE WHEN direction='SHORT' THEN LEAST(COALESCE(lowest_price_since_entry, #{markPrice}), #{markPrice}) ELSE lowest_price_since_entry END,
+    maximum_return_rate=GREATEST(COALESCE(maximum_return_rate, 0), #{rate}),
+    highest_step=GREATEST(COALESCE(highest_step, 0), #{step}),
+    version=version+1, updated_at=#{updatedAt}
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key='SINGLE'
+    AND position_id=#{positionId} AND position_cycle_key=#{cycleKey} AND direction=#{direction}
+    AND version=#{version} AND status='OPEN' AND pending_action IS NULL AND position_qty>0
+    AND other_recovery_required='0' AND unsafe_recovery='0' AND protection_unsafe_recovery='0'
+    AND (recovery_required='0' OR protection_recovery_required='1')
+    ]]></update>
     <update id="updateHedgeLadderState" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_state
 SET highest_price_since_entry=CASE WHEN direction='LONG' THEN GREATEST(COALESCE(highest_price_since_entry, #{markPrice}), #{markPrice}) ELSE highest_price_since_entry END,
@@ -13,14 +26,22 @@ SET highest_price_since_entry=CASE WHEN direction='LONG' THEN GREATEST(COALESCE(
     highest_step=GREATEST(COALESCE(highest_step, 0), #{highestStep}),
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey} AND status='OPEN'
-  AND pending_action IS NULL AND direction IN ('LONG','SHORT')
-  AND other_recovery_required='0' AND unsafe_recovery='0' AND protection_unsafe_recovery='0'
+  AND pending_action IS NULL AND direction IN ('LONG','SHORT') AND leg_key=direction AND position_qty>0
+  AND other_recovery_required='0' AND other_unsafe_recovery='0' AND unsafe_recovery='0' AND protection_unsafe_recovery='0'
   AND (recovery_required='0' OR protection_recovery_required='1')
+  AND (maximum_return_rate IS NULL OR maximum_return_rate<#{maximumReturnRate}
+      OR highest_step IS NULL OR highest_step<#{highestStep}
+      OR (direction='LONG' AND (highest_price_since_entry IS NULL OR highest_price_since_entry<ROUND(#{markPrice},8)))
+      OR (direction='SHORT' AND (lowest_price_since_entry IS NULL OR lowest_price_since_entry>ROUND(#{markPrice},8))))
 ]]></update>
     <update id="confirmHedgeProtectionStep" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_state
-SET confirmed_protection_step=GREATEST(COALESCE(confirmed_protection_step, 0), #{step}),
-    stop_loss_price=#{triggerPrice}, updated_at=CURRENT_TIMESTAMP(6)
+SET stop_loss_price=CASE
+      WHEN COALESCE(confirmed_protection_step, 0)=0 OR stop_loss_price IS NULL THEN #{triggerPrice}
+      WHEN COALESCE(confirmed_protection_step, 0)>=#{step} THEN stop_loss_price
+      WHEN direction='LONG' THEN GREATEST(stop_loss_price, #{triggerPrice})
+      ELSE LEAST(stop_loss_price, #{triggerPrice}) END,
+    confirmed_protection_step=GREATEST(COALESCE(confirmed_protection_step, 0), #{step}), updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
   AND status='OPEN' AND pending_action IS NULL AND direction IN ('LONG','SHORT')
 ]]></update>
@@ -93,7 +114,7 @@ WHERE id=#{id}
 UPDATE quant_strategy_position_state
 SET open_notification_snapshot=NULL, updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
-  AND open_notification_snapshot=#{snapshot}
+  AND open_notification_snapshot=CAST(#{snapshot} AS JSON)
     ]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = 'SINGLE' AND status = 'CLOSED']]></update>

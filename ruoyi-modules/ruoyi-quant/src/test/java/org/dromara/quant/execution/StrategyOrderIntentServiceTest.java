@@ -191,6 +191,8 @@ class StrategyOrderIntentServiceTest {
 
     @Test
     void verifiedProtectionChildPersistsLogicalPositionSideEvenWhenExchangePositionSideIsBoth() {
+        // Real MyBatis selectOne returns null for a missing row; Mockito returns an empty Map by default.
+        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(null);
         when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
             anyString(), anyString(), anyString())).thenReturn(1);
         service.recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-1",
@@ -201,10 +203,48 @@ class StrategyOrderIntentServiceTest {
     }
 
     @Test
+    void exactExistingProtectionChildIsReusedWithoutDuplicateInsert() {
+        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "CLOSE",
+            "position_side", "LONG", "position_cycle_key", "cycle-1",
+            "exchange_side", "SELL", "client_order_id", "child-client"));
+        service.recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-1",
+            "LONG", "SELL", 91L, "child-client");
+        verify(mapper, never()).insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(),
+            anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void conflictingExistingProtectionChildFailsBeforeAnyInsert() {
+        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "CLOSE",
+            "position_side", "LONG", "position_cycle_key", "other-cycle",
+            "exchange_side", "SELL", "client_order_id", "child-client"));
+        assertThrows(IllegalStateException.class, () -> service.recordVerifiedProtectionChild(
+            1L, 2L, 3L, "BTCUSDT", "cycle-1", "LONG", "SELL", 91L, "child-client"));
+        verify(mapper, never()).insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(),
+            anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void exactConcurrentProtectionChildInsertRaceIsIdempotent() {
+        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(null, Map.of(
+            "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "CLOSE",
+            "position_side", "LONG", "position_cycle_key", "cycle-1",
+            "exchange_side", "SELL", "client_order_id", "child-client"));
+        when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), anyString())).thenThrow(new DuplicateKeyException("same key concurrent insert"));
+        service.recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-1",
+            "LONG", "SELL", 91L, "child-client");
+        verify(mapper, times(2)).find(1L, "BTCUSDT", 91L);
+        verify(mapper).insert(1L, "BTCUSDT", 91L, 2L, 3L, "LONG", "CLOSE", "cycle-1", "SELL", "child-client");
+    }
+
+    @Test
     void conflictingProtectionChildReplayIsRejected() {
         when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
             anyString(), anyString(), anyString())).thenThrow(new DuplicateKeyException("collision"));
-        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(Map.of(
+        when(mapper.find(1L, "BTCUSDT", 91L)).thenReturn(null, Map.of(
             "strategy_id", 2L, "strategy_instance_id", 3L, "fill_role", "CLOSE",
             "position_side", "LONG", "position_cycle_key", "other-cycle",
             "exchange_side", "SELL", "client_order_id", "child-client"));

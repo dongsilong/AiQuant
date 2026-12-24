@@ -73,11 +73,11 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <update id="claim" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL]]></update>
+  AND active_dispatch_key IS NULL AND paired_dispatch_key IS NULL]]></update>
     <update id="claimWithLease" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL
+  AND active_dispatch_key IS NULL AND paired_dispatch_key IS NULL
   AND EXISTS (
       SELECT 1 FROM quant_strategy_runtime_lease l
       WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
@@ -94,7 +94,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <update id="claimWithLeases" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL
+  AND active_dispatch_key IS NULL AND paired_dispatch_key IS NULL
   AND EXISTS (
       SELECT 1 FROM quant_strategy_runtime_lease t
       WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol}
@@ -120,6 +120,53 @@ WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol}
         AND c.lease_epoch=#{computeEpoch} AND c.lease_until>NOW() AND c.owner_token IS NOT NULL
   )
 ]]></select>
+    <!-- Only a durable dual-hedge round can create the second lane. No timeout or generic reentrant claim. -->
+    <select id="findHedgeOpenRound" resultType="long" timeout="3"><![CDATA[
+SELECT r.id FROM quant_strategy_hedge_round r
+JOIN quant_strategy_instance si ON si.id=r.instance_id AND si.credential_id=r.credential_id AND si.strategy_id=r.strategy_id
+JOIN quant_strategy st ON st.id=r.strategy_id AND st.plugin_code='dual_hedge_slope'
+WHERE r.credential_id=#{credentialId} AND r.symbol=#{symbol} AND r.strategy_id=#{strategyId} AND r.instance_id=#{instanceId}
+ AND r.status IN ('OPENING','DEGRADED')
+ AND ((#{leg}='LONG' AND r.long_idempotency_key=#{key} AND r.short_idempotency_key=#{siblingKey}
+       AND r.long_leg_status='DISPATCHING')
+   OR (#{leg}='SHORT' AND r.short_idempotency_key=#{key} AND r.long_idempotency_key=#{siblingKey}
+       AND r.short_leg_status='DISPATCHING'))
+ LIMIT 2
+    ]]></select>
+    <select id="findHedgePositionRound" resultType="long" timeout="3"><![CDATA[
+SELECT r.id FROM quant_strategy_hedge_round r
+JOIN quant_strategy st ON st.id=r.strategy_id AND st.plugin_code='dual_hedge_slope'
+JOIN quant_strategy_position_state p ON p.instance_id=r.instance_id AND p.leg_key=#{leg}
+  AND p.position_id=#{positionId} AND p.position_cycle_key=#{cycleKey} AND p.direction=#{leg}
+WHERE r.credential_id=#{credentialId} AND r.symbol=#{symbol}
+  AND r.status IN ('OPENING','OPEN','CLOSING','DEGRADED')
+  AND p.status IN ('OPEN','EXIT_PENDING')
+  AND ((#{leg}='LONG' AND r.long_position_id=#{positionId} AND r.long_leg_status IN ('OPEN','CLOSING'))
+    OR (#{leg}='SHORT' AND r.short_position_id=#{positionId} AND r.short_leg_status IN ('OPEN','CLOSING')))
+ LIMIT 2
+    ]]></select>
+    <update id="claimHedgeLane" timeout="3"><![CDATA[
+UPDATE quant_live_dispatch_guard
+SET paired_dispatch_key=CASE WHEN active_dispatch_key IS NULL THEN NULL ELSE #{key} END,
+    active_hedge_leg=CASE WHEN active_dispatch_key IS NULL THEN #{leg} ELSE active_hedge_leg END,
+    parallel_round_id=#{roundId},
+    active_dispatch_key=COALESCE(active_dispatch_key,#{key}),updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+ AND paired_dispatch_key IS NULL
+ AND ((active_dispatch_key IS NULL AND parallel_round_id IS NULL AND active_hedge_leg IS NULL)
+   OR (active_dispatch_key IS NOT NULL AND parallel_round_id=#{roundId}
+       AND active_hedge_leg IN ('LONG','SHORT') AND active_hedge_leg<>#{leg}))
+ AND (#{instanceId} IS NULL OR EXISTS (
+   SELECT 1 FROM quant_strategy_runtime_lease t
+   WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol} AND t.instance_id=#{instanceId}
+    AND t.lease_type='TRADE' AND t.scope_strategy_id=0 AND t.lease_epoch=#{tradeEpoch}
+    AND t.lease_until>NOW() AND t.owner_token IS NOT NULL))
+ AND (#{computeEpoch} IS NULL OR EXISTS (
+   SELECT 1 FROM quant_strategy_runtime_lease c
+   WHERE c.credential_id=#{credentialId} AND c.symbol=#{symbol} AND c.instance_id=#{instanceId}
+    AND c.lease_type='COMPUTE' AND c.scope_strategy_id=#{strategyId} AND c.lease_epoch=#{computeEpoch}
+    AND c.lease_until>NOW() AND c.owner_token IS NOT NULL))
+    ]]></update>
     <insert id="insertTicket" timeout="3"><![CDATA[INSERT INTO quant_order_dispatch_ticket
   (credential_id, symbol, idempotency_key, operation_type, client_order_id,
    strategy_instance_id, lease_epoch, dispatch_status, created_at, updated_at)
@@ -175,8 +222,27 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND idempotency_key=#{k
   AND EXISTS (
     SELECT 1 FROM quant_live_dispatch_guard g
     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
-      AND g.active_dispatch_key=#{key}
+      AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key})
   )]]></update>
+    <select id="countSupersededProtectionCreate" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+ FROM quant_order_dispatch_ticket
+ WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND client_order_id=#{clientOrderId}
+   AND operation_type='PROTECT_CREATE' AND dispatch_status='SUPERSEDED' AND exchange_order_id IS NULL]]></select>
+    <update id="supersedeObsoleteProtectionCancel" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
+ SET dispatch_status='SUPERSEDED', updated_at=UTC_TIMESTAMP()
+ WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND idempotency_key=#{key}
+   AND client_order_id=#{clientOrderId} AND operation_type='PROTECT_CANCEL'
+   AND dispatch_status='UNKNOWN' AND exchange_order_id IS NULL
+   AND EXISTS (
+     SELECT 1 FROM quant_live_dispatch_guard g
+     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol} AND g.active_dispatch_key=#{key}
+       AND g.paired_dispatch_key IS NULL
+   )
+   AND EXISTS (
+     SELECT 1 FROM quant_protection_order p
+     WHERE p.credential_id=#{credentialId} AND p.symbol=#{symbol} AND p.client_order_id=#{clientOrderId}
+       AND p.status='SUPERSEDED' AND p.exchange_order_id IS NULL AND p.executed_quantity=0 AND p.position_cycle_key IS NOT NULL
+   )]]></update>
     <update id="notSent" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='FAILED_NOT_SENT', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
@@ -185,6 +251,16 @@ WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
 SET dispatch_status='UNKNOWN', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
   AND dispatch_status='DISPATCHING']]></update>
+    <update id="markOrphanTestnetOpenNotExecuted" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
+ SET dispatch_status='VERIFIED_NOT_EXECUTED', updated_at=UTC_TIMESTAMP()
+ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+   AND idempotency_key=#{key} AND client_order_id=#{clientOrderId} AND strategy_instance_id=#{instanceId}
+   AND operation_type='OPEN' AND exchange_order_id IS NULL AND dispatch_status='UNKNOWN'
+   AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.run_mode='TESTNET')
+   AND EXISTS (SELECT 1 FROM quant_live_dispatch_guard g
+     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
+       AND g.active_dispatch_key IS NULL AND g.paired_dispatch_key IS NULL
+       AND g.parallel_round_id IS NULL AND g.active_hedge_leg IS NULL)]]></update>
     <update id="markNotExecuted" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='VERIFIED_NOT_EXECUTED', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
@@ -194,7 +270,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND dispatch_status IN ('UNKNOWN','DISPATCHING')
   AND EXISTS (SELECT 1 FROM quant_live_dispatch_guard g
     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
-      AND g.active_dispatch_key=#{key})]]></update>
+      AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key}))]]></update>
     <update id="markCloseNotExecuted" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='VERIFIED_NOT_EXECUTED', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
@@ -203,7 +279,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND exchange_order_id IS NULL AND dispatch_status IN ('UNKNOWN','DISPATCHING')
   AND EXISTS (SELECT 1 FROM quant_live_dispatch_guard g
     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
-      AND g.active_dispatch_key=#{key})
+      AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key}))
   AND EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
     WHERE i.credential_id=#{credentialId} AND i.symbol=#{symbol}
       AND i.idempotency_key=#{key} AND i.client_order_id=#{clientOrderId}
@@ -233,9 +309,15 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
       AND p.pending_action='CLOSE' AND p.pending_idempotency_key=#{key}
       AND p.pending_client_order_id=#{clientOrderId})
 LIMIT 1]]></select>
-    <update id="release" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard SET active_dispatch_key=NULL, updated_at=UTC_TIMESTAMP()
+    <update id="release" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET active_hedge_leg=CASE WHEN active_dispatch_key=#{key} THEN
+    CASE WHEN paired_dispatch_key IS NULL THEN NULL WHEN active_hedge_leg='LONG' THEN 'SHORT' ELSE 'LONG' END
+    ELSE active_hedge_leg END,
+    parallel_round_id=CASE WHEN active_dispatch_key=#{key} AND paired_dispatch_key IS NULL THEN NULL ELSE parallel_round_id END,
+    active_dispatch_key=CASE WHEN active_dispatch_key=#{key} THEN paired_dispatch_key ELSE active_dispatch_key END,
+    paired_dispatch_key=NULL,updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key=#{key}]]></update>
+  AND (active_dispatch_key=#{key} OR paired_dispatch_key=#{key})]]></update>
     <update id="recoverVerified" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='RECOVERED', exchange_order_id=#{orderId}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
@@ -245,22 +327,22 @@ WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
   AND EXISTS (
     SELECT 1 FROM quant_live_dispatch_guard g
     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
-      AND g.active_dispatch_key=#{key}
+      AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key})
   )]]></update>
-    <select id="activeProtectionTicket" resultType="java.lang.String" timeout="3"><![CDATA[SELECT g.active_dispatch_key
+    <select id="activeProtectionTicket" resultType="java.lang.String" timeout="3"><![CDATA[SELECT t.idempotency_key
 FROM quant_live_dispatch_guard g
 JOIN quant_order_dispatch_ticket t ON t.credential_id=g.credential_id
-  AND t.idempotency_key=g.active_dispatch_key AND t.symbol=g.symbol
+  AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key) AND t.symbol=g.symbol
 WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
   AND t.client_order_id=#{clientOrderId} AND t.operation_type=#{operation}
   AND t.dispatch_status IN ('DISPATCHING','UNKNOWN')]]></select>
     <select id="inactiveGuardCount" resultType="int" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_live_dispatch_guard
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL]]></select>
+  AND active_dispatch_key IS NULL AND paired_dispatch_key IS NULL]]></select>
     <select id="ticketCount" resultType="int" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_order_dispatch_ticket
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND idempotency_key=#{key}]]></select>
-    <select id="lockGuardState" resultType="map" timeout="3"><![CDATA[SELECT IF(active_dispatch_key IS NULL, 1, 0) AS inactive
+    <select id="lockGuardState" resultType="map" timeout="3"><![CDATA[SELECT CASE WHEN active_dispatch_key IS NULL AND paired_dispatch_key IS NULL THEN 1 ELSE 0 END AS inactive
 FROM quant_live_dispatch_guard
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
 FOR UPDATE]]></select>
@@ -276,13 +358,24 @@ LEFT JOIN quant_order_dispatch_ticket t
 WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
   AND g.active_dispatch_key IS NOT NULL
 LIMIT 1]]></select>
+    <select id="activeDispatchByKey" resultType="map" timeout="3"><![CDATA[
+SELECT g.credential_id AS credentialId,g.symbol AS symbol,#{key} AS dispatchKey,
+ t.operation_type AS operationType,t.client_order_id AS clientOrderId,t.dispatch_status AS dispatchStatus,
+ t.exchange_order_id AS exchangeOrderId,t.strategy_instance_id AS strategyInstanceId,
+ TIMESTAMPDIFF(SECOND,g.updated_at,UTC_TIMESTAMP()) AS occupiedSeconds
+FROM quant_live_dispatch_guard g LEFT JOIN quant_order_dispatch_ticket t
+ ON t.credential_id=g.credential_id AND t.symbol=g.symbol AND t.idempotency_key=#{key}
+WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
+ AND (g.active_dispatch_key=#{key} OR g.paired_dispatch_key=#{key})
+LIMIT 1
+    ]]></select>
     <select id="activeProtectionCancels" resultType="map" timeout="3"><![CDATA[SELECT g.credential_id AS credentialId, g.symbol AS symbol,
-       g.active_dispatch_key AS dispatchKey, t.operation_type AS operationType,
+       t.idempotency_key AS dispatchKey, t.operation_type AS operationType,
        t.client_order_id AS clientOrderId, t.dispatch_status AS dispatchStatus,
        t.exchange_order_id AS exchangeOrderId
 FROM quant_live_dispatch_guard g
 JOIN quant_order_dispatch_ticket t
-  ON t.credential_id=g.credential_id AND t.idempotency_key=g.active_dispatch_key
+  ON t.credential_id=g.credential_id AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key)
  AND t.symbol=g.symbol
 WHERE g.credential_id=#{credentialId}
   AND (#{symbol} IS NULL OR g.symbol=#{symbol})
@@ -291,12 +384,12 @@ WHERE g.credential_id=#{credentialId}
 ORDER BY g.updated_at ASC
 LIMIT 100]]></select>
     <select id="activeProtectionDispatches" resultType="map" timeout="3"><![CDATA[SELECT g.credential_id AS credentialId, g.symbol AS symbol,
-       g.active_dispatch_key AS dispatchKey, t.operation_type AS operationType,
+       t.idempotency_key AS dispatchKey, t.operation_type AS operationType,
        t.client_order_id AS clientOrderId, t.dispatch_status AS dispatchStatus,
        t.exchange_order_id AS exchangeOrderId
 FROM quant_live_dispatch_guard g
 JOIN quant_order_dispatch_ticket t
-  ON t.credential_id=g.credential_id AND t.idempotency_key=g.active_dispatch_key
+  ON t.credential_id=g.credential_id AND (t.idempotency_key=g.active_dispatch_key OR t.idempotency_key=g.paired_dispatch_key)
  AND t.symbol=g.symbol
 WHERE g.credential_id=#{credentialId}
   AND (#{symbol} IS NULL OR g.symbol=#{symbol})
@@ -322,6 +415,13 @@ FROM quant_live_dispatch_guard g
 LEFT JOIN quant_order_dispatch_ticket t
   ON t.credential_id=g.credential_id AND t.idempotency_key=g.active_dispatch_key
 WHERE g.active_dispatch_key IS NOT NULL
-ORDER BY g.updated_at ASC
+UNION ALL
+SELECT g.credential_id AS credential_id,g.symbol AS symbol,g.paired_dispatch_key AS dispatch_key,
+ DATE_FORMAT(g.updated_at, '%Y-%m-%dT%H:%i:%sZ') AS blocked_at,
+ t.operation_type,t.client_order_id,t.dispatch_status,t.exchange_order_id,t.strategy_instance_id,t.lease_epoch
+FROM quant_live_dispatch_guard g LEFT JOIN quant_order_dispatch_ticket t
+ ON t.credential_id=g.credential_id AND t.symbol=g.symbol AND t.idempotency_key=g.paired_dispatch_key
+WHERE g.paired_dispatch_key IS NOT NULL
+ORDER BY blocked_at ASC
 LIMIT 100]]></select>
 </mapper>

@@ -63,6 +63,10 @@ final class RestRequestScheduler {
         Ticket ticket = new Ticket(kind, environment, requestWeight, initialNow);
         ArrayDeque<Ticket> queue = queues[kind.ordinal()][environment.ordinal()];
         queue.addLast(ticket);
+        // A new head can change the reservation immediately; wake existing waiters.
+        if (queue.size() == 1) {
+            notifyAll();
+        }
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(kind == Kind.TRADE ? 2 : 8);
         try {
             for (;;) {
@@ -94,8 +98,7 @@ final class RestRequestScheduler {
                     return;
                 }
                 long tokenDelay = nextEligibleTokenDelayNanos(now);
-                long fairnessDelay = TimeUnit.MILLISECONDS.toNanos(10);
-                long delay = tokenDelay == Long.MAX_VALUE ? fairnessDelay : Math.min(tokenDelay, fairnessDelay);
+                long delay = Math.min(tokenDelay, nextPolicyChangeNanos(now));
                 TimeUnit.NANOSECONDS.timedWait(this, Math.min(delay, deadline - now));
             }
         } catch (InterruptedException ex) {
@@ -134,6 +137,27 @@ final class RestRequestScheduler {
             }
         }
         return null;
+    }
+
+    /** Wake at the next time-based reservation/aging change, not on an unconditional poll. */
+    private long nextPolicyChangeNanos(long now) {
+        long delay = Long.MAX_VALUE;
+        for (Kind kind : Kind.values()) {
+            for (Environment environment : Environment.values()) {
+                Ticket head = queues[kind.ordinal()][environment.ordinal()].peekFirst();
+                if (head == null) {
+                    continue;
+                }
+                long waited = Math.max(0L, now - head.enqueuedAtNanos());
+                if (priority(kind) > priority(Kind.POSITION_VERIFY) && waited < RESERVATION_WAIT_NANOS) {
+                    delay = Math.min(delay, RESERVATION_WAIT_NANOS - waited);
+                }
+                if (kind == Kind.ACCOUNT && waited < AGING_INTERVAL_NANOS) {
+                    delay = Math.min(delay, AGING_INTERVAL_NANOS - waited);
+                }
+            }
+        }
+        return delay;
     }
 
     private boolean reservedForAnother(Ticket candidate, Ticket reservation, long now) {

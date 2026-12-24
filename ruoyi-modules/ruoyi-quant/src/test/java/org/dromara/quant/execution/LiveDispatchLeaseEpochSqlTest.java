@@ -25,7 +25,7 @@ class LiveDispatchLeaseEpochSqlTest {
         jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.LiveOrderDispatcherTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
-              credential_id BIGINT, symbol VARCHAR(32), active_dispatch_key VARCHAR(160),
+              credential_id BIGINT, symbol VARCHAR(32), active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8),
               updated_at TIMESTAMP, PRIMARY KEY(credential_id,symbol))
             """);
         jdbc.execute("""

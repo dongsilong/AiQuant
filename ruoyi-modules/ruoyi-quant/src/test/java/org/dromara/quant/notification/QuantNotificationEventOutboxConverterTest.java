@@ -69,7 +69,17 @@ class QuantNotificationEventOutboxConverterTest {
         var events = mock(org.springframework.context.ApplicationEventPublisher.class);
         var converter = new QuantNotificationEventOutboxConverter(eventMapper, notificationMapper);
         converter.setApplicationEventPublisher(events);
-        converter.convert(7L, "worker-token");
+        var previousZone = java.util.TimeZone.getDefault();
+        LocalDateTime before;
+        LocalDateTime after;
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+            before = LocalDateTime.now();
+            converter.convert(7L, "worker-token");
+            after = LocalDateTime.now();
+        } finally {
+            java.util.TimeZone.setDefault(previousZone);
+        }
 
         ArgumentCaptor<QuantNotification> rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(notificationMapper, times(4)).insert(rows.capture());
@@ -80,6 +90,12 @@ class QuantNotificationEventOutboxConverterTest {
             inserted.stream().map(QuantNotification::getChannel).toList());
         assertEquals(1, inserted.stream().map(QuantNotification::getEventKey).distinct().count());
         assertEquals("PAPER:OPEN:cycle-1", inserted.get(0).getEventKey());
+        // The event uses UTC, while the existing notification delivery scheduler uses local time.
+        for (QuantNotification row : inserted) {
+            assertEquals(LocalDateTime.of(2026, 12, 17, 16, 0), row.getCreatedAt());
+            org.junit.jupiter.api.Assertions.assertFalse(row.getNextRetryAt().isBefore(before));
+            org.junit.jupiter.api.Assertions.assertFalse(row.getNextRetryAt().isAfter(after));
+        }
         verify(eventMapper).markOutboxed(eq(7L), eq("worker-token"), any());
         for (Long id : List.of(101L, 102L, 103L, 104L)) {
             verify(events).publishEvent(new QuantNotificationEventOutboxConverter.OutboxReady(id, id <= 102L ? "SYSTEM" : "EMAIL"));

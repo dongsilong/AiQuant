@@ -62,7 +62,7 @@ public class QuantStrategyHedgePositionLinkService {
     private final QuantPositionMapper positionMapper;
     private final QuantSymbolMapper symbolMapper;
 
-    private record VerifiedOpenFill(QuantOrder order, BigDecimal allocatedQuantity) {
+    private record VerifiedOpenFill(QuantOrder order, BigDecimal allocatedQuantity, LocalDateTime lastFillAt) {
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -134,16 +134,24 @@ public class QuantStrategyHedgePositionLinkService {
         BigDecimal firstTakeProfitTarget = state.getFirstTakeProfitTargetQty();
         boolean firstTakeProfitTargetInitialized = false;
         if (firstTakeProfitTarget == null) {
-            QuantSymbol symbolRule = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
-                .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT)));
-            BigDecimal marketStep = symbolRule == null ? null : symbolRule.getMarketQuantityStep();
-            if (symbolRule == null || !"0".equals(symbolRule.getStatus())
-                || !"TRADING".equalsIgnoreCase(symbolRule.getExchangeStatus())
-                || marketStep == null || marketStep.signum() <= 0) {
-                throw new PositionLinkConflictException(roundId, legKey, "交易对缺少有效市价数量步进，无法初始化首次止盈数量");
+            if (DualHedgeFirstProfitPolicy.enabled(round.getStrategyParamsSnapshot())
+                != DualHedgeFirstProfitPolicy.enabled(state.getStrategyParamsSnapshot())) {
+                throw new PositionLinkConflictException(roundId, legKey, "Frozen first-profit quantity policy does not match the leg");
             }
-            firstTakeProfitTarget = allocatedQuantity.multiply(new BigDecimal("0.5"))
-                .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
+            firstTakeProfitTarget = DualHedgeFirstProfitPolicy.target(round.getStrategyParamsSnapshot(), round.getSymbol(),
+                legKey, allocatedQuantity, position.getEntryPrice(), round.getLeverage());
+            if (firstTakeProfitTarget == null) {
+                QuantSymbol symbolRule = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                    .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT)));
+                BigDecimal marketStep = symbolRule == null ? null : symbolRule.getMarketQuantityStep();
+                if (symbolRule == null || !"0".equals(symbolRule.getStatus())
+                    || !"TRADING".equalsIgnoreCase(symbolRule.getExchangeStatus())
+                    || marketStep == null || marketStep.signum() <= 0) {
+                    throw new PositionLinkConflictException(roundId, legKey, "交易对缺少有效市价数量步进，无法初始化首次止盈数量");
+                }
+                firstTakeProfitTarget = allocatedQuantity.multiply(new BigDecimal("0.5"))
+                    .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
+            }
             if (firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
                 throw new PositionLinkConflictException(roundId, legKey, "初始持仓数量按市价步进规范化后无法形成有效首次止盈数量");
             }
@@ -166,8 +174,12 @@ public class QuantStrategyHedgePositionLinkService {
 
         if (firstTakeProfitTargetInitialized) {
             state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
+            if (firstTakeProfitTarget.signum() == 0 && DualHedgeFirstProfitPolicy.enabled(round.getStrategyParamsSnapshot())) {
+                DualHedgeFirstProfitPolicy.freezeWholePositionDecision(state);
+            }
         }
         if (openPending) {
+            if (verifiedOpenFill.lastFillAt() != null) state.setOpenedAt(verifiedOpenFill.lastFillAt());
             if (recoveringReducedPosition) {
                 state = hedgePositionStateService.confirmHedgeLegOpenWithVerifiedRemainder(state, legKey,
                     idempotencyKey, clientOrderId, orderId, position.getId(), allocatedQuantity,
@@ -383,6 +395,8 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(round.getId(), legKey, "该订单没有可验证的成交分配事实");
         }
         BigDecimal allocatedQuantity = BigDecimal.ZERO;
+        LocalDateTime lastFillAt = null;
+        boolean allTimesKnown = true;
         for (Map<String, Object> allocation : allocations) {
             if (!sameLong(allocation.get("credential_id"), round.getCredentialId())
                 || !round.getSymbol().equalsIgnoreCase(stringValue(allocation.get("symbol")))
@@ -398,11 +412,16 @@ public class QuantStrategyHedgePositionLinkService {
                     "成交分配与凭证、策略、实例、订单、方向、开仓角色、周期键或成交数量冲突");
             }
             allocatedQuantity = allocatedQuantity.add(quantity);
+            Object value = allocation.get("trade_time");
+            LocalDateTime time = value instanceof LocalDateTime date ? date
+                : value instanceof java.sql.Timestamp timestamp ? timestamp.toLocalDateTime() : null;
+            if (time == null) allTimesKnown = false;
+            else if (lastFillAt == null || time.isAfter(lastFillAt)) lastFillAt = time;
         }
         if (allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
             throw new PositionLinkConflictException(round.getId(), legKey, "订单累计成交数量与已归属成交分配数量不一致");
         }
-        return new VerifiedOpenFill(order, allocatedQuantity);
+        return new VerifiedOpenFill(order, allocatedQuantity, allTimesKnown ? lastFillAt : null);
     }
 
     private static boolean isLegFlatInSnapshot(String symbol, String legKey,

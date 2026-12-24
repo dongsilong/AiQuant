@@ -79,7 +79,7 @@ public class StrategyRuntimeProtectionCleanupService {
             }
         }
 
-        runtime.protectionCleanupPending = !success;
+        runtime.protection.setCleanupPending(!success);
         if (state != null) {
             // 只有保护单清理已确认成功才清除恢复标志；失败时继续 fail-closed。
             state.setStatus("CLOSED");
@@ -107,7 +107,7 @@ public class StrategyRuntimeProtectionCleanupService {
     }
 
     private void markProtectionCleanupUnresolved(ActiveRuntime runtime, QuantStrategyPositionState state, String reason) {
-        runtime.protectionCleanupPending = true;
+        runtime.protection.setCleanupPending(true);
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
             state.setProtectionRecoveryRequired(true);

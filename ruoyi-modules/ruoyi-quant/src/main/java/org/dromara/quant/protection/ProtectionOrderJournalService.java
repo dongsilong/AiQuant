@@ -30,7 +30,13 @@ public class ProtectionOrderJournalService {
 
     public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
                                           List<Long> orderIds, BigDecimal firstTakeProfitQuantity,
-                                          Map<Long, BigDecimal> executedQuantitiesByOrder) {
+                                          Map<Long, BigDecimal> executedQuantitiesByOrder,
+                                          Map<Long, BigDecimal> triggerMarkPricesByOrder) {
+        public ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
+                                       List<Long> orderIds, BigDecimal firstTakeProfitQuantity,
+                                       Map<Long, BigDecimal> executedQuantitiesByOrder) {
+            this(quantity, averagePrice, eventTime, orderIds, firstTakeProfitQuantity, executedQuantitiesByOrder, Map.of());
+        }
         public ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime,
                                        List<Long> orderIds, BigDecimal firstTakeProfitQuantity) {
             this(quantity, averagePrice, eventTime, orderIds, firstTakeProfitQuantity, Map.of());
@@ -65,6 +71,7 @@ public class ProtectionOrderJournalService {
         java.time.Instant latestFillTime = null;
         Set<Long> childOrderIds = new java.util.HashSet<>();
         Map<Long, BigDecimal> executedQuantities = new LinkedHashMap<>();
+        Map<Long, BigDecimal> triggerMarkPrices = new LinkedHashMap<>();
         String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
         for (QuantProtectionOrder protection : finished) {
             if (protection == null || protection.getId() == null || protection.getExecutedQuantity() == null
@@ -113,6 +120,14 @@ public class ProtectionOrderJournalService {
             }
             totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
             executedQuantities.put(child.getExchangeOrderId(), executedQuantity);
+            // Use only a positive, fresh, pre-trigger MARK sample from this exact protection child.
+            Long sampledAt = protection.getTriggerMarkPriceAtEpochMillis();
+            if ("MARK_PRICE".equals(protection.getWorkingType()) && protection.getTriggerMarkPrice() != null
+                && protection.getTriggerMarkPrice().signum() > 0 && sampledAt != null
+                && sampledAt <= protectionTriggerTime.toEpochMilli()
+                && protectionTriggerTime.toEpochMilli() - sampledAt <= 5000L) {
+                triggerMarkPrices.put(child.getExchangeOrderId(), protection.getTriggerMarkPrice());
+            }
             if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
                 latestFillTime = protectionTriggerTime;
             }
@@ -122,7 +137,8 @@ public class ProtectionOrderJournalService {
         }
         return new ConfirmedProtectionFill(totalQuantity,
             totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime,
-            List.copyOf(executedQuantities.keySet()), firstTakeProfitQuantity, Map.copyOf(executedQuantities));
+            List.copyOf(executedQuantities.keySet()), firstTakeProfitQuantity, Map.copyOf(executedQuantities),
+            Map.copyOf(triggerMarkPrices));
     }
 
     /**

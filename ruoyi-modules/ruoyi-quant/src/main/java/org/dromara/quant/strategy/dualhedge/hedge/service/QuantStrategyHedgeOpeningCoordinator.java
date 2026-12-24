@@ -168,6 +168,11 @@ public class QuantStrategyHedgeOpeningCoordinator {
         if (roundId == null) return false;
         QuantStrategyHedgeRound r = roundService.findByIdForUpdate(roundId);
         if (r == null || r.getVersion() == null || !java.util.Set.of("OPENING","DEGRADED","CLOSING").contains(r.getStatus())) return false;
+        if ("CLOSED".equals(r.getLongLegStatus()) && "CLOSED".equals(r.getShortLegStatus())) {
+            // A historical round may still have a nonterminal label after both legs settled.
+            // Labels alone cannot release the active scope: prove both original cycles first.
+            return settled(r, true) && settled(r, false) && roundService.finishVerifiedTerminal(r, "CLOSED");
+        }
         boolean longZero = projectZeroFill(r, true);
         if (longZero) r = roundService.findByIdForUpdate(roundId);
         boolean shortZero = projectZeroFill(r, false);

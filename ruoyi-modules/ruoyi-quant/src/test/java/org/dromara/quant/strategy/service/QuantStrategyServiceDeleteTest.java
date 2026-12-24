@@ -49,6 +49,38 @@ class QuantStrategyServiceDeleteTest {
     private QuantStrategyService service;
 
     @Test
+    void runningStrategyCannotChangePluginEvenWithoutOtherParameterChanges() {
+        QuantStrategy old = new QuantStrategy();
+        old.setId(10L); old.setStatus("1"); old.setPluginCode("ma_cross_step");
+        QuantStrategy replacement = new QuantStrategy();
+        replacement.setId(10L); replacement.setPluginCode("kline_slope_rate");
+        when(mapper.selectById(10L)).thenReturn(old);
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
+            assertThrows(ServiceException.class, () -> service.update(replacement));
+        }
+        verify(mapper, never()).updateById(any(QuantStrategy.class));
+    }
+
+    @Test
+    void stoppedStrategyCannotChangePluginWhileOldPluginRecoveryFactsRemain() {
+        QuantStrategy old = new QuantStrategy();
+        old.setId(10L); old.setStatus("0"); old.setPluginCode("ma_cross_step");
+        QuantStrategy replacement = new QuantStrategy();
+        replacement.setId(10L); replacement.setPluginCode("kline_slope_rate"); replacement.setPluginVersion("1");
+        when(mapper.selectById(10L)).thenReturn(old);
+        doThrow(new ServiceException("unresolved facts")).when(instanceService).assertNoOpenPositionFacts(10L, "ma_cross_step");
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
+            assertThrows(ServiceException.class, () -> service.update(replacement));
+        }
+        verify(instanceService).assertNoOpenPositionFacts(10L, "ma_cross_step");
+        verify(mapper, never()).updateById(any(QuantStrategy.class));
+    }
+
+    @Test
     void deletionRejectsStrategyWithUnresolvedPositionFactsAfterPersistentlyStoppingInstances() {
         QuantStrategy strategy = new QuantStrategy();
         strategy.setId(10L);

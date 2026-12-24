@@ -34,6 +34,11 @@ WHERE id=#{instanceId} AND strategy_id=#{strategyId} AND credential_id=#{credent
         </foreach>
         AND lease_until&gt;DATE_ADD(NOW(), INTERVAL 2 SECOND)
     </select>
+    <update id="releaseUnstartedTrade" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
+SET lease_until=DATE_SUB(NOW(), INTERVAL 1 SECOND), update_time=UTC_TIMESTAMP()
+WHERE instance_id=#{instanceId} AND credential_id=#{credentialId} AND symbol=#{symbol}
+  AND lease_type='TRADE' AND scope_strategy_id=0
+  AND owner_token=#{ownerToken} AND lease_epoch=#{epoch} AND lease_until>NOW()]]></update>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
 SET lease_until=DATE_SUB(NOW(), INTERVAL 1 SECOND), update_time=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}

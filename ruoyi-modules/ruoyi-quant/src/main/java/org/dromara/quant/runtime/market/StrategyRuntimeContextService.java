@@ -78,8 +78,8 @@ public class StrategyRuntimeContextService {
         int leverage = runtime.state != null && runtime.state.getFrozenLeverage() != null ? runtime.state.getFrozenLeverage() : runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         int highestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-        if (position != null && runtime.market.crossover() != null && runtime.state != null && runtime.state.getMaximumReturnRate() != null) {
-            highestStep = Math.max(highestStep, protectionPolicy(runtime.plugin).stepFromMarkPeak(runtime.state.getMaximumReturnRate()));
+        if (position != null && runtime.state != null && runtime.state.getMaximumReturnRate() != null && usesMarkPricePeak(runtime)) {
+            highestStep = Math.max(highestStep, protectionPolicy(runtime.plugin).stepFromMarkPeak(runtime.state.getMaximumReturnRate(), frozenParams(runtime)));
         }
         return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
  runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
@@ -90,9 +90,20 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
             runtime.state != null && Boolean.TRUE.equals(runtime.state.getFirstTakeProfitTriggered()), highestStep, mark);
     }
 
+    public boolean usesMarkPricePeak(ActiveRuntime runtime) {
+        return runtime.market.crossover() != null || org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy.resolve(runtime.plugin).usesMarkPricePeak(frozenParams(runtime));
+    }
+
+    public boolean isPositionPriceAfterEntry(ActiveRuntime runtime, Instant observedAt) {
+        if (runtime.state == null || runtime.position == null || runtime.state.getOpenedAt() == null) {
+            return true; // Legacy state is still governed by existing ownership/protection checks.
+        }
+        return observedAt != null && !observedAt.isBefore(runtime.state.getOpenedAt().atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant());
+    }
+
     private BigDecimal freshMarkPrice(ActiveRuntime runtime) {
         var event = runtime.market.latestMarkEvent();
-        if (event == null) {
+        if (event == null || !isPositionPriceAfterEntry(runtime, event.eventTime())) {
             return null;
         }
         Instant now = Instant.now();

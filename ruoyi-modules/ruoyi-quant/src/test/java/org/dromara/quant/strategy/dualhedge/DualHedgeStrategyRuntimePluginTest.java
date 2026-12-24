@@ -33,12 +33,38 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DualHedgeStrategyRuntimePluginTest {
+    @Test
+    void recoveryWarningRepeatsOnlyAtHeartbeatOrChangedFacts() {
+        var gate = new DualHedgeStrategyRuntimePlugin.AdmissionWarningGate();
+        var record = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        record.setId(42L);
+        record.setExecutionStatus("UNKNOWN");
+        var facts = new DualHedgeRuntimeAdmissionFactsService.Inspection(11L,
+            DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED, null, null,
+            java.util.List.of(), java.util.List.of(record));
+        var first = DualHedgeStrategyRuntimePlugin.admissionFingerprint(facts, true);
+        assertTrue(gate.shouldLog(11L, first, 0L));
+        record.setRecoveryAttempts(2);
+        record.setLastRecoveryAt(java.time.LocalDateTime.now());
+        assertFalse(gate.shouldLog(11L, DualHedgeStrategyRuntimePlugin.admissionFingerprint(facts, true), 1L));
+        assertTrue(gate.shouldLog(11L, first, 60_000_000_000L));
+        record.setExchangeOrderId(99L);
+        assertTrue(gate.shouldLog(11L, DualHedgeStrategyRuntimePlugin.admissionFingerprint(facts, true), 60_000_000_001L));
+        gate.clear(11L);
+        assertTrue(gate.shouldLog(11L, DualHedgeStrategyRuntimePlugin.admissionFingerprint(facts, true), 60_000_000_002L));
+        assertTrue(facts.runtimeAdmission(true).isEmpty());
+    }
+
     @org.junit.jupiter.api.Test
     void entryWarningGateLimitsOutputButKeepsDistinctCausesAndNewCandles() {
         var gate = new DualHedgeStrategyRuntimePlugin.EntryWarningGate();
@@ -89,6 +115,29 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
+    void overlappingRecoveryNeverGrantsNewEntryButAllowsConfirmedPositionManagement() {
+        var recovery = mock(DualHedgeRuntimeRecoveryCoordinator.class);
+        var facts = mock(DualHedgeRuntimeAdmissionFactsService.class);
+        var plugin = new DualHedgeStrategyRuntimePlugin(mock(StrategyRuntimeLeaseService.class),
+            mock(StrategyRuntimeTradingAccess.class), mock(QuantStrategySymbolMapper.class), mock(QuantSymbolMapper.class),
+            mock(DualHedgeSignalSession.class), mock(DualHedgeEntryRoundFactory.class), mock(DualHedgeOpenReservationConsumer.class),
+            mock(DualHedgePositionMonitorSession.class), mock(QuantStrategyHedgeRoundService.class), recovery,
+            mock(HedgeProtectionCleanupRecoveryService.class), facts);
+        var clear = new DualHedgeRuntimeAdmissionFactsService.Inspection(11L,
+            DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR, null, null, java.util.List.of(), java.util.List.of());
+        var managed = new DualHedgeRuntimeAdmissionFactsService.Inspection(11L,
+            DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED, null, null, java.util.List.of(), java.util.List.of());
+        when(recovery.isRecoveryInProgress(11L)).thenReturn(true);
+        when(facts.inspect(11L)).thenReturn(clear, managed, clear);
+        assertTrue(plugin.inspectRuntimeAdmission(11L, true).isEmpty());
+        var protectionOnly = plugin.inspectRuntimeAdmission(11L, true).orElseThrow();
+        assertFalse(protectionOnly.allowNewEntries());
+        assertTrue(protectionOnly.allowPositionManagement());
+        when(recovery.isRecoveryInProgress(11L)).thenReturn(false);
+        assertTrue(plugin.inspectRuntimeAdmission(11L, true).orElseThrow().allowNewEntries());
+    }
+
+    @Test
     void productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses() throws Exception {
         StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
         StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
@@ -113,7 +162,7 @@ class DualHedgeStrategyRuntimePluginTest {
         DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
 
         when(exitMonitor.hasOpenPositions(11L)).thenReturn(true);
-        when(marketStreamHub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
+        when(marketStreamHub.subscribeProtectionMarks(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any()))
             .thenReturn(subscription);
 
         RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L);
@@ -138,7 +187,14 @@ class DualHedgeStrategyRuntimePluginTest {
         when(symbolMapper.selectById(44L)).thenReturn(symbol);
 
         DualHedgePositionMonitorSession positionMonitorSession =
-            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
+            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor,
+                mock(org.dromara.quant.exchange.ExchangeGateway.class), new org.dromara.quant.config.QuantProperties(),
+                mock(java.util.concurrent.ScheduledExecutorService.class, invocation -> {
+                    if ("scheduleWithFixedDelay".equals(invocation.getMethod().getName())) {
+                        return mock(java.util.concurrent.ScheduledFuture.class);
+                    }
+                    return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+                }));
         DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
             leaseService, executionService, strategySymbolMapper, symbolMapper,
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
@@ -162,7 +218,7 @@ class DualHedgeStrategyRuntimePluginTest {
             .acquireComputeLease(eq(11L), eq(22L), eq(22L), eq("BTCUSDT"), eq(1L));
         verify(executionService, org.mockito.Mockito.never()).prepareOpenForRuntime(
             eq(22L), eq("BTCUSDT"), eq(10), eq("ISOLATED"));
-        verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
+        verify(marketStreamHub).subscribeProtectionMarks(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any());
         plugin.stopInstance(11L);
         verify(subscription, org.mockito.Mockito.never()).close();
 
@@ -170,6 +226,37 @@ class DualHedgeStrategyRuntimePluginTest {
 
         verify(subscription).close();
         verify(signalSession).stop(context);
+    }
+
+    @Test
+    void committedPositionLinkStartsLocalProtectionWithoutWaitingForAnotherSupervisorTick() {
+        var leases = mock(StrategyRuntimeLeaseService.class);
+        var execution = mock(StrategyRuntimeTradingAccess.class);
+        var bindings = mock(QuantStrategySymbolMapper.class);
+        var symbols = mock(QuantSymbolMapper.class);
+        var signals = mock(DualHedgeSignalSession.class);
+        var monitor = mock(DualHedgePositionMonitorSession.class);
+        when(monitor.hasOpenPositions(11L)).thenReturn(false, true);
+        when(monitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(true);
+        when(execution.requireRuntimeCredential(22L)).thenReturn(new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L));
+        var binding = new QuantStrategySymbol(); binding.setStrategyId(22L); binding.setSymbolId(44L); binding.setStatus("0"); binding.setIntervalCode("15m");
+        when(bindings.selectById(33L)).thenReturn(binding);
+        var symbol = new QuantSymbol(); symbol.setSymbol("BTCUSDT"); symbol.setStatus("0"); symbol.setExchangeStatus("TRADING");
+        when(symbols.selectById(44L)).thenReturn(symbol);
+        var plugin = new DualHedgeStrategyRuntimePlugin(leases, execution, bindings, symbols, signals, mock(DualHedgeEntryRoundFactory.class),
+            mock(DualHedgeOpenReservationConsumer.class), monitor, mock(QuantStrategyHedgeRoundService.class), mock(DualHedgeRuntimeRecoveryCoordinator.class),
+            mock(HedgeProtectionCleanupRecoveryService.class), mock(DualHedgeRuntimeAdmissionFactsService.class));
+        var context = new StrategyRuntimeInstanceContext(11L,22L,33L);
+        assertTrue(plugin.ensureRuntime(new StrategyRuntimeInstanceSnapshot(11L,22L,33L,22L),
+            new StrategyRuntimeDefinitionSnapshot(22L,"dual_hedge_slope",10,"ISOLATED"),Map.of(),
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(false,true),context));
+        verify(monitor,never()).start(any(),anyLong(),anyLong(),anyString(),anyString());
+        plugin.onPositionLinked(new DualHedgeRuntimeRecoveryCoordinator.PositionLinked(11L,99L,"BTCUSDT",71L,"LONG",81L));
+        verify(monitor,never()).start(any(),anyLong(),anyLong(),anyString(),anyString());
+        plugin.onPositionLinked(new DualHedgeRuntimeRecoveryCoordinator.PositionLinked(11L,22L,"BTCUSDT",71L,"LONG",81L));
+        plugin.onPositionLinked(new DualHedgeRuntimeRecoveryCoordinator.PositionLinked(11L,22L,"BTCUSDT",71L,"SHORT",82L));
+        verify(monitor,timeout(2000).times(1)).start(context,22L,22L,"TESTNET","BTCUSDT");
+        context.close();
     }
 
     @Test
@@ -288,13 +375,20 @@ class DualHedgeStrategyRuntimePluginTest {
             .thenThrow(new IllegalStateException("BALANCE_SNAPSHOT"))
             .thenReturn(prepared);
         when(roundService.findUnfinishedByInstance(11L)).thenReturn(java.util.List.of());
-        when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+        when(entryRoundFactory.create(eq("TESTNET"), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
             .thenReturn(round);
         when(round.getStatus()).thenReturn("SIGNAL_READY");
         when(roundService.abortSignalReady(88L)).thenReturn(true);
 
         DualHedgePositionMonitorSession positionMonitorSession =
-            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor);
+            new DualHedgePositionMonitorSession(new DualHedgeMarketDataSubscription(marketStreamHub), exitMonitor,
+                mock(org.dromara.quant.exchange.ExchangeGateway.class), new org.dromara.quant.config.QuantProperties(),
+                mock(java.util.concurrent.ScheduledExecutorService.class, invocation -> {
+                    if ("scheduleWithFixedDelay".equals(invocation.getMethod().getName())) {
+                        return mock(java.util.concurrent.ScheduledFuture.class);
+                    }
+                    return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+                }));
         DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
             leaseService, executionService, strategySymbolMapper, symbolMapper,
             signalSession, entryRoundFactory, openReservationConsumer, positionMonitorSession,
@@ -324,7 +418,7 @@ class DualHedgeStrategyRuntimePluginTest {
         ((java.util.function.Consumer<Boolean>) health.getValue()).accept(true);
         ((java.util.function.Consumer<DualHedgeSignalSession.EvaluatedSnapshot>) callback.getValue()).accept(evaluated);
 
-        verify(entryRoundFactory, org.mockito.Mockito.never()).create(any(), any(), any(), any(), any(),
+        verify(entryRoundFactory, org.mockito.Mockito.never()).create(eq("TESTNET"), any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
 
         var dispatchTasks = new java.util.ArrayList<Runnable>();
@@ -333,7 +427,7 @@ class DualHedgeStrategyRuntimePluginTest {
         org.junit.jupiter.api.Assertions.assertEquals(1, dispatchTasks.size());
         verify(openReservationConsumer, org.mockito.Mockito.never()).consume(any(), any(), any(), any());
         dispatchTasks.removeFirst().run();
-        verify(entryRoundFactory).create(any(), any(), any(), eq(prepared), eq(evaluated),
+        verify(entryRoundFactory).create(eq("TESTNET"), any(), any(), any(), eq(prepared), eq(evaluated),
             org.mockito.ArgumentMatchers.eq(7L), any());
         verify(openReservationConsumer).consume(eq(88L), eq(context), eq(1L), eq(prepared));
         verify(roundService).abortSignalReady(88L);
@@ -354,7 +448,7 @@ class DualHedgeStrategyRuntimePluginTest {
         callback.getValue().accept(new DualHedgeSignalSession.EvaluatedSnapshot(nextSnapshot, nextEvaluation));
 
         verify(roundService, org.mockito.Mockito.times(2)).findActiveByScope(11L, "BTCUSDT");
-        verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(any(), any(), any(), any(), any(),
+        verify(entryRoundFactory, org.mockito.Mockito.times(1)).create(eq("TESTNET"), any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
 
         // A recovered/closed round on a new Runtime has no in-memory K-line guard yet.
@@ -362,7 +456,7 @@ class DualHedgeStrategyRuntimePluginTest {
         var closed = new org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound();
         closed.setId(120L);
         closed.setStatus("CLOSED");
-        when(entryRoundFactory.create(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+        when(entryRoundFactory.create(eq("TESTNET"), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
             .thenThrow(new QuantStrategyHedgeRoundService.ExistingSignalException(closed));
         var replayAt = java.time.Instant.now();
         var replayBar = nextKlineOpenTime.plusSeconds(1);
@@ -376,7 +470,7 @@ class DualHedgeStrategyRuntimePluginTest {
         var replay = new DualHedgeSignalSession.EvaluatedSnapshot(replaySnapshot, replayEvaluation);
         callback.getValue().accept(replay);
         callback.getValue().accept(replay);
-        verify(entryRoundFactory, org.mockito.Mockito.times(2)).create(any(), any(), any(), any(), any(),
+        verify(entryRoundFactory, org.mockito.Mockito.times(2)).create(eq("TESTNET"), any(), any(), any(), any(), any(),
             org.mockito.ArgumentMatchers.anyLong(), any());
         verify(openReservationConsumer, org.mockito.Mockito.never()).consume(eq(120L), any(), any(), any());
 
@@ -387,6 +481,8 @@ class DualHedgeStrategyRuntimePluginTest {
     void springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
         try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
             applicationContext.registerBean("quantHedgeEntryExecutor", org.springframework.core.task.TaskExecutor.class,
+                org.springframework.core.task.SyncTaskExecutor::new);
+            applicationContext.registerBean("quantTestnetHedgeLegExecutor", org.springframework.core.task.TaskExecutor.class,
                 org.springframework.core.task.SyncTaskExecutor::new);
             applicationContext.registerBean("quantHedgeProtectionExecutor", org.springframework.core.task.TaskExecutor.class,
                 org.springframework.core.task.SyncTaskExecutor::new);
@@ -412,6 +508,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(org.dromara.quant.runtime.telemetry.StrategyPositionPerformanceHub.class));
             applicationContext.registerBean(DualHedgePositionExitMonitor.class,
                 () -> mock(DualHedgePositionExitMonitor.class));
+            applicationContext.registerBean(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionStateService.class,
+                () -> mock(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionStateService.class));
             applicationContext.registerBean(DualHedgeEntryRoundFactory.class,
                 () -> mock(DualHedgeEntryRoundFactory.class));
             applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,

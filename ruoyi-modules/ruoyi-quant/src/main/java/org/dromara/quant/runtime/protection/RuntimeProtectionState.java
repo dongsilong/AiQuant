@@ -27,6 +27,34 @@ public final class RuntimeProtectionState {
     long hardStopUnprotectedSince;
     boolean hardStopConfirmationPending;
 
+    private volatile boolean protectionCleanupPending;
+    private volatile boolean protectionDegraded;
+    private boolean partialOpenProtectionVerified;
+
+    public boolean isCleanupPending() {
+        return protectionCleanupPending;
+    }
+
+    public void setCleanupPending(boolean value) {
+        protectionCleanupPending = value;
+    }
+
+    public boolean isDegraded() {
+        return protectionDegraded;
+    }
+
+    public void setDegraded(boolean value) {
+        protectionDegraded = value;
+    }
+
+    public boolean isPartialOpenVerified() {
+        return partialOpenProtectionVerified;
+    }
+
+    public void setPartialOpenVerified(boolean value) {
+        partialOpenProtectionVerified = value;
+    }
+
     public Future<?> currentTask() {
         return protectionTask;
     }

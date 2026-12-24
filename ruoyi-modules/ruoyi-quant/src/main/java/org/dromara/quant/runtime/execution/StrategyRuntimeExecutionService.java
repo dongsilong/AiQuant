@@ -338,7 +338,17 @@ public class StrategyRuntimeExecutionService {
                 ? List.of(new ExitSignal("HARD_STOP_LOSS", BigDecimal.ONE, "硬止损超过 5 秒仍未确认生效，按未保护持仓执行紧急退出",
                     false, "HARD_STOP", ExitSignal.QuantityBase.CURRENT))
                 : protectionService.protectionExits(runtime, context);
-            if (runtime.position == null || runtime.hasPendingAction() || evaluated.isEmpty() || runtime.isExitCoordinating()) {
+            if (runtime.position == null || evaluated.isEmpty()) {
+                return;
+            }
+            if (runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
+                && runtime.state != null && !StrategyRuntimePositionService.isExternalPosition(runtime, runtime.position)
+                && (!runtime.hasPendingAction() || "FIRST_TAKE_PROFIT".equals(runtime.state.getPendingAction()))
+                && !evaluated.getFirst().markFirstTakeProfitTriggered()
+                && evaluated.getFirst().quantityRate().compareTo(BigDecimal.ONE) >= 0) {
+                protectionService.recordFullExit(runtime, evaluated.getFirst(), context.eventTime());
+            }
+            if (runtime.hasPendingAction() || runtime.isExitCoordinating()) {
                 return;
             }
             if (!forceHardStop && runtime.market.crossover() != null && !evaluated.getFirst().markFirstTakeProfitTriggered()) {
@@ -494,6 +504,13 @@ public class StrategyRuntimeExecutionService {
         if (exit.quantityRate() != null && exit.quantityRate().compareTo(BigDecimal.ONE) < 0 && runtime.protection.isSyncing()) {
             return;
         }
+        if (exit.markFirstTakeProfitTriggered() && runtime.state != null && runtime.state.getFirstTakeProfitTargetQty() != null
+            && runtime.protectionRule != null
+            && org.dromara.quant.exchange.QuantityNormalizer.executablePartialCloseQuantity(
+                PositionProtectionState.remainingFirstProfit(runtime.state), runtime.position.getQuantity(), runtime.protectionRule).signum() == 0) {
+            // Do not cancel an active protection merely to discover an unexecutable partial target.
+            return;
+        }
         if (handleExchangeProtectedExit(callbacks, runtime, context, exit)) {
             return;
         }
@@ -512,7 +529,12 @@ public class StrategyRuntimeExecutionService {
             return;
         }
         if (runtime.protectionRule != null) {
-            quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
+            quantity = exit.markFirstTakeProfitTriggered()
+                ? org.dromara.quant.exchange.QuantityNormalizer.executablePartialCloseQuantity(quantity, runtime.position.getQuantity(), runtime.protectionRule)
+                : org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
+            if (quantity.signum() == 0) {
+                return;
+            }
         }
         String direction = runtime.position.getPositionSide();
         String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
@@ -813,24 +835,9 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                       BigDecimal margin, int leverage, BigDecimal openRatio, boolean paper) {
         String direction = signal.direction().name();
         String side = signal.direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL";
-        String idempotencyKey = buildIdempotencyKey(runtime, "OPEN", context.klineOpenTime());
-        QuantExecutionRecord previousAttempt = executionRecordService.find(runtime.credential.getId(), idempotencyKey);
-        if (previousAttempt != null && "FAILED".equals(previousAttempt.getExecutionStatus())) {
-            idempotencyKey += ":" + UUID.randomUUID();
-        }
-        QuantStrategyPositionState state;
-        try {
-            state = pendingStateService.prepareOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(),
-                idempotencyKey, () -> contextService.resolveHardStopRatio(runtime));
-        } catch (RuntimeException ex) {
-            recordTradeDecision(runtime, context, "OPEN", signal.direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
-                org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), null, false);
-            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
-            throw ex;
-        }
-        runtime.state = state;
-        recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED",
-            runtime.market.crossover() == null ? "SLOPE_ENTRY" : "MA_CROSS_ENTRY", signal.reason(), null, false);
+        PreparedSingleOpen prepared = prepareSingleOpen(runtime, context, signal, quantity, margin);
+        QuantStrategyPositionState state = prepared.state();
+        String idempotencyKey = prepared.key();
         boolean marginReserved = false;
         ExecutionResult executionResult = null;
         try {
@@ -870,7 +877,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
             }
             // 查单超时也不能把暂未核实的同交易对仓位交给保护线程。
             QuantPosition observed = runtime.position;
-            if (runtime.market.crossover() != null && !paper) {
+            if (runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy && !paper) {
                 runtime.position = null;
             } else {
                 state.setPositionId(observed.getId());
@@ -890,7 +897,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                     || !StrategyPendingOrderFacts.matchesConfirmedOpenOrder(filledOpen, runtime.symbol.getSymbol(), direction, executionResult.orderId(), executionResult.clientOrderId())
                     || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0
                     || observed.getQuantity().compareTo(filledOpen.executedQuantity()) > 0
-                    || runtime.market.crossover() != null && observed.getQuantity().compareTo(filledOpen.executedQuantity()) < 0
+                    || runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy && observed.getQuantity().compareTo(filledOpen.executedQuantity()) < 0
                     || !direction.equalsIgnoreCase(observed.getPositionSide())) {
                     state.setOtherRecoveryRequired(true);
                     state.setOtherUnsafeRecovery(true);
@@ -900,7 +907,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                     stateService.updateOtherRecoveryState(state.getId(), true, true);
                     return;
                 }
-                if (runtime.market.crossover() != null) {
+                if (runtime.plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy) {
                     runtime.position = observed;
                     state.setPositionId(observed.getId());
                     state.setPositionQty(observed.getQuantity());
@@ -912,21 +919,24 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
             protectionService.freezeFilledProtection(runtime);
             StrategyRuntimeExecutionState.freezeOrderEntryPrice(state, filledOpen);
             Instant openTime = paper ? Instant.now() : filledOpen == null ? null : filledOpen.updateTime();
-            if (openTime == null && state.getOpenedAt() != null) {
-                openTime = state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+            if (openTime == null) {
+                // Exact fill identity is confirmed, but no exchange timestamp: use confirmation time as
+                // a conservative lower bound for post-open price samples, never reservation time.
+                openTime = Instant.now().plusMillis(paper ? 0L : gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
             }
             state.setStatus("OPEN");
-            if (state.getOpenedAt() == null && openTime != null) {
+            if (openTime != null) {
                 state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
             }
             // 新开仓的交易所保护尚未确认前，持久化恢复阻断；本地镜像仍立即运行。
             // 只有硬止损和动态保护目标整轮确认成功后，保护同步任务才会解除该阻断。
             state.setProtectionRecoveryRequired(true);
             state.setRecoveryRequired(true);
-            runtime.protectionDegraded = true;
+            runtime.protection.setDegraded(true);
             runtime.state = state;
-            StrategyContext openedContext = contextService.buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
-            runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
+            BigDecimal confirmedEntry = state.getEntryPrice();
+            StrategyContext openedContext = contextService.buildContext(runtime, confirmedEntry, new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
+            runtime.strategySymbol.getIntervalCode(), confirmedEntry, null, openTime));
             ConfirmedOpenExecution confirmedOpen = StrategyRuntimeExecutionState.createConfirmedOpenExecution(runtime, idempotencyKey, paper ? null : filledOpen, openTime);
             StrategyOpenNotification openNotification = paper ? null
                 : protectionService.openNotificationSnapshot(confirmedOpen, runtime, leverage, openRatio, signal.reason(), openedContext);
@@ -989,6 +999,164 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                 callbacks.reconcile(runtime);
             }
         }
+    }
+
+    private record PreparedSingleOpen(QuantStrategyPositionState state, String key) {}
+
+    private PreparedSingleOpen prepareSingleOpen(ActiveRuntime runtime, StrategyContext context, EntrySignal signal,
+                                                BigDecimal quantity, BigDecimal margin) {
+        String direction = signal.direction().name();
+        String idempotencyKey = buildIdempotencyKey(runtime, "OPEN", context.klineOpenTime());
+        QuantExecutionRecord previousAttempt = executionRecordService.find(runtime.credential.getId(), idempotencyKey);
+        if (previousAttempt != null && "FAILED".equals(previousAttempt.getExecutionStatus())) {
+            idempotencyKey += ":" + UUID.randomUUID();
+        }
+        QuantStrategyPositionState state;
+        try {
+            state = pendingStateService.prepareOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(),
+                idempotencyKey, () -> contextService.resolveHardStopRatio(runtime));
+        } catch (RuntimeException ex) {
+            recordTradeDecision(runtime, context, "OPEN", signal.direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
+                org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), null, false);
+            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+            throw ex;
+        }
+        runtime.state = state;
+        recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED",
+            runtime.market.crossover() == null ? "SLOPE_ENTRY" : "MA_CROSS_ENTRY", signal.reason(), null, false);
+        return new PreparedSingleOpen(state, idempotencyKey);
+    }
+
+    /** Reservation already persisted by the same entry gate. Worker sends outside the market lock; exact recovery owns fills. */
+    public Runnable prepareDeferredSingleOpen(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context,
+                                               EntrySignal signal, BigDecimal quantity, BigDecimal margin, int leverage) {
+        return prepareDeferredSingleOpen(callbacks, runtime, context, signal, quantity, margin, leverage, null);
+    }
+
+    public Runnable prepareDeferredSingleOpen(StrategyRuntimeCallbacks callbacks, ActiveRuntime runtime, StrategyContext context,
+                                               EntrySignal signal, BigDecimal quantity, BigDecimal margin, int leverage,
+                                               java.util.function.Supplier<StrategyContext> latestLevel) {
+        PreparedSingleOpen prepared = prepareSingleOpen(runtime, context, signal, quantity, margin);
+        var state = prepared.state();
+        String key = prepared.key();
+        String cycle = state.getPositionCycleKey();
+        Long credentialId = runtime.credential.getId(), instanceId = runtime.instance.getId(), strategyId = runtime.strategy.getId();
+        Long version = runtime.credential.getCredentialRuntimeVersion();
+        String symbol = runtime.symbol.getSymbol(), marginMode = StrategyRuntimeCalculations.effectiveMarginMode(runtime);
+        String runMode = runtime.credential.getRunMode();
+        String direction = signal.direction().name(), side = signal.direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL";
+        long epoch = runtime.leaseSnapshot() == null ? 0L : runtime.leaseSnapshot().epoch();
+        var crossoverWindow = runtime.market.crossover();
+        Long crossoverRevision = crossoverWindow == null ? null : crossoverWindow.entryRevision();
+        return () -> {
+            ExecutionResult result = null;
+            StrategyContext dispatchContext = context;
+            try {
+                // Read the exchange clock once, outside the market monitor. The order fence never performs REST.
+                final long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runMode);
+                // Only crossover entries need an edge-generation fence. Level entries retain their existing revalidation.
+                java.util.function.BooleanSupplier dispatchApproval = crossoverWindow == null ? null : () -> {
+                    synchronized (runtime) {
+                        var lease = runtime.leaseSnapshot();
+                        return samePendingOpen(runtime, state, key, cycle)
+                            && !runtime.isClosed() && runtime.isRuntimeEnabled() && !runtime.isProtectionOnly()
+                            && runtime.position == null && runtime.isPositionFactsReady()
+                            && Objects.equals(version, runtime.credential.getCredentialRuntimeVersion())
+                            && Objects.equals(credentialId, runtime.credential.getId())
+                            && Objects.equals(runMode, runtime.credential.getRunMode())
+                            && lease != null && lease.isValid() && lease.epoch() == epoch
+                            && runtime.decision.isMarketReadyForDecision()
+                            && Objects.equals(runtime.market.currentKlineOpen(), context.klineOpenTime())
+                            && runtime.market.inCurrentCandle(Instant.now().plusMillis(exchangeOffsetMillis))
+                            && runtime.market.crossover() == crossoverWindow
+                            && crossoverWindow.entryRevision() == crossoverRevision
+                            && crossoverWindow.entryStillApproved(signal.direction());
+                    }
+                };
+                synchronized (runtime) {
+                    if (!samePendingOpen(runtime, state, key, cycle)) return;
+                    var lease = runtime.leaseSnapshot();
+                    if (runtime.isClosed() || !runtime.isRuntimeEnabled() || runtime.isProtectionOnly() || runtime.position != null
+                        || !runtime.isPositionFactsReady() || !Objects.equals(version, runtime.credential.getCredentialRuntimeVersion())
+                        || !Objects.equals(credentialId, runtime.credential.getId()) || !Objects.equals(runMode, runtime.credential.getRunMode())
+                        || lease == null || !lease.isValid() || lease.epoch() != epoch
+                        || !runtime.decision.isMarketReadyForDecision()
+                        || !Objects.equals(runtime.market.currentKlineOpen(), context.klineOpenTime())
+                        || crossoverRevision != null && (runtime.market.crossover() != crossoverWindow
+                            || runtime.market.crossover().entryRevision() != crossoverRevision
+                            || !runtime.market.crossover().entryStillApproved(signal.direction())
+                            || !runtime.market.inCurrentCandle(Instant.now().plusMillis(exchangeOffsetMillis)))
+                        || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(),
+                            Instant.now().plusMillis(exchangeOffsetMillis), properties.getMarket().getMaxEventAgeMillis())) {
+                        stateService.markClosedClearingOtherRecovery(state);
+                        entryGuardService.release(instanceId, credentialId, symbol, context.klineOpenTime());
+                        return;
+                    }
+                    if (latestLevel != null) {
+                        try {
+                            dispatchContext = latestLevel.get();
+                        } catch (RuntimeException ex) {
+                            // Validation failed before the execution entrance; no exchange submission was attempted.
+                            log.warn("Latest level validation unavailable instanceId={} errorType={}", instanceId, ex.getClass().getSimpleName());
+                            dispatchContext = null;
+                        }
+                        if (dispatchContext == null) {
+                            // This worker has not invoked the execution entrance; only the unsent prepared intent is released.
+                            stateService.markClosedClearingOtherRecovery(state);
+                            entryGuardService.release(instanceId, credentialId, symbol, context.klineOpenTime());
+                            return;
+                        }
+                    }
+                }
+                result = dispatchApproval == null
+                    ? executionService.openByRuntime(credentialId, strategyId, instanceId, symbol, side, null, quantity,
+                        dispatchContext.currentPrice(), leverage, marginMode, key, dispatchContext.eventTime(), version)
+                    : executionService.openGuardedByRuntime(credentialId, strategyId, instanceId, symbol, side, null, quantity,
+                        dispatchContext.currentPrice(), leverage, marginMode, key, dispatchContext.eventTime(), version, dispatchApproval);
+                synchronized (runtime) {
+                    if (!samePendingOpen(runtime, state, key, cycle)) return;
+                    entryGuardService.bindOrder(instanceId, credentialId, symbol, context.klineOpenTime(), result.orderId());
+                    state.setPendingOrderId(result.orderId());
+                    state.setPendingClientOrderId(result.clientOrderId());
+                    stateService.save(state);
+                    runtime.entryRetryGate.reset();
+                    runtime.instance.setLastSignalAt(LocalDateTime.now());
+                    instanceMapper.updateById(runtime.instance);
+                    recordTradeDecision(runtime, dispatchContext, "OPEN", direction, quantity,
+                        quantity.multiply(dispatchContext.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP),
+                        key, "ACCEPTED", "EXECUTION_RESULT", signal.reason(), result, false);
+                }
+            } catch (RuntimeException ex) {
+                synchronized (runtime) {
+                    if (!samePendingOpen(runtime, state, key, cycle)) return;
+                    String status = findExecutionStatus(credentialId, key);
+                    if ((result == null || !result.accepted()) && "FAILED".equals(status)) {
+                        stateService.markClosedClearingOtherRecovery(state);
+                        entryGuardService.release(instanceId, credentialId, symbol, context.klineOpenTime());
+                        runtime.entryRetryGate.failed(System.currentTimeMillis(),
+                            ex instanceof OpenCapacityService.CapacityBlockedException blocked && blocked.waitForCapacityChange());
+                        if (ex instanceof LiveTradingGate.LiveTradingBlockedException || ex instanceof OpenCapacityService.CapacityBlockedException) {
+                            notificationService.notifyLiveBlocked(credentialId, symbol, ex.getMessage());
+                        }
+                    } else {
+                        positionService.updateOtherRecoveryState(state, true, true);
+                        stateService.save(state);
+                    }
+                    recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, key,
+                        "FAILED".equals(status) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE",
+                        org.dromara.quant.decision.TradeDecisionLogSupport.safeReason(ex), result, false);
+                    log.warn("Deferred single entry requires verified recovery instanceId={} executionStatus={}", instanceId, status);
+                }
+            } finally {
+                // The owning worker clears entryEvaluating before scheduling immediate reconciliation.
+                runtime.requestReconciliation();
+            }
+        };
+    }
+
+    private boolean samePendingOpen(ActiveRuntime runtime, QuantStrategyPositionState state, String key, String cycle) {
+        return runtime.state == state && "OPEN".equals(state.getPendingAction())
+            && Objects.equals(key, state.getPendingIdempotencyKey()) && Objects.equals(cycle, state.getPositionCycleKey());
     }
 
     private String findExecutionStatus(Long credentialId, String idempotencyKey) {

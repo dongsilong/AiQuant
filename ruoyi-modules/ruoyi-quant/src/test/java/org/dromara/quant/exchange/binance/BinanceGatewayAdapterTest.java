@@ -120,6 +120,10 @@ class BinanceGatewayAdapterTest {
             .url("https://fapi.binance.com/fapi/v1/allAlgoOrders?symbol=BTCUSDT").build()));
         assertEquals(5, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v3/positionRisk").build()));
+        assertEquals(5, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/symbolConfig?symbol=BTCUSDT").build()));
+        assertEquals(5, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://demo-fapi.binance.com/fapi/v1/symbolConfig").build()));
         assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v1/order").build()));
         assertEquals(20, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
@@ -611,11 +615,99 @@ class BinanceGatewayAdapterTest {
                 assertEquals(0, historyRequests.get());
             } else {
                 assertNull(actual);
-                assertEquals(2, historyRequests.get());
+                assertEquals(0, historyRequests.get(), "conflicting active identity cannot be treated as absent");
             }
         } finally {
             server.stop(0);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void protectionHistoryCoversClockShiftAndDoesNotProveAbsenceAtRetentionBoundary(boolean atRetentionEdge) throws Exception {
+        long now = System.currentTimeMillis();
+        long intentAt = atRetentionEdge ? now - java.time.Duration.ofDays(3).toMillis() + 30_000L : now - 5_000L;
+        long exchangeCreatedAt = intentAt - 2_200L;
+        var actualStart = new java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/fapi/v1/time", e -> respondJson(e,200,"{\"serverTime\":" + System.currentTimeMillis() + "}"));
+        server.createContext("/fapi/v1/algoOrder", e -> respondJson(e,400,"{\"code\":-2013,\"msg\":\"Order does not exist.\"}"));
+        server.createContext("/fapi/v1/openAlgoOrders", e -> respondJson(e,200,"[]"));
+        server.createContext("/fapi/v1/allAlgoOrders", e -> {
+            var matcher = java.util.regex.Pattern.compile("(?:^|&)startTime=(\\d+)(?:&|$)").matcher(e.getRequestURI().getQuery());
+            if (!matcher.find()) { respondJson(e,400,"{}"); return; }
+            long from = Long.parseLong(matcher.group(1)); actualStart.set(from);
+            String response = !atRetentionEdge && from <= exchangeCreatedAt ? """
+                [{"algoId":987,"clientAlgoId":"QHARD_shifted","algoStatus":"CANCELED","symbol":"FRAXUSDT","side":"SELL",
+                  "positionSide":"LONG","orderType":"STOP_MARKET","quantity":"19330","triggerPrice":"0.4031",
+                  "workingType":"MARK_PRICE","closePosition":false,"reduceOnly":false,"createTime":%d}]
+                """.formatted(exchangeCreatedAt) : "[]";
+            respondJson(e,200,response);
+        });
+        server.start();
+        try {
+            var properties = new org.dromara.quant.config.QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("synthetic", "synthetic", "HMAC", "TESTNET");
+            var actual = adapter.queryProtectionOrder(credential, null, "QHARD_shifted", "FRAXUSDT", intentAt);
+            assertTrue(actualStart.get() <= exchangeCreatedAt, "history must cover the prior exchange-clock uncertainty");
+            if (atRetentionEdge) assertNull(actual, "part of the widened interval is outside guaranteed retention");
+            else { assertNotNull(actual); assertEquals(987L,actual.algoId()); assertEquals("CANCELED",actual.status()); }
+        } finally { server.stop(0); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"clientOnlyActive","duplicateActive","unavailableActive","malformedActive","duplicateHistory","malformedHistory","conflictingHistoryId","definiteAbsence","knownIdPositiveHistory","knownIdEmptyHistory"})
+    void protectionAbsenceRequiresCompleteUnambiguousActiveAndHistoryIdentity(String scenario) throws Exception {
+        var activeReads = new java.util.concurrent.atomic.AtomicInteger();
+        var historyReads = new java.util.concurrent.atomic.AtomicInteger();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        String row = """
+            {"algoId":%d,"clientAlgoId":"QHARD_identity","algoStatus":"%s","symbol":"FRAXUSDT","side":"SELL",
+            "positionSide":"LONG","orderType":"STOP_MARKET","quantity":"19330","triggerPrice":"0.4031",
+            "workingType":"MARK_PRICE","closePosition":false,"reduceOnly":false}
+            """;
+        server.createContext("/fapi/v1/time", e -> respondJson(e,200,"{\"serverTime\":"+System.currentTimeMillis()+"}"));
+        server.createContext("/fapi/v1/algoOrder",e -> respondJson(e,400,"{\"code\":-2013,\"msg\":\"Order does not exist.\"}"));
+        server.createContext("/fapi/v1/openAlgoOrders",e -> {
+            activeReads.incrementAndGet();
+            switch(scenario) {
+                case "clientOnlyActive" -> respondJson(e,200,"["+row.formatted(987,"NEW")+"]");
+                case "duplicateActive" -> respondJson(e,200,"["+row.formatted(987,"NEW")+","+row.formatted(988,"NEW")+"]");
+                case "unavailableActive", "knownIdPositiveHistory", "knownIdEmptyHistory" -> respondJson(e,400,"{\"code\":-1000,\"msg\":\"Unknown error\"}");
+                case "malformedActive" -> respondJson(e,200,"[{\"clientAlgoId\":\"QHARD_identity\",\"algoStatus\":\"NEW\"}]");
+                default -> respondJson(e,200,"[]");
+            }
+        });
+        server.createContext("/fapi/v1/allAlgoOrders",e -> {
+            historyReads.incrementAndGet();
+            switch(scenario) {
+                case "duplicateHistory" -> respondJson(e,200,"["+row.formatted(987,"CANCELED")+","+row.formatted(988,"EXPIRED")+"]");
+                case "malformedHistory" -> respondJson(e,200,"[{\"algoStatus\":\"CANCELED\",\"symbol\":\"FRAXUSDT\"}]");
+                case "conflictingHistoryId" -> respondJson(e,200,"["+row.formatted(988,"CANCELED")+"]");
+                case "knownIdPositiveHistory" -> respondJson(e,200,"["+row.formatted(987,"CANCELED")+"]");
+                default -> respondJson(e,200,"[]");
+            }
+        });
+        server.start();
+        try {
+            var properties = new org.dromara.quant.config.QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:"+server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("synthetic","synthetic","HMAC","TESTNET");
+            Long id = scenario.startsWith("knownId") || "conflictingHistoryId".equals(scenario) ? 987L : null;
+            if ("definiteAbsence".equals(scenario)) {
+                assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException.class,
+                    () -> adapter.queryProtectionOrder(credential,id,"QHARD_identity","FRAXUSDT",System.currentTimeMillis()-5000L));
+                assertEquals(1,activeReads.get()); assertEquals(1,historyReads.get()); return;
+            }
+            var actual = adapter.queryProtectionOrder(credential,id,"QHARD_identity","FRAXUSDT",System.currentTimeMillis()-5000L);
+            assertEquals(1,activeReads.get());
+            if ("clientOnlyActive".equals(scenario)) { assertNotNull(actual); assertEquals(987L,actual.algoId()); assertEquals("NEW",actual.status()); assertEquals(0,historyReads.get()); }
+            else if ("knownIdPositiveHistory".equals(scenario)) { assertNotNull(actual); assertEquals(987L,actual.algoId()); assertEquals("CANCELED",actual.status()); }
+            else assertNull(actual,"an incomplete or conflicting exchange identity is never a definite absence");
+        } finally { server.stop(0); }
     }
 
     private static void respondJson(com.sun.net.httpserver.HttpExchange exchange, int status, String payload) throws java.io.IOException {

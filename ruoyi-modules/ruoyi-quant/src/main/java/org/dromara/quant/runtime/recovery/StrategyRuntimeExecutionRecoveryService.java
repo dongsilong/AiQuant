@@ -9,6 +9,9 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations;
+import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.notification.PaperTradeNotificationContext;
@@ -80,6 +83,7 @@ public class StrategyRuntimeExecutionRecoveryService {
     private final StrategyRuntimeProtectionService protectionService;
     private final StrategyRuntimePositionService positionService;
     private final StrategyRuntimeContextService contextService;
+    private final StrategyFillAllocationMapper fillAllocationMapper;
 
     /**
      * 将账户事实刷新请求合并排队，避免每条行情事件都发起 REST 查询。
@@ -102,7 +106,8 @@ public class StrategyRuntimeExecutionRecoveryService {
                 return;
             }
             runtime.requestReconciliation();
-            if (runtime.isExitCoordinating() || !runtime.tryBeginReconciliation()) {
+            if (runtime.isExitCoordinating() || runtime.isEntryEvaluating() && runtime.state != null
+                && "OPEN".equals(runtime.state.getPendingAction()) || !runtime.tryBeginReconciliation()) {
                 return;
             }
         }
@@ -172,6 +177,60 @@ public class StrategyRuntimeExecutionRecoveryService {
             log.debug("策略对账延迟重试未能提交，通常表示运行时正在关闭 instanceId={} symbol={} executorShutdown={}",
                 runtime.instance.getId(), runtime.symbol.getSymbol(), callbacks.executor().isShutdown());
         }
+    }
+
+    /** A flat snapshot may have cleared the old runtime position before its native close was settled. */
+    private boolean recoverFullyAllocatedNativeClose(ActiveRuntime runtime, boolean protectionCleaned) {
+        QuantStrategyPositionState state = runtime.state;
+        if (!protectionCleaned || runtime.position != null || state == null || !"SINGLE".equals(state.getLegKey())
+            || !"CLOSED".equals(state.getStatus()) || state.getPositionQty() == null || state.getPositionQty().signum() != 0
+            || !Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || state.getPositionId() == null || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getInitialPositionQty() == null || state.getInitialPositionQty().signum() <= 0
+            || state.getOpenedAt() == null || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0
+            || !("LONG".equals(state.getDirection()) || "SHORT".equals(state.getDirection()))
+            || !("TESTNET".equalsIgnoreCase(runtime.credential.getRunMode()) || "LIVE".equalsIgnoreCase(runtime.credential.getRunMode()))
+            || runtime.hasPendingAction() || !executionRecordService.findUnresolvedByStrategyInstance(runtime.instance.getId()).isEmpty()) {
+            return false;
+        }
+        LocalDateTime openedAtUtc = LocalDateTime.ofInstant(state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant(), java.time.ZoneOffset.UTC);
+        var scope = new VerifiedNativeCloseAllocations.Scope(runtime.credential.getId(), runtime.strategy.getId(),
+            runtime.instance.getId(), runtime.symbol.getSymbol(), state.getDirection(), state.getPositionId(),
+            state.getPositionCycleKey(), state.getInitialPositionQty(), openedAtUtc, "");
+        List<QuantOrder> verified = fillAllocationMapper.findFullyAllocatedNativeCloseForRecovery(scope);
+        if (verified != null && verified.isEmpty()) {
+            // The ordinary staircase lifecycle may close the first target and later the entire remainder.
+            // Never fall back on an ambiguous single-stop proof or relax any of the original recovery fences.
+            verified = fillAllocationMapper.findFullyAllocatedNativeSplitCloseForRecovery(scope);
+        }
+        if (verified == null || verified.size() != 1) {
+            return false;
+        }
+        QuantOrder close = verified.getFirst();
+        if (close.getExchangeCreatedAt() == null || close.getExchangeOrderId() == null) {
+            return false;
+        }
+        // The existing native child notification is produced by its attributed fill. Recovery must not replay it.
+        positionSettlementService.blockCloseCandleAtExchangeTime(runtime, close.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC));
+        if (!leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+            runtime.credential.getCredentialRuntimeVersion())
+            || !executionRecordService.findUnresolvedByStrategyInstance(runtime.instance.getId()).isEmpty()) {
+            return false;
+        }
+        stateService.markClosed(runtime.state);
+        QuantStrategyPositionState closed = stateService.findByInstance(runtime.instance.getId());
+        if (closed == null || !Objects.equals(state.getPositionId(), closed.getPositionId())
+            || !Objects.equals(state.getPositionCycleKey(), closed.getPositionCycleKey())
+            || Boolean.TRUE.equals(closed.getRecoveryRequired()) || Boolean.TRUE.equals(closed.getUnsafeRecovery())
+            || !"CLOSED".equals(closed.getStatus())) {
+            return false;
+        }
+        runtime.state = closed;
+        executionService.releaseClosedOpenReservationsForRuntime(runtime.credential.getId(), runtime.instance.getId(),
+            runtime.symbol.getSymbol(), runtime.credential.getRunMode());
+        log.info("已确认原生保护完整成交归属并恢复空仓容量 instanceId={} positionId={} symbol={} orderId={}",
+            runtime.instance.getId(), state.getPositionId(), runtime.symbol.getSymbol(), close.getExchangeOrderId());
+        return true;
     }
 
     /**
@@ -338,7 +397,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 runtime.position = refreshed;
                 if (runtime.position != null) {
                     // 交易所确认当前仍有持仓时，不能继续沿用“空仓后的保护单清理”状态。
-                    runtime.protectionCleanupPending = false;
+                    runtime.protection.setCleanupPending(false);
                     if (previousPosition != null && previousPosition.getQuantity() != null && runtime.position.getQuantity() != null && runtime.position.getQuantity().compareTo(previousPosition.getQuantity()) < 0) {
                         BigDecimal closedQty = previousPosition.getQuantity().subtract(runtime.position.getQuantity());
                         positionSettlementService.recordPositionDecrease(runtime, previousPosition, closedQty, firstTpFilled ? "交易所首次止盈保护已确认减仓" : "交易所保护单或外部操作导致部分减仓，具体触发原因待确认");
@@ -385,7 +444,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                             && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
                             && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                     if (!flatPositionConfirmed) {
-                        runtime.protectionCleanupPending = true;
+                        runtime.protection.setCleanupPending(true);
                         runtime.recordReconciliationBlockReason("EXCHANGE_FLAT_SNAPSHOT_INCOMPLETE");
                         runtime.scheduleReconciliationAt(System.currentTimeMillis() + 5_000L);
                         log.warn("交易所空仓快照不完整，保留策略恢复状态并等待重试 instanceId={} symbol={} state={}",
@@ -426,41 +485,44 @@ public class StrategyRuntimeExecutionRecoveryService {
                         protectionCleaned = true;
                     } else {
                         protectionCleaned = closeLifecycleAttempted ? false : protectionCleanupService.cancelStaleProtection(runtime);
-                        // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
+                        // 已归零的旧周期必须重新核验完整成交归属；不能只清保护单后永久保留普通恢复阻断。
+                        boolean recoveredNativeClose = previousPosition == null && recoverFullyAllocatedNativeClose(runtime, protectionCleaned);
                         QuantStrategyPositionState closedState = runtime.state;
-                        if (protectionCleaned) {
-                            closedState.setProtectionRecoveryRequired(false);
-                            closedState.setProtectionUnsafeRecovery(false);
-                            stateService.markClosedPreservingRecovery(closedState);
-                            QuantStrategyPositionState confirmedClosedState = stateService.findByInstance(runtime.instance.getId());
-                            if (confirmedClosedState == null
-                                || !stateService.clearProtectionRecoveryStateIfUnchanged(confirmedClosedState)) {
-                                protectionCleaned = false;
-                                log.warn("保护单清理完成后持仓恢复状态发生变化，保留恢复门禁并等待再次核验 instanceId={} positionId={}",
-                                    runtime.instance.getId(), closedState.getPositionId());
+                        if (!recoveredNativeClose) {
+                            if (protectionCleaned) {
+                                closedState.setProtectionRecoveryRequired(false);
+                                closedState.setProtectionUnsafeRecovery(false);
+                                stateService.markClosedPreservingRecovery(closedState);
+                                QuantStrategyPositionState confirmedClosedState = stateService.findByInstance(runtime.instance.getId());
+                                if (confirmedClosedState == null
+                                    || !stateService.clearProtectionRecoveryStateIfUnchanged(confirmedClosedState)) {
+                                    protectionCleaned = false;
+                                    log.warn("保护单清理完成后持仓恢复状态发生变化，保留恢复门禁并等待再次核验 instanceId={} positionId={}",
+                                        runtime.instance.getId(), closedState.getPositionId());
+                                } else {
+                                    closedState = confirmedClosedState;
+                                }
                             } else {
-                                closedState = confirmedClosedState;
+                                closedState.setProtectionRecoveryRequired(true);
+                                closedState.setProtectionUnsafeRecovery(true);
+                                closedState.setRecoveryRequired(true);
+                                closedState.setUnsafeRecovery(true);
+                                stateService.markClosedPreservingRecovery(closedState);
+                                stateService.updateProtectionRecoveryState(closedState.getId(), true, true);
                             }
-                        } else {
-                            closedState.setProtectionRecoveryRequired(true);
-                            closedState.setProtectionUnsafeRecovery(true);
-                            closedState.setRecoveryRequired(true);
-                            closedState.setUnsafeRecovery(true);
-                            stateService.markClosedPreservingRecovery(closedState);
-                            stateService.updateProtectionRecoveryState(closedState.getId(), true, true);
                         }
                         // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象。
                         QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
                         runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
                     }
                     // 清理成功必须同时解除运行时阻断；失败则保留重试标志，避免遗留保护单误触发。
-                    runtime.protectionCleanupPending = !protectionCleaned;
+                    runtime.protection.setCleanupPending(!protectionCleaned);
                     if (!protectionCleaned) {
                         log.warn("交易所持仓快照已确认空仓，但保护单终态尚未确认；已将策略持仓归零并继续阻断开仓 instanceId={} positionId={} symbol={}",
                             runtime.instance.getId(), runtime.state.getPositionId(), runtime.symbol.getSymbol());
                     } else {
                         // 已确认空仓且本持仓保护已确认清理，旧持仓期间的保护降级不应永久阻断新周期。
-                        runtime.protectionDegraded = false;
+                        runtime.protection.setDegraded(false);
                     }
                 }
                 if (runtime.position != null && runtime.state == null) {
@@ -479,7 +541,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                     || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                     || "PROTECTION_CLEANUP".equals(runtime.state.getStatus())
-                    || runtime.protectionCleanupPending);
+                    || runtime.protection.isCleanupPending());
             runtime.scheduleReconciliationAt(recoveryStillRequired ? System.currentTimeMillis() + 5_000L : 0L);
             if (runtime.instance.getLastError() != null && runtime.instance.getLastError().startsWith("Binance REST 请求排队")) {
                 runtime.instance.setLastError("");
@@ -545,7 +607,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                         entryReadiness = "实例未运行，禁止开仓";
                     } else if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                         || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()) || !"CLOSED".equals(runtime.state.getStatus()))
-                        || runtime.protectionCleanupPending || runtime.protectionDegraded) {
+                        || runtime.protection.isCleanupPending() || runtime.protection.isDegraded()) {
                         entryReadiness = "恢复或保护阻断仍在，禁止开仓";
                     } else {
                         entryReadiness = "恢复阻断已解除，等待新鲜行情进入开仓评估（不代表信号通过或已下单）";
@@ -1235,7 +1297,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 : !StrategyRuntimePositionService.isExternalPosition(runtime, position);
             if (!matches) {
                 runtime.position = null;
-                runtime.partialOpenProtectionVerified = false;
+                runtime.protection.setPartialOpenVerified(false);
                 runtime.invalidatePositionFacts();
                 positionService.updateOtherRecoveryState(state, true, true);
                 stateService.save(state);
@@ -1251,7 +1313,7 @@ public class StrategyRuntimeExecutionRecoveryService {
         if (!refreshPendingPosition(runtime, credential, snapshots, order)) {
             return true;
         }
-        runtime.partialOpenProtectionVerified = false;
+        runtime.protection.setPartialOpenVerified(false);
         if ("OPEN".equals(runtime.state.getPendingAction()) && order.executedQuantity() != null && order.executedQuantity().signum() > 0
             && runtime.position != null && runtime.state.getDirection() != null
             && runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
@@ -1263,16 +1325,25 @@ public class StrategyRuntimeExecutionRecoveryService {
             && runtime.position.getEntryPrice() != null && runtime.position.getEntryPrice().signum() > 0
             && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null
             && runtime.state.getFrozenLeverage() > 0) {
+            boolean firstVerifiedPartial = runtime.state.getPositionId() == null;
             runtime.state.setPositionId(runtime.position.getId());
             runtime.state.setPositionQty(runtime.position.getQuantity());
             runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-            StrategyRuntimeExecutionState.freezeOrderEntryPrice(runtime.state, order, true);
-            runtime.partialOpenProtectionVerified = runtime.state.getEntryPrice() != null && runtime.state.getEntryPrice().signum() > 0;
+            if (firstVerifiedPartial) {
+                // Discard the planned quote. The exact owned exchange quantity is confirmed above.
+                runtime.state.setHighestPriceSinceEntry(runtime.position.getEntryPrice());
+                runtime.state.setLowestPriceSinceEntry(runtime.position.getEntryPrice());
+                Instant verifiedAt = order.updateTime() == null
+                    ? Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())) : order.updateTime();
+                runtime.state.setOpenedAt(LocalDateTime.ofInstant(verifiedAt, ZoneId.of("Asia/Shanghai")));
+            }
+            StrategyRuntimeExecutionState.freezeOrderEntryPrice(runtime.state, order, !firstVerifiedPartial);
+            runtime.protection.setPartialOpenVerified(runtime.state.getEntryPrice() != null && runtime.state.getEntryPrice().signum() > 0);
             runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
         }
         runtime.state.setPendingNotFoundConfirmations(0);
         stateService.save(runtime.state);
-        if (runtime.partialOpenProtectionVerified) {
+        if (runtime.protection.isPartialOpenVerified()) {
             // 首次部分成交已与交易所持仓事实精确匹配：立即异步建立覆盖当前实际持仓量的硬止损，
             // 不等待开仓订单完全 FILLED；动态止盈仍等待完整成交及冻结参数。
             protectionService.ensureHardStop(callbacks, runtime);
@@ -1406,18 +1477,16 @@ public class StrategyRuntimeExecutionRecoveryService {
                 runtime.state.setInitialPositionQty(order.executedQuantity());
                 runtime.state.setInitialMargin(runtime.position.getMargin());
                 protectionService.freezeFilledProtection(runtime);
-                StrategyRuntimeExecutionState.freezeOrderEntryPrice(runtime.state, order, runtime.partialOpenProtectionVerified);
+                StrategyRuntimeExecutionState.freezeOrderEntryPrice(runtime.state, order, runtime.protection.isPartialOpenVerified());
                 runtime.state.setStatus("OPEN");
                 runtime.state.setProtectionRecoveryRequired(true);
                 runtime.state.setRecoveryRequired(true);
-                runtime.protectionDegraded = true;
+                runtime.protection.setDegraded(true);
                 BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
                 int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-                Instant openTime = order.updateTime() != null ? order.updateTime() : runtime.state.getOpenedAt() == null ? null
-                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-                if (runtime.state.getOpenedAt() == null && openTime != null) {
-                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
-                }
+                Instant openTime = order.updateTime() != null ? order.updateTime()
+                    : Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
+                runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
                 String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
                     ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
                 if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
@@ -1431,7 +1500,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                     runtimeNotificationService.appendOpenNotificationSnapshot(runtime.state, notification);
                 }
                 StrategyRuntimeExecutionState.clearPending(runtime.state);
-                runtime.partialOpenProtectionVerified = false;
+                runtime.protection.setPartialOpenVerified(false);
                 positionService.updateOtherRecoveryState(runtime.state, false, false);
                 stateService.save(runtime.state);
                 protectionService.ensureHardStop(callbacks, runtime);
@@ -1529,10 +1598,11 @@ public class StrategyRuntimeExecutionRecoveryService {
         runtime.state.setEntryPrice(runtime.position.getEntryPrice());
         runtime.state.setInitialMargin(runtime.position.getMargin());
         protectionService.freezeFilledProtection(runtime);
-        Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
-        if (runtime.state.getOpenedAt() == null) {
-            runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
-        }
+        // The terminal update is at or after the partial fills. Without exact first-fill time,
+        // use that conservative watermark, never the earlier reservation timestamp.
+        Instant openTime = order.updateTime() == null
+            ? Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode())) : order.updateTime();
+        runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
         return true;
     }
 
@@ -1677,7 +1747,7 @@ public class StrategyRuntimeExecutionRecoveryService {
         if (recoveredOpenFill) {
             runtime.state.setProtectionRecoveryRequired(true);
             runtime.state.setRecoveryRequired(true);
-            runtime.protectionDegraded = true;
+            runtime.protection.setDegraded(true);
             String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
                 ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
             if (confirmedOpenKey != null && !confirmedOpenKey.isBlank()) {
@@ -1695,10 +1765,10 @@ public class StrategyRuntimeExecutionRecoveryService {
         if (recoveredOpenFill) {
             StrategyRuntimeExecutionState.freezeOrderEntryPrice(runtime.state, order, true);
             positionService.updateOtherRecoveryState(runtime.state, true, false);
-            runtime.protectionDegraded = true;
+            runtime.protection.setDegraded(true);
         }
         StrategyRuntimeExecutionState.clearPending(runtime.state);
-        runtime.partialOpenProtectionVerified = false;
+        runtime.protection.setPartialOpenVerified(false);
         if (runtime.position != null) {
             runtime.state.setStatus("OPEN");
             if (!recoveredOpenFill) {
@@ -1788,7 +1858,7 @@ public class StrategyRuntimeExecutionRecoveryService {
             runtime.state = recoveredState;
             runtime.position = verifiedPosition;
             runtime.position.setProtectionCycleKey(recoveredState.getPositionCycleKey());
-            runtime.protectionDegraded = true;
+            runtime.protection.setDegraded(true);
             protectionService.ensureHardStop(callbacks, runtime);
             BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
             if (current != null && current.signum() > 0) {
@@ -1860,7 +1930,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                 List<ExchangeGateway.ProtectionOrderSnapshot> remainingProtections =
                     gateway.queryProtectionOrders(credential, runtime.symbol.getSymbol());
                 if (remainingProtections == null || !remainingProtections.isEmpty()) {
-                    runtime.protectionCleanupPending = true;
+                    runtime.protection.setCleanupPending(true);
                     positionService.updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     log.warn("未知退出已核实空仓，但交易所仍有活动保护单，继续阻断策略 instanceId={} symbol={} remainingProtections={}",
@@ -1868,7 +1938,7 @@ public class StrategyRuntimeExecutionRecoveryService {
                     return true;
                 }
             } catch (RuntimeException ex) {
-                runtime.protectionCleanupPending = true;
+                runtime.protection.setCleanupPending(true);
                 positionService.updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 log.warn("未知退出已核实空仓，但保护单最终核查失败，继续阻断策略 instanceId={} symbol={} errorType={}",
@@ -1939,7 +2009,7 @@ public class StrategyRuntimeExecutionRecoveryService {
             stateService.save(runtime.state);
             return true;
         }
-        if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus()) && snapshots != null && snapshots.isEmpty() && !runtime.protection.isSyncing() && !runtime.protectionCleanupPending) {
+        if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus()) && snapshots != null && snapshots.isEmpty() && !runtime.protection.isSyncing() && !runtime.protection.isCleanupPending()) {
             runtime.position = null;
             releaseFailedOpenEntryGuard(runtime);
             stateService.markClosedClearingOtherRecovery(runtime.state);
@@ -2107,14 +2177,15 @@ public class StrategyRuntimeExecutionRecoveryService {
                 runtime.state.setEntryPrice(position.getEntryPrice());
                 runtime.state.setInitialMargin(position.getMargin());
                 protectionService.freezeFilledProtection(runtime);
-                Instant confirmedAt = execution.getUpdatedAt() == null ? Instant.now()
-                    : execution.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC);
-                if (runtime.state.getOpenedAt() == null) {
-                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(confirmedAt, ZoneId.of("Asia/Shanghai")));
-                }
+                // PAPER records its exact UTC settlement time. Re-read after the potential
+                // idempotent settlement above; if unavailable use current confirmation time.
+                var settledExecution = executionRecordService.find(runtime.credential.getId(), key);
+                Instant confirmedAt = settledExecution != null && settledExecution.getPaperOpenTime() != null
+                    ? settledExecution.getPaperOpenTime().toInstant(java.time.ZoneOffset.UTC) : Instant.now();
+                runtime.state.setOpenedAt(LocalDateTime.ofInstant(confirmedAt, ZoneId.of("Asia/Shanghai")));
                 runtime.state.setStatus("OPEN");
                 positionService.updateOtherRecoveryState(runtime.state, true, false);
-                runtime.protectionDegraded = true;
+                runtime.protection.setDegraded(true);
                 StrategyRuntimeExecutionState.clearPending(runtime.state);
                 stateService.save(runtime.state);
                 BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null

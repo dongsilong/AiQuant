@@ -100,6 +100,10 @@ class StrategyInstanceQueryTest {
                 rows.stream().map(row -> row.get("accountName")).toList());
             verify(leases).findActiveInstanceIds(List.of(1000L, 1001L));
             verifyNoMoreInteractions(leases);
+            var pageOrdering = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
+            verify(instances).selectPage(any(), pageOrdering.capture());
+            String orderBy = pageOrdering.getValue().getSqlSegment().replaceAll("\\s+", " ").trim();
+            assertTrue(orderBy.endsWith("id DESC"), "Stable pagination needs a unique final ID: " + orderBy);
 
             var filters = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
             verify(credentials, times(2)).selectList(filters.capture());
@@ -180,6 +184,10 @@ class StrategyInstanceQueryTest {
             var result = controller.strategyPositionStates(new PageQuery(), null, null).getData();
             assertEquals(2, result.getTotal());
             assertEquals("strategy-10 / BTCUSDT", result.getRows().iterator().next().get("instanceName"));
+            var stateOrdering = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
+            verify(states).selectPage(any(), stateOrdering.capture());
+            String orderBy = stateOrdering.getValue().getSqlSegment().replaceAll("\\s+", " ").trim();
+            assertTrue(orderBy.endsWith("id DESC"), "Stable pagination needs a unique final ID: " + orderBy);
             var query = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
             verify(strategies).selectList(query.capture());
             var strategyFilter = (AbstractWrapper<?, ?, ?>) query.getValue();

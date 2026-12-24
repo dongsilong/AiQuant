@@ -242,7 +242,7 @@ class MySqlAtomicConcurrencyTest {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at DATETIME,
+              active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8), updated_at DATETIME,
               PRIMARY KEY (credential_id,symbol)) ENGINE=InnoDB
             """);
         jdbc.execute("""

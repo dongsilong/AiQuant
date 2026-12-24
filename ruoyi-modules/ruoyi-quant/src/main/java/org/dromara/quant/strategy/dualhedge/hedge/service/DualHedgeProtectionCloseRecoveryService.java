@@ -18,6 +18,7 @@ import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.telemetry.StrategyPositionReturnRate;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.springframework.stereotype.Service;
@@ -95,6 +96,13 @@ public class DualHedgeProtectionCloseRecoveryService {
     }
 
     void reconcile(Long instanceId, Long roundId) {
+        reconcile(instanceId, roundId, null);
+    }
+
+    void reconcile(Long instanceId, Long roundId, String exactLeg) {
+        if (exactLeg != null && (roundId == null || !Set.of("LONG", "SHORT").contains(exactLeg))) {
+            return;
+        }
         if (instanceId == null) {
             return;
         }
@@ -116,25 +124,43 @@ public class DualHedgeProtectionCloseRecoveryService {
             log.error("双向策略实例关联了多个交易凭证，拒绝保护成交恢复 instanceId={}", instanceId);
             return;
         }
+        // A protection fill can only belong to a linked OPEN/CLOSING leg. Other
+        // recovery paths own reservations and unlinked positions; do not query Binance here for them.
+        List<QuantStrategyHedgeRound> candidates = rounds.stream()
+            .filter(round -> round != null && round.getId() != null
+                && instanceId.equals(round.getInstanceId()) && credentialId.equals(round.getCredentialId())
+                && round.getStatus() != null && ROUND_STATUSES.contains(round.getStatus())
+                && round.getStrategyId() != null && round.getSymbol() != null
+                && (linkedLeg(round.getLongPositionId(), round.getLongLegStatus())
+                    || linkedLeg(round.getShortPositionId(), round.getShortLegStatus())))
+            .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
         RuntimeCredentialSnapshot credential = executionService.requireRuntimeCredential(credentialId);
         if (credential == null || credential.runMode() == null
             || !RUN_MODES.contains(credential.runMode().toUpperCase(java.util.Locale.ROOT))) {
             return;
         }
-        List<ExchangeGateway.PositionSnapshot> snapshots = roundId == null
-            ? executionService.queryPositionsForRuntime(credentialId)
-            : executionService.queryClosePositionsForRuntime(credentialId, first.getSymbol());
+        // Query precisely one symbol only when all candidates share that verified scope.
+        // The gateway coalesces concurrent same-credential/symbol requests; never use a stale cache.
+        String symbol = candidates.getFirst().getSymbol();
+        boolean singleSymbol = !symbol.isBlank() && symbol.equals(symbol.trim())
+            && candidates.stream().allMatch(round -> symbol.equalsIgnoreCase(round.getSymbol()));
+        List<ExchangeGateway.PositionSnapshot> snapshots = singleSymbol
+            ? executionService.queryClosePositionsForRuntime(credentialId, symbol)
+            : executionService.queryPositionsForRuntime(credentialId);
         if (snapshots == null) {
             return;
         }
-        for (QuantStrategyHedgeRound round : rounds) {
-            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())
-                || !credentialId.equals(round.getCredentialId()) || !ROUND_STATUSES.contains(round.getStatus())) {
-                continue;
-            }
-            reconcileLeg(round, "LONG", snapshots);
-            reconcileLeg(round, "SHORT", snapshots);
+        for (QuantStrategyHedgeRound round : candidates) {
+            if (exactLeg == null || "LONG".equals(exactLeg)) reconcileLeg(round, "LONG", snapshots);
+            if (exactLeg == null || "SHORT".equals(exactLeg)) reconcileLeg(round, "SHORT", snapshots);
         }
+    }
+
+    private static boolean linkedLeg(Long positionId, String status) {
+        return positionId != null && status != null && LEG_STATUSES.contains(status);
     }
 
     private void reconcileLeg(QuantStrategyHedgeRound round, String legKey,
@@ -159,7 +185,7 @@ public class DualHedgeProtectionCloseRecoveryService {
                 candidate.remainingQuantity(), candidate.fill().orderIds());
             if (protectionEvents != null && candidate.remainingQuantity().signum() > 0) {
                 protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(
-                    candidate.instanceId(), candidate.roundId()));
+                    candidate.instanceId(), candidate.roundId(), candidate.legKey()));
             }
         }
         return Boolean.TRUE.equals(settled);
@@ -190,7 +216,7 @@ public class DualHedgeProtectionCloseRecoveryService {
                               List<ExchangeGateway.PositionSnapshot> snapshots) {
         Long positionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
         String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
-        if (positionId == null || !LEG_STATUSES.contains(legStatus)
+        if (!linkedLeg(positionId, legStatus)
             || round.getCredentialId() == null || round.getStrategyId() == null
             || round.getInstanceId() == null || round.getSymbol() == null) {
             return null;
@@ -449,9 +475,12 @@ public class DualHedgeProtectionCloseRecoveryService {
                 continue;
             }
             try {
+                BigDecimal triggerRoi = StrategyPositionReturnRate.calculate(candidate.legKey(), executed, candidate.entryPrice(),
+                    candidate.fill().triggerMarkPricesByOrder().get(orderId), state.getFrozenLeverage());
                 notifications.notifyCloseByOrderDeferred(strategy, candidate.credentialId(), candidate.symbol(), candidate.legKey(),
                     executed, candidate.entryPrice(), orderId, quoteAsset, state.getMaximumReturnRate(),
-                    candidate.openedAt().toInstant(ZoneOffset.UTC), null, "交易所保护单触发", "交易所保护子订单成交已核实", null);
+                    candidate.openedAt().toInstant(ZoneOffset.UTC), triggerRoi == null ? null : triggerRoi.movePointLeft(2),
+                    "交易所保护单触发", "交易所保护子订单成交已核实", null);
             } catch (RuntimeException ex) {
                 log.error("保护子订单平仓通知入队失败，不阻断持仓结算 roundId={} orderId={}", candidate.roundId(), orderId, ex);
             }

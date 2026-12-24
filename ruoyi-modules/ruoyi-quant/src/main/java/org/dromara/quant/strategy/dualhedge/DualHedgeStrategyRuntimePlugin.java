@@ -27,6 +27,9 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.Arrays;
+import java.util.List;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -59,6 +62,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private final HedgeProtectionCleanupRecoveryService protectionCleanupRecoveryService;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
     private final Map<Long, RuntimeHandle> runtimes = new ConcurrentHashMap<>();
+    private final AdmissionWarningGate admissionWarnings = new AdmissionWarningGate();
     private org.springframework.core.task.TaskExecutor entryExecutor = new org.springframework.core.task.SyncTaskExecutor();
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -88,17 +92,80 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     @Override
     public Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed) {
+        boolean recovering = recoveryCoordinator.isRecoveryInProgress(instanceId);
         var facts = admissionFactsService.inspect(instanceId);
         var admission = facts.runtimeAdmission(tradingAllowed);
+        if (recovering || recoveryCoordinator.isRecoveryInProgress(instanceId)) {
+            // Never grant fresh entry during an overlapping recovery. An independently confirmed
+            // position-management admission still permits the local protection monitor to start.
+            return admission.filter(candidate -> !candidate.allowNewEntries());
+        }
         if (admission.isEmpty() && facts.classification() != DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR) {
+            if (!admissionWarnings.shouldLog(instanceId, admissionFingerprint(facts, tradingAllowed), System.nanoTime())) {
+                return admission;
+            }
             var longPosition = facts.longPosition();
             var shortPosition = facts.shortPosition();
             log.warn("双向策略Runtime启动暂缓 instanceId={} classification={} tradingAllowed={} longState={} shortState={} unfinishedRounds={} unresolvedExecutions={}",
                 instanceId, facts.classification(), tradingAllowed,
                 longPosition == null ? null : longPosition.getStatus(), shortPosition == null ? null : shortPosition.getStatus(),
                 facts.unfinishedRounds().size(), facts.unresolvedExecutions().size());
+        } else {
+            admissionWarnings.clear(instanceId);
         }
         return admission;
+    }
+
+    // Log identity changes immediately. Exclude retry counters and timestamps that
+    // advance every scheduler pass without changing the admission decision.
+    static Object admissionFingerprint(DualHedgeRuntimeAdmissionFactsService.Inspection facts, boolean tradingAllowed) {
+        return Arrays.asList(facts.classification(), tradingAllowed,
+            positionWarningIdentity(facts.longPosition()), positionWarningIdentity(facts.shortPosition()),
+            facts.unfinishedRounds().stream().map(round -> Arrays.asList(round.getId(), round.getVersion(),
+                round.getCredentialId(), round.getStrategyId(), round.getSymbol(), round.getStatus(),
+                round.getLongPositionId(), round.getLongLegStatus(), round.getShortPositionId(), round.getShortLegStatus(),
+                round.getLongIdempotencyKey(), round.getLongClientOrderId(),
+                round.getShortIdempotencyKey(), round.getShortClientOrderId()))
+                .collect(java.util.stream.Collectors.toSet()),
+            facts.unresolvedExecutions().stream().map(record -> Arrays.asList(record.getId(),
+                record.getExecutionStatus(), record.getExchangeOrderStatus(), record.getExchangeOrderId(),
+                record.getCredentialId(), record.getStrategyId(), record.getStrategyInstanceId(),
+                record.getSymbol(), record.getOperationType(), record.getPositionId(), record.getPositionCycleKey(),
+                record.getIdempotencyKey(), record.getClientOrderId(), record.getErrorMessage()))
+                .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    private static Object positionWarningIdentity(QuantStrategyPositionState state) {
+        return state == null ? null : Arrays.asList(state.getPositionId(), state.getPositionCycleKey(),
+            state.getStatus(), state.getPositionQty() == null ? null : state.getPositionQty().stripTrailingZeros(),
+            state.getPendingAction(), state.getPendingIdempotencyKey(),
+            state.getPendingClientOrderId(), state.getPendingOrderId(), state.getRecoveryRequired(),
+            state.getUnsafeRecovery(), state.getOtherRecoveryRequired(), state.getOtherUnsafeRecovery(),
+            state.getProtectionRecoveryRequired(), state.getProtectionUnsafeRecovery());
+    }
+
+    static final class AdmissionWarningGate {
+        private static final int MAX_TRACKED_INSTANCES = 4096;
+        private static final long REPEAT_NANOS = TimeUnit.SECONDS.toNanos(60);
+        private record Warning(Object fingerprint, long loggedAt) {}
+        private final Map<Long, Warning> warnings = new LinkedHashMap<>(16, 0.75f, true);
+
+        synchronized boolean shouldLog(Long instanceId, Object fingerprint, long now) {
+            Warning previous = warnings.get(instanceId);
+            if (previous != null && java.util.Objects.equals(previous.fingerprint(), fingerprint)
+                && now - previous.loggedAt() < REPEAT_NANOS) {
+                return false;
+            }
+            if (previous == null && warnings.size() >= MAX_TRACKED_INSTANCES) {
+                warnings.remove(warnings.keySet().iterator().next());
+            }
+            warnings.put(instanceId, new Warning(fingerprint, now));
+            return true;
+        }
+
+        synchronized void clear(Long instanceId) {
+            warnings.remove(instanceId);
+        }
     }
 
     @Override
@@ -107,8 +174,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (instance == null || instance.id() == null || strategy == null || strategy.id() == null) {
             throw new IllegalArgumentException("双向策略恢复缺少实例 ID");
         }
-        recoveryCoordinator.recoverBeforeAdmission(instance.id());
-        reconcileStaleRoundsBeforeAdmission(instance, strategy);
+        recoveryCoordinator.recoverBeforeAdmission(instance.id(),
+            () -> reconcileStaleRoundsBeforeAdmission(instance, strategy));
     }
 
     private void reconcileStaleRoundsBeforeAdmission(StrategyRuntimeInstanceSnapshot instance, StrategyRuntimeDefinitionSnapshot strategy) {
@@ -297,6 +364,34 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             return;
         }
         reconcileStaleRounds(handle.context, handle.instance.id());
+    }
+
+    /** Start local MARK protection once the exact leg association commits, independently of native order REST. */
+    @org.springframework.context.event.EventListener
+    public void onPositionLinked(DualHedgeRuntimeRecoveryCoordinator.PositionLinked event) {
+        if (event == null || event.instanceId() == null || event.positionId() == null) return;
+        RuntimeHandle handle = runtimes.get(event.instanceId());
+        if (handle == null || handle.context.isClosed() || handle.positionMonitorStarted || handle.instance == null
+            || !java.util.Objects.equals(handle.instance.credentialId(), event.credentialId())
+            || handle.symbol != null && !handle.symbol.equalsIgnoreCase(event.symbol())
+            || !handle.positionMonitorWakeQueued.compareAndSet(false, true)) return;
+        // Fresh native protection must not wait for local subscription setup or a runtime handle lock.
+        Thread.startVirtualThread(() -> {
+            try {
+                synchronized (handle) {
+                    if (runtimes.get(event.instanceId()) != handle || handle.context.isClosed() || handle.strategy == null) return;
+                    ensurePositionMonitor(handle);
+                    if (handle.positionMonitorStarted) {
+                        log.info("双向本地MARK保护即时启动 instanceId={} roundId={} legKey={} positionId={}",
+                            event.instanceId(), event.roundId(), event.legKey(), event.positionId());
+                    }
+                }
+            } catch (RuntimeException ex) {
+                log.warn("双向本地MARK保护即时启动暂不可用，保留周期监督 instanceId={}", event.instanceId(), ex);
+            } finally {
+                handle.positionMonitorWakeQueued.set(false);
+            }
+        });
     }
 
     private void ensurePositionMonitor(RuntimeHandle handle) {
@@ -581,9 +676,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 return;
             }
             round = expiredOriginalId == null
-                ? entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                ? entryRoundFactory.create(handle.runMode, handle.strategy, handle.instance, handle.strategySymbol,
                     currentPreparation, evaluated, computeEpoch, handle.params)
-                : entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                : entryRoundFactory.create(handle.runMode, handle.strategy, handle.instance, handle.strategySymbol,
                     currentPreparation, evaluated, computeEpoch, handle.params, expiredOriginalId);
             handle.expiryWatch.observe(round,klineOpenTime);
             if (expiredOriginalId != null) {
@@ -614,6 +709,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 handle.instance.id(), snapshot.symbol(), klineOpenTime, ex.getRoundId(), ex.getStatus());
             return;
         } catch (DualHedgeEntryRoundFactory.EntryBlocked ex) {
+            if (ex.reason() == DualHedgeEntryRoundFactory.EntryBlock.MARKET_STALE) {
+                handle.latestEvaluatedSnapshot = null; // stale evidence cannot become fresh on a preparation callback
+            }
             // Only suppress repeat diagnostics; later fresh snapshots on this same candle are still evaluated.
             if (handle.entryWarnings.shouldLog(klineOpenTime, ex.reason(), System.nanoTime())) {
                 log.warn("双向策略入场条件暂未满足 instanceId={} symbol={} klineOpenTime={} reason={} {}",
@@ -869,6 +967,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
         private volatile boolean positionMonitorStarted;
+        private final java.util.concurrent.atomic.AtomicBoolean positionMonitorWakeQueued = new java.util.concurrent.atomic.AtomicBoolean();
         private volatile long nextPreparationRequestAtNanos;
         private volatile RenewableComputeLease computeLease;
         private final Map<Long, SignalReadyRetryGate> signalReadyRetryGates = new ConcurrentHashMap<>();

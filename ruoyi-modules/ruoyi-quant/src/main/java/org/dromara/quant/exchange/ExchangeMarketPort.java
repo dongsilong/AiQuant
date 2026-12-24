@@ -10,6 +10,9 @@ public interface ExchangeMarketPort {
     /**
      * 获取交易所时间相对本机时间的偏移；非 Binance 网关默认无偏移。
      */
+    /** Read only a currently usable offset; never refresh or schedule a REST request for optional telemetry. */
+    default Long cachedExchangeTimeOffsetMillis(String runMode) { return null; }
+
     default long exchangeTimeOffsetMillis(String runMode) {
         return 0L;
     }

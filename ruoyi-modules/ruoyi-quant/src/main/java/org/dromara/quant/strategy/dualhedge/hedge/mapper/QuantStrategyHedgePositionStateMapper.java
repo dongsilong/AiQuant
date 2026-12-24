@@ -12,6 +12,10 @@ import java.time.LocalDateTime;
 @Mapper
 public interface QuantStrategyHedgePositionStateMapper {
 
+    int recordDeferredFullExit(@Param("id") Long id, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("version") Integer version, @Param("params") String params,
+        @Param("peak") BigDecimal peak);
+
     int reserveHedgeLegClose(@Param("id") Long id, @Param("instanceId") Long instanceId,
                              @Param("legKey") String legKey, @Param("positionId") Long positionId,
                              @Param("cycleKey") String cycleKey, @Param("version") Integer version,

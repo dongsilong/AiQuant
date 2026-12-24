@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class AccountPositionSnapshotQuery {
     private final ExchangeGateway gateway;
-    private final ConcurrentHashMap<Long, CompletableFuture<List<ExchangeGateway.PositionSnapshot>>> inFlight = new ConcurrentHashMap<>();
+    private record QueryKey(Long credentialId, ExchangeGateway.Credential credential) { }
+    private final ConcurrentHashMap<QueryKey, CompletableFuture<List<ExchangeGateway.PositionSnapshot>>> inFlight = new ConcurrentHashMap<>();
 
     public AccountPositionSnapshotQuery(ExchangeGateway gateway) {
         this.gateway = gateway;
@@ -23,8 +24,9 @@ public class AccountPositionSnapshotQuery {
         if (credentialId == null || credential == null) {
             throw new IllegalArgumentException("Credential id and exchange credential are required");
         }
+        var key = new QueryKey(credentialId, credential);
         CompletableFuture<List<ExchangeGateway.PositionSnapshot>> created = new CompletableFuture<>();
-        CompletableFuture<List<ExchangeGateway.PositionSnapshot>> existing = inFlight.putIfAbsent(credentialId, created);
+        CompletableFuture<List<ExchangeGateway.PositionSnapshot>> existing = inFlight.putIfAbsent(key, created);
         if (existing != null) {
             return await(existing);
         }
@@ -38,7 +40,7 @@ public class AccountPositionSnapshotQuery {
             created.completeExceptionally(failure);
             throw failure;
         } finally {
-            inFlight.remove(credentialId, created);
+            inFlight.remove(key, created);
         }
     }
 

@@ -159,6 +159,13 @@ public class ExecutionRecordService {
                                                             String symbol, java.math.BigDecimal targetQuantity,
                                                             String idempotencyKey, String clientOrderId,
                                                             Long positionId, String positionCycleKey) {
+        return tryCreateReservedHedgeClose(credentialId, strategyId, strategyInstanceId, symbol, targetQuantity,
+            idempotencyKey, clientOrderId, positionId, positionCycleKey, null);
+    }
+
+    public QuantExecutionRecord tryCreateReservedHedgeClose(Long credentialId, Long strategyId, Long strategyInstanceId,
+            String symbol, java.math.BigDecimal targetQuantity, String idempotencyKey, String clientOrderId,
+            Long positionId, String positionCycleKey, org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) {
         if (credentialId == null || strategyId == null || strategyInstanceId == null
             || symbol == null || symbol.isBlank() || targetQuantity == null || targetQuantity.signum() <= 0
             || idempotencyKey == null || idempotencyKey.isBlank()
@@ -178,6 +185,13 @@ public class ExecutionRecordService {
         entity.setClientOrderId(clientOrderId);
         entity.setPositionId(positionId);
         entity.setPositionCycleKey(positionCycleKey);
+        if (trigger != null && trigger.validFor(positionId, positionCycleKey)) {
+            entity.setCloseTriggerMarkPrice(trigger.markPrice());
+            entity.setCloseTriggerAtEpochMs(trigger.markAtEpochMs());
+            entity.setCloseTriggerLeverage(trigger.leverage());
+            entity.setCloseTriggerReturnRate(trigger.returnRate());
+            entity.setCloseTriggerSource(trigger.source());
+        }
         entity.setExecutionStatus("RESERVED");
         entity.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         entity.setUpdatedAt(entity.getCreatedAt());
@@ -327,6 +341,39 @@ public class ExecutionRecordService {
         }
         record.setClaimToken(claimToken);
         record.setClaimUntil(claimUntil);
+        return true;
+    }
+
+    /** Release only the still-owned, unsent CLOSE claim; preserve its immutable reservation. */
+    /** Strong read-only proof for a legacy local hard-stop reservation: no matching ticket, pre-dispatch intent or order. */
+    public boolean provesNeverSentClose(QuantExecutionRecord record, String claimToken) {
+        return record != null && record.getId() != null && claimToken != null
+            && Long.valueOf(1L).equals(mapper.countProvenUnsentClose(record, claimToken, LocalDateTime.now(ZoneOffset.UTC)));
+    }
+
+    public boolean releaseReservedManualCloseClaim(QuantExecutionRecord record, String claimToken) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getPositionId() == null
+            || record.getPositionCycleKey() == null || record.getTargetQuantity() == null
+            || record.getIdempotencyKey() == null || record.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || record.getExchangeOrderId() != null
+            || record.getExchangeOrderStatus() != null && !record.getExchangeOrderStatus().isBlank()
+            || claimToken == null || !claimToken.equals(record.getClaimToken())
+            || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        if (mapper.releaseReservedManualCloseClaim(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getPositionId(), record.getPositionCycleKey(),
+            record.getTargetQuantity(), record.getIdempotencyKey(), record.getClientOrderId(), claimToken, now) != 1) {
+            return false;
+        }
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
         return true;
     }
 

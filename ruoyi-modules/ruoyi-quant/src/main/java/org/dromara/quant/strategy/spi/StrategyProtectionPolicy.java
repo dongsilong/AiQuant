@@ -26,6 +26,10 @@ public interface StrategyProtectionPolicy {
     /** 仅在阶梯与持久化的标记价峰值使用同一口径时恢复。峰值单位为百分数。 */
     default int stepFromMarkPeak(BigDecimal peakPercent) { return 0; }
 
+    default int stepFromMarkPeak(BigDecimal peakPercent, Map<String, Object> params) {
+        return stepFromMarkPeak(peakPercent);
+    }
+
     default boolean usesUnifiedProtection(Map<String, Object> params) { return false; }
 
     default boolean usesMarkPriceProtection(Map<String, Object> params) { return false; }

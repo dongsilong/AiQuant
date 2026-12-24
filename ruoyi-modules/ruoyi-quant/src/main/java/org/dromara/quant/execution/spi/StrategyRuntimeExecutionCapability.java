@@ -26,6 +26,14 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
         Long credentialRuntimeVersion, Long computeEpoch
     );
 
+    /** Local, non-persistent approval checked immediately before an MA order is sent. */
+    ExecutionResult openGuardedByRuntime(
+        Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+        int leverage, String marginMode, String idempotencyKey, Instant eventTime,
+        Long credentialRuntimeVersion, java.util.function.BooleanSupplier dispatchApproval
+    );
+
     default ExecutionResult openByRuntime(
         Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
@@ -147,8 +155,21 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
     int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId);
 
     /** Wake the existing execution recovery for one already reported FILLED hedge entry. */
-    void recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+    ExchangeGateway.OrderSnapshot recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
                                         String idempotencyKey, Long exchangeOrderId);
+
+    /** Reuse only the exact terminal opening order just verified in this recovery pass. */
+    int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId, ExchangeGateway.OrderSnapshot verifiedOpeningOrder);
+
+    /** Opaque, read-only order and complete trade facts; no mutable ledger ownership on worker threads. */
+    interface PreparedHedgeOpen { }
+
+    PreparedHedgeOpen prepareHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+                                                String idempotencyKey, Long exchangeOrderId);
+
+    int commitHedgeOpenForRuntime(PreparedHedgeOpen proof, Long credentialId, Long instanceId, String symbol,
+                                 String leg, String idempotencyKey, Long exchangeOrderId);
+
 
     /** 消费已经原子领取的 CLOSE RESERVED，不创建第二份执行意图。 */
     ExecutionResult closeReservedByRuntime(

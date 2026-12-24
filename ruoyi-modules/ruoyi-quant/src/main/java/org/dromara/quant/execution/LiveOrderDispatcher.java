@@ -164,9 +164,65 @@ public class LiveOrderDispatcher {
             tradeEpoch, computeEpoch, positionSide, exchangeSide);
     }
 
+    private record HedgeScope(Long roundId, String leg) {}
+
+    private HedgeScope uniqueScope(java.util.List<Long> ids, String leg) {
+        return ids != null && ids.size() == 1 ? new HedgeScope(ids.getFirst(), leg) : null;
+    }
+
+    /** Both claims still validate immutable round, exact leg IDs and the original dual lease epoch. */
+    public Ticket beginParallelHedgeOpen(Long credentialId, String symbol, String key, String siblingKey,
+                                         String clientOrderId, Long strategyId, Long instanceId, Long tradeEpoch,
+                                         Long computeEpoch, String leg, String exchangeSide) {
+        if (leg == null || !java.util.Set.of("LONG", "SHORT").contains(leg) || siblingKey == null || siblingKey.isBlank()
+            || key == null || key.equals(siblingKey) || computeEpoch == null || computeEpoch <= 0) {
+            throw new IllegalArgumentException("并行开仓缺少双向轮次及租约身份");
+        }
+        return reserveStrategy(credentialId, symbol, key, "OPEN", clientOrderId, strategyId, instanceId,
+            tradeEpoch, computeEpoch, leg, exchangeSide,
+            () -> uniqueScope(mapper.findHedgeOpenRound(credentialId, symbol.toUpperCase(Locale.ROOT),
+                strategyId, instanceId, key, siblingKey, leg), leg), true);
+    }
+
+    private java.util.function.Supplier<HedgeScope> positionScope(Long credentialId, String symbol,
+            Long positionId, String cycleKey, String leg) {
+        return () -> positionId == null || cycleKey == null || leg == null || !java.util.Set.of("LONG","SHORT").contains(leg)
+            ? null : uniqueScope(mapper.findHedgePositionRound(credentialId, symbol.toUpperCase(Locale.ROOT),
+                positionId, cycleKey, leg), leg);
+    }
+
+    /** Exact current owned legs can be protected/reduced while the opposite opening request is unresolved. */
+    public Ticket beginHedgeProtection(Long credentialId, String symbol, String key, String operation,
+            String clientOrderId, Long positionId, String cycleKey, String leg) {
+        if (!java.util.Set.of("PROTECT_CREATE","PROTECT_CANCEL").contains(operation)) {
+            throw new IllegalArgumentException("无效的保护派发类型");
+        }
+        var resolver = positionScope(credentialId, symbol, positionId, cycleKey, leg);
+        if (resolver.get() == null) return null;
+        return reserve(credentialId, symbol, key, operation, clientOrderId, null, null, null, null,
+            null, null, null, null, resolver, true);
+    }
+
+    public Ticket beginOwnedStrategyClose(Long credentialId, String symbol, String key, String clientOrderId,
+            Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
+            String leg, String exchangeSide, Long positionId, String cycleKey) {
+        var resolver = positionScope(credentialId, symbol, positionId, cycleKey, leg);
+        if (resolver.get() == null) return null;
+        return reserveStrategy(credentialId, symbol, key, "CLOSE", clientOrderId, strategyId, instanceId,
+            tradeEpoch, computeEpoch, leg, exchangeSide, resolver, true);
+    }
+
     private Ticket reserveStrategy(Long credentialId, String symbol, String key, String operation, String clientOrderId,
                                    Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
-                                   String positionSide, String exchangeSide) {
+                                    String positionSide, String exchangeSide) {
+        return reserveStrategy(credentialId, symbol, key, operation, clientOrderId, strategyId,
+            instanceId, tradeEpoch, computeEpoch, positionSide, exchangeSide, null, false);
+    }
+
+    private Ticket reserveStrategy(Long credentialId, String symbol, String key, String operation, String clientOrderId,
+                                    Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
+                                    String positionSide, String exchangeSide,
+                                    java.util.function.Supplier<HedgeScope> scopeResolver, boolean scopeRequired) {
         String normalizedOperation = operation == null ? null : operation.toUpperCase(Locale.ROOT);
         String normalizedPositionSide = positionSide == null ? null : positionSide.toUpperCase(Locale.ROOT);
         String normalizedExchangeSide = exchangeSide == null ? null : exchangeSide.toUpperCase(Locale.ROOT);
@@ -181,7 +237,8 @@ public class LiveOrderDispatcher {
             !java.util.Set.of("LONG", "SHORT").contains(normalizedPositionSide) || !java.util.Set.of("BUY", "SELL").contains(normalizedExchangeSide) || !directionMatches) {
             throw new IllegalArgumentException("未经验证的策略订单意图不能发送");
         }
-        return reserve(credentialId, symbol, key, normalizedOperation, clientOrderId, instanceId, tradeEpoch, null, null, strategyId, normalizedPositionSide, normalizedExchangeSide, computeEpoch);
+        return reserve(credentialId, symbol, key, normalizedOperation, clientOrderId, instanceId, tradeEpoch, null, null,
+            strategyId, normalizedPositionSide, normalizedExchangeSide, computeEpoch, scopeResolver, scopeRequired);
     }
 
     private static String logicalPositionSide(String operation, String exchangeSide) {
@@ -196,6 +253,14 @@ public class LiveOrderDispatcher {
 
     private Ticket reserve(Long credentialId, String symbol, String key, String operation, String clientOrderId, Long instanceId, Long epoch, String marginMode, Integer leverage
         , Long strategyId, String positionSide, String exchangeSide, Long computeEpoch) {
+        return reserve(credentialId, symbol, key, operation, clientOrderId, instanceId, epoch, marginMode,
+            leverage, strategyId, positionSide, exchangeSide, computeEpoch, null, false);
+    }
+
+    private Ticket reserve(Long credentialId, String symbol, String key, String operation, String clientOrderId,
+                           Long instanceId, Long epoch, String marginMode, Integer leverage, Long strategyId,
+                           String positionSide, String exchangeSide, Long computeEpoch,
+                           java.util.function.Supplier<HedgeScope> scopeResolver, boolean scopeRequired) {
         if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank() || key == null || key.isBlank() || operation == null || operation.isBlank() || clientOrderId == null || clientOrderId.isBlank() || instanceId != null && (epoch == null || epoch <= 0)) {
             throw new IllegalArgumentException("LIVE dispatch 缺少可靠的订单或租约标识");
         }
@@ -203,7 +268,15 @@ public class LiveOrderDispatcher {
         try {
             return transaction.execute(status -> {
                 mapper.ensureGuard(credentialId, normalized);
-                int claimed = instanceId == null ? mapper.claim(credentialId, normalized, key)
+                HedgeScope scope = scopeResolver == null ? null : scopeResolver.get();
+                if (scopeRequired && scope == null) {
+                    throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED,
+                        "双向开仓未匹配唯一持久化轮次，禁止并行发送");
+                }
+                int claimed = scope != null
+                    ? mapper.claimHedgeLane(credentialId, normalized, key, scope.roundId(), scope.leg(),
+                        instanceId, strategyId, epoch, computeEpoch)
+                    : instanceId == null ? mapper.claim(credentialId, normalized, key)
                     : computeEpoch == null ? mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch)
                     : mapper.claimWithLeases(credentialId, normalized, key, instanceId, strategyId, epoch, computeEpoch);
                 if (claimed != 1) {
@@ -216,6 +289,10 @@ public class LiveOrderDispatcher {
                         throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "策略租约已过期或转移，LIVE 订单未发送");
                     }
                     throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "LIVE 交易对派发槽未能取得，订单未发送");
+                }
+                if (scope != null && !scope.equals(scopeResolver.get())) {
+                    throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED,
+                        "派发持仓或轮次已变化，未发送");
                 }
                 if (marginMode != null) {
                     mapper.ensureSettingsIntent(credentialId, normalized, marginMode, leverage);
@@ -373,6 +450,25 @@ public class LiveOrderDispatcher {
     }
 
     /**
+     * A redundant cancel of an already SUPERSEDED create is obsolete, not exchange-canceled.
+     * The caller must prove the original client identity is still absent. The transaction
+     * additionally requires the immutable prior create ticket, local terminal proof and exact guard.
+     */
+    public boolean supersedeObsoleteProtectionCancel(Long credentialId, String symbol, String key, String clientOrderId) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()
+            || key == null || key.isBlank() || clientOrderId == null || clientOrderId.isBlank()) return false;
+        String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            if (mapper.countSupersededProtectionCreate(credentialId, normalizedSymbol, clientOrderId) != 1
+                || mapper.supersedeObsoleteProtectionCancel(credentialId, normalizedSymbol, key, clientOrderId) != 1) return false;
+            if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
+                throw new IllegalStateException("已终结旧保护撤单票据，但精确派发槽未释放");
+            }
+            return true;
+        }));
+    }
+
+    /**
      * Reserved for a provably NOT-SENT result. All timeouts are UNKNOWN instead.
      */
     public void notSent(Ticket ticket) {
@@ -404,7 +500,7 @@ public class LiveOrderDispatcher {
             } else {
                 String ticketStatus = mapper.notExecutedTicketStatus(credentialId, normalizedSymbol, key, clientOrderId, instanceId);
                 if ("VERIFIED_NOT_EXECUTED".equalsIgnoreCase(ticketStatus)) {
-                    java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
+                    java.util.Map<String, Object> active = mapper.activeDispatchByKey(credentialId, normalizedSymbol, key);
                     if (active != null && key.equals(stringValue(active, "dispatchKey"))
                         && releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                         throw new IllegalStateException("已终结 OPEN 未执行票据，但残留账户交易对锁无法释放");
@@ -413,11 +509,38 @@ public class LiveOrderDispatcher {
                     if (ticketStatus != null) {
                         return false;
                     }
-                    java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
+                    java.util.Map<String, Object> active = mapper.activeDispatchByKey(credentialId, normalizedSymbol, key);
                     if (active != null && key.equals(stringValue(active, "dispatchKey"))) {
                         return false;
                     }
                 }
+            }
+            if (!finalizeExecution.getAsBoolean()) {
+                status.setRollbackOnly();
+                return false;
+            }
+            return true;
+        }));
+    }
+
+    /**
+     * TESTNET only: an already vacant guard cannot be released, but an original
+     * UNKNOWN OPEN ticket must still reach its verified terminal state.
+     * The caller has completed the same two-check absence proof; take the guard
+     * row lock before changing the exact orphan ticket. No guard is ever released here.
+     */
+    public boolean verifiedOrphanTestnetOpenNotExecuted(Long credentialId, String symbol, String key, String clientOrderId,
+                                                       Long instanceId, java.util.function.BooleanSupplier finalizeExecution) {
+        if (credentialId == null || symbol == null || symbol.isBlank() || key == null || key.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank() || instanceId == null || finalizeExecution == null) {
+            return false;
+        }
+        String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            var guard = mapper.lockGuardState(credentialId, normalizedSymbol);
+            if (guard == null || !"1".equals(stringValue(guard, "inactive"))
+                || mapper.markOrphanTestnetOpenNotExecuted(credentialId, normalizedSymbol, key, clientOrderId, instanceId) != 1) {
+                return false;
             }
             if (!finalizeExecution.getAsBoolean()) {
                 status.setRollbackOnly();
@@ -456,12 +579,12 @@ public class LiveOrderDispatcher {
                 if (!"VERIFIED_NOT_EXECUTED".equalsIgnoreCase(ticketStatus)) {
                     return false;
                 }
-                java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
+                java.util.Map<String, Object> active = mapper.activeDispatchByKey(credentialId, normalizedSymbol, key);
                 if (active != null && key.equals(stringValue(active, "dispatchKey"))) {
                     if (releaseAndNotifyAfterCommit(credentialId, normalizedSymbol, key) != 1) {
                         throw new IllegalStateException("已终结 CLOSE 未执行票据，但残留账户交易对锁无法释放");
                     }
-                } else if (active != null) {
+                } else if (active != null || mapper.activeDispatch(credentialId, normalizedSymbol) != null) {
                     return false;
                 }
             }
@@ -514,6 +637,11 @@ public class LiveOrderDispatcher {
             throw new IllegalArgumentException("缺少账户和交易对，无法检查发送槽位");
         }
         return toActiveDispatch(mapper.activeDispatch(credentialId, symbol.toUpperCase(Locale.ROOT)));
+    }
+
+    public ActiveDispatch activeDispatchByKey(Long credentialId, String symbol, String key) {
+        if (credentialId == null || symbol == null || key == null) return null;
+        return toActiveDispatch(mapper.activeDispatchByKey(credentialId, symbol.toUpperCase(Locale.ROOT), key));
     }
 
     /**

@@ -54,7 +54,7 @@ class KlineSlopeRateStrategyTest {
     void freezesAndRestoresVersionedProtectionPolicyThroughPluginContract() {
         Map<String, Object> configured = Map.of("localStopLossRate", 0.08d);
         Map<String, Object> snapshot = strategy.snapshotPositionParams(configured);
-        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+        assertEquals(4, strategy.protectionPolicyVersion(snapshot));
         assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
         assertTrue(strategy.usesUnifiedProtection(snapshot));
         assertTrue(strategy.usesMarkPriceProtection(snapshot));
@@ -77,13 +77,34 @@ class KlineSlopeRateStrategyTest {
 
         assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
         assertEquals(60, snapshot.get("entryAngleDegrees"));
-        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+        assertEquals(4, strategy.protectionPolicyVersion(snapshot));
     }
 
     @Test
     void rejectsUnknownFrozenProtectionPolicyVersion() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> strategy.protectionPolicyVersion(Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 4)));
+            () -> strategy.protectionPolicyVersion(Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 5)));
+    }
+
+    @Test
+    void newMarkPeakUsesTheSameReturnDenominatorAsProtectionPriceAndOldV3DoesNotChange() {
+        Map<String, Object> v4 = strategy.snapshotPositionParams(Map.of());
+        Map<String, Object> v3 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3);
+        var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("180"),
+            new BigDecimal("100"), new BigDecimal("100"), Instant.EPOCH, false, Instant.EPOCH, BigDecimal.ONE,
+            BigDecimal.ONE, BigDecimal.TEN, 1, new BigDecimal("180"), new BigDecimal("100"), true, 0, new BigDecimal("150"));
+        assertTrue(strategy.usesMarkPricePeak(v4));
+        assertTrue(!strategy.usesMarkPricePeak(v3));
+        assertEquals(3, strategy.reachedProtectionStep(context, v4));
+        assertEquals(8, strategy.reachedProtectionStep(context, v3));
+        BigDecimal markPeak = strategy.positionPerformanceReturnRate("LONG", new BigDecimal("150"), new BigDecimal("100"), 1, v4);
+        assertEquals(3, strategy.stepFromMarkPeak(markPeak.movePointRight(2), v4));
+        var step = strategy.evaluateProtection(context, v4).stream().filter(x -> x.type().equals("STEP_TP")).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("125").compareTo(step.triggerPrice()));
+        assertTrue(strategy.evaluateExit(context, v4).isEmpty());
+        assertEquals(0, new BigDecimal("0.25").compareTo(strategy.positionPerformanceReturnRate(
+            "SHORT", new BigDecimal("80"), new BigDecimal("100"), 1, v4)));
+        assertEquals(2, strategy.stepFromMarkPeak(new BigDecimal("25"), v4));
     }
 
     @Test

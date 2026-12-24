@@ -26,6 +26,14 @@ public class QuantStrategyController {
      */
     private final QuantStrategyService service;
 
+    public record ConflictPreviewRequest(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {}
+
+    @SaCheckPermission(value = {"quant:strategy:add", "quant:strategy:edit"}, mode = SaMode.OR)
+    @PostMapping("/binding-conflicts")
+    public R<List<String>> previewConflicts(@RequestBody ConflictPreviewRequest request) {
+        return R.ok(service.previewConflicts(request.strategyId(), request.credentialIds(), request.symbolIds()));
+    }
+
     /**
      * 查询列表数据。
      */

@@ -15,6 +15,9 @@ public final class RuntimeDecisionState {
     final DecisionLogCursor decisionLogCursor = new DecisionLogCursor();
     volatile boolean entryMaEnabled;
     volatile ExchangeGateway.MarketEvent latestDecisionMarketEvent;
+    // A KLINE structure update may have no price; retain the original live quote and its owning candle.
+    volatile ExchangeGateway.MarketEvent latestDecisionPriceEvent;
+    volatile java.time.Instant latestDecisionPriceKlineOpen;
     volatile ExchangeGateway.MarketEvent latestMaBlockedEntryEvent;
     volatile ExchangeGateway.MarketEvent lastEntryMaRecoveryEvaluationEvent;
     final AtomicBoolean entryMaRecoveryEvaluationPending = new AtomicBoolean();
@@ -46,7 +49,7 @@ public final class RuntimeDecisionState {
         marketHealthy = false;
     }
 
-    boolean isMarketReadyForDecision() {
+    public boolean isMarketReadyForDecision() {
         return marketHealthy && marketStreamReady;
     }
 

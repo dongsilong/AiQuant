@@ -61,6 +61,14 @@ public interface StrategyTradeNotificationCapability {
                             BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
                             String closeType, String reason, String eventKey);
 
+    default void notifyCloseByOrder(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                            BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
+                            BigDecimal maximumReturnRate, Instant openTime, BigDecimal triggerReturnRate,
+                            String closeType, String reason, String eventKey, Integer leverage) {
+        notifyCloseByOrder(strategy, credentialId, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
+            maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
+    }
+
     /** 先持久化待核验任务，事务提交后异步核验成交，不能阻塞持仓结算事务。 */
     void notifyCloseByOrderDeferred(QuantStrategy strategy, Long credentialId, String symbol, String direction,
                                     BigDecimal requestedQuantity, BigDecimal entryPrice, Long orderId, String quoteAsset,
@@ -72,4 +80,13 @@ public interface StrategyTradeNotificationCapability {
                           String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
                           BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
                           BigDecimal triggerReturnRate, String closeType, String reason, String eventKey);
+
+    default void notifyClosePaper(QuantStrategy strategy, Long credentialId, String symbol, String direction,
+                          BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl,
+                          String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
+                          BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
+                          BigDecimal triggerReturnRate, String closeType, String reason, String eventKey, Integer leverage) {
+        notifyClosePaper(strategy, credentialId, symbol, direction, quantity, entryPrice, closePrice, realizedPnl, quoteAsset,
+            walletBalance, availableBalance, unrealizedPnl, maximumReturnRate, openTime, closeTime, triggerReturnRate, closeType, reason, eventKey);
+    }
 }

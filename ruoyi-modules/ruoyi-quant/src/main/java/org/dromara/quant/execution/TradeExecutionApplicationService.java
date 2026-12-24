@@ -19,7 +19,6 @@ import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.risk.OpenCapacityService;
-import org.dromara.quant.risk.RiskDecisionService;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
@@ -47,10 +46,6 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
      * risk 数据访问 Mapper。
      */
     private final QuantRiskConfigMapper riskMapper;
-    /**
-     * 风险决策服务。
-     */
-    private final RiskDecisionService riskDecisionService;
     /**
      * 统一交易执行端口。
      */
@@ -132,7 +127,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
                 position.getEntryPrice(), settlement.fillPrice(), settlement.realizedPnl(), symbol.getQuoteAsset(),
                 paperAccount == null ? null : paperAccount.getBalance(), paperAccount == null ? null : paperAccount.getAvailableBalance(),
                 paperAccount == null ? null : paperAccount.getUnrealizedPnl(), null, null, java.time.Instant.now(), null,
-                "MANUAL", "手动平仓", request.getIdempotencyKey());
+                "MANUAL", "手动平仓", request.getIdempotencyKey(), position.getLeverage());
             recordManualClose(request, credential, "FILLED", "手动平仓", position.getPositionSide(), closePrice, true);
             return result;
         }
@@ -151,7 +146,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             try {
                 notificationService.notifyCloseByOrder(null, credential.getId(), request.getSymbol(), direction, request.getQuantity(),
                     position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), null, null, null, "MANUAL", "手动平仓",
-                    request.getIdempotencyKey());
+                    request.getIdempotencyKey(), position.leverage());
             } catch (RuntimeException ex) {
                 // 平仓事实已提交，通知查询失败不得把成功的交易伪装成执行失败。
                 org.slf4j.LoggerFactory.getLogger(TradeExecutionApplicationService.class)
@@ -299,9 +294,51 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     @Override
-    public void recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+    public ExchangeGateway.OrderSnapshot recheckFilledHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
                                                String idempotencyKey, Long exchangeOrderId) {
-        executionRecoveryService.recheckFilledHedgeOpen(credentialId, instanceId, symbol, leg, idempotencyKey, exchangeOrderId);
+        return executionRecoveryService.recheckFilledHedgeOpen(credentialId, instanceId, symbol, leg, idempotencyKey, exchangeOrderId);
+    }
+
+    private record PreparedHedgeOpenRead(Long credentialId, Long instanceId, String symbol, String leg,
+                                         String key, Long orderId, ExecutionRecoveryService.PreparedHedgeOpenOrder order,
+                                         org.dromara.quant.reconcile.TradingReconciliationService.PreparedOpeningFills trades) implements PreparedHedgeOpen { }
+
+    @Override
+    public PreparedHedgeOpen prepareHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
+                                                        String idempotencyKey, Long exchangeOrderId) {
+        if (tradingReconciliation == null) return null;
+        var credential = requireCredential(credentialId);
+        if (!tradingReconciliation.canPrepareOpeningFills(credential, symbol, exchangeOrderId)) return null;
+        var exact = executionRecoveryService.prepareFilledHedgeOpen(credentialId, instanceId, symbol, leg, idempotencyKey, exchangeOrderId);
+        if (exact == null) return null;
+        if (!executionRecoveryService.matchesCredential(exact, credential)) return null;
+        var trades = tradingReconciliation.prepareOpeningFills(credential, symbol, exchangeOrderId, exact.order());
+        return trades == null ? null : new PreparedHedgeOpenRead(credentialId, instanceId, symbol, leg, idempotencyKey,
+            exchangeOrderId, exact, trades);
+    }
+
+    @Override
+    public int commitHedgeOpenForRuntime(PreparedHedgeOpen proof, Long credentialId, Long instanceId, String symbol,
+                                        String leg, String idempotencyKey, Long exchangeOrderId) {
+        if (!(proof instanceof PreparedHedgeOpenRead read)
+            || !java.util.Objects.equals(read.credentialId(), credentialId) || !java.util.Objects.equals(read.instanceId(), instanceId)
+            || !java.util.Objects.equals(read.symbol(), symbol) || !java.util.Objects.equals(read.leg(), leg)
+            || !java.util.Objects.equals(read.key(), idempotencyKey) || !java.util.Objects.equals(read.orderId(), exchangeOrderId)) {
+            throw new IllegalStateException("Prepared opening facts do not match the current hedge leg");
+        }
+        var credential = requireCredential(credentialId);
+        var restored = new java.util.concurrent.atomic.AtomicReference<QuantExecutionRecord>();
+        int count = tradingReconciliation.commitOpeningFills(credential, read.trades(),
+            () -> restored.set(executionRecoveryService.applyPreparedHedgeOpen(read.order(), credential)));
+        // Only after the fenced transaction commits may the existing LIVE exact-ticket waiter be released.
+        executionRecoveryService.releasePreparedHedgeOpen(read.order(), requireCredential(credentialId), restored.get());
+        return count;
+    }
+
+    @Override
+    public int reconcileOrderFillsForRuntime(Long credentialId, String symbol, Long exchangeOrderId, ExchangeGateway.OrderSnapshot verifiedOpeningOrder) {
+        if (tradingReconciliation == null) throw new IllegalStateException("成交事实补偿服务尚未就绪");
+        return tradingReconciliation.reconcileOrderFills(requireCredential(credentialId), symbol, exchangeOrderId, verifiedOpeningOrder);
     }
 
     private ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
@@ -344,6 +381,24 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
                                          Long credentialRuntimeVersion, Long computeEpoch) {
+        return openRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            price, leverage, marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, computeEpoch, null);
+    }
+
+    @Override
+    public ExecutionResult openGuardedByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+                                                String side, String positionSide, BigDecimal quantity, BigDecimal price,
+                                                int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
+                                                Long credentialRuntimeVersion, java.util.function.BooleanSupplier dispatchApproval) {
+        return openRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            price, leverage, marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, null,
+            java.util.Objects.requireNonNull(dispatchApproval));
+    }
+
+    private ExecutionResult openRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+                                        String side, String positionSide, BigDecimal quantity, BigDecimal price,
+                                        int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
+                                        Long credentialRuntimeVersion, Long computeEpoch, java.util.function.BooleanSupplier dispatchApproval) {
         if (computeEpoch != null && (computeEpoch <= 0 || strategyId == null || strategyInstanceId == null)) {
             throw new IllegalArgumentException("独立策略开仓必须提供有效策略实例和 COMPUTE epoch");
         }
@@ -360,7 +415,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         String resolvedPositionSide = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? normalizePositionSide(exchangeCredential, side, positionSide) : positionSide;
         return executionPort.open(new OpenPositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
             resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
-            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, computeEpoch));
+            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, computeEpoch, null, dispatchApproval));
     }
 
     /**

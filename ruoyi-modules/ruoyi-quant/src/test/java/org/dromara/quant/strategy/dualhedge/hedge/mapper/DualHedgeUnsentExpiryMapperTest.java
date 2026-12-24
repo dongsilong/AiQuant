@@ -45,7 +45,7 @@ class DualHedgeUnsentExpiryMapperTest {
         sql("CREATE TABLE quant_execution_record(credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,operation_type VARCHAR,execution_status VARCHAR,error_message VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,target_quantity DECIMAL,exchange_order_id BIGINT,exchange_order_status VARCHAR,position_id BIGINT,claim_token VARCHAR,claim_until TIMESTAMP,UNIQUE(credential_id,idempotency_key))");
         sql("CREATE TABLE quant_strategy_position_state(instance_id BIGINT,leg_key VARCHAR,direction VARCHAR,status VARCHAR,position_qty DECIMAL,initial_position_qty DECIMAL,position_cycle_key VARCHAR,position_id BIGINT,opened_at TIMESTAMP,pending_action VARCHAR,pending_idempotency_key VARCHAR,pending_client_order_id VARCHAR,pending_order_id BIGINT,recovery_required INT,unsafe_recovery INT,other_recovery_required INT,other_unsafe_recovery INT,protection_recovery_required INT,protection_unsafe_recovery INT)");
         sql("CREATE TABLE quant_order_dispatch_ticket(credential_id BIGINT,symbol VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,dispatch_status VARCHAR)");
-        sql("CREATE TABLE quant_live_dispatch_guard(credential_id BIGINT,symbol VARCHAR,active_dispatch_key VARCHAR)");
+        sql("CREATE TABLE quant_live_dispatch_guard(credential_id BIGINT,symbol VARCHAR,active_dispatch_key VARCHAR, paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8))");
         sql("CREATE TABLE quant_strategy_pre_dispatch_intent(credential_id BIGINT,idempotency_key VARCHAR,client_order_id VARCHAR)");
         sql("CREATE TABLE quant_strategy_order_intent(credential_id BIGINT,symbol VARCHAR,client_order_id VARCHAR)");
         sql("CREATE TABLE quant_order(credential_id BIGINT,symbol VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,status VARCHAR)");
@@ -123,7 +123,7 @@ class DualHedgeUnsentExpiryMapperTest {
         "INSERT INTO quant_execution_record(credential_id,symbol,idempotency_key,client_order_id,execution_status) VALUES(4,'RIVERUSDT','OTHER','OTHER','RESERVED')",
         "INSERT INTO quant_order_dispatch_ticket VALUES(4,'RIVERUSDT','OTHER','OTHER','UNKNOWN')",
         "INSERT INTO quant_order_dispatch_ticket VALUES(4,'RIVERUSDT','OTHER','L','ACKED')",
-        "INSERT INTO quant_live_dispatch_guard VALUES(4,'RIVERUSDT','ANY_OWNER')",
+        "INSERT INTO quant_live_dispatch_guard(credential_id,symbol,active_dispatch_key) VALUES(4,'RIVERUSDT','ANY_OWNER')",
         "INSERT INTO quant_strategy_pre_dispatch_intent VALUES(4,'L','L')",
         "INSERT INTO quant_strategy_order_intent VALUES(4,'RIVERUSDT','S')",
         "INSERT INTO quant_order VALUES(4,'RIVERUSDT','S','OTHER','FILLED')",

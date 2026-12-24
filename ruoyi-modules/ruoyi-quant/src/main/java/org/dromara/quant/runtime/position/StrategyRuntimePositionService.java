@@ -163,12 +163,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             changed = true;
             priceExtremaChanged = true;
         }
-        if (contextService.hasFrozenProtectionFacts(runtime) && StrategyRuntimeContextService.protectionPolicy(runtime.plugin).supportsStepProtection(contextService.frozenParams(runtime))) {
-            int reached = StrategyRuntimeContextService.protectionPolicy(runtime.plugin).reachedProtectionStep(contextService.buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
-             runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), contextService.frozenParams(runtime));
+        var policy = StrategyRuntimeContextService.protectionPolicy(runtime.plugin);
+        var frozen = contextService.hasFrozenProtectionFacts(runtime) ? contextService.frozenParams(runtime) : null;
+        if (frozen != null && policy.supportsStepProtection(frozen)) {
+            int reached = policy.reachedProtectionStep(contextService.buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
+             runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozen);
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
                 runtime.state.setHighestStep(reached);
-                runtime.extremaPriceEventPending |= runtime.market.crossover() != null;
+                runtime.extremaPriceEventPending |= contextService.usesMarkPricePeak(runtime);
                 changed = true;
             }
         }
@@ -211,7 +213,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         runtime.extremaPersistencePending = merged.extremaPersistencePending();
         runtime.extremaPriceEventPending = merged.extremaPriceEventPending();
         runtime.maximumReturnRatePersistencePending = merged.maximumReturnRatePersistencePending();
-        runtime.partialOpenProtectionVerified = false;
+        runtime.protection.setPartialOpenVerified(false);
     }
 
     /**

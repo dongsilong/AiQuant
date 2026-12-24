@@ -23,6 +23,126 @@ import static org.mockito.Mockito.*;
 @org.junit.jupiter.api.Tag("dev")
 class MarketStreamHubIsolationTest {
     @Test
+    void independentProtectionMarkIsDeliveredDuringUnfinishedKlineRecoveryWithoutOpeningEntryGate() throws Exception {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        var callback = new java.util.concurrent.atomic.AtomicReference<Consumer<ExchangeGateway.MarketEvent>>();
+        CountDownLatch recoveryStarted = new CountDownLatch(1);
+        CountDownLatch releaseHistory = new CountDownLatch(1);
+        CountDownLatch protectionReceived = new CountDownLatch(1);
+        AtomicInteger entryMarks = new AtomicInteger();
+        AtomicInteger protectionMarks = new AtomicInteger();
+        when(gateway.subscribeMarket(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any())).thenAnswer(call -> {
+            callback.set(call.getArgument(3));
+            return mock(ExchangeGateway.MarketStreamSession.class);
+        });
+        when(gateway.queryKlines(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), anyInt())).thenAnswer(call -> {
+            recoveryStarted.countDown();
+            releaseHistory.await(3, TimeUnit.SECONDS);
+            return java.util.List.of();
+        });
+        var hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
+        try {
+            hub.subscribe("TESTNET", "BTCUSDT", "15m", event -> {
+                if ("MARK".equals(event.type())) entryMarks.incrementAndGet();
+            }, ignored -> {});
+            var subscription = hub.subscribeProtectionMarks("TESTNET", "BTCUSDT", "15m", event -> {
+                protectionMarks.incrementAndGet();
+                protectionReceived.countDown();
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(recoveryStarted.await(2, TimeUnit.SECONDS));
+            Instant now = Instant.now();
+            callback.get().accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.ONE,
+                null, now, null, now, false));
+            org.junit.jupiter.api.Assertions.assertTrue(protectionReceived.await(2, TimeUnit.SECONDS));
+            assertEquals(0, entryMarks.get());
+            assertEquals(1, protectionMarks.get());
+            subscription.close();
+            callback.get().accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.TEN,
+                null, Instant.now(), null, Instant.now(), false));
+            assertEquals(1, protectionMarks.get());
+            verify(gateway, times(1)).subscribeMarket(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any());
+        } finally {
+            releaseHistory.countDown();
+            hub.close();
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void lateProtectionMarkSubscriptionCannotPinReplayWatermarksOrQueueTradeCursors() throws Exception {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        var properties = new QuantProperties();
+        properties.getMarket().setReconnectDelaySeconds(10);
+        when(gateway.queryKlines("BTCUSDT", "1m", 8)).thenAnswer(call -> history("1m"));
+        when(gateway.subscribeMarket(eq("BTCUSDT"), eq("1m"), any()))
+            .thenReturn(mock(ExchangeGateway.MarketStreamSession.class));
+        var hub = new MarketStreamHub(gateway, scheduler, properties);
+        var ready = new CountDownLatch(1);
+        try {
+            hub.subscribe("BTCUSDT", "1m", event -> {
+                if ("KLINE_READY".equals(event.type())) ready.countDown();
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(ready.await(3, TimeUnit.SECONDS));
+
+            var streams = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(hub, "streams");
+            Object stream = streams.values().iterator().next();
+            var tradeCursors = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(stream, "consumedTradeIds");
+            var klineCursors = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(stream, "consumedKlineOpens");
+            Instant priorOpen = (Instant) org.springframework.test.util.ReflectionTestUtils.getField(stream, "lastKlineOpen");
+            // Simulate one already consumed trade with a known upstream cursor before a late join.
+            org.springframework.test.util.ReflectionTestUtils.setField(stream, "lastTradeId", 10L);
+            // A normal listener that excludes TRADE must still consume internal boundary cursors.
+            hub.subscribe("LIVE", "BTCUSDT", "1m", ignored -> {}, ignored -> {},
+                event -> !"TRADE".equals(event.type()) && !"TRADE_CURSOR".equals(event.type()));
+            hub.subscribeProtectionMarks("LIVE", "BTCUSDT", "1m", ignored -> {});
+
+            var marks = (java.util.Set<?>) org.springframework.test.util.ReflectionTestUtils.getField(stream, "protectionMarkListeners");
+            var listeners = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(stream, "listeners");
+            Object markId = marks.iterator().next();
+            var markConsumer = (StreamEventConsumer<?>) listeners.get(markId);
+            assertEquals(false, tradeCursors.containsKey(markId));
+            assertEquals(false, klineCursors.containsKey(markId));
+            String before = markConsumer.statistics();
+
+            long generation = (long) org.springframework.test.util.ReflectionTestUtils.getField(stream, "generation");
+            Instant now = Instant.now();
+            var boundaryTrade = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE,
+                null, now, 11L, now, false);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(stream, "publishTradeCursor", generation, boundaryTrade);
+            var nextOpen = priorOpen.plusSeconds(60);
+            var nextKline = new ExchangeGateway.Kline(nextOpen, nextOpen.plusSeconds(60).minusMillis(1),
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, false);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(stream, "publishReplay", generation,
+                new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null, nextKline, now, null, now, true));
+
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while ((!tradeCursors.values().stream().allMatch(value -> Long.valueOf(11).equals(value))
+                || !klineCursors.values().stream().allMatch(nextOpen::equals)
+                || tradeCursors.size() != 2 || klineCursors.size() != 2) && System.nanoTime() < until) {
+                Thread.sleep(5);
+            }
+            assertEquals(2, tradeCursors.size());
+            assertEquals(2, klineCursors.size());
+            org.junit.jupiter.api.Assertions.assertTrue(tradeCursors.values().stream().allMatch(value -> Long.valueOf(11).equals(value)));
+            org.junit.jupiter.api.Assertions.assertTrue(klineCursors.values().stream().allMatch(nextOpen::equals));
+            assertEquals(before, markConsumer.statistics(), "ordinary recovery markers must never occupy MARK queue");
+
+            org.springframework.test.util.ReflectionTestUtils.setField(stream, "lastTradeId", 12L);
+            org.springframework.test.util.ReflectionTestUtils.setField(stream, "lastKlineOpen", nextOpen.plusSeconds(60));
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(stream, "disconnect", new IllegalStateException("test"));
+            // The ordinary consumed watermark still governs exact recovery; upstream receipt is not consumption.
+            assertEquals(11L, org.springframework.test.util.ReflectionTestUtils.getField(stream, "lastTradeId"));
+            assertEquals(nextOpen, org.springframework.test.util.ReflectionTestUtils.getField(stream, "lastKlineOpen"));
+            verify(gateway, times(1)).subscribeMarket(eq("BTCUSDT"), eq("1m"), any());
+        } finally {
+            hub.close();
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
     void protectionPriceSnapshotUsesOnlyRecentSamplesAtOrBeforeTriggerTime() {
         var history = new MarketStreamHub.ProtectionPriceHistory();
         Instant triggerTime = Instant.parse("2026-11-21T03:38:13.071Z");
@@ -471,6 +591,7 @@ class MarketStreamHubIsolationTest {
         var gateClosed = new CountDownLatch(1);
         var gateRestored = new CountDownLatch(1);
         var connectedOnce = new java.util.concurrent.atomic.AtomicBoolean();
+        var gateCloseCount = new java.util.concurrent.atomic.AtomicInteger();
         MarketStreamHub hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
         try {
             hub.subscribe("LIVE", "BTCUSDT", "1m", event -> {
@@ -485,6 +606,7 @@ class MarketStreamHubIsolationTest {
                         gateRestored.countDown();
                     }
                 } else if (connectedOnce.get()) {
+                    gateCloseCount.incrementAndGet();
                     gateClosed.countDown();
                 }
             });
@@ -521,6 +643,9 @@ class MarketStreamHubIsolationTest {
 
             org.junit.jupiter.api.Assertions.assertTrue(gateRestored.await(2, TimeUnit.SECONDS),
                 "decision gate must reopen only after the new KLINE and fresh MARK are received");
+            if (!delayedKline) {
+                assertEquals(1, gateCloseCount.get(), "A boundary trade must close the same decision gate exactly once");
+            }
             verify(gateway, times(1)).queryKlines("BTCUSDT", "1m", 8);
             verify(gateway, never()).queryKlinesFrom(any(), any(), any(), anyInt());
         } finally {

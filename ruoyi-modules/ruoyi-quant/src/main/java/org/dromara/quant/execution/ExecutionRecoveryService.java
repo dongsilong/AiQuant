@@ -54,6 +54,26 @@ public class ExecutionRecoveryService {
      */
     private final QuantProperties properties;
     private volatile LiveOrderDispatcher liveOrderDispatcher;
+    private volatile org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    public void setEventPublisher(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.eventPublisher = java.util.Objects.requireNonNull(publisher);
+    }
+
+    /** Immutable terminal OPEN evidence notification. Listeners must re-read exact durable facts. */
+    public record VerifiedOpenNotExecuted(Long credentialId, Long strategyId, Long instanceId, String symbol, String key, String clientOrderId) { }
+
+    private void notifyVerifiedOpenNotExecuted(QuantExecutionRecord record) {
+        var publisher = eventPublisher;
+        if (publisher == null) return;
+        try {
+            publisher.publishEvent(new VerifiedOpenNotExecuted(record.getCredentialId(), record.getStrategyId(),
+                record.getStrategyInstanceId(), record.getSymbol(), record.getIdempotencyKey(), record.getClientOrderId()));
+        } catch (RuntimeException deferred) {
+            log.debug("已核实未开仓终态唤醒暂不可用，等待既有轮次恢复", deferred);
+        }
+    }
     private volatile StrategyOrderCrashRecoveryService crashRecovery;
     private volatile org.dromara.quant.paper.PaperTradingService paperTradingService;
     private volatile StrategyOrderIntentMapper strategyOrderIntentMapper;
@@ -116,6 +136,7 @@ public class ExecutionRecoveryService {
         }
         if (pending.isEmpty()) {
             recoverStrandedFinalizedDispatches();
+            recoverStrandedVerifiedOpenAbsences();
             return;
         }
         for (QuantExecutionRecord record : pending) {
@@ -321,18 +342,27 @@ public class ExecutionRecoveryService {
                         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
                         String absenceReason = ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON;
                         boolean finalized;
-                        if (recordService.hasVerifiedAbsenceMatured(record, now) && "LIVE".equalsIgnoreCase(credential.getRunMode())) {
+                        if (recordService.hasVerifiedAbsenceMatured(record, now)
+                            && ("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
                             finalized = liveOrderDispatcher != null && liveOrderDispatcher.verifiedNotExecuted(
                                 record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey(),
                                 record.getClientOrderId(), record.getStrategyInstanceId(),
                                 () -> recordService.recordVerifiedAbsence(record, absenceReason, now));
+                            if (!finalized && liveOrderDispatcher != null && "TESTNET".equalsIgnoreCase(credential.getRunMode())) {
+                                finalized = liveOrderDispatcher.verifiedOrphanTestnetOpenNotExecuted(
+                                    record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey(),
+                                    record.getClientOrderId(), record.getStrategyInstanceId(),
+                                    () -> recordService.recordVerifiedAbsence(record, absenceReason, now)
+                                        && absenceReason.equals(record.getErrorMessage()));
+                            }
                             if (!finalized) {
-                                throw new IllegalStateException("已核实 OPEN 订单不存在，但 LIVE 派发票据、账户交易对锁或执行状态无法原子终结");
+                                throw new IllegalStateException("已核实 OPEN 订单不存在，但交易所派发票据、账户交易对锁或执行状态无法原子终结");
                             }
                         } else {
                             finalized = recordService.recordVerifiedAbsence(record, absenceReason, now);
                         }
                         if (finalized) {
+                            notifyVerifiedOpenNotExecuted(record);
                             log.info("OPEN 执行已通过两次完整交易所核验确认未执行 executionId={} credentialId={} symbol={} clientOrderId={}",
                                 record.getId(), record.getCredentialId(), record.getSymbol(), record.getClientOrderId());
                         }
@@ -348,47 +378,139 @@ public class ExecutionRecoveryService {
             }
         }
         recoverStrandedFinalizedDispatches();
+        recoverStrandedVerifiedOpenAbsences();
     }
 
     /**
      * The placement result is only a wake-up hint. Confirm the exact exchange order
      * against the durable OPEN command before exposing it to position recovery.
      */
-    public void recheckFilledHedgeOpen(Long credentialId, Long instanceId, String symbol, String leg,
+    public ExchangeGateway.OrderSnapshot recheckFilledHedgeOpen(Long credentialId, Long instanceId, String symbol, String leg,
                                       String idempotencyKey, Long exchangeOrderId) {
         if (!properties.getReconcile().isEnabled() || credentialId == null || instanceId == null
             || symbol == null || idempotencyKey == null || exchangeOrderId == null || exchangeOrderId <= 0
             || !("LONG".equals(leg) || "SHORT".equals(leg))) {
-            return;
+            return null;
         }
         var record = recordService.find(credentialId, idempotencyKey);
-        if (record == null || !java.util.Objects.equals(credentialId, record.getCredentialId())
-            || !java.util.Objects.equals(instanceId, record.getStrategyInstanceId())
-            || !symbol.equals(record.getSymbol()) || !idempotencyKey.equals(record.getIdempotencyKey())
-            || !"OPEN".equals(record.getOperationType()) || !"CONFIRMED".equals(record.getExecutionStatus())
-            || !"FILLED".equals(record.getExchangeOrderStatus()) || !exchangeOrderId.equals(record.getExchangeOrderId())
-            || record.getClientOrderId() == null || record.getTargetQuantity() == null
-            || record.getTargetQuantity().signum() <= 0) {
-            return;
-        }
+        if (!filledHedgeOpen(record, credentialId, instanceId, symbol, idempotencyKey, exchangeOrderId, false)) return null;
         var credential = credentialMapper.selectById(credentialId);
         if (credential == null || !("LIVE".equalsIgnoreCase(credential.getRunMode())
             || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
-            return;
+            return null;
         }
         var exchange = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
             credential.getSignatureType(), credential.getRunMode());
-        var exact = gateway.queryOrder(exchange, symbol, exchangeOrderId, record.getClientOrderId());
-        if (exact == null || !exchangeOrderId.equals(exact.orderId()) || !symbol.equalsIgnoreCase(exact.symbol())
-            || !record.getClientOrderId().equals(exact.clientOrderId()) || !"FILLED".equalsIgnoreCase(exact.status())
-            || !leg.equalsIgnoreCase(exact.positionSide()) || !("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(exact.side())
-            || exact.executedQuantity() == null || exact.executedQuantity().compareTo(record.getTargetQuantity()) != 0
-            || Boolean.TRUE.equals(exact.reduceOnly()) || Boolean.TRUE.equals(exact.closePosition())) {
-            return;
-        }
+        var now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        boolean recentEntry = record.getCreatedAt() != null && !record.getCreatedAt().isBefore(now.minusMinutes(1))
+            && !record.getCreatedAt().isAfter(now.plusSeconds(5));
+        var exact = recentEntry
+            ? gateway.queryOrderForProtection(exchange, symbol, exchangeOrderId, record.getClientOrderId())
+            : gateway.queryOrder(exchange, symbol, exchangeOrderId, record.getClientOrderId());
+        if (!matchesFilledHedgeOpen(OpeningExecutionIdentity.of(record), leg, exact)) return null;
         syncExchangeWithProvenance(credential, record, exact);
         recordService.markRecovered(record, exact.orderId(), exact.status());
         releaseRecoveredTicket(credential, record, exact);
+        return exact;
+    }
+
+    private record OpeningExecutionIdentity(Long id, Long credentialId, Long strategyId, Long instanceId,
+                                            String symbol, String key, String clientOrderId, Long exchangeOrderId,
+                                            String cycle, java.math.BigDecimal quantity) {
+        static OpeningExecutionIdentity of(QuantExecutionRecord record) {
+            return new OpeningExecutionIdentity(record.getId(), record.getCredentialId(), record.getStrategyId(),
+                record.getStrategyInstanceId(), record.getSymbol(), record.getIdempotencyKey(), record.getClientOrderId(),
+                record.getExchangeOrderId(), record.getPositionCycleKey(), record.getTargetQuantity());
+        }
+    }
+
+    /** Exact terminal exchange fact, with no ledger mutation or dispatch release on the read worker. */
+    public static final class PreparedHedgeOpenOrder {
+        private final OpeningExecutionIdentity identity;
+        private final Long credentialVersion;
+        private final ExchangeGateway.Credential exchangeCredential;
+        private final ExchangeGateway.OrderSnapshot order;
+
+        private PreparedHedgeOpenOrder(OpeningExecutionIdentity identity, Long credentialVersion,
+                                       ExchangeGateway.Credential exchangeCredential, ExchangeGateway.OrderSnapshot order) {
+            this.identity = identity;
+            this.credentialVersion = credentialVersion;
+            this.exchangeCredential = exchangeCredential;
+            this.order = order;
+        }
+
+        public ExchangeGateway.OrderSnapshot order() { return order; }
+    }
+
+    public PreparedHedgeOpenOrder prepareFilledHedgeOpen(Long credentialId, Long instanceId, String symbol, String leg,
+                                                        String key, Long orderId) {
+        if (!properties.getReconcile().isEnabled() || credentialId == null || instanceId == null || symbol == null
+            || key == null || orderId == null || orderId <= 0 || !("LONG".equals(leg) || "SHORT".equals(leg))) return null;
+        var record = recordService.find(credentialId, key);
+        if (!filledHedgeOpen(record, credentialId, instanceId, symbol, key, orderId, true)
+            || record.getId() == null || record.getStrategyId() == null) return null;
+        var credential = credentialMapper.selectById(credentialId);
+        if (credential == null || credential.getCredentialRuntimeVersion() == null
+            || !("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) return null;
+        var identity = OpeningExecutionIdentity.of(record);
+        var version = credential.getCredentialRuntimeVersion();
+        var exchange = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
+            credential.getSignatureType(), credential.getRunMode());
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record.getCreatedAt() == null || record.getCreatedAt().isBefore(now.minusMinutes(1))
+            || record.getCreatedAt().isAfter(now.plusSeconds(5))) return null;
+        var exact = gateway.queryOrderForProtection(exchange, symbol, orderId, identity.clientOrderId());
+        if (!matchesFilledHedgeOpen(identity, leg, exact)) return null;
+        return new PreparedHedgeOpenOrder(identity, version, exchange, exact);
+    }
+
+    private static boolean filledHedgeOpen(QuantExecutionRecord record, Long credentialId, Long instanceId,
+                                               String symbol, String key, Long orderId, boolean allowRecovered) {
+        return record != null && java.util.Objects.equals(credentialId, record.getCredentialId())
+            && java.util.Objects.equals(instanceId, record.getStrategyInstanceId())
+            && symbol.equals(record.getSymbol()) && key.equals(record.getIdempotencyKey())
+            && "OPEN".equals(record.getOperationType()) && ("CONFIRMED".equals(record.getExecutionStatus())
+                || allowRecovered && "RECOVERED".equals(record.getExecutionStatus()))
+            && "FILLED".equals(record.getExchangeOrderStatus()) && orderId.equals(record.getExchangeOrderId())
+            && record.getClientOrderId() != null && record.getTargetQuantity() != null && record.getTargetQuantity().signum() > 0;
+    }
+
+    private static boolean matchesFilledHedgeOpen(OpeningExecutionIdentity identity, String leg, ExchangeGateway.OrderSnapshot exact) {
+        return exact != null && identity.exchangeOrderId().equals(exact.orderId()) && identity.symbol().equalsIgnoreCase(exact.symbol())
+            && identity.clientOrderId().equals(exact.clientOrderId()) && "FILLED".equalsIgnoreCase(exact.status())
+            && leg.equalsIgnoreCase(exact.positionSide()) && ("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(exact.side())
+            && exact.executedQuantity() != null && exact.executedQuantity().compareTo(identity.quantity()) == 0
+            && !Boolean.TRUE.equals(exact.reduceOnly()) && !Boolean.TRUE.equals(exact.closePosition());
+    }
+
+    boolean matchesCredential(PreparedHedgeOpenOrder proof, QuantCredential credential) {
+        return credential != null && proof.identity.credentialId().equals(credential.getId())
+            && proof.credentialVersion.equals(credential.getCredentialRuntimeVersion())
+            && proof.exchangeCredential.equals(new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
+                credential.getSignatureType(), credential.getRunMode()));
+    }
+
+    /** Caller holds the credential version row lock inside the same transaction as exact trade facts. */
+    public QuantExecutionRecord applyPreparedHedgeOpen(PreparedHedgeOpenOrder proof, QuantCredential credential) {
+        if (proof == null || !matchesCredential(proof, credential)) throw new IllegalStateException("Prepared OPEN credential changed");
+        var record = recordService.find(proof.identity.credentialId(), proof.identity.key());
+        if (record == null || !proof.identity.equals(OpeningExecutionIdentity.of(record))
+            || !"OPEN".equals(record.getOperationType())
+            || !("CONFIRMED".equals(record.getExecutionStatus()) || "RECOVERED".equals(record.getExecutionStatus()))
+            || !"FILLED".equals(record.getExchangeOrderStatus())) throw new IllegalStateException("Prepared OPEN identity changed");
+        if ("CONFIRMED".equals(record.getExecutionStatus())) {
+            syncExchangeWithProvenance(credential, record, proof.order);
+            recordService.markRecovered(record, proof.order.orderId(), proof.order.status());
+        }
+        // A same-identity RECOVERED fact has already persisted its exact order; the trade commit
+        // will still check the current order, immutable intent and complete fills.
+        return record;
+    }
+
+    /** Called after the exact opening order and all trade facts have committed, never by a read worker. */
+    public void releasePreparedHedgeOpen(PreparedHedgeOpenOrder proof, QuantCredential credential, QuantExecutionRecord record) {
+        if (proof != null && matchesCredential(proof, credential) && record != null
+            && proof.identity.equals(OpeningExecutionIdentity.of(record))) releaseRecoveredTicket(credential, record, proof.order);
     }
 
     private Instant exchangeNowFor(QuantExecutionRecord record, QuantCredential credential) {
@@ -550,6 +672,89 @@ public class ExecutionRecoveryService {
                     record.getCredentialId(), record.getId(), record.getSymbol(), record.getClientOrderId(), ex);
             }
         }
+    }
+
+    /**
+     * Old TESTNET executions could be finalized as FAILED after both complete absence
+     * checks but leave an UNKNOWN OPEN ticket holding its account-symbol guard.
+     * Only this exact persisted proof is eligible; independently repeat complete
+     * exchange verification in a flat, idle symbol before retiring the old ticket.
+     * Never re-send an order or reinterpret an ambiguous outcome.
+     */
+    private void recoverStrandedVerifiedOpenAbsences() {
+        if (liveOrderDispatcher == null) return;
+        final List<QuantExecutionRecord> candidates;
+        try {
+            candidates = recordMapper.strandedVerifiedOpenAbsences(ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON);
+        } catch (RuntimeException unavailable) {
+            log.warn("历史已核实未开仓票据扫描失败，继续保持派发阻断", unavailable);
+            return;
+        }
+        if (candidates == null) return;
+        for (QuantExecutionRecord record : candidates) {
+            if (!verifiedFailedOpen(record)) continue;
+            try {
+                QuantCredential credential = credentialMapper.selectById(record.getCredentialId());
+                if (credential == null || !"TESTNET".equalsIgnoreCase(credential.getRunMode())) continue;
+                var exchange = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
+                    credential.getSignatureType(), credential.getRunMode());
+                Instant exchangeNow = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+                Instant from = record.getCreatedAt().toInstant(ZoneOffset.UTC).minus(Duration.ofMinutes(1));
+                if (from.isAfter(exchangeNow) || from.isBefore(exchangeNow.minus(Duration.ofDays(3)).plus(Duration.ofMinutes(1)))) continue;
+                if (gateway.queryOrder(exchange, record.getSymbol(), null, record.getClientOrderId()) != null) continue;
+                var history = gateway.queryOrderHistoryComplete(exchange, record.getSymbol(),
+                    new ExchangeGateway.TimeRange(from, exchangeNow), 1000L);
+                if (history == null || history.stream().anyMatch(order -> order == null
+                    || order.orderId() == null || order.orderId() <= 0
+                    || order.symbol() == null || !record.getSymbol().equalsIgnoreCase(order.symbol())
+                    || order.clientOrderId() == null || order.clientOrderId().isBlank() || order.createTime() == null
+                    || record.getClientOrderId().equals(order.clientOrderId()))) continue;
+                var active = gateway.queryOrders(exchange, record.getSymbol());
+                var positions = gateway.queryPositions(exchange, record.getSymbol());
+                var protections = gateway.queryProtectionOrders(exchange, record.getSymbol());
+                if (active == null || !active.isEmpty() || positions == null || !positions.isEmpty()
+                    || protections == null || !protections.isEmpty()) continue;
+                java.util.function.BooleanSupplier terminalRecordUnchanged = () -> {
+                        // Dispatcher owns the ticket/guard transaction. Re-lock the exact existing terminal
+                        // record as the final predicate; a changed row rolls back the ticket release.
+                        var latest = recordMapper.findForUpdate(record.getCredentialId(), record.getIdempotencyKey());
+                        return verifiedFailedOpen(latest) && java.util.Objects.equals(record.getId(), latest.getId())
+                            && java.util.Objects.equals(record.getCredentialId(), latest.getCredentialId())
+                            && java.util.Objects.equals(record.getSymbol(), latest.getSymbol())
+                            && java.util.Objects.equals(record.getStrategyId(), latest.getStrategyId())
+                            && java.util.Objects.equals(record.getStrategyInstanceId(), latest.getStrategyInstanceId())
+                            && java.util.Objects.equals(record.getIdempotencyKey(), latest.getIdempotencyKey())
+                            && java.util.Objects.equals(record.getClientOrderId(), latest.getClientOrderId())
+                            && java.util.Objects.equals(record.getPositionCycleKey(), latest.getPositionCycleKey())
+                            && java.util.Objects.equals(record.getTargetQuantity(), latest.getTargetQuantity())
+                            && java.util.Objects.equals(record.getCreatedAt(), latest.getCreatedAt())
+                            && java.util.Objects.equals(record.getUpdatedAt(), latest.getUpdatedAt());
+                    };
+                boolean released = liveOrderDispatcher.verifiedOrphanTestnetOpenNotExecuted(record.getCredentialId(), record.getSymbol(),
+                    record.getIdempotencyKey(), record.getClientOrderId(), record.getStrategyInstanceId(), terminalRecordUnchanged);
+                if (released) {
+                    notifyVerifiedOpenNotExecuted(record);
+                    log.info("TESTNET 历史已核实未开仓票据已重新核验并终结 executionId={} symbol={}",
+                        record.getId(), record.getSymbol());
+                }
+            } catch (RuntimeException unresolved) {
+                log.warn("TESTNET 历史已核实未开仓票据暂未恢复，保留派发阻断 executionId={} symbol={} errorType={}",
+                    record.getId(), record.getSymbol(), unresolved.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private static boolean verifiedFailedOpen(QuantExecutionRecord record) {
+        return record != null && record.getId() != null && record.getCredentialId() != null
+            && record.getStrategyId() != null && record.getStrategyInstanceId() != null
+            && record.getSymbol() != null && !record.getSymbol().isBlank()
+            && record.getIdempotencyKey() != null && !record.getIdempotencyKey().isBlank()
+            && record.getClientOrderId() != null && !record.getClientOrderId().isBlank()
+            && record.getCreatedAt() != null && record.getUpdatedAt() != null
+            && record.getPositionId() == null && record.getExchangeOrderId() == null && record.getExchangeOrderStatus() == null
+            && record.getTargetQuantity() != null && record.getTargetQuantity().signum() > 0
+            && "OPEN".equalsIgnoreCase(record.getOperationType()) && "FAILED".equalsIgnoreCase(record.getExecutionStatus())
+            && ExecutionRecordService.VERIFIED_OPEN_ABSENCE_REASON.equals(record.getErrorMessage());
     }
 
     /**

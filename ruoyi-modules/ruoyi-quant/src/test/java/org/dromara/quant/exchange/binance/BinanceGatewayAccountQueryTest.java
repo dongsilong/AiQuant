@@ -48,6 +48,34 @@ class BinanceGatewayAccountQueryTest {
     }
 
     @Test
+    void protectionPositionModeUsesRealResponseAndRejectsMissingMode() throws IOException {
+        var payload = new AtomicReference<String>("{\"dualSidePosition\":true}");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String body = exchange.getRequestURI().getPath().endsWith("/time")
+                ? "{\"serverTime\":" + System.currentTimeMillis() + "}" : payload.get();
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE");
+            assertTrue(gateway.queryPositionModeForProtection(credential).hedgeMode());
+            payload.set("{\"dualSidePosition\":false}");
+            org.junit.jupiter.api.Assertions.assertFalse(gateway.queryPositionModeForProtection(credential).hedgeMode());
+            payload.set("{}");
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> gateway.queryPositionModeForProtection(credential));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void orderQueriesPreserveFillAverageInsteadOfMarketOrderPriceZero() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
@@ -107,6 +135,60 @@ class BinanceGatewayAccountQueryTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ONE", "BOTH", "MULTIPLE", "MISSING_SIDE"})
+    void accountPositionLeverageUsesExactSymbolOnlyWhenEquivalent(String scenario) throws IOException {
+        var v2Symbols = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        String longRow = positionRow("BTCUSDT","LONG","1");
+        String shortRow = positionRow("BTCUSDT","SHORT","-2");
+        String ethRow = positionRow("ETHUSDT","LONG","3");
+        String v3 = switch (scenario) {
+            case "BOTH", "MISSING_SIDE" -> "["+longRow+","+shortRow+"]";
+            case "MULTIPLE" -> "["+longRow+","+ethRow+"]";
+            default -> "["+longRow+"]";
+        };
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String query = exchange.getRequestURI().getRawQuery();
+            String body;
+            if (path.endsWith("/time")) body = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+            else if (path.contains("/v3/positionRisk")) body = v3;
+            else if (path.contains("/v2/positionRisk")) {
+                boolean scoped = query != null && query.contains("symbol=BTCUSDT");
+                v2Symbols.add(scoped ? "BTCUSDT" : "ALL");
+                String longLeverage = "{\"symbol\":\"BTCUSDT\",\"positionSide\":\"LONG\",\"leverage\":\"10\"}";
+                String shortLeverage = "{\"symbol\":\"BTCUSDT\",\"positionSide\":\"SHORT\",\"leverage\":\"10\"}";
+                String ethLeverage = "{\"symbol\":\"ETHUSDT\",\"positionSide\":\"LONG\",\"leverage\":\"5\"}";
+                if (scoped && "MISSING_SIDE".equals(scenario)) body = "["+longLeverage+"]";
+                else body = "["+longLeverage+","+shortLeverage+(scoped?"":","+ethLeverage)+"]";
+            } else body = "[]";
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var positions = new BinanceGatewayAdapter(properties).queryPositions(new ExchangeGateway.Credential("key","secret","HMAC","LIVE"),null);
+            assertEquals("ONE".equals(scenario)?1:2,positions.size());
+            assertEquals(Integer.valueOf(10),positions.getFirst().leverage());
+            if (positions.size()==2) assertEquals(Integer.valueOf("MULTIPLE".equals(scenario)?5:10),positions.get(1).leverage());
+            assertEquals(switch(scenario) {
+                case "MULTIPLE" -> List.of("ALL");
+                case "MISSING_SIDE" -> List.of("BTCUSDT","ALL");
+                default -> List.of("BTCUSDT");
+            },v2Symbols);
+        } finally { server.stop(0); }
+    }
+
+    private static String positionRow(String symbol,String side,String quantity) {
+        return "{\"symbol\":\""+symbol+"\",\"positionSide\":\""+side+"\",\"positionAmt\":\""+quantity
+            +"\",\"entryPrice\":\"100\",\"markPrice\":\"101\",\"unRealizedProfit\":\"1\",\"liquidationPrice\":\"90\",\"positionInitialMargin\":\"10\",\"updateTime\":1000}";
     }
 
     @Test

@@ -58,6 +58,18 @@ public class QuantExecutionRecord {
      * 策略定向人工平仓的目标数量。
      */
     private java.math.BigDecimal targetQuantity;
+
+    // Opt-in notification facts: exact SELECT * of the execution record reads these; ordinary queries need not.
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private java.math.BigDecimal closeTriggerMarkPrice;
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private Long closeTriggerAtEpochMs;
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private Integer closeTriggerLeverage;
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private java.math.BigDecimal closeTriggerReturnRate;
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private String closeTriggerSource;
     /**
      * 发起人工策略平仓的登录用户 ID。
      */

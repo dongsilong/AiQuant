@@ -13,6 +13,9 @@ import java.util.Map;
 @Mapper
 public interface ProtectionTargetMapper {
 
+    Long countNonPristineCycleTargets(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("side") String side);
+
     int insertTarget(@Param("key") String key, @Param("credentialId") Long credentialId, @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                      @Param("side") String side, @Param("type") String type);
 

@@ -25,6 +25,42 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class QuantTradeNotificationServiceTest {
     @Test
+    void realizedCloseRateUsesActualQuantityAndFrozenLeverage() {
+        assertEquals("-15.00%", QuantTradeNotificationService.realizedCloseReturnRate(new BigDecimal("-3"), new BigDecimal("100"), new BigDecimal("2"), 10));
+        assertEquals("15.00%", QuantTradeNotificationService.realizedCloseReturnRate(new BigDecimal("3"), new BigDecimal("100"), new BigDecimal("2"), 10));
+        assertEquals("0.00%", QuantTradeNotificationService.realizedCloseReturnRate(BigDecimal.ZERO, BigDecimal.TEN, BigDecimal.ONE, 5));
+        assertEquals("待核实", QuantTradeNotificationService.realizedCloseReturnRate(BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, null));
+        assertEquals("待核实", QuantTradeNotificationService.realizedCloseReturnRate(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, 10));
+    }
+
+    @Test
+    void blockedEntryNoticeUsesActualAccountMode() {
+        var messages = mock(MessageService.class);
+        var query = mock(QuantTradeNotificationQueryMapper.class);
+        when(query.selectActiveAdminUserIds()).thenReturn(List.of(1L));
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class),
+            mock(QuantNotificationMapper.class), new QuantProperties(), messages, query,
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(1L);
+        credential.setRunMode("TESTNET");
+        service.notifyLiveBlocked(credential, "BTCUSDT", "loss limit");
+        credential.setId(2L);
+        credential.setRunMode("LIVE");
+        service.notifyLiveBlocked(credential, "BTCUSDT", "loss limit");
+        credential.setId(3L);
+        credential.setRunMode("PAPER");
+        service.notifyLiveBlocked(credential, "BTCUSDT", "loss limit");
+        service.notifyLiveBlocked((QuantCredential) null, "BTCUSDT", "loss limit");
+        var notices = ArgumentCaptor.forClass(org.dromara.system.api.domain.PushPayloadDTO.class);
+        verify(messages, times(4)).publishMessage(eq(List.of(1L)), notices.capture());
+        assertTrue(notices.getAllValues().get(0).getMessage().startsWith("模拟盘开仓已阻止\n账户模式: TESTNET"));
+        assertTrue(notices.getAllValues().get(1).getMessage().startsWith("实盘开仓已阻止\n账户模式: LIVE"));
+        assertTrue(notices.getAllValues().get(2).getMessage().startsWith("本地模拟开仓已阻止\n账户模式: PAPER"));
+        assertTrue(notices.getAllValues().get(3).getMessage().startsWith("开仓已阻止\n账户模式:"));
+    }
+
+    @Test
     void emailBacklogDoesNotQueueSystemDeliveryAndDuplicateWakeDoesNotEnqueueAgain() {
         var mapper = mock(QuantNotificationMapper.class);
         var system = mock(TaskExecutor.class);
@@ -94,6 +130,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals(2, rows.getAllValues().size());
         assertTrue(rows.getAllValues().stream().allMatch(row -> "paper-exit-1".equals(row.getEventKey())));
         assertEquals(List.of("SYSTEM", "EMAIL"), rows.getAllValues().stream().map(QuantNotification::getChannel).toList());
+        rows.getAllValues().forEach(row -> assertTrue(row.getContent().matches("(?s).*\\n时间: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"), row.getContent()));
     }
 
     @Test
@@ -175,6 +212,33 @@ class QuantTradeNotificationServiceTest {
         assertEquals("OPEN:102", rows.getValue().getRecipient());
         assertTrue(rows.getValue().getContent().contains("\"taskType\":\"OPEN\""));
         verifyNoInteractions(gateway);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void exactConfirmedOpenUsesCompleteLocalLedgerOrFallsBackToExchange(boolean localComplete) {
+        var gateway = mock(ExchangeGateway.class);
+        var jdbc = mock(QuantTradeNotificationQueryMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mock(QuantNotificationMapper.class), new QuantProperties(),
+            mock(MessageService.class), jdbc, gateway, mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L); credential.setRunMode("TESTNET"); credential.setApiKey("test-key"); credential.setSecretKey("test-secret"); credential.setSignatureType("HMAC");
+        Instant filled = Instant.now().minusSeconds(3).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var execution = new org.dromara.quant.execution.ConfirmedOpenExecution(10L,20L,30L,40L,"OPEN:2","BTCUSDT","LONG","TESTNET",
+            BigDecimal.ONE, BigDecimal.valueOf(100), BigDecimal.ONE, BigDecimal.valueOf(100), filled.plusSeconds(1),102L,"client-open",
+            org.dromara.quant.execution.ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER);
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT",102L,"client-open","BUY","MARKET","FILLED",
+            BigDecimal.ZERO,BigDecimal.ONE,BigDecimal.ONE,filled.plusSeconds(1),BigDecimal.valueOf(100),"LONG",false,filled,false);
+        when(gateway.queryOrder(any(),eq("BTCUSDT"),eq(102L),isNull())).thenReturn(order);
+        when(jdbc.selectVerifiedOpenFillTime(10L,20L,30L,"BTCUSDT",102L,"client-open","OPEN:2","LONG","BUY",BigDecimal.ONE))
+            .thenReturn(localComplete ? java.time.LocalDateTime.ofInstant(filled,java.time.ZoneOffset.UTC) : null);
+        when(gateway.queryTradesByOrder(any(),eq("BTCUSDT"),eq(102L),any(),eq(1000L))).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT",1L,102L,"BUY",BigDecimal.ONE,BigDecimal.valueOf(100),
+                BigDecimal.ZERO,BigDecimal.ZERO,filled,"USDT","LONG")));
+        Instant result = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"resolveOpenFillTime",credential,"BTCUSDT","LONG",102L,execution);
+        assertEquals(filled,result);
+        verify(gateway,times(localComplete?0:1)).queryTradesByOrder(any(),eq("BTCUSDT"),eq(102L),any(),eq(1000L));
+        verify(jdbc).selectVerifiedOpenFillTime(10L,20L,30L,"BTCUSDT",102L,"client-open","OPEN:2","LONG","BUY",BigDecimal.ONE);
     }
 
     @Test
@@ -629,7 +693,7 @@ class QuantTradeNotificationServiceTest {
         when(jdbc.existsCompleteCloseEquity(any(), any(), any())).thenReturn(1);
 
         service.notifyCloseByOrder(null, credential, "BTCUSDT", "LONG", BigDecimal.valueOf(2), BigDecimal.valueOf(100),
-            99L, "USDT", new BigDecimal("5.86351456"), null, null, "MANUAL", "test close", "manual-close-99");
+            99L, "USDT", new BigDecimal("5.86351456"), null, null, "MANUAL", "test close", "manual-close-99", 10);
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, times(4)).insert(rows.capture());
@@ -654,6 +718,9 @@ class QuantTradeNotificationServiceTest {
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertTrue(content.contains("实际平仓均价: 102"));
         assertTrue(content.contains("最大回报率: 5.86%"));
+        assertTrue(content.contains("平仓成交回报率（未扣手续费）: 15.00%"));
+        assertTrue(emailNotice.getContent().contains("平仓成交回报率（未扣手续费）: 15.00%"));
+        assertTrue(emailNotice.getContent().matches("(?s).*\\n时间: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"), emailNotice.getContent());
         assertTrue(content.contains("交易所已实现盈亏（未扣手续费）: 3.00 USDT"));
         assertTrue(content.contains("手续费: 0.0300 USDT"));
         assertTrue(content.contains("钱包余额: 1000.00 USDT"));
@@ -1224,8 +1291,12 @@ class QuantTradeNotificationServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var properties = new org.dromara.quant.config.QuantProperties();
         properties.getNotification().setDefaultEmails("trades@example.test");
+        var jdbc = mock(QuantTradeNotificationQueryMapper.class);
+        when(jdbc.selectCloseOpeningLeverage(10L, "BTCUSDT", "LONG", List.of(91L, 92L), 2)).thenReturn(10);
+        when(jdbc.selectCloseOpeningLeverage(10L, "BTCUSDT", "LONG", List.of(93L, 94L), 2))
+            .thenThrow(new IllegalStateException("optional historical leverage unavailable"));
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
-            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
+            mock(MessageService.class), jdbc, gateway, mock(TaskExecutor.class));
         var inserted = new java.util.ArrayList<QuantNotification>();
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             var row = (QuantNotification) invocation.getArgument(0);
@@ -1278,6 +1349,9 @@ class QuantTradeNotificationServiceTest {
         assertTrue(system.getFirst().getContent().contains("平仓数量: 1"));
         assertTrue(system.getFirst().getContent().contains("实际平仓均价: 101"));
         assertTrue(system.getFirst().getContent().contains("交易所已实现盈亏（未扣手续费）: 2.00 USDT"));
+        assertTrue(email.getFirst().getContent().contains("平仓成交回报率（未扣手续费）: 20.00%"));
+        assertTrue(email.getLast().getContent().contains("平仓成交回报率（未扣手续费）: 待核实"));
+        email.forEach(row -> assertTrue(row.getContent().matches("(?s).*\\n时间: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"), row.getContent()));
         assertEquals(2L, inserted.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())).count());
     }
 

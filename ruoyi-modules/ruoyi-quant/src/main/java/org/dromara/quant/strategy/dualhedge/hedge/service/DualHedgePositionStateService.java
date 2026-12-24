@@ -24,6 +24,56 @@ public class DualHedgePositionStateService {
     private final StrategyPositionStateService positionStateService;
     private final QuantStrategyHedgePositionStateMapper mapper;
 
+    private static final String DEFERRED_EXIT = "_hedgeDeferredFullExit";
+
+    /** A pending partial close cannot be replaced by a second order; remember the full-exit decision instead. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean recordDeferredFullExit(Long instanceId, String legKey, Long positionId, String cycleKey,
+                                         java.time.Instant eventTime, boolean hardStop, BigDecimal observedPeak) {
+        return recordDeferredFullExit(instanceId, legKey, positionId, cycleKey, eventTime, hardStop, observedPeak, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public boolean recordDeferredFullExit(Long instanceId, String legKey, Long positionId, String cycleKey,
+        java.time.Instant eventTime, boolean hardStop, BigDecimal observedPeak,
+        org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) {
+        if (instanceId == null || positionId == null || cycleKey == null || eventTime == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))) return false;
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, legKey);
+        if (state == null || !("EXIT_PENDING".equals(state.getStatus()) && "FIRST_TAKE_PROFIT".equals(state.getPendingAction())
+                || "OPEN".equals(state.getStatus()) && state.getPendingAction() == null)
+            || !positionId.equals(state.getPositionId()) || !cycleKey.equals(state.getPositionCycleKey())
+            || state.getOpenedAt() != null && eventTime.isBefore(state.getOpenedAt().toInstant(ZoneOffset.UTC))
+            || state.getVersion() == null || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()) || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())) return false;
+        var existing = deferredExit(state);
+        if (existing != null && (existing.hardStop() || !hardStop)) return false;
+        var params = new java.util.LinkedHashMap<>(org.dromara.quant.util.QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()));
+        var intent = new java.util.LinkedHashMap<String, Object>();
+        intent.put("cycle", cycleKey); intent.put("hardStop", hardStop); intent.put("time", eventTime.toEpochMilli());
+        if (trigger != null && trigger.validFor(positionId, cycleKey) && trigger.markAtEpochMs() == eventTime.toEpochMilli()) {
+            intent.put("trigger", trigger.toMap());
+        }
+        params.put(DEFERRED_EXIT, intent);
+        try {
+            String updated = org.dromara.quant.util.QuantJsonMapper.writeMap(params);
+            return mapper.recordDeferredFullExit(state.getId(), positionId, cycleKey, state.getVersion(), updated, observedPeak) == 1;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Cannot persist same-cycle deferred hedge exit", ex);
+        }
+    }
+
+    record DeferredExit(boolean hardStop, org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) { }
+
+    static DeferredExit deferredExit(QuantStrategyPositionState state) {
+        if (state == null || state.getPositionCycleKey() == null) return null;
+        Object value = org.dromara.quant.util.QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()).get(DEFERRED_EXIT);
+        if (value instanceof java.util.Map<?, ?> intent && state.getPositionCycleKey().equals(intent.get("cycle"))
+            && intent.get("hardStop") instanceof Boolean hardStop) return new DeferredExit(hardStop, org.dromara.quant.runtime.telemetry.CloseTriggerFacts.fromMap(state, intent.get("trigger")));
+        return null;
+    }
+
     /** Trusted caller verifies the exact native child and exchange quantity rule before this CAS. */
     @Transactional(rollbackFor = Exception.class)
     public boolean completeRoundedNativeFirstTakeProfit(QuantStrategyPositionState state) {
@@ -226,7 +276,8 @@ public class DualHedgePositionStateService {
         state.setPendingClientOrderId(null);
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
-        state.setOpenedAt(LocalDateTime.now(ZoneOffset.UTC));
+        // Legacy allocations without timestamps conservatively use confirmation time.
+        if (state.getOpenedAt() == null) state.setOpenedAt(LocalDateTime.now(ZoneOffset.UTC));
         positionStateService.save(state);
         return state;
     }
@@ -354,6 +405,7 @@ public class DualHedgePositionStateService {
         }
         boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
             || state.getFirstTakeProfitTargetQty() != null
+                && !DualHedgeFirstProfitPolicy.wholePositionLadder(state)
                 && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
         if (mapper.reconcileProtectionTriggeredClose(state.getId(), instanceId, normalizedLegKey,
             positionId, cycleKey, expectedVersion, expectedStatus, expectedPositionQty,
@@ -447,6 +499,7 @@ public class DualHedgePositionStateService {
         boolean firstTakeProfitTriggered = roundedFirstTakeProfit
             || Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
             || state.getFirstTakeProfitTargetQty() != null
+                && !DualHedgeFirstProfitPolicy.wholePositionLadder(state)
                 && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
         Integer version = state.getVersion();
         if (version == null || mapper.settleConfirmedHedgeLegClose(state.getId(), instanceId, normalizedLegKey,

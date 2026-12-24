@@ -3,7 +3,6 @@ package org.dromara.quant.strategy.dualhedge;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
-import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
@@ -90,6 +89,28 @@ public final class DualHedgeMarketDataSubscription {
             }
             health.accept(healthy);
         });
+    }
+
+    /** Only the protection monitor uses this independent MARK feed; entry still uses subscribeSnapshots. */
+    public AutoCloseable subscribeProtectionMarks(StrategyRuntimeInstanceContext context, String runMode, String symbol,
+                                                  Consumer<ExchangeGateway.MarketEvent> listener) {
+        Objects.requireNonNull(context, "context");
+        if (runMode == null || !("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
+            || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("双向策略保护行情缺少有效交易环境或交易对");
+        }
+        AutoCloseable subscription = marketStreamHub.subscribeProtectionMarks(
+            runMode.toUpperCase(Locale.ROOT), symbol.trim().toUpperCase(Locale.ROOT), INTERVAL, listener);
+        try {
+            return context.register(subscription);
+        } catch (RuntimeException ex) {
+            try {
+                subscription.close();
+            } catch (Exception closeFailure) {
+                ex.addSuppressed(closeFailure);
+            }
+            throw ex;
+        }
     }
 
     public AutoCloseable subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,

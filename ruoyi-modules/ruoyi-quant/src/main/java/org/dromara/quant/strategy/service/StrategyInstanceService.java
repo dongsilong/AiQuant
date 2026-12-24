@@ -105,6 +105,22 @@ public class StrategyInstanceService {
     /**
      * 启动单个策略实例。策略整体启用状态由上层服务校验。
      */
+    public void assertBindingChangeSafe(Long strategyId, String pluginCode, Set<Long> strategySymbolIds) {
+        if (strategySymbolIds.isEmpty()) return;
+        List<QuantStrategyInstance> affected = instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>()
+            .eq(QuantStrategyInstance::getStrategyId, strategyId)
+            .in(QuantStrategyInstance::getStrategySymbolId, strategySymbolIds));
+        if (affected.stream().anyMatch(instance -> "RUNNING".equals(instance.getStatus()))) {
+            throw new ServiceException("请先停止受影响的策略实例，再修改绑定");
+        }
+        Set<Long> ids = affected.stream().map(QuantStrategyInstance::getId)
+            .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        for (Long id : ids) runtimeService.invalidateInstance(id);
+        if (runtimeService.hasUnresolvedPositionFacts(ids, pluginCode)) {
+            throw new ServiceException("受影响的策略绑定存在未平仓、未决执行或保护事实，禁止修改");
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void startInstance(Long strategyId, Long instanceId) {
         QuantStrategyInstance instance = instanceMapper.selectById(instanceId);

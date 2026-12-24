@@ -32,6 +32,104 @@ class StrategyPositionStateServiceTest {
         }
     }
     @Test
+    void singleMarkPeakAdvancesOnlyExpectedVersion() {
+        var state = new QuantStrategyPositionState();
+        state.setId(1L); state.setInstanceId(2L); state.setPositionId(3L); state.setPositionCycleKey("cycle");
+        state.setDirection("LONG"); state.setLegKey("SINGLE"); state.setVersion(4);
+        when(mapper.updateSingleMarkPeak(eq(1L), eq(2L), eq(3L), eq("cycle"), eq("LONG"),
+            eq(4), eq(BigDecimal.TEN), eq(BigDecimal.ONE), eq(1), any())).thenReturn(1);
+        assertEquals(1, service.updateSingleMarkPeak(state, BigDecimal.TEN, BigDecimal.ONE, 1));
+        assertEquals(5, state.getVersion());
+        assertEquals(0, service.updateSingleMarkPeak(state, BigDecimal.TEN, BigDecimal.ONE, 1));
+        assertEquals(5, state.getVersion());
+    }
+
+    @Test
+    void singlePeakMapperPreservesCycleVersionAndOrderFacts() throws Exception {
+        var source = new org.apache.ibatis.datasource.unpooled.UnpooledDataSource("org.h2.Driver",
+            "jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var conf = new org.apache.ibatis.session.Configuration(new org.apache.ibatis.mapping.Environment("test",
+            new org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory(), source));
+        var resource = "mapper/quant/QuantStrategyPositionStateMapper.xml";
+        try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, conf, resource, conf.getSqlFragments()).parse();
+        }
+        try (var conn = source.getConnection(); var st = conn.createStatement()) {
+            st.execute("CREATE TABLE quant_strategy_position_state(id BIGINT PRIMARY KEY,instance_id BIGINT,position_id BIGINT,position_cycle_key VARCHAR(36),leg_key VARCHAR(8),direction VARCHAR(8),status VARCHAR(20),position_qty DECIMAL(20,8),pending_action VARCHAR(30),other_recovery_required CHAR(1),unsafe_recovery CHAR(1),protection_unsafe_recovery CHAR(1),recovery_required CHAR(1),protection_recovery_required CHAR(1),version INT,highest_price_since_entry DECIMAL(20,8),lowest_price_since_entry DECIMAL(20,8),maximum_return_rate DECIMAL(32,16),highest_step INT,updated_at TIMESTAMP)");
+            st.execute("INSERT INTO quant_strategy_position_state VALUES(1,2,3,'cycle','SINGLE','LONG','OPEN',2,NULL,'0','0','0','0','0',4,100,100,0,0,CURRENT_TIMESTAMP),(4,2,5,'short','SINGLE','SHORT','OPEN',2,NULL,'0','0','0','0','0',1,100,100,0,0,CURRENT_TIMESTAMP),(7,2,8,'hedge','LONG','LONG','OPEN',2,NULL,'0','0','0','0','0',1,100,100,0,0,CURRENT_TIMESTAMP)");
+        }
+        var factory = new org.apache.ibatis.session.SqlSessionFactoryBuilder().build(conf);
+        try (var session = factory.openSession(true)) {
+            var m = session.getMapper(QuantStrategyPositionStateMapper.class);
+            var now = java.time.LocalDateTime.now();
+            assertEquals(1, m.updateSingleMarkPeak(1L,2L,3L,"cycle","LONG",4,new BigDecimal("104"),new BigDecimal("30"),3,now));
+            assertEquals(0, m.updateSingleMarkPeak(1L,2L,3L,"cycle","LONG",4,new BigDecimal("105"),new BigDecimal("40"),4,now));
+            assertEquals(0, m.updateSingleMarkPeak(1L,2L,3L,"other","LONG",5,new BigDecimal("105"),new BigDecimal("40"),4,now));
+            assertEquals(0, m.updateSingleMarkPeak(7L,2L,8L,"hedge","LONG",1,new BigDecimal("105"),new BigDecimal("40"),4,now));
+            // A lower repeat with a fresh version cannot regress a durable peak or step.
+            assertEquals(1, m.updateSingleMarkPeak(1L,2L,3L,"cycle","LONG",5,new BigDecimal("102"),new BigDecimal("20"),2,now));
+            assertEquals(1, m.updateSingleMarkPeak(4L,2L,5L,"short","SHORT",1,new BigDecimal("97"),new BigDecimal("30"),3,now));
+        }
+        try (var conn = source.getConnection(); var st = conn.createStatement()) {
+            // Stale full-state writer fenced by the version advanced in the narrow update.
+            assertEquals(0, st.executeUpdate("UPDATE quant_strategy_position_state SET highest_step=0,highest_price_since_entry=100 WHERE id=1 AND version=4"));
+            try (var rows = st.executeQuery("SELECT highest_price_since_entry,lowest_price_since_entry,maximum_return_rate,highest_step,version FROM quant_strategy_position_state WHERE id=1")) {
+                rows.next();
+                assertEquals(0, rows.getBigDecimal(1).compareTo(new BigDecimal("104")));
+                assertEquals(0, rows.getBigDecimal(3).compareTo(new BigDecimal("30")));
+                assertEquals(3, rows.getInt(4)); assertEquals(6, rows.getInt(5));
+            }
+            try (var rows = st.executeQuery("SELECT highest_price_since_entry,lowest_price_since_entry FROM quant_strategy_position_state WHERE id=4")) {
+                rows.next();
+                assertEquals(0, rows.getBigDecimal(1).compareTo(new BigDecimal("100")));
+                assertEquals(0, rows.getBigDecimal(2).compareTo(new BigDecimal("97")));
+            }
+            st.execute("UPDATE quant_strategy_position_state SET pending_action='FIRST_TAKE_PROFIT' WHERE id=1");
+        }
+        try (var session = factory.openSession(true)) {
+            assertEquals(0, session.getMapper(QuantStrategyPositionStateMapper.class).updateSingleMarkPeak(1L,2L,3L,"cycle","LONG",6,
+                new BigDecimal("106"),new BigDecimal("50"),5,java.time.LocalDateTime.now()));
+        }
+    }
+
+    @Test
+    void hedgeConfirmationMapperRetainsSameOrLowerRungPriceAndOnlyTightensOnUpgrade() throws Exception {
+        var source = new org.apache.ibatis.datasource.unpooled.UnpooledDataSource("org.h2.Driver",
+            "jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var conf = new org.apache.ibatis.session.Configuration(new org.apache.ibatis.mapping.Environment("test",
+            new org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory(), source));
+        var resource = "mapper/quant/QuantStrategyPositionStateMapper.xml";
+        try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, conf, resource, conf.getSqlFragments()).parse();
+        }
+        try (var conn = source.getConnection(); var st = conn.createStatement()) {
+            st.execute("CREATE TABLE quant_strategy_position_state(id BIGINT PRIMARY KEY,position_id BIGINT,position_cycle_key VARCHAR(36),status VARCHAR(20),pending_action VARCHAR(30),direction VARCHAR(8),confirmed_protection_step INT,stop_loss_price DECIMAL(20,8),updated_at TIMESTAMP)");
+            st.execute("INSERT INTO quant_strategy_position_state VALUES(1,3,'long','OPEN',NULL,'LONG',3,105,CURRENT_TIMESTAMP),(2,4,'short','OPEN',NULL,'SHORT',3,95,CURRENT_TIMESTAMP)");
+        }
+        var factory = new org.apache.ibatis.session.SqlSessionFactoryBuilder().build(conf);
+        try (var session = factory.openSession(true)) {
+            var m = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1,m.confirmHedgeProtectionStep(1L,3L,"long",2,new BigDecimal("102")));
+            assertEquals(1,m.confirmHedgeProtectionStep(2L,4L,"short",2,new BigDecimal("98")));
+            assertEquals(1,m.confirmHedgeProtectionStep(1L,3L,"long",3,new BigDecimal("107")));
+            assertEquals(1,m.confirmHedgeProtectionStep(2L,4L,"short",3,new BigDecimal("93")));
+            assertEquals(0,m.confirmHedgeProtectionStep(1L,3L,"old-cycle",4,new BigDecimal("110")));
+            try (var conn = source.getConnection(); var st = conn.createStatement(); var rows = st.executeQuery("SELECT confirmed_protection_step,stop_loss_price FROM quant_strategy_position_state ORDER BY id")) {
+                rows.next(); assertEquals(3,rows.getInt(1)); assertEquals(0,rows.getBigDecimal(2).compareTo(new BigDecimal("105")));
+                rows.next(); assertEquals(3,rows.getInt(1)); assertEquals(0,rows.getBigDecimal(2).compareTo(new BigDecimal("95")));
+            }
+            assertEquals(1,m.confirmHedgeProtectionStep(1L,3L,"long",4,new BigDecimal("108")));
+            assertEquals(1,m.confirmHedgeProtectionStep(2L,4L,"short",4,new BigDecimal("92")));
+            assertEquals(1,m.confirmHedgeProtectionStep(1L,3L,"long",5,new BigDecimal("100")));
+            assertEquals(1,m.confirmHedgeProtectionStep(2L,4L,"short",5,new BigDecimal("100")));
+            try (var conn = source.getConnection(); var st = conn.createStatement(); var rows = st.executeQuery("SELECT confirmed_protection_step,stop_loss_price FROM quant_strategy_position_state ORDER BY id")) {
+                rows.next(); assertEquals(5,rows.getInt(1)); assertEquals(0,rows.getBigDecimal(2).compareTo(new BigDecimal("108")));
+                rows.next(); assertEquals(5,rows.getInt(1)); assertEquals(0,rows.getBigDecimal(2).compareTo(new BigDecimal("92")));
+            }
+        }
+    }
+
+    @Test
     void ordinarySaveCannotOverwriteRecoverySourcesOrAggregatedGates() throws Exception {
         for (String fieldName : List.of("recoveryRequired", "unsafeRecovery",
             "otherRecoveryRequired", "otherUnsafeRecovery",
@@ -131,6 +229,23 @@ class StrategyPositionStateServiceTest {
         verify(mapper).selectList(query.capture());
         assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
         assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SHORT"));
+    }
+
+    @Test
+    void unclosedInstanceProjectionUsesExactlyTheSameRecoveryPredicate() {
+        var state = new QuantStrategyPositionState();
+        state.setInstanceId(123L);
+        when(mapper.selectList(any())).thenReturn(List.of(state));
+        assertEquals(List.of(123L), service.findUnclosedInstanceIds());
+        service.findUnclosed();
+        var captor = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper, times(2)).selectList(captor.capture());
+        var projection = captor.getAllValues().get(0);
+        var full = captor.getAllValues().get(1);
+        assertEquals("instance_id", projection.getSqlSelect());
+        assertEquals(full.getSqlSegment(), projection.getSqlSegment());
+        assertEquals(((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) full).getParamNameValuePairs(),
+            ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) projection).getParamNameValuePairs());
     }
 
     @Test

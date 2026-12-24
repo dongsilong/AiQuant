@@ -205,6 +205,7 @@
                                 <testInclude>**/DualHedgeRuntimeAdmissionFactsServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeSlopeSignalEvaluatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeStrategyPluginContractTest.java</testInclude>
+                                <testInclude>**/DualHedgeSlopeMonitorServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionExitMonitorTest.java</testInclude>
                                 <testInclude>**/DualHedgePositionMonitorSessionTest.java</testInclude>
                                 <testInclude>**/DualHedgeStrategyRuntimePluginTest.java</testInclude>
@@ -229,6 +230,10 @@
                                 <testInclude>**/OrderLedgerMonotonicTest.java</testInclude>
                                 <testInclude>**/LedgerChangeHubTest.java</testInclude>
                                 <testInclude>**/LiveOrderDispatcherTest.java</testInclude>
+                                <testInclude>**/LiveDispatchLeaseEpochSqlTest.java</testInclude>
+                                <testInclude>**/LiveDispatchRecoveryGuardSqlTest.java</testInclude>
+                                <testInclude>**/RecoveredDispatchSqlTest.java</testInclude>
+                                <testInclude>**/LiveRecoveryApprovalSqlContractTest.java</testInclude>
                                 <testInclude>**/LivePreDispatchIntentTest.java</testInclude>
                                 <testInclude>**/StrategyOrderAcceptanceJournalTest.java</testInclude>
                                 <testInclude>**/StrategyOrderIntentServiceTest.java</testInclude>
@@ -246,6 +251,9 @@
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/QuantNotificationEventOutboxConverterTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/StrategyCrossoverHistoryRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/DualHedgeFirstProfitPolicyTest.java</testInclude>
+                                <testInclude>**/DualHedgeExitEvaluatorTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeServiceDeletionGuardTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeRetryDelayTest.java</testInclude>
                                 <testInclude>**/PendingCloseExecutionRecoveryTest.java</testInclude>

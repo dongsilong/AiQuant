@@ -168,7 +168,40 @@ public class QuantAccountQueryController {
         return positionResponse(credentialId, symbol, Function.identity());
     }
 
-    /** 交易终端唯一持仓入口：保留交易所仓位事实，只附加已验证的策略阶梯。 */
+    /** Fast first paint only. Missing/stale cache is null; never implies a flat account. */
+    @SaCheckPermission("quant:terminal:list")
+    @GetMapping(value = "/terminal/position/{credentialId}", params = "displayOnly=true")
+    public R<TerminalDisplaySnapshot> terminalDisplaySnapshot(@PathVariable Long credentialId) {
+        long startedAt = System.nanoTime();
+        QuantCredential entity = credentialEntity(credentialId);
+        var snapshot = reconciliationService.cachedAccountDisplay(entity).orElse(null);
+        if (snapshot == null) {
+            log.info("交易终端展示快照本地读取未命中 credentialId={} reason=NOT_AVAILABLE_OR_STALE totalMs={}", credentialId,
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
+            return R.ok((TerminalDisplaySnapshot) null);
+        }
+        List<TerminalPositionLadderService.Position> projected;
+        try {
+            projected = terminalPositionLadderService.project(credentialId, snapshot.positions());
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            projected = TerminalPositionLadderService.withoutLadders(snapshot.positions());
+        }
+        // A private-stream event or a refreshed snapshot may race the ladder projection.
+        if (!reconciliationService.cachedAccountDisplay(entity).filter(snapshot::equals).isPresent()) {
+            log.info("交易终端展示快照本地读取未命中 credentialId={} reason=SUPERSEDED totalMs={}", credentialId,
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
+            return R.ok((TerminalDisplaySnapshot) null);
+        }
+        log.info("交易终端展示快照本地读取耗时 credentialId={} totalMs={} positionCount={}", credentialId,
+            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), projected.size());
+        return R.ok(new TerminalDisplaySnapshot(snapshot.account(), projected, snapshot.verifiedAt().toString(), true));
+    }
+
+    public record TerminalDisplaySnapshot(ExchangeGateway.AccountSnapshot account,
+                                          List<TerminalPositionLadderService.Position> positions,
+                                          String verifiedAt, boolean displayOnly) { }
+
+    /** 交易终端唯一持仓决策核验入口：保留交易所仓位事实，只附加已验证的策略阶梯。 */
     @SaCheckPermission("quant:terminal:list")
     @GetMapping("/terminal/position/{credentialId}")
     public ResponseEntity<R<List<TerminalPositionLadderService.Position>>> terminalPositions(
@@ -273,9 +306,9 @@ public class QuantAccountQueryController {
         Page<QuantOrder> page = orderMapper.selectPage(pageQuery.build(), orderQuery);
         Map<Long, QuantCredential> credentialById = credentials.stream().collect(Collectors.toMap(QuantCredential::getId, Function.identity()));
         List<Long> orderIds = page.getRecords().stream().map(QuantOrder::getExchangeOrderId).filter(java.util.Objects::nonNull).distinct().toList();
-        Map<String, Long> fillCounts = orderIds.isEmpty() ? Map.of() : tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
-                .in(QuantTrade::getCredentialId, credentialIds).in(QuantTrade::getExchangeOrderId, orderIds))
-            .stream().collect(Collectors.groupingBy(fill -> fill.getCredentialId() + ":" + fill.getSymbol() + ":" + fill.getExchangeOrderId(), Collectors.counting()));
+        Map<String, Long> fillCounts = orderIds.isEmpty() ? Map.of() : tradeMapper.countFillsByOrder(credentialIds, orderIds)
+            .stream().collect(Collectors.toMap(fill -> fill.credentialId() + ":" + fill.symbol() + ":" + fill.exchangeOrderId(),
+                QuantTradeMapper.OrderFillCount::fillCount));
         List<Map<String, Object>> rows = page.getRecords().stream().map(item -> {
             Map<String, Object> row = new java.util.LinkedHashMap<>();
             row.put("id", String.valueOf(item.getId()));

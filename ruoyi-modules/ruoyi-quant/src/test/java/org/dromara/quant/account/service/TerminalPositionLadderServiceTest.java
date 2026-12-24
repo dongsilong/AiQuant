@@ -45,11 +45,13 @@ class TerminalPositionLadderServiceTest {
     void crossoverLadderUsesThePersistedMarkPeak() {
         var fact = facts("ma_cross_step", "LONG");
         fact.setMaximumReturnRate(new BigDecimal("21.4"));
-        fact.setHighestStep(2);
+        fact.setHighestStep(1);
         when(mapper.selectActive(10L, List.of("BTCUSDT"))).thenReturn(List.of(fact));
         var ladder = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
         assertEquals(new BigDecimal("21.4"), ladder.maximumReturnRate());
         assertEquals(2, ladder.highestStep());
+        assertEquals(0, ladder.confirmedProtectionStep());
+        assertNull(ladder.triggerPrice());
     }
 
     @Test
@@ -65,6 +67,47 @@ class TerminalPositionLadderServiceTest {
         assertEquals(0, ladder.highestStep());
         assertEquals(0, ladder.confirmedProtectionStep());
         assertNull(ladder.triggerPrice());
+    }
+
+    @Test
+    void klineNewV4PeakUsesPersistedMarkButV3StillUsesTradeExtrema() {
+        var fact = facts("kline_slope_rate", "LONG");
+        fact.setFavorablePrice(new BigDecimal("2.2"));
+        fact.setFrozenLeverage(10);
+        fact.setMaximumReturnRate(new BigDecimal("18.5"));
+        fact.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":4}");
+        when(mapper.selectActive(10L, List.of("BTCUSDT"))).thenReturn(List.of(fact));
+        var mark = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
+        assertEquals(new BigDecimal("18.5"), mark.maximumReturnRate());
+        assertEquals(1, mark.highestStep());
+        assertEquals(0, mark.confirmedProtectionStep());
+        assertNull(mark.triggerPrice());
+        fact.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":3}");
+        var legacy = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
+        assertEquals(0, new BigDecimal("100").compareTo(legacy.maximumReturnRate()));
+        assertEquals(0, legacy.highestStep());
+    }
+
+    @Test
+    void reachedMarkStepUsesFrozenCustomRatioWithoutInventingConfirmedPrice() {
+        var fact = facts("kline_slope_rate", "LONG");
+        fact.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":4,\"stepRatio\":0.05}");
+        fact.setMaximumReturnRate(new BigDecimal("19.999"));
+        fact.setHighestStep(1);
+        fact.setConfirmedStep(1);
+        fact.setTriggerPrice(new BigDecimal("2.01"));
+        when(mapper.selectActive(10L, List.of("BTCUSDT"))).thenReturn(List.of(fact));
+
+        var ladder = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
+        assertEquals(3, ladder.highestStep());
+        assertEquals(1, ladder.confirmedProtectionStep());
+        assertEquals(new BigDecimal("2.01"), ladder.triggerPrice());
+        fact.setMaximumReturnRate(new BigDecimal("20"));
+        assertEquals(4, service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder().highestStep());
+        fact.setHighestStep(5);
+        assertEquals(5, service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder().highestStep());
+        fact.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":4,\"stepRatio\":0}");
+        assertEquals(5, service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder().highestStep());
     }
 
     @Test

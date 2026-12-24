@@ -5,7 +5,7 @@
         <![CDATA[
         SELECT p.id AS position_id, ps.position_cycle_key AS cycle_key, p.symbol, ps.direction,
                LOWER(TRIM(s.plugin_code)) AS plugin_code, p.entry_price, ABS(p.quantity) AS quantity,
-               ps.maximum_return_rate,
+               ps.maximum_return_rate, ps.strategy_params_snapshot,
                CASE WHEN ps.direction='SHORT' THEN ps.lowest_price_since_entry
                     ELSE ps.highest_price_since_entry END AS favorable_price,
                ps.frozen_leverage, ps.highest_step,

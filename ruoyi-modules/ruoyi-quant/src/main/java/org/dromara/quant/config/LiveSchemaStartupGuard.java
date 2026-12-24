@@ -37,6 +37,14 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>");
 
     private static final Set<String> CORE_DEPENDENCY_COLUMNS = Set.of(
+        "quant_live_dispatch_guard|paired_dispatch_key|varchar(160)|YES|<NULL>",
+        "quant_live_dispatch_guard|parallel_round_id|bigint|YES|<NULL>",
+        "quant_live_dispatch_guard|active_hedge_leg|varchar(8)|YES|<NULL>",
+        "quant_execution_record|close_trigger_mark_price|decimal(32,16)|YES|<NULL>",
+        "quant_execution_record|close_trigger_at_epoch_ms|bigint|YES|<NULL>",
+        "quant_execution_record|close_trigger_leverage|int|YES|<NULL>",
+        "quant_execution_record|close_trigger_return_rate|decimal(38,16)|YES|<NULL>",
+        "quant_execution_record|close_trigger_source|varchar(32)|YES|<NULL>",
         "quant_risk_config|credential_id|bigint|NO|<NULL>",
         "quant_risk_config|max_open_positions|int|NO|1",
         "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",

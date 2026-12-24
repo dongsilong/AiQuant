@@ -74,6 +74,7 @@ class DualHedgeCloseReservationConsumerTest {
 
         verify(execution).closeReservedByRuntime(record, "LONG", "claim-token", 4L, null);
         verify(executions, never()).failReservedManualClose(any(), anyString(), anyString());
+        verify(executions, never()).releaseReservedManualCloseClaim(any(), anyString());
     }
 
     @Test
@@ -92,6 +93,15 @@ class DualHedgeCloseReservationConsumerTest {
             record, "LONG", "claim-token", new BigDecimal("2"))));
 
         verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
+    void preDispatchFailureReleasesOnlyCurrentClaimAndNeverCallsCloseEntry() {
+        var r = reservation(); r.setClaimToken("claim-token");
+        when(execution.requireRuntimeCredential(8L)).thenThrow(new IllegalStateException("temporary read failure"));
+        consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(r, "LONG", "claim-token", new BigDecimal("2"))));
+        verify(executions).releaseReservedManualCloseClaim(r, "claim-token");
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -183,6 +193,7 @@ class DualHedgeCloseReservationConsumerTest {
         consumer.dispatch(claimed);
 
         verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+        verify(executions).releaseReservedManualCloseClaim(claimed.getFirst().record(), claimed.getFirst().claimToken());
     }
 
     @Test
@@ -255,7 +266,31 @@ class DualHedgeCloseReservationConsumerTest {
         return claimStopClose(otherRecovery, true);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"safe", "ticket", "target", "active", "no-mark", "not-crossed", "entry-mismatch"})
+    void legacyNeverSentUnprotectedHardStopRecoversOnlyWithAllIndependentEvidence(String scenario) {
+        var claims = claimStopClose(false, false, true);
+        assertEquals(1, claims.size());
+        var c=claims.getFirst();
+        stubShortExchangePosition();
+        when(executions.provesNeverSentClose(eq(c.record()), eq(c.claimToken()))).thenReturn(!"ticket".equals(scenario));
+        when(protection.provesPristineHedgeProtection(8L,502L,"cycle-short","BTCUSDT","SHORT")).thenReturn(!"target".equals(scenario));
+        when(protection.hasAnyActiveOrderForPositionSide(8L,"BTCUSDT","SHORT")).thenReturn("active".equals(scenario));
+        if (!"no-mark".equals(scenario)) when(protection.freshHedgeRecoveryMark("TESTNET","BTCUSDT")).thenReturn(
+            new StrategyProtectionCapability.CloseDecisionMark(new BigDecimal("not-crossed".equals(scenario)?"10":"10.4"), java.time.Instant.now()));
+        if ("entry-mismatch".equals(scenario)) when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT","SHORT",new BigDecimal("2.00"),new BigDecimal("11"),BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null)));
+        consumer.dispatch(claims);
+        verify(execution, times("safe".equals(scenario)?1:0)).closeReservedByRuntime(c.record(),"SHORT",c.claimToken(),4L,null);
+        verify(protection, never()).quiesceHedgeStopCloseProtections(anyLong(),anyLong(),anyString(),anyString(),anyString());
+        verify(protection, never()).quiesceHedgeFirstTakeProfit(anyLong(),anyLong(),anyString(),anyString(),anyString());
+    }
+
     private List<DualHedgeCloseReservationConsumer.ClaimedClose> claimStopClose(boolean otherRecovery, boolean generatedByStop) {
+        return claimStopClose(otherRecovery, generatedByStop, false);
+    }
+
+    private List<DualHedgeCloseReservationConsumer.ClaimedClose> claimStopClose(boolean otherRecovery, boolean generatedByStop, boolean legacyLocal) {
         var round = round();
         round.setLongLegStatus("CLOSED");
         round.setShortLegStatus("CLOSING");
@@ -263,6 +298,7 @@ class DualHedgeCloseReservationConsumerTest {
         record.setPositionId(502L);
         record.setPositionCycleKey("cycle-short");
         record.setTargetQuantity(new BigDecimal("2.00"));
+        if (legacyLocal) record.setIdempotencyKey("dh-exit:legacy-unprotected");
         if (generatedByStop) {
             record.setIdempotencyKey("dualhedge-stop-trigger:502:cycle-short");
             record.setClientOrderId("QHST502");
@@ -270,6 +306,7 @@ class DualHedgeCloseReservationConsumerTest {
         var state = positionState();
         state.setPositionId(502L);
         state.setPositionCycleKey("cycle-short");
+        state.setEntryPrice(BigDecimal.TEN); state.setFrozenLeverage(10);
         state.setLegKey("SHORT");
         state.setDirection("SHORT");
         state.setPendingAction("CLOSE");

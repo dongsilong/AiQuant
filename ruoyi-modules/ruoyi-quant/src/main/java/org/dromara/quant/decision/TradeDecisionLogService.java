@@ -17,10 +17,12 @@ public class TradeDecisionLogService implements org.dromara.quant.decision.spi.S
     private final TradeDecisionWriter writer;
 
     public TradeDecisionLogService(TradeDecisionLogRepository repository, org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notifications) {
-        writer = new TradeDecisionWriter(10_000, repository::writeBatch, count -> {
-            log.error("开平仓决策日志记录丢失，累计丢失={}，请检查日志队列和数据库", count);
-            notifications.notifyDecisionLogLoss(count);
-        }, this::logWriteFailure);
+        writer = new TradeDecisionWriter(10_000, repository::writeBatch, count -> logLoss(notifications,count), this::logWriteFailure);
+    }
+
+    private void logLoss(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability notifications, long count) {
+        log.error("开平仓决策日志记录丢失，累计丢失={}，其中关键事件丢失={}，请检查日志队列和数据库", count, writer.droppedCritical());
+        notifications.notifyDecisionLogLoss(count);
     }
 
     /**

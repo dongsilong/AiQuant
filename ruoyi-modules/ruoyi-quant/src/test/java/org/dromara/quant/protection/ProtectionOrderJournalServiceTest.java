@@ -62,6 +62,9 @@ class ProtectionOrderJournalServiceTest {
     @Test
     void confirmedFillRequiresExactCycleQuantityAndRealAveragePrice() {
         var protection = local();
+        protection.setWorkingType("MARK_PRICE");
+        protection.setTriggerMarkPrice(new BigDecimal("102.5"));
+        protection.setTriggerMarkPriceAtEpochMillis(Instant.parse("2026-12-06T00:59:59.948Z").toEpochMilli());
         protection.setStatus("FINISHED");
         protection.setExecutedQuantity(BigDecimal.ONE);
         protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
@@ -92,6 +95,13 @@ class ProtectionOrderJournalServiceTest {
         assertEquals(BigDecimal.ONE, fill.quantity());
         assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
         assertEquals(Instant.parse("2026-12-06T01:00:00Z"), fill.eventTime());
+        assertEquals(java.util.Map.of(91L, new BigDecimal("102.5")), fill.triggerMarkPricesByOrder());
+        protection.setTriggerMarkPriceAtEpochMillis(Instant.parse("2026-12-06T00:59:54Z").toEpochMilli());
+        assertTrue(journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE).triggerMarkPricesByOrder().isEmpty());
+        protection.setTriggerMarkPriceAtEpochMillis(Instant.parse("2026-12-06T01:00:00.001Z").toEpochMilli());
+        assertTrue(journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE).triggerMarkPricesByOrder().isEmpty());
     }
 
     @Test

@@ -109,11 +109,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(idempotencyKey.getBytes(StandardCharsets.UTF_8));
-            StringBuilder result = new StringBuilder("Q");
-            for (int i = 0; i < 17; i++) {
-                result.append(String.format("%02x", digest[i]));
-            }
-            return result.toString();
+            return "Q" + java.util.HexFormat.of().formatHex(digest, 0, 17);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("无法生成交易所客户端订单号", ex);
         }
@@ -458,30 +454,6 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      */
     private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
                                     String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
-                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand) {
-        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey, runMode, safety, rule, beforeExchangeAction, requestSupplier,
-            openCommand, null, null, null);
-    }
-
-    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
-                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
-                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
-                                    Supplier<TradingPreparationService.Prepared> capacityPreparation) {
-        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
-            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, null, null);
-    }
-
-    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
-                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
-                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
-                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
-                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken) {
-        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
-            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken, null, null);
-    }
-
-    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
-                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
@@ -489,28 +461,6 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol,
             idempotencyKey, runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation,
             reservedRecord, reservationClaimToken, null, null, null, null, siblingIdempotencyKey, siblingIdempotencyKey != null);
-    }
-
-    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
-                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
-                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
-                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
-                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
-                                    BigDecimal paperClosePrice) {
-        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
-            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken,
-            paperClosePrice, null);
-    }
-
-    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
-                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
-                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
-                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
-                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
-                                    BigDecimal paperClosePrice, Long paperPositionId) {
-        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
-            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken,
-            paperClosePrice, paperPositionId, null, null);
     }
 
     private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
@@ -604,6 +554,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     try {
                         positionCache.requirePositions(credentialId);
                         if ("LIVE".equalsIgnoreCase(runMode)) {
+                            balance = balanceCache.requireSnapshot(credentialId);
+                            if (balance == null) {
+                                throw new IllegalStateException("LIVE account balance snapshot is unavailable");
+                            }
                             livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
                         }
                     } catch (RuntimeException snapshotUnavailable) {
@@ -673,6 +627,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
                 // PAPER 没有外部交易副作用；直接写入确定性的 FILLED 执行事实，避免“已保留保证金但进程崩溃”产生无法判定的本地订单。
+                if (openCommand != null) org.dromara.quant.exchange.ExchangeTradingPort.requireDispatchApproval(openCommand.dispatchApproval());
                 exchangeResult = new ExchangeGateway.OrderResult(null, request.clientOrderId(), "FILLED");
             } else {
                 if (openCommand != null) {
@@ -700,12 +655,28 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     if (strategyId != null && strategyInstanceId != null && java.util.Set.of("LONG", "SHORT", "BOTH").contains(request.positionSide() == null ? "" :
                         request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
-                        dispatchTicket = computePreparationEpoch == null
-                            ? requireLiveDispatcher().beginStrategy(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyId,
-                                strategyInstanceId, preparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT))
-                            : requireLiveDispatcher().beginStrategyWithLeases(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(),
-                                strategyId, strategyInstanceId, preparationEpoch, computePreparationEpoch,
-                                request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT));
+                        if (preapprovedHedgeLeg && "OPEN".equalsIgnoreCase(operationType)) {
+                            dispatchTicket = requireLiveDispatcher().beginParallelHedgeOpen(credentialId, symbol, idempotencyKey,
+                                siblingIdempotencyKey, request.clientOrderId(), strategyId, strategyInstanceId, preparationEpoch,
+                                computePreparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT),
+                                request.side().toUpperCase(java.util.Locale.ROOT));
+                            if (dispatchTicket == null) throw new IllegalStateException("缺少LIVE并行开仓持久化票据");
+                        } else {
+                            if ("CLOSE".equalsIgnoreCase(operationType) && positionId != null && positionCycleKey != null) {
+                                dispatchTicket = requireLiveDispatcher().beginOwnedStrategyClose(credentialId, symbol, idempotencyKey,
+                                    request.clientOrderId(), strategyId, strategyInstanceId, preparationEpoch, computePreparationEpoch,
+                                    request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT),
+                                    positionId, positionCycleKey);
+                            }
+                            if (dispatchTicket == null) {
+                                dispatchTicket = computePreparationEpoch == null
+                                    ? requireLiveDispatcher().beginStrategy(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyId,
+                                        strategyInstanceId, preparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT))
+                                    : requireLiveDispatcher().beginStrategyWithLeases(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(),
+                                        strategyId, strategyInstanceId, preparationEpoch, computePreparationEpoch,
+                                        request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT));
+                            }
+                        }
                     } else {
                         dispatchTicket = requireLiveDispatcher().begin(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyInstanceId,
                             preparationEpoch);
@@ -804,11 +775,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if (reservedRecord != null) {
                     promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
-                if (testnetDispatchTicket) {
+                if (testnetDispatchTicket || "LIVE".equalsIgnoreCase(runMode) && preapprovedHedgeLeg) {
+                    if (accountLeaseEpoch != null) requireCurrentAccountLease(credentialId, accountLeaseEpoch);
                     if (runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()
                         || computePreparationEpoch != null && runtimeLease.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId,
                             symbol, credentialRuntimeVersion) != computePreparationEpoch.longValue()) {
-                        throw new IllegalStateException("TESTNET 票据持久化或预留升级后租约代次已变化，拒绝旧节点下单");
+                        throw new IllegalStateException("双向票据持久化或预留升级后租约代次已变化，拒绝旧节点下单");
                     }
                     if (openCommand != null) {
                         runtimeLease.requireEntryEnabled(strategyInstanceId, strategyId, credentialId);
@@ -817,7 +789,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
                 var hedgeSendAt = preapprovedHedgeLeg ? java.time.Instant.now() : null;
-                exchangeResult = gateway.placeOrder(request);
+                exchangeResult = openCommand != null && openCommand.dispatchApproval() != null
+                    ? gateway.placeGuardedOrder(request, openCommand.dispatchApproval()) : gateway.placeOrder(request);
                 long exchangeElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted);
                 if (preapprovedHedgeLeg) {
                     log.info("双向开仓交易所派发计时 instanceId={} symbol={} legKey={} runMode={} signalAt={} requestAt={} responseAt={} requestMs={} orderId={} status={}",

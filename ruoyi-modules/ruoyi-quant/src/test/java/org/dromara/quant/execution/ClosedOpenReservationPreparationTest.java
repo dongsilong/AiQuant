@@ -9,7 +9,6 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.risk.OpenCapacityService;
-import org.dromara.quant.risk.RiskDecisionService;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -28,7 +27,7 @@ class ClosedOpenReservationPreparationTest {
 
     private TradeExecutionApplicationService service() {
         var service = new TradeExecutionApplicationService(mock(QuantCredentialMapper.class), mock(QuantSymbolMapper.class), mock(QuantRiskConfigMapper.class),
-            mock(RiskDecisionService.class), mock(TradeExecutionPort.class), new QuantProperties(), gateway, mock(AccountPositionSnapshotQuery.class),
+            mock(TradeExecutionPort.class), new QuantProperties(), gateway, mock(AccountPositionSnapshotQuery.class),
             mock(QuantPositionMapper.class), mock(PaperTradingService.class),
             mock(TradingPreparationService.class));
         ReflectionTestUtils.setField(service, "positionCache", positions);

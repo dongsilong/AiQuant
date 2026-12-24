@@ -233,22 +233,37 @@ public class StrategyOrderIntentService {
             || orderId <= 0 || clientOrderId == null || clientOrderId.isBlank()) {
             throw new IllegalStateException("Cannot persist a protection child without an exact verified strategy-cycle identity");
         }
+        // The same FINISHED algo is commonly verified again during recovery.
+        // Avoid a failed INSERT for an already recorded immutable child.
+        Map<String, Object> prior = mapper.find(credentialId, normalizedSymbol, orderId);
+        if (prior != null) {
+            requireMatchingProtectionChild(prior, strategyId, instanceId, positionCycleKey,
+                normalizedPositionSide, normalizedExchangeSide, clientOrderId, null);
+            return;
+        }
         try {
             if (mapper.insert(credentialId, normalizedSymbol, orderId, strategyId, instanceId,
                 normalizedPositionSide, "CLOSE", positionCycleKey, normalizedExchangeSide, clientOrderId) != 1) {
                 throw new IllegalStateException("Verified protection child close intent was not persisted");
             }
         } catch (DuplicateKeyException replay) {
-            Map<String, Object> prior = mapper.find(credentialId, normalizedSymbol, orderId);
-            if (prior == null || !equalsId(prior.get("strategy_id"), strategyId)
-                || !equalsId(prior.get("strategy_instance_id"), instanceId)
-                || !"CLOSE".equals(prior.get("fill_role"))
-                || !normalizedPositionSide.equals(prior.get("position_side"))
-                || !positionCycleKey.equals(prior.get("position_cycle_key"))
-                || !normalizedExchangeSide.equals(prior.get("exchange_side"))
-                || !clientOrderId.equals(prior.get("client_order_id"))) {
-                throw new IllegalStateException("Conflicting immutable protection child order identity", replay);
-            }
+            // Preserve the unique-key race safety: another node might insert after our read.
+            requireMatchingProtectionChild(mapper.find(credentialId, normalizedSymbol, orderId),
+                strategyId, instanceId, positionCycleKey, normalizedPositionSide, normalizedExchangeSide, clientOrderId, replay);
+        }
+    }
+
+    private static void requireMatchingProtectionChild(Map<String, Object> prior, long strategyId, long instanceId,
+            String positionCycleKey, String positionSide, String exchangeSide, String clientOrderId,
+            DuplicateKeyException replay) {
+        if (prior == null || !equalsId(prior.get("strategy_id"), strategyId)
+            || !equalsId(prior.get("strategy_instance_id"), instanceId)
+            || !"CLOSE".equals(prior.get("fill_role"))
+            || !positionSide.equals(prior.get("position_side"))
+            || !positionCycleKey.equals(prior.get("position_cycle_key"))
+            || !exchangeSide.equals(prior.get("exchange_side"))
+            || !clientOrderId.equals(prior.get("client_order_id"))) {
+            throw new IllegalStateException("Conflicting immutable protection child order identity", replay);
         }
     }
 

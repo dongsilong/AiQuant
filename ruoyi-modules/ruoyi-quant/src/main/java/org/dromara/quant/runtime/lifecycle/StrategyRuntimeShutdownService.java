@@ -28,6 +28,7 @@ public class StrategyRuntimeShutdownService {
         executionService.releasePreparationForRuntime(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
+        java.util.concurrent.Future<?> entryTask;
         java.util.concurrent.Future<?> manualCloseTask;
         synchronized (runtime) {
             runtime.markClosed();
@@ -37,12 +38,22 @@ public class StrategyRuntimeShutdownService {
             }
             protectionTask = runtime.protection.currentTask();
             exitTask = runtime.exitTask();
+            entryTask = runtime.entryTask();
             manualCloseTask = runtime.manualCloseTask();
             runtime.closeSubscriptions();
         }
         // Drain in-flight protection/exit work without the market lock. Keep renewing the
         // lease while waiting so another node cannot take over a still-running task.
         boolean interrupted = false;
+        if (entryTask != null) {
+            try {
+                interrupted |= awaitTaskWithLeaseRenewal(runtime, entryTask);
+            } catch (java.util.concurrent.CancellationException ex) {
+                log.error("Entry task canceled before verified completion; retaining lease instanceId={}", runtime.instance.getId());
+                if (interrupted) Thread.currentThread().interrupt();
+                return;
+            }
+        }
         if (protectionTask != null) {
             try {
                 interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);

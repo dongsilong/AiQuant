@@ -29,6 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
 class LiveSchemaContractMapperMySqlIntegrationTest {
     private static final List<String> EXPECTED_COLUMNS = List.of(
+        "quant_execution_record|close_trigger_mark_price|decimal(32,16)|YES|<NULL>",
+        "quant_execution_record|close_trigger_at_epoch_ms|bigint|YES|<NULL>",
+        "quant_execution_record|close_trigger_leverage|int|YES|<NULL>",
+        "quant_execution_record|close_trigger_return_rate|decimal(38,16)|YES|<NULL>",
+        "quant_execution_record|close_trigger_source|varchar(32)|YES|<NULL>",
         "quant_risk_config|credential_id|bigint|NO|<NULL>",
         "quant_risk_config|max_open_positions|int|NO|1",
         "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",
@@ -80,6 +85,16 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
 
         dataSource = mysqlDataSource(testUrl);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("""
+            CREATE TABLE quant_execution_record (
+                id BIGINT PRIMARY KEY,
+                close_trigger_mark_price DECIMAL(32,16) NULL DEFAULT NULL,
+                close_trigger_at_epoch_ms BIGINT NULL DEFAULT NULL,
+                close_trigger_leverage INT NULL DEFAULT NULL,
+                close_trigger_return_rate DECIMAL(38,16) NULL DEFAULT NULL,
+                close_trigger_source VARCHAR(32) NULL DEFAULT NULL
+            ) ENGINE=InnoDB
+            """);
         jdbc.execute("""
             CREATE TABLE quant_risk_config (
                 credential_id BIGINT NOT NULL,

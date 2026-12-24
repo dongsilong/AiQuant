@@ -103,7 +103,11 @@ public class QuantStrategyBindingController {
                         int targetLeverage = leverage;
                         String targetMarginMode = marginMode;
                         Thread.ofVirtual().name("quant-strategy-config-preparation").start(
-                            () -> executionService.prepareOpenForRuntime(credentialId, symbolCode, targetLeverage, targetMarginMode));
+                            () -> {
+                                if (!strategyService.hasOtherEnabledBinding(strategyId, credentialId, binding.getSymbolId())) {
+                                    executionService.prepareOpenForRuntime(credentialId, symbolCode, targetLeverage, targetMarginMode);
+                                }
+                            });
                     }
                 }
             }
@@ -117,6 +121,7 @@ public class QuantStrategyBindingController {
     @SaCheckPermission("quant:strategy:edit")
     @PutMapping("/{strategyId}/accounts")
     public R<Void> replaceAccounts(@PathVariable Long strategyId, @RequestBody StrategyAccountBatchRequest request) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
         List<Long> ids = request == null || request.credentialIds() == null ? List.of() : request.credentialIds().stream().distinct().toList();
         Long userId = LoginHelper.getUserId();
@@ -126,6 +131,7 @@ public class QuantStrategyBindingController {
                 throw new IllegalArgumentException("无权绑定该交易账户");
             }
         }
+        strategyService.assertNoConflictsIfEnabled(strategyId, ids, strategyService.activeSymbolIds(strategyId));
         accountMapper.delete(new LambdaQueryWrapper<QuantStrategyAccount>().eq(QuantStrategyAccount::getStrategyId, strategyId));
         for (Long id : ids) {
             QuantStrategyAccount item = new QuantStrategyAccount();
@@ -174,6 +180,7 @@ public class QuantStrategyBindingController {
     @SaCheckPermission("quant:strategy:edit")
     @PutMapping("/{strategyId}/symbols")
     public R<Void> replaceSymbols(@PathVariable Long strategyId, @RequestBody StrategySymbolBatchRequest request) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
         QuantStrategy strategy = strategyMapper.selectById(strategyId);
         if (strategy == null) {
@@ -186,6 +193,9 @@ public class QuantStrategyBindingController {
         var changedTradingSymbols = new java.util.HashSet<Long>();
         var existing = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>().eq(QuantStrategySymbol::getStrategyId, strategyId));
         var incomingIds = items.stream().map(QuantStrategySymbol::getSymbolId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        var removedBindings = existing.stream().filter(old -> !incomingIds.contains(old.getSymbolId()))
+            .map(QuantStrategySymbol::getId).collect(java.util.stream.Collectors.toSet());
+        strategyService.assertBindingChangeSafe(strategy, removedBindings);
         for (QuantStrategySymbol old : existing) {
             if (!incomingIds.contains(old.getSymbolId())) {
                 symbolMapper.deleteById(old.getId());
@@ -230,6 +240,10 @@ public class QuantStrategyBindingController {
                     || !java.util.Objects.equals(old.getMarginMode(), item.getMarginMode()))) {
                 changedTradingSymbols.add(item.getSymbolId());
             }
+            strategyService.validateBindingConfig(strategy, item);
+            if (old != null && !java.util.Objects.equals(old.getIntervalCode(), item.getIntervalCode())) {
+                strategyService.assertBindingChangeSafe(strategy, java.util.Set.of(old.getId()));
+            }
             if (old == null) {
                 item.setId(null);
                 symbolMapper.insert(item);
@@ -257,7 +271,9 @@ public class QuantStrategyBindingController {
      */
     @SaCheckPermission("quant:strategy:edit")
     @PostMapping("/{strategyId}/accounts")
+    @Transactional(rollbackFor = Exception.class)
     public R<Void> bindAccount(@PathVariable Long strategyId, @RequestBody QuantStrategyAccount entity) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
         QuantCredential credential = credentialMapper.selectById(entity.getCredentialId());
         Long userId = LoginHelper.getUserId();
@@ -269,6 +285,8 @@ public class QuantStrategyBindingController {
         if (entity.getStatus() == null) {
             entity.setStatus("0");
         }
+        if ("0".equals(entity.getStatus())) strategyService.assertNoConflictsIfEnabled(strategyId,
+            List.of(entity.getCredentialId()), strategyService.activeSymbolIds(strategyId));
         accountMapper.insert(entity);
         return R.ok();
     }
@@ -278,7 +296,9 @@ public class QuantStrategyBindingController {
      */
     @SaCheckPermission("quant:strategy:edit")
     @DeleteMapping("/{strategyId}/accounts/{credentialId}")
+    @Transactional(rollbackFor = Exception.class)
     public R<Void> unbindAccount(@PathVariable Long strategyId, @PathVariable Long credentialId) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
         accountMapper.delete(new LambdaQueryWrapper<QuantStrategyAccount>().eq(QuantStrategyAccount::getStrategyId, strategyId).eq(QuantStrategyAccount::getCredentialId,
             credentialId));
@@ -309,6 +329,8 @@ public class QuantStrategyBindingController {
         if (binding == null || !strategyId.equals(binding.getStrategyId())) {
             throw new ServiceException("策略交易对绑定不存在或不属于当前策略");
         }
+        if (enabled && "0".equals(binding.getStatus())) strategyService.assertNoConflictsIfEnabled(strategyId,
+            strategyService.activeCredentialIds(strategyId), List.of(binding.getSymbolId()));
         runtimeService.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
         return R.ok();
     }
@@ -318,14 +340,24 @@ public class QuantStrategyBindingController {
      */
     @SaCheckPermission("quant:strategy:edit")
     @PostMapping("/{strategyId}/symbols")
+    @Transactional(rollbackFor = Exception.class)
     public R<Void> bindSymbol(@PathVariable Long strategyId, @RequestBody QuantStrategySymbol entity) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
+        QuantStrategy strategy = strategyMapper.selectById(strategyId);
+        if (entity.getIntervalCode() == null || entity.getIntervalCode().isBlank()) {
+            entity.setIntervalCode(strategy.getDefaultInterval());
+        }
+        strategyService.validatePluginInterval(strategy, entity.getIntervalCode());
+        strategyService.validateBindingConfig(strategy, entity);
         entity.setId(null);
         entity.setStrategyId(strategyId);
         if (entity.getStatus() == null) {
             entity.setStatus("0");
         }
         if (entity.getRuntimeEnabled() == null) entity.setRuntimeEnabled(Boolean.TRUE);
+        if ("0".equals(entity.getStatus())) strategyService.assertNoConflictsIfEnabled(strategyId,
+            strategyService.activeCredentialIds(strategyId), List.of(entity.getSymbolId()));
         symbolMapper.insert(entity);
         return R.ok();
     }
@@ -334,9 +366,16 @@ public class QuantStrategyBindingController {
      * 解除策略交易对绑定。
      */
     @SaCheckPermission("quant:strategy:edit")
+    @Transactional(rollbackFor = Exception.class)
     @DeleteMapping("/{strategyId}/symbols/{symbolId}")
     public R<Void> unbindSymbol(@PathVariable Long strategyId, @PathVariable Long symbolId) {
+        strategyService.lockConfiguration();
         checkStrategy(strategyId);
+        QuantStrategy strategy = strategyMapper.selectById(strategyId);
+        var bindingIds = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
+            .eq(QuantStrategySymbol::getStrategyId, strategyId).eq(QuantStrategySymbol::getSymbolId, symbolId))
+            .stream().map(QuantStrategySymbol::getId).collect(java.util.stream.Collectors.toSet());
+        strategyService.assertBindingChangeSafe(strategy, bindingIds);
         symbolMapper.delete(new LambdaQueryWrapper<QuantStrategySymbol>().eq(QuantStrategySymbol::getStrategyId, strategyId).eq(QuantStrategySymbol::getSymbolId, symbolId));
         return R.ok();
     }

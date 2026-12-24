@@ -62,10 +62,14 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
 
     private void ensureExecutionReservation(QuantStrategyHedgeRound round, Long positionId,
                                             String positionCycleKey, BigDecimal targetQuantity,
-                                            String idempotencyKey, String clientOrderId) {
-        QuantExecutionRecord reservation = executionRecordService.tryCreateReservedHedgeClose(
+                                            String idempotencyKey, String clientOrderId,
+                                            org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) {
+        QuantExecutionRecord reservation = trigger == null
+            ? executionRecordService.tryCreateReservedHedgeClose(
             round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
-            targetQuantity, idempotencyKey, clientOrderId, positionId, positionCycleKey);
+            targetQuantity, idempotencyKey, clientOrderId, positionId, positionCycleKey)
+            : executionRecordService.tryCreateReservedHedgeClose(round.getCredentialId(), round.getStrategyId(),
+                round.getInstanceId(), round.getSymbol(), targetQuantity, idempotencyKey, clientOrderId, positionId, positionCycleKey, trigger);
         if (reservation == null) {
             reservation = executionRecordService.findForUpdate(round.getCredentialId(), idempotencyKey);
         }
@@ -99,6 +103,13 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
     public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
                                                   BigDecimal targetQuantity, String idempotencyKey, String clientOrderId,
                                                   String pendingAction) {
+        return beginLegClose(roundId, legKey, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId, pendingAction, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
+            BigDecimal targetQuantity, String idempotencyKey, String clientOrderId, String pendingAction,
+            org.dromara.quant.runtime.telemetry.CloseTriggerFacts trigger) {
         if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))) {
             throw new IllegalArgumentException("双向策略平仓动作类型无效");
         }
@@ -130,7 +141,7 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
             if (!"CLOSING".equals(round.getStatus())) {
                 throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
             }
-            ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
+            ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId, trigger);
             hedgePositionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
                 targetQuantity, idempotencyKey, clientOrderId, pendingAction);
             return round;
@@ -138,7 +149,7 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
         if (!"OPEN".equals(legStatus)) {
             throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
         }
-        ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
+        ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId, trigger);
         hedgePositionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
             targetQuantity, idempotencyKey, clientOrderId, pendingAction);
 

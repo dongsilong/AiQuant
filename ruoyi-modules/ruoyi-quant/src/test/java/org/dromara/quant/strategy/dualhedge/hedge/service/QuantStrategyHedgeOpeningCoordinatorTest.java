@@ -180,6 +180,32 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
     }
 
     @Test
+    void bothClosedLegsNeedBothExactSettledCyclesAndTerminalGuards() {
+        var r = round();
+        r.setStatus("CLOSING");
+        r.setLongLegStatus("CLOSED"); r.setShortLegStatus("CLOSED");
+        r.setLongPositionId(301L); r.setShortPositionId(302L);
+        r.setLongOrderId(101L); r.setShortOrderId(102L);
+        when(rounds.findByIdForUpdate(11L)).thenReturn(r);
+        for (String leg : java.util.List.of("LONG", "SHORT")) {
+            var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+            state.setInstanceId(7L); state.setLegKey(leg); state.setDirection(leg);
+            state.setStatus("CLOSED"); state.setPositionId("LONG".equals(leg) ? 301L : 302L);
+            when(positions.lockOpenOutcomeLeg(7L, leg)).thenReturn(state);
+        }
+        when(rounds.hasSettledCycle(r, "LONG", 101L, 301L, "long-open")).thenReturn(true);
+        assertFalse(coordinator.reconcileTerminalOpenFacts(11L));
+        verify(rounds, never()).finishVerifiedTerminal(any(), anyString());
+        when(rounds.hasSettledCycle(r, "SHORT", 102L, 302L, "short-open")).thenReturn(true);
+        // Even both settled cycles must not override a pending/unknown execution or protection guard.
+        when(rounds.finishVerifiedTerminal(r, "CLOSED")).thenReturn(false, true);
+        assertFalse(coordinator.reconcileTerminalOpenFacts(11L));
+        assertTrue(coordinator.reconcileTerminalOpenFacts(11L));
+        verifyNoInteractions(executions, capacity);
+        verify(rounds, never()).projectFailedOpenLeg(any(), anyString());
+    }
+
+    @Test
     void pendingOrUnknownExecutionAndPartialOrMismatchedPositionNeverReleaseScope() {
         var r=round(); when(rounds.findByIdForUpdate(11L)).thenReturn(r);
         r.setLongLegStatus("PARTIALLY_FILLED");r.setShortLegStatus("UNKNOWN");

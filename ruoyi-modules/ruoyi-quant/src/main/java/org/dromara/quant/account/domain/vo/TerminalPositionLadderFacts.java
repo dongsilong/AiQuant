@@ -12,6 +12,7 @@ public class TerminalPositionLadderFacts {
     private String symbol;
     private String direction;
     private String pluginCode;
+    private String strategyParamsSnapshot;
     private BigDecimal entryPrice;
     private BigDecimal quantity;
     private BigDecimal maximumReturnRate;
