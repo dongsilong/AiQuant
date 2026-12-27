@@ -25,4 +25,16 @@ public interface LiveSchemaContractMapper {
 
     List<String> positionCycleKeyColumns();
 
+    List<String> financialEventTradeIdColumns();
+
+    List<String> financialEventTradeIdIndexes();
+
+    List<String> tradeCycleGenerationColumns();
+
+    List<String> tradeCycleGenerationIndexes();
+
+    List<String> coreDependencyColumns();
+
+    List<String> coreDependencyIndexes();
+
 }

@@ -2,24 +2,76 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.risk.mapper.OpenCapacityMapper">
     <select id="lockCredential" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT id FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
+    <select id="lockCredentialRuntimeVersion" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT credential_runtime_version FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
+    <select id="countUnresolvedWholeLegStops" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_protection_order p
+WHERE p.credential_id=#{credentialId} AND p.symbol=#{symbol} AND p.close_position=1
+  AND (p.status IS NULL OR p.status NOT IN ('FINISHED','CANCELED','EXPIRED','REJECTED','NOT_SENT'))
+  AND NOT (COALESCE(p.status,'')='ABSENT_CONFIRMED' AND p.exchange_order_id IS NULL
+       AND p.executed_quantity IS NOT NULL AND p.executed_quantity=0 AND p.position_cycle_key IS NOT NULL
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+         AND t.client_order_id=p.client_order_id AND t.operation_type='PROTECT_CREATE'
+         AND t.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
+         AND t.dispatch_status='SUPERSEDED' AND t.exchange_order_id IS NULL)=1
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+         AND t.client_order_id=p.client_order_id AND t.operation_type='PROTECT_CREATE')=1)
+]]></select>
+    <!-- Freeze new admissions only after a real existing hedge leg is marked unsafe/recovering and has no durable hard stop.
+         Do not block its local exits, protection recovery, or an already reserved sibling leg. -->
+    <select id="countUnprotectedHedgeRecoveryLegs" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_strategy_position_state ps
+JOIN quant_strategy_instance i ON i.id=ps.instance_id AND i.credential_id=#{credentialId}
+JOIN quant_strategy s ON s.id=i.strategy_id AND s.plugin_code='dual_hedge_slope'
+JOIN quant_position q ON q.id=ps.position_id AND q.credential_id=i.credential_id AND q.position_side=ps.direction
+WHERE ps.status IN ('OPEN','EXIT_PENDING') AND ps.position_qty>0 AND q.quantity<>0
+  AND (ps.recovery_required='1' OR ps.unsafe_recovery='1')
+  AND (ps.position_cycle_key IS NULL OR NOT EXISTS (SELECT 1 FROM quant_protection_order p
+      WHERE p.credential_id=i.credential_id AND p.position_id=ps.position_id AND p.position_cycle_key=ps.position_cycle_key
+        AND p.symbol=q.symbol AND p.position_side=ps.direction AND p.protection_type='HARD_STOP'
+        AND p.order_type='STOP_MARKET' AND p.working_type IN ('MARK_PRICE','CONTRACT_PRICE') AND p.status='WORKING' AND p.exchange_order_id>0
+        AND p.executed_quantity=0 AND (p.close_position=1 OR (COALESCE(p.close_position,0)=0 AND p.quantity>=ABS(q.quantity)))))
+]]></select>
     <select id="riskConfigs" resultType="map" timeout="3"><![CDATA[SELECT max_open_positions FROM quant_risk_config WHERE credential_id=#{credentialId}]]></select>
-    <select id="strategyLimits" resultType="java.lang.Integer" timeout="3"><![CDATA[SELECT max_open_count FROM quant_strategy WHERE id=#{strategyId}]]></select>
+    <select id="strategyLimits" resultType="map" timeout="3"><![CDATA[SELECT max_open_count, plugin_code FROM quant_strategy WHERE id=#{strategyId}]]></select>
     <select id="activePositions" resultType="map" timeout="3"><![CDATA[SELECT symbol, position_side, quantity
 FROM quant_position WHERE credential_id=#{credentialId}
   AND (quantity<>0 OR quantity IS NULL)]]></select>
-    <select id="activeStrategyStates" resultType="map" timeout="3"><![CDATA[SELECT i.strategy_id, q.symbol, s.direction
+    <select id="activeStrategyStates" resultType="map" timeout="3"><![CDATA[SELECT i.strategy_id, q.symbol, s.direction, p.plugin_code
 FROM quant_strategy_position_state s
 JOIN quant_strategy_instance i ON i.id=s.instance_id
+LEFT JOIN quant_strategy p ON p.id=i.strategy_id
 JOIN quant_strategy_symbol b ON b.id=i.strategy_symbol_id
 JOIN quant_symbol q ON q.id=b.symbol_id
 WHERE i.credential_id=#{credentialId}
   AND s.status NOT IN ('CLOSED','OPEN_PENDING') AND s.position_qty>0]]></select>
-    <select id="reservedSlots" resultType="map" timeout="3"><![CDATA[SELECT r.*, e.execution_status, e.exchange_order_status,
-       s.status AS state_status, s.updated_at AS state_updated
+    <!-- Only a matching leg and its persisted close may contribute a hedge slot's release facts. -->
+    <sql id="slotStateIdentity"><![CDATA[
+    s.instance_id=r.instance_id AND (
+      (COALESCE(p.plugin_code,'')<>'dual_hedge_slope' AND s.leg_key='SINGLE')
+      OR (p.plugin_code='dual_hedge_slope' AND s.leg_key=r.position_side AND s.direction=r.position_side
+          AND s.position_qty=0 AND s.position_id IS NOT NULL
+          AND s.position_cycle_key IS NOT NULL AND s.position_cycle_key<>''
+          AND EXISTS (
+            SELECT 1 FROM quant_strategy_hedge_round h
+            WHERE h.credential_id=r.credential_id AND h.strategy_id=r.strategy_id
+              AND h.instance_id=r.instance_id AND h.symbol=r.symbol
+              AND (
+                (r.position_side='LONG' AND h.long_idempotency_key=r.idempotency_key
+                 AND h.long_leg_status='CLOSED' AND h.long_position_id=s.position_id)
+                OR (r.position_side='SHORT' AND h.short_idempotency_key=r.idempotency_key
+                 AND h.short_leg_status='CLOSED' AND h.short_position_id=s.position_id)
+              )
+          ))
+    )]]></sql>
+    <select id="reservedSlots" resultType="map" timeout="3"><![CDATA[SELECT r.*, p.plugin_code, e.execution_status, e.exchange_order_status,
+       s.status AS state_status, s.updated_at AS state_updated,
+       s.pending_action AS state_pending_action, s.recovery_required AS state_recovery_required,
+       s.unsafe_recovery AS state_unsafe_recovery
 FROM quant_open_capacity r
 LEFT JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
-LEFT JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id
+LEFT JOIN quant_strategy p ON p.id=r.strategy_id
+LEFT JOIN quant_strategy_position_state s ON ]]><include refid="slotStateIdentity"/><![CDATA[
 WHERE r.credential_id=#{credentialId} AND r.status='RESERVED']]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_open_capacity SET status='RELEASED', updated_at=CURRENT_TIMESTAMP
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RESERVED']]></update>
@@ -33,12 +85,53 @@ VALUES (#{credentialId}, #{key}, #{strategyId}, #{instanceId}, #{symbol},
     <select id="closedKeys" resultType="java.lang.String" timeout="3"><![CDATA[SELECT r.idempotency_key FROM quant_open_capacity r
 JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
-JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id
+LEFT JOIN quant_strategy p ON p.id=r.strategy_id
+JOIN quant_strategy_position_state s ON ]]><include refid="slotStateIdentity"/><![CDATA[
 WHERE r.credential_id=#{credentialId} AND r.instance_id=#{instanceId}
   AND r.symbol=#{symbol} AND r.status='RESERVED'
   AND e.execution_status IN ('CONFIRMED','RECOVERED')
   AND e.exchange_order_status IN ('FILLED','CANCELED','EXPIRED','REJECTED')
-  AND s.status='CLOSED' AND s.pending_action IS NULL AND s.updated_at>=r.created_at]]></select>
+  AND s.status='CLOSED' AND s.pending_action IS NULL
+  AND COALESCE(s.recovery_required,0)=0 AND COALESCE(s.unsafe_recovery,0)=0
+  AND s.updated_at>=r.created_at]]></select>
+    <!-- Periodic recovery is deliberately stronger than the existing instance-level closedKeys path. -->
+    <select id="closedTestnetHedgeCapacitySlots" resultType="map" timeout="3"><![CDATA[
+SELECT STRAIGHT_JOIN r.idempotency_key, r.symbol FROM quant_open_capacity r FORCE INDEX (idx_quant_open_capacity_active)
+JOIN quant_execution_record e ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
+JOIN quant_strategy p ON p.id=r.strategy_id AND p.plugin_code='dual_hedge_slope'
+JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id AND s.leg_key=r.position_side AND s.direction=r.position_side
+JOIN quant_strategy_order_intent i ON i.credential_id=r.credential_id AND i.symbol=r.symbol AND i.exchange_order_id=e.exchange_order_id
+WHERE r.credential_id=#{credentialId} AND r.status='RESERVED'
+  AND e.strategy_id=r.strategy_id AND e.strategy_instance_id=r.instance_id AND e.symbol=r.symbol
+  AND e.operation_type='OPEN' AND e.exchange_order_id>0 AND e.execution_status IN ('CONFIRMED','RECOVERED')
+  AND e.exchange_order_status IN ('FILLED','CANCELED','EXPIRED','REJECTED')
+  AND i.strategy_id=r.strategy_id AND i.strategy_instance_id=r.instance_id AND i.position_side=r.position_side
+  AND i.fill_role='OPEN' AND i.client_order_id=e.client_order_id AND i.position_cycle_key=s.position_cycle_key
+  AND s.status='CLOSED' AND s.position_qty=0 AND s.position_id IS NOT NULL
+  AND s.position_cycle_key IS NOT NULL AND s.position_cycle_key<>'' AND s.pending_action IS NULL
+  AND s.pending_idempotency_key IS NULL AND s.pending_client_order_id IS NULL AND s.pending_order_id IS NULL
+  AND COALESCE(s.recovery_required,0)=0 AND COALESCE(s.unsafe_recovery,0)=0
+  AND COALESCE(s.other_recovery_required,0)=0 AND COALESCE(s.other_unsafe_recovery,0)=0
+  AND COALESCE(s.protection_recovery_required,0)=0 AND COALESCE(s.protection_unsafe_recovery,0)=0 AND s.updated_at>=r.created_at
+  AND EXISTS (SELECT 1 FROM quant_strategy_hedge_round h WHERE h.credential_id=r.credential_id AND h.strategy_id=r.strategy_id
+    AND h.instance_id=r.instance_id AND h.symbol=r.symbol AND h.status='CLOSED' AND h.active_scope_key IS NULL
+    AND h.long_leg_status='CLOSED' AND h.short_leg_status='CLOSED'
+    AND ((r.position_side='LONG' AND h.long_idempotency_key=r.idempotency_key AND h.long_position_id=s.position_id
+          AND h.long_order_id=e.exchange_order_id AND h.long_client_order_id=e.client_order_id)
+         OR (r.position_side='SHORT' AND h.short_idempotency_key=r.idempotency_key AND h.short_position_id=s.position_id
+          AND h.short_order_id=e.exchange_order_id AND h.short_client_order_id=e.client_order_id)))
+  AND NOT EXISTS (SELECT 1 FROM quant_position q WHERE q.credential_id=r.credential_id AND q.symbol=r.symbol AND (q.quantity<>0 OR q.quantity IS NULL))
+  AND NOT EXISTS (SELECT 1 FROM quant_strategy_hedge_round h FORCE INDEX (idx_quant_hedge_round_credential_symbol) WHERE h.credential_id=r.credential_id AND h.symbol=r.symbol AND h.status NOT IN ('CLOSED','ABORTED') AND h.active_scope_key IS NOT NULL)
+  AND EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t WHERE t.credential_id=r.credential_id AND t.idempotency_key=r.idempotency_key
+    AND t.symbol=r.symbol AND t.operation_type='OPEN' AND t.strategy_instance_id=r.instance_id AND t.dispatch_status='ACKED'
+    AND t.exchange_order_id=e.exchange_order_id AND t.client_order_id=e.client_order_id)
+  AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t FORCE INDEX (ix_live_ticket_unresolved) WHERE t.credential_id=r.credential_id AND t.symbol=r.symbol
+    AND t.dispatch_status IN ('DISPATCHING','UNKNOWN','CONFIG_APPLIED'))
+  AND NOT EXISTS (SELECT 1 FROM quant_execution_record pending FORCE INDEX (idx_quant_execution_status) WHERE pending.credential_id=r.credential_id AND pending.symbol=r.symbol
+    AND pending.execution_status IN ('RESERVED','PENDING','UNKNOWN'))
+  AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=r.credential_id AND g.symbol=r.symbol
+    AND (g.active_dispatch_key IS NOT NULL OR g.paired_dispatch_key IS NOT NULL OR g.parallel_round_id IS NOT NULL OR g.active_hedge_leg IS NOT NULL))
+LIMIT 16]]></select>
     <select id="balanceCoverage" resultType="java.lang.String" timeout="3"><![CDATA[SELECT r.idempotency_key FROM quant_open_capacity r
 JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key

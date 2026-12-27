@@ -93,9 +93,9 @@ class BinanceGatewayClockOffsetTest {
             var offsets = (java.util.Map<String, Object>) ReflectionTestUtils.getField(adapter, "clockOffsets");
             long staleUpdatedAt = System.currentTimeMillis() - 31_000L;
             Class<?> offsetType = Class.forName("org.dromara.quant.exchange.binance.BinanceGatewayAdapter$ClockOffset");
-            var constructor = offsetType.getDeclaredConstructor(long.class, long.class);
+            var constructor = offsetType.getDeclaredConstructor(long.class, long.class, long.class, long.class);
             constructor.setAccessible(true);
-            offsets.put(baseUrl, constructor.newInstance(cachedValue, staleUpdatedAt));
+            offsets.put(baseUrl, constructor.newInstance(cachedValue, staleUpdatedAt, staleUpdatedAt + cachedValue, System.nanoTime() - TimeUnit.SECONDS.toNanos(31)));
 
             long startedAt = System.nanoTime();
             for (int i = 0; i < 8; i++) {
@@ -202,4 +202,68 @@ class BinanceGatewayClockOffsetTest {
             server.stop(0);
         }
     }
+    @Test
+    void synchronousClockRefreshBypassesQueuedBulkBackgroundReadWithoutChangingBudget() throws Exception {
+        var calls = new AtomicInteger();
+        var server = server(calls, new AtomicInteger(200));
+        var adapter = new BinanceGatewayAdapter(new QuantProperties());
+        var scheduler = (RestRequestScheduler) ReflectionTestUtils.getField(adapter, "restScheduler");
+        assertNotNull(scheduler);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE, 80);
+        var bulkDone = new CountDownLatch(1);
+        Thread bulk = Thread.startVirtualThread(() -> {
+            try { scheduler.acquire("127.0.0.1", RestRequestScheduler.Kind.BACKGROUND, 40); }
+            catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException ignored) { }
+            finally { bulkDone.countDown(); }
+        });
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while (!scheduler.diagnostics().contains("BACKGROUND_LIVE=1(") && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertTrue(scheduler.diagnostics().contains("BACKGROUND_LIVE=1("));
+            long began = System.nanoTime();
+            Future<Long> offset = executor.submit(() -> clock(adapter, server));
+            offset.get(1200, TimeUnit.MILLISECONDS);
+            System.out.println("synchronous clock refresh under bulk queue ms=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began));
+            assertEquals(1, calls.get());
+            assertEquals(1, bulkDone.getCount(), "clock sampling must not wait for 40-weight bulk read");
+            assertTrue(bulkDone.await(4, TimeUnit.SECONDS), "background read must still complete");
+        } finally {
+            bulk.interrupt();
+            bulk.join(1000);
+            adapter.shutdownClockOffsetRefreshExecutor();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void allClockRefreshesKeepGlobalBlockAndAsyncRefreshUsesBackgroundLane() throws Exception {
+        var calls = new AtomicInteger();
+        var server = server(calls, new AtomicInteger(200));
+        var adapter = new BinanceGatewayAdapter(new QuantProperties());
+        var scheduler = (RestRequestScheduler) ReflectionTestUtils.getField(adapter, "restScheduler");
+        assertNotNull(scheduler);
+        scheduler.blockUntilManualReset();
+        try {
+            var foreground = assertThrows(org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException.class,
+                () -> clock(adapter, server));
+            assertEquals("MANUAL_BLOCK", foreground.reason());
+            assertEquals("PROTECTION_VERIFY", foreground.kind());
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            var background = assertThrows(org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException.class,
+                () -> ReflectionTestUtils.invokeMethod(adapter, "refreshClockOffsetInBackground", baseUrl, Long.MIN_VALUE));
+            assertEquals("MANUAL_BLOCK", background.reason());
+            assertEquals("BACKGROUND", background.kind());
+            var forced = assertThrows(org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException.class,
+                () -> ReflectionTestUtils.invokeMethod(adapter, "refreshClockOffset", baseUrl, Long.MIN_VALUE));
+            assertEquals("MANUAL_BLOCK", forced.reason());
+            assertEquals("PROTECTION_VERIFY", forced.kind());
+            assertEquals(0, calls.get());
+        } finally {
+            adapter.shutdownClockOffsetRefreshExecutor();
+            server.stop(0);
+        }
+    }
+
 }

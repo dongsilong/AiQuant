@@ -13,12 +13,19 @@ import java.util.Map;
 @Mapper
 public interface ProtectionTargetMapper {
 
+    Long countNonPristineCycleTargets(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("side") String side);
+
+    Long countBusyFirstProfitFallbackTargets(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("side") String side, @Param("retainedHardStopId") Long retainedHardStopId);
+
     int insertTarget(@Param("key") String key, @Param("credentialId") Long credentialId, @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                      @Param("side") String side, @Param("type") String type);
 
     int acquireLease(@Param("key") String key, @Param("owner") String owner);
 
-    List<Integer> confirmedSteps(@Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey, @Param("side") String side);
+    List<Integer> confirmedSteps(@Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey,
+                                 @Param("side") String side, @Param("type") String type);
 
     int renewLease(@Param("key") String key, @Param("owner") String owner);
 

@@ -60,6 +60,51 @@ class PushFunctionTest {
     }
 
     @Test
+    @DisplayName("旧 WebSocket 关闭或 EOF 不误删同 token 的新会话")
+    @SuppressWarnings("unchecked")
+    void oldWebSocketCallbacksCannotEvictReplacement() throws Exception {
+        var scheduler = mock(ScheduledExecutorService.class);
+        var properties = new MessageProperties();
+        var manager = new org.dromara.common.push.core.WebSocketSessionManager(scheduler, properties);
+        var handler = new org.dromara.common.push.handler.PlusWebSocketHandler(manager, properties);
+        var oldSocket = mock(org.springframework.web.socket.WebSocketSession.class);
+        var newSocket = mock(org.springframework.web.socket.WebSocketSession.class);
+        var user = mock(org.dromara.system.api.model.LoginUser.class);
+        long id = 999_998L;
+        String token = "websocket-replacement-test";
+        when(user.getUserId()).thenReturn(id);
+        var attributes = Map.<String,Object>of(
+            org.dromara.common.push.constant.MessageConstants.LOGIN_USER_KEY, user,
+            org.dromara.common.push.constant.MessageConstants.LOGIN_TOKEN_KEY, token);
+        when(oldSocket.getAttributes()).thenReturn(attributes);
+        when(newSocket.getAttributes()).thenReturn(attributes);
+        when(oldSocket.getId()).thenReturn("old");
+        when(newSocket.getId()).thenReturn("replacement");
+        when(oldSocket.isOpen()).thenReturn(true);
+        when(newSocket.isOpen()).thenReturn(true);
+        org.mockito.Mockito.doAnswer(call -> {
+            handler.afterConnectionClosed(oldSocket, org.springframework.web.socket.CloseStatus.NORMAL);
+            return null;
+        }).when(oldSocket).close(org.springframework.web.socket.CloseStatus.NORMAL);
+        var sessions = (Map<Long, Map<String, org.springframework.web.socket.WebSocketSession>>)
+            ReflectionTestUtils.getField(org.dromara.common.push.core.WebSocketSessionManager.class, "USER_TOKEN_SESSIONS");
+        try {
+            handler.afterConnectionEstablished(oldSocket);
+            handler.afterConnectionEstablished(newSocket);
+            handler.handleTransportError(oldSocket, new java.nio.channels.ClosedChannelException());
+            handler.afterConnectionClosed(oldSocket, org.springframework.web.socket.CloseStatus.NORMAL);
+            assertEquals("replacement", sessions.get(id).get(token).getId());
+            org.mockito.Mockito.verify(newSocket, org.mockito.Mockito.never()).close(org.mockito.ArgumentMatchers.any());
+
+            handler.handleTransportError(newSocket, new java.io.IOException("actual transport error"));
+            assertFalse(sessions.containsKey(id));
+            org.mockito.Mockito.verify(newSocket).close(org.springframework.web.socket.CloseStatus.SERVER_ERROR);
+        } finally {
+            sessions.remove(id);
+        }
+    }
+
+    @Test
     @DisplayName("旧 SSE 回调不移除重连后的新连接")
     @SuppressWarnings("unchecked")
     void shouldKeepReplacementEmitterWhenOldConnectionCompletes() {

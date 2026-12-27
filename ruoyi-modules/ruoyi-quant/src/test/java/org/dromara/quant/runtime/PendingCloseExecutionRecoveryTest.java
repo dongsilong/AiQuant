@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.recovery.StrategyPendingExecutionProofEvaluator;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,7 @@ class PendingCloseExecutionRecoveryTest {
         LocalDateTime openedAt = LocalDateTime.of(2026, 11, 9, 2, 46, 0);
         Instant expected = openedAt.minusSeconds(60).atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
 
-        assertEquals(expected, StrategyRuntimeService.resolveCloseProofStartTime(
+        assertEquals(expected, StrategyPendingExecutionProofEvaluator.resolveCloseProofStartTime(
             openedAt, 1794163595403L, LocalDateTime.of(2026, 11, 8, 18, 46, 36)));
     }
 
@@ -32,14 +33,14 @@ class PendingCloseExecutionRecoveryTest {
         long pendingEpoch = Instant.parse("2026-11-08T18:44:00Z").toEpochMilli();
 
         assertEquals(Instant.ofEpochMilli(pendingEpoch),
-            StrategyRuntimeService.resolveCloseProofStartTime(openedAt, pendingEpoch, null));
+            StrategyPendingExecutionProofEvaluator.resolveCloseProofStartTime(openedAt, pendingEpoch, null));
     }
 
     @Test
     void fallsBackToPendingEpochWhenPositionOpenTimeIsMissing() {
         Instant expected = Instant.ofEpochMilli(1794163595403L);
 
-        assertEquals(expected, StrategyRuntimeService.resolveCloseProofStartTime(null, 1794163595403L, null));
+        assertEquals(expected, StrategyPendingExecutionProofEvaluator.resolveCloseProofStartTime(null, 1794163595403L, null));
     }
 
     @Test
@@ -47,7 +48,7 @@ class PendingCloseExecutionRecoveryTest {
         LocalDateTime executionCreatedAt = LocalDateTime.of(2026, 11, 8, 18, 46, 36);
 
         assertEquals(executionCreatedAt.toInstant(ZoneOffset.UTC),
-            StrategyRuntimeService.resolveCloseProofStartTime(null, null, executionCreatedAt));
+            StrategyPendingExecutionProofEvaluator.resolveCloseProofStartTime(null, null, executionCreatedAt));
     }
 
     @Test
@@ -56,8 +57,8 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(2L, "BUY", "0.4", "BOTH", FROM.plusSeconds(2)),
             tradeAt(3L, "BUY", "0.6", "BOTH", FROM.plusSeconds(3)));
 
-        assertTrue(StrategyRuntimeService.closedPendingCloseProven(
-            "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), trades, FROM, TO));
+        assertTrue(StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
+            "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), trades, FROM, TO).proven());
     }
 
     @Test
@@ -65,8 +66,8 @@ class PendingCloseExecutionRecoveryTest {
         var trades = List.of(tradeAt(1L, "BUY", "1.0", "BOTH", FROM.plusSeconds(1)),
             tradeAt(2L, "SELL", "1.0", "BOTH", FROM.plusSeconds(2)));
 
-        assertTrue(StrategyRuntimeService.closedPendingCloseProven(
-            "JCTUSDT", "LONG", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), trades, FROM, TO));
+        assertTrue(StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
+            "JCTUSDT", "LONG", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), trades, FROM, TO).proven());
     }
 
     @Test
@@ -81,8 +82,8 @@ class PendingCloseExecutionRecoveryTest {
         var duplicate = List.of(trade(1L, "BUY", "0.5", "BOTH"), trade(1L, "BUY", "0.5", "BOTH"));
         assertFalse(proven(duplicate, "SHORT", "1.0"));
         var missingSide = List.of(trade(2L, "BUY", "1.0", null));
-        assertFalse(StrategyRuntimeService.closedPendingCloseProven(
-            "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(true), missingSide, FROM, TO));
+        assertFalse(StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
+            "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(true), missingSide, FROM, TO).proven());
     }
 
     @Test
@@ -93,7 +94,7 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(3L, "SELL", "0.2", "BOTH", FROM.plusSeconds(3)),
             tradeAt(4L, "BUY", "0.7", "BOTH", FROM.plusSeconds(4)));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), mixed, FROM, TO);
 
         assertTrue(proof.proven());
@@ -109,7 +110,7 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(2L, "BUY", "0.5", "BOTH", FROM.plusSeconds(2)),
             tradeAt(3L, "SELL", "0.2", "BOTH", FROM.plusSeconds(3)));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), mixed, FROM, TO);
 
         assertFalse(proof.proven());
@@ -124,7 +125,7 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(2L, "BUY", "1.1", "BOTH", FROM.plusSeconds(2)),
             tradeAt(3L, "SELL", "0.1", "BOTH", FROM.plusSeconds(3)));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(false), mixed, FROM, TO);
 
         assertFalse(proof.proven());
@@ -138,7 +139,7 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(2L, "SELL", "4.0", "LONG", FROM.plusSeconds(2)),
             tradeAt(3L, "BUY", "1.0", "SHORT", FROM.plusSeconds(3)));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", new BigDecimal("1.0"), new ExchangeGateway.PositionMode(true), mixed, FROM, TO);
 
         assertTrue(proof.proven());
@@ -146,9 +147,9 @@ class PendingCloseExecutionRecoveryTest {
 
     @Test
     void distinguishesEmptyAndNullTradeHistory() {
-        var empty = StrategyRuntimeService.evaluatePendingCloseProof(
+        var empty = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", BigDecimal.ONE, new ExchangeGateway.PositionMode(false), List.of(), FROM, TO);
-        var missing = StrategyRuntimeService.evaluatePendingCloseProof(
+        var missing = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", BigDecimal.ONE, new ExchangeGateway.PositionMode(false), null, FROM, TO);
 
         assertEquals("TRADE_HISTORY_EMPTY", empty.reason());
@@ -161,7 +162,7 @@ class PendingCloseExecutionRecoveryTest {
             tradeAt(1L, "SELL", "0.5", "BOTH", FROM.plusSeconds(1)),
             tradeAt(2L, "BUY", "0.5", "BOTH", FROM.plusSeconds(2)));
 
-        var proof = StrategyRuntimeService.evaluatePendingCloseProof(
+        var proof = StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
             "JCTUSDT", "SHORT", BigDecimal.ONE, new ExchangeGateway.PositionMode(false), trades, FROM, TO);
 
         assertFalse(proof.proven());
@@ -180,8 +181,8 @@ class PendingCloseExecutionRecoveryTest {
     }
 
     private static boolean proven(List<ExchangeGateway.TradeSnapshot> trades, String direction, String quantity) {
-        return StrategyRuntimeService.closedPendingCloseProven(
-            "JCTUSDT", direction, new BigDecimal(quantity), new ExchangeGateway.PositionMode(false), trades, FROM, TO);
+        return StrategyPendingExecutionProofEvaluator.evaluatePendingCloseProof(
+            "JCTUSDT", direction, new BigDecimal(quantity), new ExchangeGateway.PositionMode(false), trades, FROM, TO).proven();
     }
 
     private static ExchangeGateway.TradeSnapshot trade(Long id, String side, String quantity, String positionSide) {

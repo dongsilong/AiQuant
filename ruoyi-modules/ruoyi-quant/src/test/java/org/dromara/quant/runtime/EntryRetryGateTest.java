@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.runtime.coordination.EntryRetryGate;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 

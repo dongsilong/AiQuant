@@ -88,6 +88,40 @@ class TradeDecisionLogTest {
     }
 
     @Test
+    void ordinaryCapacityPreservedAndEmergencyHeadroomKeepsCriticalFactsInFifoOrder() throws Exception {
+        var written = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var completed = new CountDownLatch(11);
+        try (TradeDecisionWriter writer = new TradeDecisionWriter(10, batch -> {
+            for (var event : batch) { written.add(event.eventKey()); completed.countDown(); }
+        }, count -> {})) {
+            for (int i = 0; i < 10; i++) assertTrue(writer.offer(DecisionLogEvent.builder().eventKey("eval-"+i).recordType("EVALUATION").build()));
+            assertFalse(writer.offer(DecisionLogEvent.builder().eventKey("overflow").recordType("EVALUATION").build()));
+            assertTrue(writer.offer(DecisionLogEvent.builder().eventKey("fill").recordType("FILL").build()));
+            assertFalse(writer.offer(DecisionLogEvent.builder().eventKey("critical-overflow").recordType("EXECUTION").build()));
+            assertEquals(2, writer.dropped());
+            assertEquals(1, writer.droppedCritical());
+            writer.start();
+            assertTrue(completed.await(2, TimeUnit.SECONDS));
+            var expected = new java.util.ArrayList<String>();
+            for (int i = 0; i < 10; i++) expected.add("eval-"+i);
+            expected.add("fill");
+            assertEquals(expected,written);
+            // All evaluation permits were returned by the drain; subsequent ordinary events still enter.
+            for (int i = 0; i < 10; i++) assertTrue(writer.offer(DecisionLogEvent.builder().eventKey("next-"+i).recordType("EVALUATION").build()));
+        }
+    }
+
+    @Test
+    void criticalFillFlushesWithoutWaitingForArtificialHalfSecondBatch() throws Exception {
+        var written = new CountDownLatch(1);
+        try (TradeDecisionWriter writer = new TradeDecisionWriter(10, batch -> written.countDown(), count -> {})) {
+            writer.start();
+            assertTrue(writer.offer(DecisionLogEvent.builder().eventKey("fill").recordType("FILL").build()));
+            assertTrue(written.await(400, TimeUnit.MILLISECONDS), "FILL must not wait for ordinary 500ms batch deadline");
+        }
+    }
+
+    @Test
     void databaseFailureNeverEscapesProducerAndShutdownCountsLoss() throws Exception {
         CountDownLatch failed = new CountDownLatch(1);
         CountDownLatch alarm = new CountDownLatch(1);

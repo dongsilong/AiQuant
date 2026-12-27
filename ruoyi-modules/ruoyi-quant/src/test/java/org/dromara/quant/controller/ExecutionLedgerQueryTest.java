@@ -31,6 +31,7 @@ class ExecutionLedgerQueryTest {
         var executions = mock(QuantExecutionRecordMapper.class);
         ReflectionTestUtils.setField(controller, "credentialMapper", credentials);
         ReflectionTestUtils.setField(controller, "executionMapper", executions);
+        ReflectionTestUtils.setField(controller, "quantProperties", new org.dromara.quant.config.QuantProperties());
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantExecutionRecord.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantCredential.class);
         var account = new QuantCredential();
@@ -48,7 +49,7 @@ class ExecutionLedgerQueryTest {
         try (var login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(1L);
             login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
-            var before = LocalDateTime.now().minusHours(24);
+            var before = LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(24);
             var result = controller.execution(new PageQuery(), 1L, null, null, null, null, null);
             var filters = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
             verify(executions).selectPage(any(), filters.capture());
@@ -64,7 +65,7 @@ class ExecutionLedgerQueryTest {
             verify(executions).selectPage(any(), filters.capture());
             filters.getValue().getSqlSegment();
             params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) filters.getValue()).getParamNameValuePairs().values();
-            assertTrue(params.containsAll(List.of("RECOVERED", "BTCUSDT", "FILLED", from, to)));
+            assertTrue(params.containsAll(List.of("RECOVERED", "BTCUSDT", "FILLED", from.minusHours(8), to.minusHours(8))));
             assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> controller.execution(new PageQuery(), 1L, null, null, null, to, from));
             assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> controller.execution(new PageQuery(), 2L, null, null, null, from, to));
         }

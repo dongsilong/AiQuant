@@ -12,6 +12,19 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Configuration
 public class QuantNotificationExecutorConfig {
 
+    @Bean(name = "quantMailExecutor")
+    public ThreadPoolTaskExecutor quantMailExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(16);
+        executor.setThreadNamePrefix("quant-mail-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
+        return executor;
+    }
+
     @Bean(name = "quantNotificationExecutor")
     public ThreadPoolTaskExecutor quantNotificationExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

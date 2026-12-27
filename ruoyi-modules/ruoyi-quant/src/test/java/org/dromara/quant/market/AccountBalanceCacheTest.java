@@ -88,11 +88,15 @@ class AccountBalanceCacheTest {
         assertTrue(started.await(1, TimeUnit.SECONDS));
         assertSame(future, cache.refresh(1L));
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
+        long responseReleasedAt = System.nanoTime();
         release.countDown();
         future.get(2, TimeUnit.SECONDS);
-        var snapshot = cache.requireSnapshot(1L);
+        var view = cache.requireSnapshotView(1L);
+        var snapshot = view.snapshot();
         assertEquals(new BigDecimal("100"), snapshot.availableBalance());
         assertEquals(Set.of("filled-before-query"), snapshot.coveredExecutions());
+        assertTrue(view.snapshotAtNanos() >= responseReleasedAt);
+        assertTrue(snapshot.expiresAtNanos() > view.snapshotAtNanos());
         for (int i = 0; i < 20; i++) {
             assertSame(snapshot, cache.requireSnapshot(1L));
         }
@@ -103,8 +107,10 @@ class AccountBalanceCacheTest {
     void accountUpdateDuringQueryCannotPublishOldBalance() throws Exception {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
+        var requestEnteredAt = new java.util.concurrent.atomic.AtomicLong();
         when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
         when(gateway.queryAccountFresh(credential)).thenAnswer(call -> {
+            requestEnteredAt.set(System.nanoTime());
             started.countDown();
             assertTrue(release.await(2, TimeUnit.SECONDS));
             return account();
@@ -116,7 +122,11 @@ class AccountBalanceCacheTest {
         cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
         release.countDown();
         future.get(2, TimeUnit.SECONDS);
-        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
+        var accounts = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(cache, "accounts");
+        long retryAt = (Long) org.springframework.test.util.ReflectionTestUtils.getField(accounts.get(1L), "retryAt");
+        assertTrue(retryAt <= requestEnteredAt.get() + TimeUnit.MILLISECONDS.toNanos(1001),
+            "并发事件作废的响应不能在完成时重新开始限频窗口");
+        assertThrows(AccountBalanceCache.SnapshotUnavailableException.class, () -> cache.requireSnapshot(1L));
     }
 
     @Test
@@ -158,6 +168,33 @@ class AccountBalanceCacheTest {
     }
 
     @Test
+    void accountSnapshotExposesExchangeEquitySeparatelyFromAvailableBalance() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(account());
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var snapshot = cache.requireSnapshot(1L);
+        assertEquals(new BigDecimal("100"), snapshot.availableBalance());
+        assertEquals(new BigDecimal("200"), snapshot.equityBalance());
+    }
+
+    @Test
+    void missingExchangeEquityIsNotReplacedWithWalletBalance() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(
+            new ExchangeGateway.AccountSnapshot(new BigDecimal("200"), new BigDecimal("100"), null, BigDecimal.ZERO));
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var snapshot = cache.requireSnapshot(1L);
+        assertEquals(new BigDecimal("100"), snapshot.availableBalance());
+        assertNull(snapshot.equityBalance());
+    }
+
+    @Test
     void missingAvailableBalanceIsNeverReplacedWithWalletBalance() throws Exception {
         when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
         when(gateway.queryAccountFresh(credential)).thenReturn(new ExchangeGateway.AccountSnapshot(BigDecimal.TEN, null, BigDecimal.TEN, BigDecimal.ZERO));
@@ -166,4 +203,23 @@ class AccountBalanceCacheTest {
         cache.refresh(1L).get(2, TimeUnit.SECONDS);
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
     }
+
+    @Test
+    void snapshotViewReadsBalanceAndVersionMetadataTogether() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(account());
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var view = cache.requireSnapshotView(1L);
+        assertSame(cache.requireSnapshot(1L), view.snapshot());
+        assertTrue(view.snapshotAtNanos() > 0);
+        assertEquals(0, view.revision());
+        assertEquals(0, view.generation());
+
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshotView(1L));
+    }
+
 }

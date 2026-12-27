@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.QuantityNormalizer;
 import org.junit.jupiter.api.Tag;

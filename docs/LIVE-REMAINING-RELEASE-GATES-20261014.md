@@ -40,14 +40,27 @@ certification that real-funds trading can be turned on safely.
 | Operator incident recovery | Authenticated exact-fact remediation with immutable audit trail and independent approval, including `DISPATCHING` left by process crash. The existing read-only unresolved queue is diagnostic only and deliberately does not auto-release. |
 | End-to-end production verification | Staging multi-node chaos, market/user WebSocket snapshot/replay tests, recovery/kill-switch drills, credential rotation, observability alert thresholds, rollout and rollback validation and live-protection handover rehearsal. |
 
-## LIVE default: operator-directed, but NOT execution approval
+## LIVE / RUNTIME / PAPER defaults: fail-closed
 
-As expressly requested, `QuantProperties.live.enabled` and the dev/prod
-`QUANT_LIVE_ENABLED` default are now `true`. The production strategy
-supervisor is still independently `QUANT_RUNTIME_ENABLED:false`. This default
-does not bypass LIVE database schema checks, per-account authorization, order
-idempotency/dispatch guard, or strategy-level gates. On any unapproved
-deployment **set `QUANT_LIVE_ENABLED=false` explicitly**.
+LIVE trading, strategy runtime scheduling and the legacy PAPER ledger are
+all disabled by default. The Java property defaults and production profile
+defaults are `false`; the production profile may be explicitly overridden
+only by deployment environment variables:
+
+- `QUANT_LIVE_ENABLED=true` explicitly enables the LIVE feature gate. This
+  is not, by itself, production trade approval.
+- `QUANT_RUNTIME_ENABLED=true` explicitly enables strategy runtime
+  scheduling. Keep it `false` until all P0 execution gates and deployment
+  approvals pass.
+- `QUANT_PAPER_ENABLED=true` explicitly enables the legacy PAPER path and
+  must remain `false` in production.
+
+An unset variable, an empty deployment configuration, or a missing override
+must never enable any of these capabilities. LIVE authorization, account
+permissions, order idempotency/dispatch guards and strategy-level gates
+remain independent requirements. Disabling the strategy runtime must not
+disable independent position protection, exchange reconciliation or recovery
+needed to manage existing exposure.
 
 No claim of real-funds production acceptance is made without the external
 evidence above. Repository CI does not access real Binance credentials or a

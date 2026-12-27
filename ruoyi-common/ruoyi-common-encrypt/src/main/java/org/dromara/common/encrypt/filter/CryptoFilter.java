@@ -42,7 +42,6 @@ public class CryptoFilter implements Filter {
         this.properties = properties;
         this.requestMappingHandlerMapping = requestMappingHandlerMapping;
         this.handlerExceptionResolver = handlerExceptionResolver;
-        EncryptUtils.validateRsaPublicKey(properties.getPublicKey());
         EncryptUtils.validateRsaPrivateKey(properties.getPrivateKey());
     }
 
@@ -61,7 +60,18 @@ public class CryptoFilter implements Filter {
         HttpServletResponse servletResponse = (HttpServletResponse) response;
         // 获取加密注解
         ApiEncrypt apiEncrypt = this.getApiEncryptAnnotation(servletRequest);
-        boolean responseFlag = apiEncrypt != null && apiEncrypt.response();
+        boolean responseFlag = properties.isResponseEnabled() && apiEncrypt != null && apiEncrypt.response();
+        String responsePublicKey = servletRequest.getHeader("encrypt-public-key");
+        if (responseFlag) {
+            try {
+                EncryptUtils.validateRsaPublicKey(responsePublicKey);
+            } catch (IllegalArgumentException e) {
+                handlerExceptionResolver.resolveException(
+                    servletRequest, servletResponse, null,
+                    new ServiceException("响应加密公钥无效", HttpStatus.FORBIDDEN));
+                return;
+            }
+        }
         ServletRequest requestWrapper = null;
         ServletResponse responseWrapper = null;
         EncryptResponseBodyWrapper responseBodyWrapper = null;
@@ -97,7 +107,7 @@ public class CryptoFilter implements Filter {
         if (responseFlag) {
             // 对原始内容加密
             String encryptContent = responseBodyWrapper.getEncryptContent(
-                servletResponse, properties.getPublicKey(), properties.getHeaderFlag());
+                servletResponse, responsePublicKey, properties.getHeaderFlag());
             // 对加密后的内容写出
             servletResponse.getWriter().write(encryptContent);
         }

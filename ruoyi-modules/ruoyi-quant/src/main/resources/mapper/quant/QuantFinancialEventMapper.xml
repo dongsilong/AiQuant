@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.quant.finance.mapper.QuantFinancialEventMapper">
+    <update id="backfillStrategyAttributionFromExactTrades"><![CDATA[
+UPDATE quant_financial_event e
+        JOIN quant_trade t
+          ON t.credential_id = e.credential_id
+         AND t.symbol = e.symbol
+         AND t.exchange_trade_id = e.exchange_trade_id
+        SET e.strategy_id = COALESCE(e.strategy_id, t.strategy_id),
+            e.strategy_instance_id = COALESCE(e.strategy_instance_id, t.strategy_instance_id)
+        WHERE e.credential_id = #{credentialId}
+          AND e.exchange_trade_id IS NOT NULL
+          AND ((e.strategy_id IS NULL AND t.strategy_id IS NOT NULL)
+            OR (e.strategy_instance_id IS NULL AND t.strategy_instance_id IS NOT NULL))
+          AND (e.strategy_id IS NULL OR e.strategy_id = t.strategy_id)
+          AND (e.strategy_instance_id IS NULL OR e.strategy_instance_id = t.strategy_instance_id)
+]]></update>
+</mapper>

@@ -11,6 +11,7 @@ import org.dromara.common.encrypt.enums.AlgorithmType;
 import org.dromara.common.encrypt.enums.EncodeType;
 import org.dromara.common.encrypt.filter.DecryptRequestBodyWrapper;
 import org.dromara.common.encrypt.filter.EncryptResponseBodyWrapper;
+import org.dromara.common.encrypt.properties.ApiDecryptProperties;
 import org.dromara.common.encrypt.properties.EncryptorProperties;
 import org.dromara.common.encrypt.utils.EncryptUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -24,12 +25,19 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("common-encrypt 基础设施单元测试")
 class EncryptInfrastructureTest {
+
+    @Test
+    @DisplayName("默认关闭需要浏览器私钥的响应加密")
+    void responseEncryptionIsDisabledByDefault() {
+        assertFalse(new ApiDecryptProperties().isResponseEnabled());
+    }
 
     /**
      * 验证集合和 Map 中的加密字段会被处理，且字段快照能够恢复持久化前的原始值。

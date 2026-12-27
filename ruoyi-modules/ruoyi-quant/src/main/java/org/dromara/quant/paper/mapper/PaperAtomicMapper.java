@@ -25,8 +25,6 @@ public interface PaperAtomicMapper {
     int settleClose(@Param("accountId") Long accountId, @Param("realized") BigDecimal realized, @Param("releasedMargin") BigDecimal releasedMargin,
                     @Param("oldPnl") BigDecimal oldPnl);
 
-    int updateUnrealized(@Param("credentialId") Long credentialId, @Param("total") BigDecimal total);
-
     int adjustUnrealized(@Param("credentialId") Long credentialId, @Param("pnl") BigDecimal pnl, @Param("oldPnl") BigDecimal oldPnl);
 
     Long lockExecution(@Param("credentialId") Long credentialId, @Param("key") String key);

@@ -1,5 +1,7 @@
 package org.dromara.quant.exchange.binance;
 
+import com.binance.connector.client.derivatives_trading_usds_futures.rest.model.SymbolConfigurationResponseInner;
+import org.dromara.quant.exchange.ExchangeAccountPort;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -7,12 +9,27 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class BinanceSymbolSettingsContractTest {
     @Test
     void readsExactLeverageAndMarginEvenForZeroQuantityRiskRows() {
         var actual = BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("BTCUSDT", true, "10")));
+        assertEquals("BTCUSDT", actual.symbol());
+        assertEquals("ISOLATED", actual.marginMode());
+        assertEquals(10, actual.leverage());
+    }
+
+    @Test
+    void officialSdkSymbolConfigurationDtoProvidesMarginTypeAndLeverage() {
+        var row = new SymbolConfigurationResponseInner()
+            .symbol("BTCUSDT")
+            .marginType("ISOLATED")
+            .leverage(10L);
+
+        var actual = BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(row));
+
         assertEquals("BTCUSDT", actual.symbol());
         assertEquals("ISOLATED", actual.marginMode());
         assertEquals(10, actual.leverage());
@@ -30,7 +47,9 @@ class BinanceSymbolSettingsContractTest {
 
     @Test
     void emptyWrongSymbolOrUnreadableFactsAlwaysFailClosed() {
-        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of()));
+        var empty = assertThrows(ExchangeAccountPort.SymbolTradingSettingsException.class,
+            () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of()));
+        assertTrue(empty.getMessage().contains("Binance 未返回有效交易对配置"));
         assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("ETHUSDT", true, "10"))));
         assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("BTCUSDT", null, "10"))));
         assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("BTCUSDT", true, "invalid"))));

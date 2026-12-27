@@ -17,32 +17,59 @@ public interface TradeCycleMapper {
 
     List<Map<String, Object>> selectPendingScopes(@Param("limit") int limit);
 
+    List<Map<String, Object>> selectScopesWithInactiveGenerations(@Param("limit") int limit);
+
+    int deleteInactiveCycleFillsBatch(@Param("credentialId") Long credentialId,
+                                      @Param("symbol") String symbol, @Param("limit") int limit);
+
+    int deleteInactiveCyclesBatch(@Param("credentialId") Long credentialId,
+                                  @Param("symbol") String symbol, @Param("limit") int limit);
+
     Map<String, Object> lockScope(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
-    long countSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+    int claimProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("buildToken") String buildToken, @Param("leaseSeconds") int leaseSeconds);
 
-    List<TradeCycleSourceFill> selectSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+    int renewProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("generation") long generation, @Param("dirtyVersion") long dirtyVersion,
+                             @Param("buildToken") String buildToken, @Param("leaseSeconds") int leaseSeconds);
 
-    int deleteCycleFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+    int completeGenerationProjection(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                     @Param("generation") long generation, @Param("dirtyVersion") long dirtyVersion,
+                                     @Param("buildToken") String buildToken, @Param("incompleteCount") int incompleteCount,
+                                     @Param("inferredCount") int inferredCount);
 
-    int deleteCycles(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+    int releaseProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                              @Param("generation") long generation, @Param("buildToken") String buildToken,
+                              @Param("reason") String reason);
 
-    int insertCycle(TradeCycleRecord cycle);
+    Long selectFirstInconsistentOrderFillId(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
-    int insertCycleFill(TradeCycleFillRecord fill);
+    List<TradeCycleSourceFill> selectSourceFillsPage(@Param("credentialId") Long credentialId,
+                                                     @Param("symbol") String symbol,
+                                                     @Param("lastTradeTime") LocalDateTime lastTradeTime,
+                                                     @Param("lastExchangeTradeId") Long lastExchangeTradeId,
+                                                     @Param("lastId") Long lastId,
+                                                     @Param("limit") int limit);
 
-    int completeProjection(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
-                           @Param("version") long version, @Param("incompleteCount") int incompleteCount,
-                           @Param("inferredCount") int inferredCount);
+    int upsertGenerationCyclesBatch(@Param("cycles") List<TradeCycleRecord> cycles,
+                                    @Param("generation") long generation);
 
-    int markFailed(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("reason") String reason);
+    int upsertGenerationCycleFillsBatch(@Param("fills") List<TradeCycleFillRecord> fills,
+                                        @Param("generation") long generation);
 
     long countCycles(@Param("ids") List<Long> ids, @Param("symbol") String symbol,
-                     @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+                     @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
+                     @Param("openingStrategy") String openingStrategy);
 
     List<Map<String, Object>> selectCycles(@Param("ids") List<Long> ids, @Param("symbol") String symbol,
                                            @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
-                                           @Param("offset") long offset, @Param("pageSize") int pageSize);
+                                           @Param("sortField") String sortField, @Param("sortOrder") String sortOrder,
+                                           @Param("offset") long offset, @Param("pageSize") int pageSize,
+                                           @Param("openingStrategy") String openingStrategy);
+
+    List<Map<String, Object>> selectOpeningStrategyNames(@Param("cycleIds") List<Long> cycleIds,
+                                                           @Param("ids") List<Long> credentialIds);
 
     int countIncompleteScopes(@Param("ids") List<Long> ids, @Param("symbol") String symbol);
 

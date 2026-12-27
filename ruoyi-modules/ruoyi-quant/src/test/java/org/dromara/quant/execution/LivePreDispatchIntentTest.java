@@ -8,6 +8,7 @@ import org.springframework.transaction.TransactionStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -80,8 +81,56 @@ class LivePreDispatchIntentTest {
         assertTrue(sql.contains("s.position_cycle_key"));
         assertTrue(sql.contains("s.pending_idempotency_key"));
         assertTrue(sql.contains("quant_strategy_instance"));
+        assertTrue(sql.contains("i.strategy_id=?"));
         assertTrue(sql.contains("quant_strategy_symbol"));
         assertTrue(sql.contains("quant_symbol"));
+    }
+
+    @Test
+    void testnetDispatchPersistsTicketAndLogicalIntentWithoutClaimingLiveGuard() {
+        when(mapper.insertTicket(1L, "BTCUSDT", "testnet-close", "CLOSE", "cid-close", 3L, 7L)).thenReturn(1);
+        when(mapper.insertPreDispatchIntent(1L, "BTCUSDT", "testnet-close", "cid-close", 2L, 3L,
+            "CLOSE", "LONG", "SELL", 7L)).thenReturn(1);
+        var dispatcher = new TestnetOrderDispatcher(mapper, manager);
+
+        var ticket = dispatcher.beginStrategy(1L, "BTCUSDT", "testnet-close", "CLOSE", "cid-close",
+            2L, 3L, 7L, null, "BOTH", "SELL");
+
+        assertEquals("testnet-close", ticket.key());
+        verify(mapper).insertTicket(1L, "BTCUSDT", "testnet-close", "CLOSE", "cid-close", 3L, 7L);
+        verify(mapper).insertPreDispatchIntent(1L, "BTCUSDT", "testnet-close", "cid-close", 2L, 3L,
+            "CLOSE", "LONG", "SELL", 7L);
+        verify(mapper, never()).ensureGuard(anyLong(), anyString());
+        verify(mapper, never()).claim(anyLong(), anyString(), anyString());
+        verify(manager).commit(status);
+    }
+
+    @Test
+    void testnetDispatchRejectsContradictoryPositionDirectionBeforeDatabaseAccess() {
+        var dispatcher = new TestnetOrderDispatcher(mapper, manager);
+
+        assertThrows(IllegalArgumentException.class, () -> dispatcher.beginStrategy(1L, "BTCUSDT", "bad-side",
+            "OPEN", "cid-bad", 2L, 3L, 7L, null, "LONG", "SELL"));
+
+        verifyNoInteractions(mapper);
+        verify(manager, never()).getTransaction(any());
+    }
+
+    @Test
+    void testnetTicketTransitionsUseTheSameDurableStatusContract() {
+        var dispatcher = new TestnetOrderDispatcher(mapper, manager);
+        var ticket = new LiveOrderDispatcher.Ticket(1L, "BTCUSDT", "testnet-status");
+        when(mapper.acknowledge(1L, "testnet-status", 99L)).thenReturn(1);
+        when(mapper.notSent(1L, "testnet-status")).thenReturn(1);
+        when(mapper.unknown(1L, "testnet-status")).thenReturn(1);
+
+        dispatcher.acknowledged(ticket, 99L);
+        dispatcher.notSent(ticket);
+        dispatcher.unknown(ticket);
+
+        verify(mapper).acknowledge(1L, "testnet-status", 99L);
+        verify(mapper).notSent(1L, "testnet-status");
+        verify(mapper).unknown(1L, "testnet-status");
     }
 
     @Test

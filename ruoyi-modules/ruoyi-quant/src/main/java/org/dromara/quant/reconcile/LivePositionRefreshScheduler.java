@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 public class LivePositionRefreshScheduler {
     private final QuantCredentialMapper credentials;
     private final TradingReconciliationService reconciliation;
+    private final LiveUserStreamLeaseService leaseService;
 
     /**
      * 定期触发活动 LIVE 账户的持仓事实刷新。
@@ -32,12 +33,16 @@ public class LivePositionRefreshScheduler {
                 continue;
             }
             try {
+                if (!leaseService.ownsCurrentLease(credential.getId())) {
+                    log.debug("当前节点未持有 LIVE 用户数据流租约，跳过持仓心跳 credentialId={}", credential.getId());
+                    continue;
+                }
                 reconciliation.refreshPositionsOnly(credential);
             } catch (TradingReconciliationService.SnapshotSupersededException ex) {
                 // 新事件已使旧 REST 结果失效；事件刷新器和下一轮心跳会重新取证，不放宽新鲜度门禁。
                 log.debug("LIVE 持仓心跳快照已被更新事实取代，等待重新核实 credentialId={}", credential.getId());
             } catch (RuntimeException ex) {
-                log.warn("LIVE position heartbeat failed credentialId={}, new entries remain subject to snapshot TTL", credential.getId(), ex);
+                log.warn("LIVE 持仓心跳刷新失败 credentialId={}，新开仓仍受快照 TTL 限制", credential.getId(), ex);
             }
         }
     }

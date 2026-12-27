@@ -52,6 +52,10 @@ public class QuantFinancialEvent {
      */
     private Long exchangeTransactionId;
     /**
+     * Binance Income 响应提供的原始成交 ID；仅在交易所明确提供时保存。
+     */
+    private Long exchangeTradeId;
+    /**
      * 财务事件幂等键：非零 tranId 使用类型+ID，零 tranId 使用不可变事实指纹。
      */
     private String eventIdentityKey;

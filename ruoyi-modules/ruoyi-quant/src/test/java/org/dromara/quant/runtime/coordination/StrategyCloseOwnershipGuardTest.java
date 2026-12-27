@@ -29,34 +29,47 @@ class StrategyCloseOwnershipGuardTest {
 
     @Test
     void validPendingStrategyExitMayReduceOnlyItsOwnedQuantity() {
-        when(mapper.pendingOwnedExit(13L, 11L, 12L, "BTCUSDT")).thenReturn(ownedExit());
+        when(mapper.pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", null, null)).thenReturn(ownedExit());
         guard.requireOwnedClose(11L, 12L, 13L, "btcusdt", "SELL", new BigDecimal("1.25"), "exit-1");
-        verify(mapper).pendingOwnedExit(13L, 11L, 12L, "BTCUSDT");
+        verify(mapper).pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", null, null);
     }
 
     @Test
     void quantityAboveAllocatedShareFailsClosed() {
-        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString())).thenReturn(ownedExit());
+        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(), nullable(Long.class), nullable(String.class))).thenReturn(ownedExit());
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SELL", new BigDecimal("1.2501"), "exit-1"));
     }
 
     @Test
     void unknownOrForeignStrategyStateCannotCloseAccountPosition() {
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 999L, "BTCUSDT", "SELL", BigDecimal.ONE, "exit-1"));
-        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString())).thenReturn(ownedExit());
+        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(), nullable(Long.class), nullable(String.class))).thenReturn(ownedExit());
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "BUY", BigDecimal.ONE, "exit-1"));
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SELL", BigDecimal.ONE, "unrelated-exit"));
+    }
+
+    @Test
+    void hedgeCloseRequiresExactLegPositionAndCycle() {
+        when(mapper.pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", 701L, "cycle-long"))
+            .thenReturn(ownedExit());
+
+        guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", 701L, "cycle-long",
+            "SELL", BigDecimal.ONE, "exit-1");
+
+        verify(mapper).pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", 701L, "cycle-long");
+        assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L,
+            "BTCUSDT", 702L, "cycle-short", "SELL", BigDecimal.ONE, "exit-1"));
     }
 
     @Test
     void unsafeRecoveryAndUnconfirmedStateCannotClose() {
         var unsafe = ownedExit();
         unsafe.put("unsafe_recovery", 1);
-        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString())).thenReturn(unsafe);
+        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(), nullable(Long.class), nullable(String.class))).thenReturn(unsafe);
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SELL", BigDecimal.ONE, "exit-1"));
         var noPending = ownedExit();
         noPending.put("status", "OPEN");
-        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString())).thenReturn(noPending);
+        when(mapper.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(), nullable(Long.class), nullable(String.class))).thenReturn(noPending);
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SELL", BigDecimal.ONE, "exit-1"));
     }
 }

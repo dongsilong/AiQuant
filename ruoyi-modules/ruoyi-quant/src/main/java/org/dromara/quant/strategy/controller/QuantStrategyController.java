@@ -26,6 +26,14 @@ public class QuantStrategyController {
      */
     private final QuantStrategyService service;
 
+    public record ConflictPreviewRequest(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {}
+
+    @SaCheckPermission(value = {"quant:strategy:add", "quant:strategy:edit"}, mode = SaMode.OR)
+    @PostMapping("/binding-conflicts")
+    public R<List<String>> previewConflicts(@RequestBody ConflictPreviewRequest request) {
+        return R.ok(service.previewConflicts(request.strategyId(), request.credentialIds(), request.symbolIds()));
+    }
+
     /**
      * 查询列表数据。
      */
@@ -88,6 +96,24 @@ public class QuantStrategyController {
     @PostMapping("/{id}/stop")
     public R<Boolean> stop(@PathVariable Long id) {
         return R.ok(service.stop(id));
+    }
+
+    /**
+     * 启动单个策略实例。
+     */
+    @SaCheckPermission("quant:strategy:edit")
+    @PostMapping("/{strategyId}/instances/{instanceId}/start")
+    public R<Boolean> startInstance(@PathVariable Long strategyId, @PathVariable Long instanceId) {
+        return R.ok(service.startInstance(strategyId, instanceId));
+    }
+
+    /**
+     * 停止单个策略实例。
+     */
+    @SaCheckPermission("quant:strategy:edit")
+    @PostMapping("/{strategyId}/instances/{instanceId}/stop")
+    public R<Boolean> stopInstance(@PathVariable Long strategyId, @PathVariable Long instanceId) {
+        return R.ok(service.stopInstance(strategyId, instanceId));
     }
 
     /**

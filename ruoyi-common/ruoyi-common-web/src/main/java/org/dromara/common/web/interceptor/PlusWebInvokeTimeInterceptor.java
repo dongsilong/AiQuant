@@ -48,7 +48,10 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         String url = request.getMethod() + " " + request.getRequestURI();
         // 打印请求参数
-        if (isJsonRequest(request)) {
+        // Credential creation/update must not log a request body, even malformed JSON or unexpected field names.
+        if (isCredentialMutation(request)) {
+            log.info("[PLUS]开始请求 => URL[{}],凭证参数已隐藏", url);
+        } else if (isJsonRequest(request)) {
             String jsonParam = "";
             if (request instanceof RepeatedlyRequestWrapper) {
                 jsonParam = IoUtil.read(request.getReader());
@@ -82,6 +85,16 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
      * @param jsonParam 原始 JSON 字符串
      * @return 清洗后的参数日志
      */
+    private boolean isCredentialMutation(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        String context = request.getContextPath();
+        if (StringUtils.isNotBlank(context) && path.startsWith(context)) {
+            path = path.substring(context.length());
+        }
+        return ("POST".equals(request.getMethod()) || "PUT".equals(request.getMethod()))
+            && ("/quant/credential".equals(path) || path.startsWith("/quant/credential/"));
+    }
+
     private String sanitizeJsonParam(String jsonParam) {
         try {
             JsonMapper jsonMapper = JsonUtils.getJsonMapper();
@@ -89,8 +102,9 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
             JsonUtils.removeFields(rootNode, SystemConstants.EXCLUDE_PROPERTIES);
             return rootNode.toString();
         } catch (Exception e) {
-            log.debug("[PLUS]请求参数 JSON 解析失败，跳过结构化脱敏: {}", e.getMessage());
-            return jsonParam;
+            // Parser messages can contain excerpts of the original body; never emit them.
+            log.debug("[PLUS]请求参数 JSON 解析失败，已隐藏原始参数");
+            return "[参数无法安全脱敏，已隐藏]";
         }
     }
 

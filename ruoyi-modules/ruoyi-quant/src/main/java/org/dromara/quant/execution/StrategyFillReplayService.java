@@ -41,7 +41,14 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Replay must be bounded and paged");
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
-        if (sorted.stream().anyMatch(t -> t == null || t.time() == null || t.tradeId() == null || t.tradeId() <= 0 || !symbol.equalsIgnoreCase(t.symbol()) || t.orderId() == null || t.commissionAsset() == null || !t.commissionAsset().matches("[A-Z0-9]{2,20}"))) {
+        if (sorted.stream().anyMatch(t -> t == null || t.time() == null || t.tradeId() == null || t.tradeId() <= 0
+            || !symbol.equalsIgnoreCase(t.symbol()) || t.orderId() == null
+            || t.side() == null || !(t.side().equalsIgnoreCase("BUY") || t.side().equalsIgnoreCase("SELL"))
+            || t.quantity() == null || t.quantity().signum() <= 0
+            || t.price() == null || t.price().signum() <= 0
+            || t.commission() == null || t.commission().signum() < 0
+            || t.realizedPnl() == null
+            || t.commissionAsset() == null || !t.commissionAsset().matches("[A-Z0-9]{2,20}"))) {
             throw new IllegalStateException("Invalid Binance fill in replay window");
         }
         Set<Long> tradeIds = new HashSet<>();
@@ -65,8 +72,15 @@ public class StrategyFillReplayService {
                 .eq(QuantOrder::getExchangeOrderId, trade.orderId()));
             if (order == null || order.getClientOrderId() == null
                 || !order.getClientOrderId().equals(origin.get("client_order_id"))
+                || !Objects.equals(order.getCredentialId(), credentialId)
+                || !Objects.equals(order.getSymbol(), normalizedSymbol)
+                || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
                 || !Objects.equals(order.getStrategyId(), origin.get("strategy_id"))
-                || !Objects.equals(order.getStrategyInstanceId(), origin.get("strategy_instance_id"))) {
+                || !Objects.equals(order.getStrategyInstanceId(), origin.get("strategy_instance_id"))
+                || order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
+                || order.getPositionSide() == null
+                || !order.getPositionSide().equals(origin.get("position_side"))
+                || !trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))) {
                 return quarantined(trade.tradeId());
             }
             final StrategyPositionAccounting.PositionSide side;
@@ -75,6 +89,12 @@ public class StrategyFillReplayService {
                 side = StrategyPositionAccounting.PositionSide.valueOf((String) origin.get("position_side"));
                 role = StrategyPositionAccounting.Role.valueOf((String) origin.get("fill_role"));
             } catch (IllegalArgumentException invalidOrigin) {
+                return quarantined(trade.tradeId());
+            }
+            if (trade.positionSide() == null
+                || !side.name().equalsIgnoreCase(trade.positionSide())
+                || role == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(order.getReduceOnly())
+                || role == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(order.getReduceOnly())) {
                 return quarantined(trade.tradeId());
             }
             verified.add(new VerifiedFill(order, trade, side, role));

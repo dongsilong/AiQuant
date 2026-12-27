@@ -40,6 +40,11 @@ public final class QuantJsonMapper {
      * @param params 参数 Map
      * @return JSON 字符串
      */
+    public static Map<String, Object> readMapOrThrow(String json) {
+        try { return readMap(json); }
+        catch (Exception ex) { throw new IllegalArgumentException("Invalid frozen strategy parameters", ex); }
+    }
+
     public static String writeMap(Map<String, Object> params) throws Exception {
         return MAPPER.writeValueAsString(params == null ? Collections.emptyMap() : params);
     }

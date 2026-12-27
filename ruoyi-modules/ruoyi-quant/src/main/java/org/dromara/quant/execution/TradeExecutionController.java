@@ -20,6 +20,7 @@ public class TradeExecutionController {
      * 应用服务。
      */
     private final TradeExecutionApplicationService applicationService;
+    private final StrategyManualCloseApplicationService strategyManualCloseApplicationService;
 
     /**
      * 执行减仓或全平流程。
@@ -28,6 +29,17 @@ public class TradeExecutionController {
     @PostMapping("/close")
     public R<ExecutionResult> close(@Valid @RequestBody ClosePositionRequest request) {
         return R.ok(applicationService.closeByUser(request));
+    }
+
+    /**
+     * 为指定策略实例创建持久化人工平仓命令。
+     * RESERVED 仅表示请求已持久化，实际派发和成交由 ActiveRuntime 负责。
+     */
+    @SaCheckPermission("quant:position:close")
+    @PostMapping("/strategy/close")
+    public R<StrategyManualCloseReservationResult> closeStrategy(
+        @Valid @RequestBody StrategyManualCloseRequest request) {
+        return R.ok(strategyManualCloseApplicationService.reserve(request));
     }
 
     /**

@@ -95,9 +95,13 @@ LIVE global permission is now enabled by default. For active strategy execution 
 
 ### Runtime switches
 
-- `QUANT_LIVE_ENABLED` defaults to `true` as explicitly requested. Set it to `false` on every node until the target database and exchange acceptance gates are satisfied.
-- `QUANT_RUNTIME_ENABLED` defaults to `true` in the development profile and `false` in the production profile. Production strategy execution therefore remains independently disabled until an operator explicitly enables it.
+- Set `QUANT_LIVE_ENABLED=false` on every node to block new LIVE entries. Explicit position reduction still requires account authorization, exchange position and quantity checks, and a dispatch slot.
+- Use the binding's trading-pair switch to pause entries for that pair while strategy runtime management continues. `QUANT_RUNTIME_ENABLED=false` stops ordinary and plugin runtimes, including the local price-based exit fallback. Its default is `true` in development and `false` in production.
 - `QUANT_BINANCE_WEBSOCKET_TRANSPORT` selects `BINANCE_SDK` or `RAW_OKHTTP`; `QUANT_BINANCE_SDK_BACKLOG_LIMIT` controls the SDK backlog disconnect threshold. Threshold-based disconnect is not a hard memory cap.
+
+### Dispatch slot diagnostics
+
+Set `logging.level.org.dromara.quant.execution.LiveOrderDispatcher=DEBUG` during a bounded observation window to record the requested operation, the occupying operation and status, and the slot age when a dispatch is rejected. Compare blocked `CLOSE`, `PROTECT_CREATE`, and `PROTECT_CANCEL` attempts with verified recovery. Slot age measures elapsed time since acquisition and does not authorize releasing an unknown result.
 
 ### Secret injection
 

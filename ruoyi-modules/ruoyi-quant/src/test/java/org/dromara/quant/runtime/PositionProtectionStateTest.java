@@ -1,6 +1,7 @@
 package org.dromara.quant.runtime;
 
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.protection.PositionProtectionState;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -30,6 +31,16 @@ class PositionProtectionStateTest {
         assertEquals(20, s.getFrozenLeverage());
         assertEquals(new BigDecimal("100"), s.getHighestPriceSinceEntry());
         assertEquals(BigDecimal.ZERO, s.getFirstTakeProfitExecutedQty());
+    }
+
+    @Test
+    void zeroFirstProfitTargetHasNoExecutableRemainingQuantity() {
+        var state = new QuantStrategyPositionState();
+        PositionProtectionState.startCycle(state, 10, null, BigDecimal.TEN);
+        state.setFirstTakeProfitTargetQty(BigDecimal.ZERO);
+
+        assertEquals(BigDecimal.ZERO, PositionProtectionState.remainingFirstProfit(state));
+        assertFalse(state.getFirstTakeProfitTriggered());
     }
 
     @Test

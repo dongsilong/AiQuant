@@ -29,6 +29,7 @@ public class AccountBalanceCache {
     private static void invalidate(Account account) {
         account.snapshot = null;
         account.revision++;
+        account.generation++;
     }
 
     /**
@@ -63,16 +64,41 @@ public class AccountBalanceCache {
      * 返回仍可信的余额快照；缺失、过期或流不健康时拒绝使用。
      */
     public AccountBalanceSnapshot requireSnapshot(Long id) {
+        return requireSnapshotView(id).snapshot();
+    }
+
+    /**
+     * 在账户锁内同时读取余额快照及其版本元数据，避免数据与版本分开读取。
+     */
+    public SnapshotView requireSnapshotView(Long id) {
         Account account = accounts.get(id);
-        if (account != null) {
-            synchronized (account) {
-                if (account.connected && account.healthy.getAsBoolean() && account.snapshot != null && account.snapshot.fresh()) {
-                    return account.snapshot;
-                }
+        if (account == null) {
+            throw new SnapshotUnavailableException("账户余额缓存未初始化，等待账户私有数据流建立");
+        }
+        synchronized (account) {
+            boolean healthy = account.healthy.getAsBoolean();
+            if (account.connected && healthy && account.snapshot != null && account.snapshot.fresh()) {
+                return new SnapshotView(account.snapshot, account.revision, account.generation, account.snapshotAt);
             }
             refresh(id);
+            String reason = !account.connected ? "账户私有数据流未连接"
+                : !healthy ? "账户私有数据流不健康"
+                : account.snapshot == null ? "账户余额快照缺失"
+                : "账户余额快照已过期";
+            throw new SnapshotUnavailableException(reason + "，等待后台校准及新的行情");
         }
-        throw new OpenCapacityService.CapacityBlockedException("账户可用余额未就绪、过期或断线，等待后台校准及新的行情");
+    }
+
+    public static final class SnapshotUnavailableException extends OpenCapacityService.CapacityBlockedException {
+        public SnapshotUnavailableException(String reason) {
+            super(reason);
+        }
+    }
+
+    /**
+     * snapshotAtNanos 是快照在本机完成接收并发布时的单调时钟时间，不代表交易所统一采样序列。
+     */
+    public record SnapshotView(AccountBalanceSnapshot snapshot, long revision, long generation, long snapshotAtNanos) {
     }
 
     /**
@@ -132,16 +158,21 @@ public class AccountBalanceCache {
                     if (balance == null || balance.availableBalance() == null || balance.availableBalance().signum() < 0) {
                         throw new IllegalStateException("可用余额响应无效");
                     }
+                    boolean accepted;
                     synchronized (account) {
-                        if (accounts.get(id) == account && account.connected && account.healthy.getAsBoolean() && revision == account.revision && System.nanoTime() - started < MAX_AGE) {
-                            account.snapshot = new AccountBalanceSnapshot(id, balance.availableBalance(), covered, started + MAX_AGE);
-                            account.snapshotAt = started;
+                        accepted = accounts.get(id) == account && account.connected && account.healthy.getAsBoolean()
+                            && revision == account.revision && System.nanoTime() - started < MAX_AGE;
+                        if (accepted) {
+                            long snapshotAt = System.nanoTime();
+                            account.snapshot = new AccountBalanceSnapshot(id, balance.availableBalance(), balance.marginBalance(), covered, snapshotAt + MAX_AGE);
+                            account.snapshotAt = snapshotAt;
                         }
                         account.failures = 0;
-                        account.retryAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1000 + Math.floorMod(id, 1000));
+                        // 按请求开始时间限频，已被流事件作废的慢响应结束后无需再等一轮冷却。
+                        account.retryAt = started + TimeUnit.MILLISECONDS.toNanos(1000 + Math.floorMod(id, 1000));
                     }
                     log.debug("账户余额后台校准 credentialId={} elapsedMillis={} snapshotAccepted={}", id, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
-                        revision == account.revision);
+                        accepted);
                 } catch (Exception ex) {
                     synchronized (account) {
                         if (!(ex instanceof org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException) || account.snapshot == null || !account.snapshot.fresh()) {
@@ -186,6 +217,7 @@ public class AccountBalanceCache {
         private final BooleanSupplier healthy;
         private boolean connected = true;
         private volatile long revision;
+        private long generation;
         private int failures;
         private long retryAt;
         private long snapshotAt;

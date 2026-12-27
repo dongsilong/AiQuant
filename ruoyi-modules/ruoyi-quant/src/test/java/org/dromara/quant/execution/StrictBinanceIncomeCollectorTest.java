@@ -28,9 +28,9 @@ class StrictBinanceIncomeCollectorTest {
 
     @Test
     void splitsSaturatedIncomePagesAndSortsDistinctFinancialFacts() {
-        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range.from().equals(start) && range.to().equals(end)), anyLong()))
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range != null && range.from().equals(start) && range.to().equals(end)), anyLong()))
             .thenReturn(java.util.Collections.nCopies(1000, income(1)));
-        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> !range.from().equals(start) || !range.to().equals(end)), anyLong()))
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range != null && (!range.from().equals(start) || !range.to().equals(end))), anyLong()))
             .thenAnswer(call -> {
                 ExchangeGateway.TimeRange range = call.getArgument(3);
                 return List.of(income(3), income(1)).stream()
@@ -116,6 +116,33 @@ class StrictBinanceIncomeCollectorTest {
         assertEquals(2, result.size());
         assertEquals(List.of(new BigDecimal("-5.00"), new BigDecimal("-7.00")),
             result.stream().map(ExchangeGateway.IncomeSnapshot::amount).toList());
+    }
+
+    @Test
+    void prefersDuplicateIncomeFactThatCarriesTheExactTradeId() {
+        var withoutLink = income(56);
+        var withLink = new ExchangeGateway.IncomeSnapshot(withoutLink.symbol(), withoutLink.incomeType(), withoutLink.amount(),
+            withoutLink.asset(), withoutLink.transactionId(), withoutLink.info(), withoutLink.time(), 12345L);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong()))
+            .thenReturn(List.of(withoutLink, withLink));
+
+        var result = collector.collect(credential, new ExchangeGateway.TimeRange(start, end));
+
+        assertEquals(1, result.size());
+        assertEquals(12345L, result.getFirst().tradeId());
+    }
+
+    @Test
+    void rejectsConflictingDirectTradeIdsForTheSameIncomeTransaction() {
+        var first = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION", new BigDecimal("-0.02"),
+            "USDT", 57L, "commission", start.plusSeconds(1), 12345L);
+        var conflicting = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION", new BigDecimal("-0.02"),
+            "USDT", 57L, "commission", start.plusSeconds(1), 12346L);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong()))
+            .thenReturn(List.of(first, conflicting));
+
+        assertThrows(IllegalStateException.class,
+            () -> collector.collect(credential, new ExchangeGateway.TimeRange(start, end)));
     }
 
     @Test

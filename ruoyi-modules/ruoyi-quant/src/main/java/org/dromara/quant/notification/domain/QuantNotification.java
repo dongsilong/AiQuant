@@ -1,6 +1,8 @@
 package org.dromara.quant.notification.domain;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -31,6 +33,10 @@ public class QuantNotification {
      */
     private String recipient;
     /**
+     * 同一业务事件在通知渠道和接收方维度的幂等键。
+     */
+    private String eventKey;
+    /**
      * 通知主题。
      */
     private String subject;
@@ -49,6 +55,7 @@ public class QuantNotification {
     /**
      * 下一次允许重试的时间。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime nextRetryAt;
     /**
      * 创建时间。
@@ -57,10 +64,12 @@ public class QuantNotification {
     /**
      * 当前发送任务持有者。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerToken;
     /**
      * 当前发送任务租约截止时间。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime leaseUntil;
     /**
      * 实际发送时间。
@@ -69,5 +78,6 @@ public class QuantNotification {
     /**
      * 最近一次发送错误。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String lastError;
 }

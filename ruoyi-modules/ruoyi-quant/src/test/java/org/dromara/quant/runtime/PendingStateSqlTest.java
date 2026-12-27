@@ -28,6 +28,7 @@ class PendingStateSqlTest {
         for (String field : new String[]{"pending_action", "pending_idempotency_key", "pending_client_order_id", "pending_order_id", "pending_order_time"}) {
             assertTrue(bound.getSql().contains(field + "="), bound.getSql());
         }
-        assertFalse(bound.getSql().contains("entry_atr="), "Do not change null handling for unrelated fields");
+        assertTrue(bound.getSql().contains("entry_atr="), "New position cycles must be able to clear the old ATR snapshot");
+        assertFalse(bound.getSql().contains("entry_price="), "Do not change null handling for unrelated fields");
     }
 }

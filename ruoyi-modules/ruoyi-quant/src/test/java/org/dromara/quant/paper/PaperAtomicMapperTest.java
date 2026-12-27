@@ -24,6 +24,7 @@ class PaperAtomicMapperTest {
     void balanceReservationIsAtomicAndFailsClosedWhenFundsRunOut() throws Exception {
         var dataSource = new DriverManagerDataSource("jdbc:h2:mem:paper_mapper_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.LiveOrderDispatcherTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_paper_account (
               id BIGINT PRIMARY KEY,
@@ -44,6 +45,7 @@ class PaperAtomicMapperTest {
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(dataSource);
         bean.setConfiguration(config);
+        bean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/PaperAtomicMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(PaperAtomicMapper.class);
         var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 

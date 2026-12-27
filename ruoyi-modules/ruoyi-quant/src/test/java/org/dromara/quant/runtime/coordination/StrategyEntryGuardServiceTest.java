@@ -1,5 +1,7 @@
 package org.dromara.quant.runtime.coordination;
 
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
@@ -11,22 +13,37 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
-class StrategyEntryGuardServiceTest {
+public class StrategyEntryGuardServiceTest {
+    public static Timestamp utcTimestamp() {
+        return Timestamp.from(Instant.now());
+    }
+
     private TestDatabase database() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR '" + getClass().getName() + ".utcTimestamp'");
         jdbc.execute("CREATE TABLE quant_strategy_entry_guard (id BIGINT AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, instance_id " +
             "BIGINT NOT NULL, kline_open_time TIMESTAMP NOT NULL, order_id BIGINT, guard_type VARCHAR(16) NOT NULL DEFAULT 'ENTRY', created_at TIMESTAMP NOT NULL, UNIQUE(credential_id,symbol,kline_open_time))");
         // Each mapper call uses a managed SqlSession; no SqlSession is shared between virtual threads.
         var configuration = new Configuration(new Environment("guard-test", new JdbcTransactionFactory(), source));
-        configuration.addMapper(StrategyEntryGuardMapper.class);
+        String mapperXml = "mapper/quant/StrategyEntryGuardMapper.xml";
+        try (var stream = Resources.getResourceAsStream(mapperXml)) {
+            new XMLMapperBuilder(stream, configuration, mapperXml, configuration.getSqlFragments()).parse();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration));
         return new TestDatabase(jdbc, session.getMapper(StrategyEntryGuardMapper.class));
     }
@@ -104,6 +121,35 @@ class StrategyEntryGuardServiceTest {
         assertFalse(new StrategyEntryGuardService(db.mapper()).tryClaim(2L, 10L, "BTCUSDT", candle.plusSeconds(60)));
         assertTrue(new StrategyEntryGuardService(db.mapper()).tryClaim(2L, 10L, "BTCUSDT", candle.plusSeconds(120)));
         assertEquals(2, db.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_entry_guard WHERE guard_type='CLOSE'", Integer.class));
+    }
+
+    @Test
+    void releaseFailedOpenEntryUsesTheExactStrategyOpenKey() {
+        var mapper = org.mockito.Mockito.mock(StrategyEntryGuardMapper.class);
+        var guard = new StrategyEntryGuardService(mapper);
+        Instant candle = Instant.parse("2026-10-12T00:15:00.123Z");
+
+        guard.releaseFailedOpenEntry(1L, 10L, "btcusdt", "OPEN",
+            "STRATEGY:1:OPEN:" + candle.toEpochMilli());
+
+        org.mockito.Mockito.verify(mapper).release(1L, 10L, "BTCUSDT",
+            LocalDateTime.ofInstant(candle, ZoneOffset.UTC));
+        org.mockito.Mockito.verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void releaseFailedOpenEntryRequiresMatchingOpenActionAndInstanceIdentity() {
+        var mapper = org.mockito.Mockito.mock(StrategyEntryGuardMapper.class);
+        var guard = new StrategyEntryGuardService(mapper);
+        String validKey = "STRATEGY:1:OPEN:1791764100000";
+
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "CLOSE", validKey);
+        guard.releaseFailedOpenEntry(2L, 10L, "BTCUSDT", "OPEN", validKey);
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:CLOSE:1791764100000");
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:OPEN:not-a-time");
+        guard.releaseFailedOpenEntry(1L, 10L, "BTCUSDT", "OPEN", "STRATEGY:1:OPEN");
+
+        org.mockito.Mockito.verifyNoInteractions(mapper);
     }
 
     private record TestDatabase(JdbcTemplate jdbc, StrategyEntryGuardMapper mapper) {

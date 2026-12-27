@@ -10,6 +10,9 @@ public interface ExchangeMarketPort {
     /**
      * 获取交易所时间相对本机时间的偏移；非 Binance 网关默认无偏移。
      */
+    /** Read only a currently usable offset; never refresh or schedule a REST request for optional telemetry. */
+    default Long cachedExchangeTimeOffsetMillis(String runMode) { return null; }
+
     default long exchangeTimeOffsetMillis(String runMode) {
         return 0L;
     }
@@ -27,6 +30,13 @@ public interface ExchangeMarketPort {
      */
     default ExchangeGateway.SymbolRule queryTradingRule(ExchangeGateway.Credential credential, String symbol) {
         return null;
+    }
+
+    /**
+     * 获取保护单专用交易规则；网关可将缓存未命中的读取提升到保护校验优先级。
+     */
+    default ExchangeGateway.SymbolRule queryTradingRuleForProtection(ExchangeGateway.Credential credential, String symbol) {
+        return queryTradingRule(credential, symbol);
     }
 
     List<ExchangeGateway.Kline> queryKlines(String symbol, String interval, int limit);
@@ -73,6 +83,11 @@ public interface ExchangeMarketPort {
     default ExchangeGateway.PriceSnapshot queryLastTradePrice(String runMode, String symbol) {
         ExchangeGateway.PriceSnapshot snapshot = queryPrice(runMode, symbol);
         return snapshot == null ? null : new ExchangeGateway.PriceSnapshot(snapshot.symbol(), snapshot.lastTradePrice(), null, snapshot.observedAt());
+    }
+
+    /** Read a timestamped MARK price only; do not substitute a trade price. */
+    default ExchangeGateway.PriceSnapshot queryMarkPriceForProtection(String runMode, String symbol) {
+        return null;
     }
 
     default ExchangeGateway.MarketStreamSession subscribeMarket(String runMode, String symbol, String interval, Consumer<ExchangeGateway.MarketEvent> listener) {
@@ -157,6 +172,12 @@ public interface ExchangeMarketPort {
     /**
      * 交易环境明确拒绝该标的；重建连接不能修复，应等待标的或环境配置变更。
      */
+    class UnsupportedTradingSymbolException extends IllegalArgumentException {
+        public UnsupportedTradingSymbolException(String runMode, String symbol) {
+            super("交易环境中不存在有效交易规则: mode=" + runMode + ", symbol=" + symbol);
+        }
+    }
+
     class UnsupportedMarketSymbolException extends IllegalStateException {
         public UnsupportedMarketSymbolException(String runMode, String symbol) {
             super("交易环境不支持该行情交易对: mode=" + runMode + ", symbol=" + symbol);

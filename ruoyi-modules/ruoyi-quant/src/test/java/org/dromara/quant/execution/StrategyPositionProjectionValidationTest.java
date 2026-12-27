@@ -59,6 +59,27 @@ class StrategyPositionProjectionValidationTest {
     }
 
     @Test
+    void rejectsMissingRequestedPositionSideWithoutDatabaseAccess() {
+        assertThrows(IllegalStateException.class, () -> service.project(5L, order(), fill(), null, Role.OPEN));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void rejectsTradeWithMismatchedOrMissingExchangePositionSide() {
+        var o = order();
+        var wrongSide = new ExchangeGateway.TradeSnapshot("BTCUSDT", 11L, 9L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z"),
+            "USDT", "SHORT");
+        var missingSide = new ExchangeGateway.TradeSnapshot("BTCUSDT", 11L, 9L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z"),
+            "USDT", null);
+
+        assertThrows(IllegalStateException.class, () -> service.project(5L, o, wrongSide, PositionSide.LONG, Role.OPEN));
+        assertThrows(IllegalStateException.class, () -> service.project(5L, o, missingSide, PositionSide.LONG, Role.OPEN));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void rejectsForeignTradeAndMissingHedgeSide() {
         var o = order();
         o.setExchangeOrderId(999L);

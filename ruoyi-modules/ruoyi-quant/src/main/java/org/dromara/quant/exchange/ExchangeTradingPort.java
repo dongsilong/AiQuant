@@ -10,13 +10,60 @@ public interface ExchangeTradingPort {
 
     ExchangeGateway.OrderSnapshot queryOrder(ExchangeGateway.Credential credential, String symbol, Long orderId, String clientOrderId);
 
+    /** Exact, newly filled strategy order verification on the protection-critical path. */
+    default ExchangeGateway.OrderSnapshot queryOrderForProtection(ExchangeGateway.Credential credential, String symbol, Long orderId, String clientOrderId) {
+        return queryOrder(credential, symbol, orderId, clientOrderId);
+    }
+
     List<ExchangeGateway.OrderSnapshot> queryOrderHistory(ExchangeGateway.Credential credential, String symbol, ExchangeGateway.TimeRange range, Long limit);
+
+    /**
+     * 完整历史订单核验；无法证明分页覆盖完整时必须抛出异常。
+     */
+    default List<ExchangeGateway.OrderSnapshot> queryOrderHistoryComplete(ExchangeGateway.Credential credential, String symbol, ExchangeGateway.TimeRange range, Long limit) {
+        throw new UnsupportedOperationException("交易所网关未实现完整历史订单核验");
+    }
 
     List<ExchangeGateway.TradeSnapshot> queryTrades(ExchangeGateway.Credential credential, String symbol, ExchangeGateway.TimeRange range);
 
     List<ExchangeGateway.TradeSnapshot> queryTradesByOrder(ExchangeGateway.Credential credential, String symbol, Long orderId, ExchangeGateway.TimeRange range, Long limit);
 
+    /** Same exact trade query and completeness rules, prioritized only for a recent strategy entry. */
+    default List<ExchangeGateway.TradeSnapshot> queryTradesByOrderForProtection(ExchangeGateway.Credential credential, String symbol, Long orderId,
+                                                                                 ExchangeGateway.TimeRange range, Long limit) {
+        return queryTradesByOrder(credential, symbol, orderId, range, limit);
+    }
+
+    /**
+     * 按订单查询并证明成交历史窗口完整；无法证明完整时必须抛出异常。
+     */
+    default List<ExchangeGateway.TradeSnapshot> queryTradesByOrderComplete(ExchangeGateway.Credential credential, String symbol, Long orderId,
+                                                                            ExchangeGateway.TimeRange range) {
+        throw new UnsupportedOperationException("交易所网关未实现指定订单的完整成交核验");
+    }
+
     ExchangeGateway.OrderResult placeOrder(ExchangeGateway.OrderRequest request);
+
+    /** A process-local signal fence. Implementations must evaluate it before their first order HTTP send. */
+    default ExchangeGateway.OrderResult placeGuardedOrder(ExchangeGateway.OrderRequest request,
+                                                          java.util.function.BooleanSupplier dispatchApproval) {
+        requireDispatchApproval(dispatchApproval);
+        return placeOrder(request);
+    }
+
+    static void requireDispatchApproval(java.util.function.BooleanSupplier approval) {
+        if (approval == null) return;
+        boolean allowed;
+        try {
+            allowed = approval.getAsBoolean();
+        } catch (RuntimeException ex) {
+            var failure = new OrderNotSentException("开仓信号派发前无法核验，订单未发送");
+            failure.addSuppressed(ex);
+            throw failure;
+        }
+        if (!allowed) throw new OrderNotSentException("开仓信号在派发前已失效，订单未发送");
+    }
+
 
     /**
      * 撤销交易所普通订单。
@@ -51,11 +98,22 @@ public interface ExchangeTradingPort {
     class ExchangeRequestException extends IllegalStateException {
         private final Integer httpStatus;
         private final Integer code;
+        private final String exceptionType;
+        private final String rootCauseType;
 
         public ExchangeRequestException(String stage, Integer httpStatus, Integer code, String message) {
-            super("stage=" + stage + " httpStatus=" + httpStatus + " binanceCode=" + code + " msg=" + sanitize(message));
+            this(stage, httpStatus, code, message, null, null);
+        }
+
+        public ExchangeRequestException(String stage, Integer httpStatus, Integer code, String message, String exceptionType, String rootCauseType) {
+            super("stage=" + stage + " httpStatus=" + httpStatus + " binanceCode=" + code
+                + (exceptionType == null ? "" : " sdkException=" + safeType(exceptionType))
+                + (rootCauseType == null ? "" : " rootCause=" + safeType(rootCauseType))
+                + " msg=" + sanitize(message));
             this.httpStatus = httpStatus;
             this.code = code;
+            this.exceptionType = exceptionType;
+            this.rootCauseType = rootCauseType;
         }
 
         public Integer httpStatus() {
@@ -64,6 +122,19 @@ public interface ExchangeTradingPort {
 
         public Integer code() {
             return code;
+        }
+
+        public String exceptionType() {
+            return exceptionType;
+        }
+
+        public String rootCauseType() {
+            return rootCauseType;
+        }
+
+        private static String safeType(String value) {
+            String safe = value.replaceAll("[^A-Za-z0-9_.$]", "");
+            return safe.substring(0, Math.min(safe.length(), 128));
         }
 
         private static String sanitize(String message) {

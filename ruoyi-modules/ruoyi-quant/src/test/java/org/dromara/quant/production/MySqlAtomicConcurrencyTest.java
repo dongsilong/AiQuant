@@ -50,10 +50,14 @@ class MySqlAtomicConcurrencyTest {
 
     private static SqlSessionTemplate session(DriverManagerDataSource source, Class<?>... mappers) throws Exception {
         var cfg = new Configuration();
+        var resources = new java.util.ArrayList<org.springframework.core.io.Resource>();
+        var resolver = new org.springframework.core.io.support.PathMatchingResourcePatternResolver();
         for (var mapper : mappers) {
             cfg.addMapper(mapper);
+            resources.addAll(java.util.List.of(resolver.getResources("classpath*:mapper/quant/**/" + mapper.getSimpleName() + ".xml")));
         }
         var factory = new SqlSessionFactoryBean();
+        factory.setMapperLocations(resources.toArray(org.springframework.core.io.Resource[]::new));
         factory.setDataSource(source);
         factory.setConfiguration(cfg);
         return new SqlSessionTemplate(java.util.Objects.requireNonNull(factory.getObject()));
@@ -69,12 +73,19 @@ class MySqlAtomicConcurrencyTest {
         var db = new JdbcTemplate(source);
         db.execute("DROP TABLE IF EXISTS quant_strategy_runtime_lease");
         db.execute("DROP TABLE IF EXISTS quant_strategy_entry_guard");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_instance");
+        db.execute("DROP TABLE IF EXISTS quant_credential");
+        db.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY, del_flag INT, credential_runtime_version BIGINT)");
+        db.execute("INSERT INTO quant_credential VALUES (1,0,1)");
+        db.execute("CREATE TABLE quant_strategy_instance (id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, status VARCHAR(16))");
+        db.execute("INSERT INTO quant_strategy_instance VALUES (10,1,1,'RUNNING'),(20,1,2,'RUNNING')");
         db.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
                 instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
                 owner_token VARCHAR(128) NOT NULL, lease_until DATETIME NOT NULL,
                 create_time DATETIME, update_time DATETIME,
-                UNIQUE KEY uk_lease (credential_id, symbol)
+                lease_type VARCHAR(16) NOT NULL, scope_strategy_id BIGINT NOT NULL,
+                UNIQUE KEY uk_lease (credential_id, symbol, lease_type, scope_strategy_id)
             ) ENGINE=InnoDB
             """);
         // Exercise the actual additive upgrade shape against the legacy table,
@@ -88,7 +99,7 @@ class MySqlAtomicConcurrencyTest {
             CREATE TABLE quant_strategy_entry_guard (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL,
                 symbol VARCHAR(32) NOT NULL, instance_id BIGINT NOT NULL,
-                kline_open_time DATETIME NOT NULL, order_id BIGINT, created_at DATETIME NOT NULL,
+                kline_open_time DATETIME NOT NULL, order_id BIGINT, guard_type VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL,
                 UNIQUE KEY uk_entry_guard (credential_id, symbol, kline_open_time)
             ) ENGINE=InnoDB
             """);
@@ -100,46 +111,46 @@ class MySqlAtomicConcurrencyTest {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var a = pool.submit(() -> {
                 start.await();
-                return first.acquireOrRenew(10L, 1L, "BTCUSDT");
+                return first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L);
             });
             var b = pool.submit(() -> {
                 start.await();
-                return second.acquireOrRenew(20L, 1L, "BTCUSDT");
+                return second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L);
             });
             start.countDown();
             boolean firstWon = a.get(15, TimeUnit.SECONDS);
             boolean secondWon = b.get(15, TimeUnit.SECONDS);
             assertNotEquals(firstWon, secondWon, "Exactly one owner is required");
             if (firstWon) {
-                assertEquals(1L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"));
-                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT"));
+                assertEquals(1L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L));
+                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT", 1L));
                 second.release(20L, 1L, "BTCUSDT");
-                assertFalse(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
+                assertFalse(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
                 first.release(10L, 1L, "BTCUSDT");
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Takeover must increment the persistent fencing epoch");
-                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"));
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Renewal by the same active owner must not increment epoch");
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Takeover must increment the persistent fencing epoch");
+                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L));
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Renewal by the same active owner must not increment epoch");
                 second.release(20L, 1L, "BTCUSDT");
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(3L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Reacquiring an expired/released lease increments epoch even on the same node");
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(3L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Reacquiring an expired/released lease increments epoch even on the same node");
             } else {
-                assertTrue(second.requireCurrentEpoch(20L, 1L, "BTCUSDT") >= 1);
-                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT"));
+                assertTrue(second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L) >= 1);
+                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L));
                 first.release(10L, 1L, "BTCUSDT");
-                assertFalse(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
+                assertFalse(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
                 second.release(20L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Takeover must increment the persistent fencing epoch");
-                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT"));
-                first.requireCurrentOwner(10L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Same-owner renewal must keep the epoch");
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Takeover must increment the persistent fencing epoch");
+                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT", 1L));
+                first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L);
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Same-owner renewal must keep the epoch");
                 first.release(10L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(3L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Same-owner reacquisition must increment the epoch");
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(3L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Same-owner reacquisition must increment the epoch");
             }
         }
         var entry = session.getMapper(StrategyEntryGuardMapper.class);
@@ -167,18 +178,18 @@ class MySqlAtomicConcurrencyTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         for (var name : List.of("quant_open_capacity", "quant_execution_record", "quant_strategy_position_state", "quant_strategy_instance", "quant_strategy_symbol",
-            "quant_symbol", "quant_position", "quant_risk_config", "quant_strategy", "quant_credential")) {
+            "quant_symbol", "quant_position", "quant_risk_config", "quant_strategy", "quant_credential", "quant_protection_order", "quant_order_dispatch_ticket", "quant_strategy_hedge_round")) {
             jdbc.execute("DROP TABLE IF EXISTS " + name);
         }
         jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16), id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at DATETIME," +
-            " pending_action VARCHAR(32)) ENGINE=InnoDB");
+            " pending_action VARCHAR(32), leg_key VARCHAR(8) DEFAULT 'SINGLE', position_id BIGINT, position_cycle_key VARCHAR(36), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32)) " +
             "ENGINE=InnoDB");
         jdbc.execute("""
@@ -187,13 +198,16 @@ class MySqlAtomicConcurrencyTest {
             status VARCHAR(16), created_at DATETIME, updated_at DATETIME,
             PRIMARY KEY (credential_id,idempotency_key)) ENGINE=InnoDB
             """);
+        jdbc.execute("CREATE TABLE quant_protection_order (id BIGINT, credential_id BIGINT, symbol VARCHAR(32), close_position TINYINT, status VARCHAR(20), exchange_order_id BIGINT, executed_quantity DECIMAL(20,8), position_cycle_key VARCHAR(36), client_order_id VARCHAR(128), position_id BIGINT, position_side VARCHAR(8), protection_type VARCHAR(32), order_type VARCHAR(32), working_type VARCHAR(16), quantity DECIMAL(20,8)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_order_dispatch_ticket (credential_id BIGINT, symbol VARCHAR(32), client_order_id VARCHAR(80), operation_type VARCHAR(16), idempotency_key VARCHAR(160), dispatch_status VARCHAR(32), exchange_order_id BIGINT) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_strategy_hedge_round (credential_id BIGINT,strategy_id BIGINT,instance_id BIGINT,symbol VARCHAR(32),long_idempotency_key VARCHAR(160),short_idempotency_key VARCHAR(160),long_leg_status VARCHAR(32),short_leg_status VARCHAR(32),long_position_id BIGINT,short_position_id BIGINT) ENGINE=InnoDB");
         jdbc.update("INSERT INTO quant_credential VALUES (1)");
         jdbc.update("INSERT INTO quant_risk_config VALUES (1,1)");
-        jdbc.update("INSERT INTO quant_strategy VALUES (10,1)");
+        jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,1)");
         var mapper = session(source, OpenCapacityMapper.class).getMapper(OpenCapacityMapper.class);
         var manager = new DataSourceTransactionManager(source);
-        var a = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class));
-        var b = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class));
+        var a = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class), List.of());
+        var b = new OpenCapacityService(mapper, manager, mock(RiskDecisionService.class), List.of());
         var gate = new CountDownLatch(1);
         var balance = new AccountBalanceSnapshot(1L, new BigDecimal("100"), Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -228,10 +242,13 @@ class MySqlAtomicConcurrencyTest {
         jdbc.execute("DROP TABLE IF EXISTS quant_order_dispatch_ticket");
         jdbc.execute("DROP TABLE IF EXISTS quant_live_account_settings_intent");
         jdbc.execute("DROP TABLE IF EXISTS quant_live_dispatch_guard");
+        jdbc.execute("DROP TABLE IF EXISTS quant_strategy_runtime_lease");
+        jdbc.execute("CREATE TABLE quant_strategy_runtime_lease (credential_id BIGINT,symbol VARCHAR(32),instance_id BIGINT,lease_type VARCHAR(16),scope_strategy_id BIGINT,lease_epoch BIGINT,lease_until DATETIME(6),owner_token VARCHAR(40)) ENGINE=InnoDB");
+        jdbc.update("INSERT INTO quant_strategy_runtime_lease VALUES(1,'BTCUSDT',10,'TRADE',0,4,DATE_ADD(NOW(),INTERVAL 1 HOUR),'owner')");
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at DATETIME,
+              active_dispatch_key VARCHAR(160), paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8), updated_at DATETIME,
               PRIMARY KEY (credential_id,symbol)) ENGINE=InnoDB
             """);
         jdbc.execute("""
@@ -269,7 +286,7 @@ class MySqlAtomicConcurrencyTest {
             var two = pool.submit(() -> {
                 gate.await();
                 try {
-                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", 20L, 5L);
+                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", 10L, 4L);
                 } catch (IllegalStateException blocked) {
                     return null;
                 }
@@ -281,6 +298,7 @@ class MySqlAtomicConcurrencyTest {
             var winning = ticket1 == null ? ticket2 : ticket1;
             (ticket1 == null ? second : first).unknown(winning);
             assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_order_dispatch_ticket WHERE dispatch_status='UNKNOWN'", Long.class));
+            jdbc.update("UPDATE quant_strategy_runtime_lease SET lease_epoch=6 WHERE credential_id=1 AND symbol='BTCUSDT'");
             assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "restarted", "OPEN", "cid-restart", 10L, 6L));
             assertFalse(first.recoveredFromExchange(1L, "BTCUSDT", winning.key(), "wrong-client", 990L));
             String expectedClient = ticket1 == null ? "cid-node2" : "cid-node1";
@@ -310,8 +328,9 @@ class MySqlAtomicConcurrencyTest {
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
-              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16) NOT NULL,
-              allocated_price DECIMAL(38,16) NOT NULL, allocated_fee DECIMAL(38,16) NOT NULL,
+              side VARCHAR(8) NOT NULL, position_side VARCHAR(8), fill_role VARCHAR(8), position_cycle_key VARCHAR(64),
+              allocated_qty DECIMAL(38,16) NOT NULL,
+              allocated_price DECIMAL(38,16) NOT NULL, allocated_fee DECIMAL(38,16) NOT NULL, allocated_fee_asset VARCHAR(20),
               realized_pnl DECIMAL(38,16) NOT NULL, trade_time DATETIME NOT NULL,
               created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_strategy_exchange_fill(credential_id,symbol,exchange_trade_id)
@@ -319,15 +338,22 @@ class MySqlAtomicConcurrencyTest {
             """);
         var mapper =
             session(source, org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class).getMapper(org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class);
-        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper);
+        var intents = mock(org.dromara.quant.execution.StrategyOrderIntentMapper.class);
+        var orders = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper, intents, orders);
         var order = new org.dromara.quant.order.domain.QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(500L);
         order.setStrategyId(10L);
         order.setStrategyInstanceId(20L);
+        order.setClientOrderId("client-500");
+        org.mockito.Mockito.when(orders.selectOne(org.mockito.ArgumentMatchers.any())).thenReturn(order);
+        org.mockito.Mockito.when(intents.find(1L, "BTCUSDT", 500L)).thenReturn(java.util.Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 20L, "position_side", "LONG",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-20", "exchange_side", "BUY", "client_order_id", "client-500"));
         var fill = new org.dromara.quant.exchange.ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 500L, "BUY", new BigDecimal("1.25"), new BigDecimal("100"),
-            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-14T03:00:00Z"));
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-14T03:00:00Z"), "USDT");
         allocations.allocate(fill, order, 1L);
         allocations.allocate(fill, order, 1L);
         order.setStrategyInstanceId(21L);
@@ -348,7 +374,8 @@ class MySqlAtomicConcurrencyTest {
               client_order_id VARCHAR(120), side VARCHAR(8), order_type VARCHAR(24),
               status VARCHAR(32), position_side VARCHAR(8),
               price DECIMAL(30,12), original_quantity DECIMAL(30,12),
-              executed_quantity DECIMAL(30,12), reduce_only BOOLEAN,
+              executed_quantity DECIMAL(30,12), reduce_only BOOLEAN, reduce_only_source VARCHAR(32), close_position BOOLEAN,
+              average_price DECIMAL(30,12), leverage_snapshot INT, price_tick_size_snapshot DECIMAL(30,12), exchange_created_at DATETIME,
               updated_at DATETIME
             ) ENGINE=InnoDB
             """);

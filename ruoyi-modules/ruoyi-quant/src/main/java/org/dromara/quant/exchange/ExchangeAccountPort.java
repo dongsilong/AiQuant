@@ -29,9 +29,23 @@ public interface ExchangeAccountPort {
 
     List<ExchangeGateway.PositionSnapshot> queryPositions(ExchangeGateway.Credential credential, String symbol);
 
+    /** Complete authenticated account and position facts for an already-filled opening recovery. */
+    default ExchangeGateway.AccountSnapshot queryAccountForOpeningProtection(ExchangeGateway.Credential credential) {
+        return queryAccountForPosition(credential);
+    }
+
+    default List<ExchangeGateway.PositionSnapshot> queryPositionsForOpeningProtection(ExchangeGateway.Credential credential) {
+        return queryPositions(credential, null);
+    }
+
     List<ExchangeGateway.IncomeSnapshot> queryIncomeHistory(ExchangeGateway.Credential credential, String symbol, String incomeType, ExchangeGateway.TimeRange range, Long limit);
 
     ExchangeGateway.PositionMode queryPositionMode(ExchangeGateway.Credential credential);
+
+    /** Protection placement needs the same authenticated mode fact without waiting behind UI/account requests. */
+    default ExchangeGateway.PositionMode queryPositionModeForProtection(ExchangeGateway.Credential credential) {
+        return queryPositionMode(credential);
+    }
 
     /**
      * 设置账户持仓模式。
@@ -57,6 +71,12 @@ public interface ExchangeAccountPort {
      * The base implementation fails closed until an adapter explicitly supports
      * verified results even when account position quantity is zero.
      */
+    class SymbolTradingSettingsException extends IllegalStateException {
+        public SymbolTradingSettingsException(String message) {
+            super(message);
+        }
+    }
+
     record SymbolTradingSettings(String symbol, String marginMode, int leverage) {
     }
 }

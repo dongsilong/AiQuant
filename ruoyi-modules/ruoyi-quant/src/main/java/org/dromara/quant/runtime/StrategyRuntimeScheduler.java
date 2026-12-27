@@ -1,6 +1,8 @@
 package org.dromara.quant.runtime;
 
 import lombok.RequiredArgsConstructor;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
+import org.dromara.quant.runtime.service.StrategyOpenNotificationRecoveryService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +16,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class StrategyRuntimeScheduler {
     private final StrategyRuntimeService runtime;
+    private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
+    private final StrategyOpenNotificationRecoveryService openNotificationRecoveryService;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
@@ -31,11 +35,33 @@ public class StrategyRuntimeScheduler {
     }
 
     /**
+     * Redis Pub/Sub 断连期间可能丢失通知；数据库版本轮询提供跨节点失效兜底。
+     */
+    @Scheduled(fixedDelay = 1000, initialDelay = 1000)
+    public void refreshCredentialVersions() {
+        runtime.refreshActiveRuntimeCredentialVersions();
+    }
+
+    /**
      * 定期刷新运行策略依赖的持仓事实。
      */
     @Scheduled(fixedDelayString = "#{@quantProperties.reconcile.intervalSeconds * 1000}", initialDelay = 15000)
     public void reconcilePositions() {
         runtime.reconcileRunningPositions();
+    }
+
+    /** Recover confirmed open-notification facts not yet persisted to the notification outbox. */
+    @Scheduled(fixedDelay = 5000, initialDelay = 20000)
+    public void recoverPendingOpenNotifications() {
+        openNotificationRecoveryService.recoverPendingOpenNotifications();
+    }
+
+    /**
+     * 将已关闭持仓周期的保护清理恢复委托给各策略扩展。
+     */
+    @Scheduled(fixedDelay = 5000, initialDelay = 20000)
+    public void recoverClosedProtectionCleanup() {
+        runtimeExtensionCoordinator.recoverClosedProtectionCleanup();
     }
 
     /**

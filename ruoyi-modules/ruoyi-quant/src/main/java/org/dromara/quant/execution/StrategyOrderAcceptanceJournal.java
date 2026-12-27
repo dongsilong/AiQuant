@@ -40,7 +40,8 @@ public class StrategyOrderAcceptanceJournal {
         if (order == null || order.getId() == null) {
             throw new IllegalStateException("Exchange order ledger was not persisted");
         }
-        if (strategyId != null && instanceId != null && "LIVE".equalsIgnoreCase(runMode)
+        if (strategyId != null && instanceId != null
+            && ("LIVE".equalsIgnoreCase(runMode) || "TESTNET".equalsIgnoreCase(runMode))
             && java.util.Set.of("LONG", "SHORT", "BOTH").contains(request.positionSide() == null ? ""
                 : request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
             // BOTH is resolved from the immutable logical LONG/SHORT pre-dispatch intent.

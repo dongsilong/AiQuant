@@ -7,55 +7,92 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDateTime;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class StrategyFillSyncCursorServiceTest {
     private final StrategyFillSyncCursorMapper mapper = mock(StrategyFillSyncCursorMapper.class);
     private final StrategyFillSyncCursorService service = new StrategyFillSyncCursorService(mapper);
-    private final LocalDateTime cursor = LocalDateTime.of(2026, 10, 17, 0, 0);
+    private final LocalDateTime from = LocalDateTime.of(2026, 10, 10, 0, 0);
+    private final LocalDateTime to = from.plusDays(6);
 
     @Test
-    void insertsFirstCursorWhenNoRowExists() {
+    void completeHistoryRequiresTargetInsideBothPersistedIntervalBounds() {
+        when(mapper.selectLastCompleteFrom(1L, "BTCUSDT")).thenReturn(from);
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(to);
+
+        assertTrue(service.isCompleteThrough(1L, " btcusdt ", from));
+        assertTrue(service.isCompleteThrough(1L, "BTCUSDT", to));
+        assertFalse(service.isCompleteThrough(1L, "BTCUSDT", from.minusNanos(1)));
+        assertFalse(service.isCompleteThrough(1L, "BTCUSDT", to.plusNanos(1)));
+    }
+
+    @Test
+    void legacyCursorWithoutIntervalStartCannotProveOlderHistory() {
+        when(mapper.selectLastCompleteFrom(1L, "BTCUSDT")).thenReturn(null);
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(to);
+
+        assertFalse(service.isCompleteThrough(1L, "BTCUSDT", from));
+    }
+
+    @Test
+    void insertsFirstCompleteIntervalWithItsActualStartAndEnd() {
+        when(mapper.advanceIfContinuous(1L, "BTCUSDT", from, to)).thenReturn(0);
         when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(null);
-        when(mapper.insertCursor(1L, "BTCUSDT", cursor)).thenReturn(1);
+        when(mapper.insertCursor(1L, "BTCUSDT", from, to)).thenReturn(1);
 
-        assertDoesNotThrow(() -> service.advance(1L, "BTCUSDT", cursor));
+        assertDoesNotThrow(() -> service.advanceInterval(1L, "BTCUSDT", from, to));
 
-        verify(mapper).insertCursor(1L, "BTCUSDT", cursor);
+        verify(mapper).insertCursor(1L, "BTCUSDT", from, to);
     }
 
     @Test
-    void concurrentFirstInsertFallsBackToMonotonicUpdate() {
-        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(null, cursor);
-        when(mapper.insertCursor(1L, "BTCUSDT", cursor)).thenThrow(new DuplicateKeyException("concurrent insert"));
-        when(mapper.advanceIfBehind(1L, "BTCUSDT", cursor)).thenReturn(0, 1);
+    void concurrentFirstInsertFallsBackToContiguousUpdate() {
+        when(mapper.advanceIfContinuous(1L, "BTCUSDT", from, to)).thenReturn(0, 1);
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(null);
+        when(mapper.insertCursor(1L, "BTCUSDT", from, to)).thenThrow(new DuplicateKeyException("concurrent insert"));
 
-        assertDoesNotThrow(() -> service.advance(1L, "BTCUSDT", cursor));
+        assertDoesNotThrow(() -> service.advanceInterval(1L, "BTCUSDT", from, to));
 
-        verify(mapper, times(2)).advanceIfBehind(1L, "BTCUSDT", cursor);
+        verify(mapper, times(2)).advanceIfContinuous(1L, "BTCUSDT", from, to);
     }
 
     @Test
-    void neverRewindsAnAlreadyNewerCursor() {
-        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(cursor.plusMinutes(1));
+    void refusesToBridgeAnUncollectedGap() {
+        LocalDateTime gapStart = to.plusHours(1);
+        LocalDateTime gapEnd = gapStart.plusDays(1);
+        when(mapper.advanceIfContinuous(1L, "BTCUSDT", gapStart, gapEnd)).thenReturn(0);
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(to);
 
-        assertDoesNotThrow(() -> service.advance(1L, "BTCUSDT", cursor));
+        assertThrows(IllegalStateException.class,
+            () -> service.advanceInterval(1L, "BTCUSDT", gapStart, gapEnd));
 
-        verify(mapper, never()).insertCursor(anyLong(), anyString(), any());
-        verify(mapper, times(1)).advanceIfBehind(1L, "BTCUSDT", cursor);
+        verify(mapper, never()).insertCursor(anyLong(), anyString(), any(), any());
+    }
+
+    @Test
+    void alreadyCoveredIntervalDoesNotRewindOrExpandCursor() {
+        when(mapper.advanceIfContinuous(1L, "BTCUSDT", from, to)).thenReturn(0);
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(to.plusHours(1));
+
+        assertDoesNotThrow(() -> service.advanceInterval(1L, "BTCUSDT", from, to));
+
+        verify(mapper, never()).insertCursor(anyLong(), anyString(), any(), any());
     }
 
     @Test
     void futureRepairRequiresExactCapturedValueAndCompleteInterval() {
         var end = LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(1);
         var future = end.plusHours(8);
-        when(mapper.repairFuture(1L, "BTCUSDT", future, end)).thenReturn(1);
-        assertDoesNotThrow(() -> service.repairFutureAfterCollection(1L, "BTCUSDT", future, end));
-        when(mapper.repairFuture(1L, "BTCUSDT", future, end)).thenReturn(0);
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> service.repairFutureAfterCollection(1L, "BTCUSDT", future, end));
-        verify(mapper, never()).advanceIfBehind(any(), any(), any());
+        var start = end.minusDays(6);
+        when(mapper.repairFuture(1L, "BTCUSDT", future, start, end)).thenReturn(1);
+        assertDoesNotThrow(() -> service.repairFutureAfterCollection(1L, "BTCUSDT", future, start, end));
+        when(mapper.repairFuture(1L, "BTCUSDT", future, start, end)).thenReturn(0);
+        assertThrows(IllegalStateException.class,
+            () -> service.repairFutureAfterCollection(1L, "BTCUSDT", future, start, end));
+        assertThrows(IllegalStateException.class,
+            () -> service.repairFutureAfterCollection(1L, "BTCUSDT", future, end, start));
+        verify(mapper, never()).advanceIfContinuous(any(), any(), any(), any());
     }
 }

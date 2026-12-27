@@ -83,4 +83,26 @@ class StrategyOrderCrashRecoveryServiceTest {
         assertThrows(IllegalStateException.class, () -> recovery.restore(record(), exact("foreign")));
         verifyNoInteractions(ledger);
     }
+
+    @Test
+    void partiallyFilledCloseRestoresExactReduceOnlyLegOwnership() {
+        var closeRecord = record();
+        closeRecord.setOperationType("CLOSE");
+        closeRecord.setPositionId(4L);
+        closeRecord.setPositionCycleKey("cycle-1");
+        var closeOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 10L, "cid-a", "SELL", "MARKET",
+            "PARTIALLY_FILLED", BigDecimal.ONE, new BigDecimal("0.4"), new BigDecimal("100"), Instant.parse("2026-10-14T02:00:00Z"));
+        var closeIntent = Map.<String, Object>of("strategy_id", 2L, "strategy_instance_id", 3L,
+            "symbol", "BTCUSDT", "client_order_id", "cid-a", "operation_type", "CLOSE",
+            "exchange_side", "SELL", "position_side", "LONG", "position_cycle_key", "cycle-1");
+        when(intents.pending(1L, "dispatch-a")).thenReturn(closeIntent);
+        var order = new QuantOrder();
+        order.setId(19L);
+        when(ledger.syncSnapshot(1L, closeOrder)).thenReturn(order);
+        when(intents.promote(1L, "BTCUSDT", "dispatch-a", "cid-a", 10L)).thenReturn(1);
+        when(intents.bindRecoveredOrder(19L, 1L, "BTCUSDT", 10L, "cid-a", 2L, 3L, "LONG", true)).thenReturn(1);
+
+        assertSame(order, recovery.restore(closeRecord, closeOrder));
+        verify(intents).bindRecoveredOrder(19L, 1L, "BTCUSDT", 10L, "cid-a", 2L, 3L, "LONG", true);
+    }
 }
