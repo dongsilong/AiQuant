@@ -642,7 +642,7 @@ public class StrategyRuntimeExecutionService {
             log.info("实时策略平仓 instanceId={} symbol={} type={} price={} slopePercent={} degrees={} quantity={} maximumReturnRate={} reason={}", runtime.instance.getId(),
                 runtime.symbol.getSymbol(), exit.type(), context.currentPrice(),
                 slope == null ? null : slope.slopePercent(), slope == null ? null : slope.degrees(), quantity,
-                maximumReturnRateBeforeClose == null ? "N/A" : maximumReturnRateBeforeClose.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%",
+                maximumReturnRateBeforeClose == null ? "N/A" : maximumReturnRateBeforeClose.stripTrailingZeros().toPlainString() + "%",
                 exit.reason());
             if (runtime.position == null) {
                 protectionService.warmEntryProtectionCleanupIfReady(callbacks, runtime);
@@ -944,7 +944,11 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                 runtimeNotificationService.appendOpenNotificationSnapshot(state, openNotification);
             }
             StrategyRuntimeExecutionState.clearPending(state);
-            stateService.save(state);
+            try (var timing = org.dromara.quant.runtime.telemetry.SingleOpenCommitTelemetry.begin(
+                paper ? null : runtime.credential.getRunMode(), state,
+                filledOpen == null ? null : filledOpen.clientOrderId(), filledOpen == null ? null : filledOpen.orderId())) {
+                stateService.save(state);
+            }
             stateService.updateProtectionRecoveryState(state.getId(), true,
                 Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
             if (openNotification != null) {

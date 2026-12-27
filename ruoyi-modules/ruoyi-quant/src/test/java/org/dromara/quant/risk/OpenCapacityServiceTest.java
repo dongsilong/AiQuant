@@ -58,6 +58,54 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void exposedRecoveryLegBlocksNewAdmissionsButNeverOtherAccountsOrFlatHistory() {
+        Fixture f=fixture(8,8);
+        f.jdbc.update("UPDATE quant_strategy SET plugin_code='dual_hedge_slope' WHERE id=10");
+        f.jdbc.update("INSERT INTO quant_strategy_instance(id,strategy_id,credential_id,strategy_symbol_id) VALUES(101,10,1,1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity,id) VALUES(1,'RIVERUSDT','SHORT',2,501)");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state(instance_id,status,position_qty,direction,updated_at,pending_action,recovery_required,unsafe_recovery,leg_key,position_id,position_cycle_key) VALUES(101,'OPEN',2,'SHORT',CURRENT_TIMESTAMP,NULL,'1','0','SHORT',501,'new-cycle')");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,20L,2L,"ETHUSDT","naked"),BigDecimal.TEN,List.of()));
+        reserve(f.first,command(2L,20L,3L,"ETHUSDT","other-account-safe"),BigDecimal.TEN,List.of());
+        f.jdbc.update("INSERT INTO quant_protection_order(id,credential_id,symbol,close_position,status,exchange_order_id,executed_quantity,position_cycle_key,client_order_id,position_id,position_side,protection_type,order_type,working_type,quantity) VALUES(7,1,'RIVERUSDT',TRUE,'WORKING',9,0,'old-cycle','old',501,'SHORT','HARD_STOP','STOP_MARKET','MARK_PRICE',2)");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,20L,2L,"ETHUSDT","wrong-cycle"),BigDecimal.TEN,List.of()));
+        f.jdbc.update("UPDATE quant_protection_order SET position_cycle_key='new-cycle',status='UNKNOWN'");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,20L,2L,"ETHUSDT","unknown-stop"),BigDecimal.TEN,List.of()));
+        f.jdbc.update("UPDATE quant_protection_order SET status='WORKING'");
+        reserve(f.first,command(1L,20L,2L,"ETHUSDT","protected"),BigDecimal.TEN,List.of());
+        f.jdbc.update("UPDATE quant_protection_order SET status='NOT_SENT'");
+        f.jdbc.update("UPDATE quant_position SET quantity=0 WHERE id=501");
+        reserve(f.first,command(1L,20L,4L,"SOLUSDT","flat-history"),BigDecimal.TEN,List.of());
+    }
+
+    @Test
+    void oldNativeStopBlocksNewCycleEvenWhenFlatUntilExactTerminalStatus() {
+        Fixture f = fixture(8, 8);
+        f.jdbc.update("INSERT INTO quant_protection_order(credential_id,symbol,close_position,status) VALUES(1,'BTCUSDT',TRUE,'UNKNOWN')");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
+            reserve(f.first, command(1L, 10L, 1L, "BTCUSDT", "blocked"), BigDecimal.TEN, List.of()));
+        reserve(f.first, command(2L, 10L, 2L, "BTCUSDT", "other-account"), BigDecimal.TEN, List.of());
+        reserve(f.first, command(1L, 10L, 3L, "ETHUSDT", "other-symbol"), BigDecimal.TEN, List.of());
+        f.jdbc.update("UPDATE quant_protection_order SET status='CANCELED'");
+        reserve(f.first, command(1L, 10L, 1L, "BTCUSDT", "new-cycle"), BigDecimal.TEN, List.of());
+    }
+
+    @Test
+    void nativeSupersededStopsRemainBlockedUntilExactAbsenceAndOriginalTicketAgree() {
+        Fixture f=fixture(8,8);
+        f.jdbc.update("INSERT INTO quant_protection_order(id,credential_id,symbol,close_position,status,executed_quantity,position_cycle_key,client_order_id) VALUES(9,1,'BTCUSDT',TRUE,'SUPERSEDED',0,'cycle','retired')");
+        f.jdbc.update("INSERT INTO quant_order_dispatch_ticket VALUES(1,'BTCUSDT','retired','PROTECT_CREATE','PROT_CREATE:9:exact','SUPERSEDED',NULL)");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,10L,1L,"BTCUSDT","old"),BigDecimal.TEN,List.of()));
+        f.jdbc.update("UPDATE quant_protection_order SET status='ABSENT_CONFIRMED'");
+        f.jdbc.update("UPDATE quant_order_dispatch_ticket SET idempotency_key='PROT_CREATE:8:wrong'");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,10L,1L,"BTCUSDT","wrong"),BigDecimal.TEN,List.of()));
+        f.jdbc.update("UPDATE quant_order_dispatch_ticket SET idempotency_key='PROT_CREATE:9:exact'");
+        f.jdbc.update("UPDATE quant_protection_order SET executed_quantity=1");
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,()->reserve(f.first,command(1L,10L,1L,"BTCUSDT","filled"),BigDecimal.TEN,List.of()));
+        f.jdbc.update("UPDATE quant_protection_order SET executed_quantity=0");
+        reserve(f.first,command(1L,10L,1L,"BTCUSDT","verified"),BigDecimal.TEN,List.of());
+    }
+
+    @Test
     void exclusiveSymbolBlocksOppositeReservationsInEitherOrderAndIsScopedToAccountAndSymbol() {
         Fixture f = fixture(8, 8);
         f.jdbc.update("UPDATE quant_strategy SET plugin_code='ma_cross_step' WHERE id=10");
@@ -68,7 +116,7 @@ class OpenCapacityServiceTest {
         reserve(f.second, shortCommand(1L, 20L, 4L, "ETHUSDT", "other-symbol", "TESTNET"), BigDecimal.TEN, List.of());
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
             reserve(f.first, command(1L, 10L, 5L, "ETHUSDT", "blocked"), BigDecimal.TEN, List.of()));
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'SOLUSDT','SHORT',1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'SOLUSDT','SHORT',1)");
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
             reserve(f.first, command(1L, 10L, 6L, "SOLUSDT", "external"), BigDecimal.TEN, List.of()));
     }
@@ -95,7 +143,7 @@ class OpenCapacityServiceTest {
     @ValueSource(strings = {"LONG", "SHORT"})
     void dualHedgeRejectsAnyExistingPositionOnSymbolBeforeAccountSlotLimit(String side) {
         Fixture f = fixture(1, 2);
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT',?,1)", side);
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'BTCUSDT',?,1)", side);
 
         var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
@@ -395,7 +443,7 @@ class OpenCapacityServiceTest {
         f.jdbc.update("INSERT INTO quant_strategy_symbol VALUES (1000,10000)");
         f.jdbc.update("INSERT INTO quant_symbol VALUES (10000,'BTCUSDT')");
         f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at) VALUES (100,'OPEN',1,'LONG',CURRENT_TIMESTAMP)");
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT','LONG',1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'BTCUSDT','LONG',1)");
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> reserve(f.second, command(1L, 10L, 101L, "ETHUSDT", "next"), BigDecimal.TEN, List.of()));
         f.jdbc.update("UPDATE quant_position SET quantity=0");
         f.jdbc.update("UPDATE quant_strategy_position_state SET status='CLOSED',position_qty=0,updated_at=TIMESTAMP '2099-01-01 00:00:00'");
@@ -415,14 +463,14 @@ class OpenCapacityServiceTest {
     void signedOneWayShortPositionIsCountedAndCannotBypassAccountLimit() {
         Fixture f = fixture(1, 1);
         // One-way Binance BOTH position amount is signed; a negative local quantity is a live SHORT.
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT','BOTH',-1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'BTCUSDT','BOTH',-1)");
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> reserve(f.first, command(1L, 10L, 100L, "ETHUSDT", "blocked-short"), BigDecimal.TEN, List.of()));
     }
 
     @Test
     void liveDoesNotAllowTwoStrategiesOrOppositeDirectionsOnSameExchangeSymbol() {
         Fixture f = fixture(10, 10);
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT','LONG',1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'BTCUSDT','LONG',1)");
         var newShort = new OpenPositionCommand(1L, 20L, 200L, null, "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "SHORT", "live-conflict", "LIVE", null, 1,
             "ISOLATED", null);
         var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserve(newShort, BigDecimal.TEN, List.of(), balance(1L, "100", Set.of())));
@@ -443,7 +491,7 @@ class OpenCapacityServiceTest {
     @Test
     void unknownLocalPositionQuantityFailsClosedInsteadOfUsingOneAvailableSlot() {
         Fixture f = fixture(10, 10);
-        f.jdbc.update("INSERT INTO quant_position VALUES (1,'BTCUSDT','BOTH',NULL)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES (1,'BTCUSDT','BOTH',NULL)");
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> reserve(f.first, command(1L, 10L, 100L, "ETHUSDT", "unknown-position"), BigDecimal.TEN, List.of()));
     }
 
@@ -509,7 +557,7 @@ class OpenCapacityServiceTest {
             null, null);
         cleanup(f, List.of(live));
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity", String.class));
-        f.jdbc.update("INSERT INTO quant_position VALUES(1,'BTCUSDT','LONG',1)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES(1,'BTCUSDT','LONG',1)");
         cleanup(f, List.of());
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity", String.class));
         f.jdbc.update("UPDATE quant_position SET quantity=0");
@@ -527,7 +575,7 @@ class OpenCapacityServiceTest {
         cleanup(f, List.of());
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity", String.class));
         f.jdbc.update("UPDATE quant_strategy_position_state SET pending_action=NULL");
-        f.jdbc.update("INSERT INTO quant_position VALUES(1,'BTCUSDT','LONG',NULL)");
+        f.jdbc.update("INSERT INTO quant_position(credential_id,symbol,position_side,quantity) VALUES(1,'BTCUSDT','LONG',NULL)");
         cleanup(f, List.of());
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity", String.class));
     }
@@ -787,7 +835,7 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY)");
         jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT)");
         jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64))");
-        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16))");
+        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16), id BIGINT)");
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32))");
@@ -799,6 +847,8 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
             "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at TIMESTAMP, updated_at TIMESTAMP, PRIMARY KEY(credential_id,idempotency_key)" +
             ")");
+        jdbc.execute("CREATE TABLE quant_protection_order (id BIGINT, credential_id BIGINT, symbol VARCHAR(32), close_position BOOLEAN, status VARCHAR(20), exchange_order_id BIGINT, executed_quantity DECIMAL(20,8), position_cycle_key VARCHAR(36), client_order_id VARCHAR(128), position_id BIGINT, position_side VARCHAR(8), protection_type VARCHAR(32), order_type VARCHAR(32), working_type VARCHAR(16), quantity DECIMAL(20,8))");
+        jdbc.execute("CREATE TABLE quant_order_dispatch_ticket (credential_id BIGINT, symbol VARCHAR(32), client_order_id VARCHAR(80), operation_type VARCHAR(16), idempotency_key VARCHAR(160), dispatch_status VARCHAR(32), exchange_order_id BIGINT)");
         jdbc.update("INSERT INTO quant_credential VALUES (1),(2)");
         jdbc.update("INSERT INTO quant_risk_config VALUES (1,?),(2,?)", accountLimit, accountLimit);
         jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,?),(20,?),(30,?)", strategyLimit, strategyLimit, strategyLimit);

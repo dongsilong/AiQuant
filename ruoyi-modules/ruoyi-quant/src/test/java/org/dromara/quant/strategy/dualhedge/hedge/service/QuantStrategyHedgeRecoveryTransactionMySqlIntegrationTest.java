@@ -653,8 +653,72 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             return updated;
         }).when(roundMapper).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
 
-        assertThrows(IllegalStateException.class,
-            () -> transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0));
+        var timingLogger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+            org.dromara.quant.execution.TradeTimingTelemetry.class);
+        var timingEvents = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        var proofEvents = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        final String protectionClient = "QHARD_timing_fixture";
+        var timingAppender = new ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                String line = event.getFormattedMessage();
+                if (line.contains("clientKey=" + org.dromara.quant.execution.TradeTimingTelemetry.key(CLIENT_ORDER_ID))
+                    || line.contains("clientKey=" + org.dromara.quant.execution.TradeTimingTelemetry.key(protectionClient))) {
+                    proofEvents.add(line);
+                }
+                if (line.contains("stage=OPEN_POSITION_LINK_COMMITTED")
+                    && line.contains("roundId=" + ROUND_ID + " ")
+                    && line.contains("clientKey=" + org.dromara.quant.execution.TradeTimingTelemetry.key(CLIENT_ORDER_ID))) {
+                    timingEvents.add(line);
+                }
+            }
+        };
+        timingAppender.start();
+        timingLogger.addAppender(timingAppender);
+        var loopback = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var orderWrites = new AtomicInteger();
+        var protectionWrites = new AtomicInteger();
+        loopback.createContext("/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                String response;
+                if (path.endsWith("/time")) {
+                    response = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+                } else if (path.equals("/fapi/v1/order") && "POST".equals(exchange.getRequestMethod())) {
+                    exchange.getRequestBody().readAllBytes();
+                    orderWrites.incrementAndGet();
+                    response = "{\"orderId\":" + ORDER_ID + ",\"clientOrderId\":\"" + CLIENT_ORDER_ID + "\",\"status\":\"FILLED\"}";
+                } else if (path.equals("/fapi/v1/algoOrder") && "POST".equals(exchange.getRequestMethod())) {
+                    exchange.getRequestBody().readAllBytes();
+                    protectionWrites.incrementAndGet();
+                    response = "{\"algoId\":123456,\"clientAlgoId\":\"" + protectionClient + "\",\"algoStatus\":\"NEW\"}";
+                } else {
+                    exchange.sendResponseHeaders(404,0);return;
+                }
+                byte[] bytes=response.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);
+            }
+        });
+        loopback.start();
+        var properties=new org.dromara.quant.config.QuantProperties();
+        String localUrl="http://127.0.0.1:"+loopback.getAddress().getPort();
+        properties.getBinance().setTestnetUrl(localUrl);
+        properties.getBinance().setBaseUrl(localUrl);
+        var gateway=new org.dromara.quant.exchange.binance.BinanceGatewayAdapter(properties);
+        var credential=new org.dromara.quant.exchange.ExchangeGateway.Credential("synthetic","synthetic","HMAC","TESTNET");
+        try {
+        var open = gateway.placeOrder(new org.dromara.quant.exchange.ExchangeGateway.OrderRequest(
+            credential,SYMBOL,"BUY","MARKET",new BigDecimal("1.25"),null,false,"LONG",CLIENT_ORDER_ID,true,
+            java.time.Instant.now().plusSeconds(30)));
+        assertEquals(ORDER_ID,open.orderId());assertEquals(CLIENT_ORDER_ID,open.clientOrderId());assertEquals("FILLED",open.status());
+        // This fixture deliberately bridges the actual SDK return into the persisted order/fill fixture.
+        // Production UnifiedTradeExecutionService emits the same anchor; its strategy orchestration is not run here.
+        org.dromara.quant.execution.TradeTimingTelemetry.stage("TESTNET","OPEN_FILLED_GATEWAY_RESULT",
+            INSTANCE_ID,ROUND_ID,"LONG",null,null,null,open.clientOrderId(),open.orderId(),null);
+        try(var timing=org.dromara.quant.execution.TradeTimingTelemetry.credentialScope(CREDENTIAL_ID)) {
+            org.dromara.quant.execution.TradeTimingTelemetry.observeCredentialMode(CREDENTIAL_ID,"TESTNET");
+            assertThrows(IllegalStateException.class,
+                () -> transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0));
+        }
         var rolledBackState = jdbc.queryForMap(
             "SELECT status, position_id, pending_action, version FROM quant_strategy_position_state WHERE id=?",
             stateId);
@@ -663,8 +727,12 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         assertEquals("OPEN", rolledBackState.get("pending_action"));
         assertEquals(0, ((Number) rolledBackState.get("version")).intValue());
         assertRoundState(ORDER_ID, "OPEN", null, 0);
+        assertEquals(0,protectionWrites.get());
 
-        transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0);
+        try(var timing=org.dromara.quant.execution.TradeTimingTelemetry.credentialScope(CREDENTIAL_ID)) {
+            org.dromara.quant.execution.TradeTimingTelemetry.observeCredentialMode(CREDENTIAL_ID,"TESTNET");
+            transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0);
+        }
 
         var committedState = jdbc.queryForMap(
             "SELECT status, position_id, pending_action, position_qty, entry_price, version "
@@ -676,6 +744,43 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         assertEquals(0, new BigDecimal("100").compareTo((BigDecimal) committedState.get("entry_price")));
         assertEquals(1, ((Number) committedState.get("version")).intValue());
         assertRoundState(ORDER_ID, "OPEN", POSITION_ID, 1);
+        // A fixture-only bridge from confirmed real DB commit into the actual localhost protection POST.
+        org.dromara.quant.execution.TradeTimingTelemetry.stage("TESTNET","PROTECTION_INTENT_PREPARED",
+            INSTANCE_ID,ROUND_ID,"LONG",POSITION_ID,"cycle-998877665544332821",null,protectionClient,null,"HARD_STOP");
+        var protectionResult=gateway.placeProtectionOrder(new org.dromara.quant.exchange.ExchangeGateway.ProtectionOrderRequest(
+            credential,SYMBOL,"SELL","LONG","STOP_MARKET",new BigDecimal("1.25"),new BigDecimal("90"),protectionClient,true,"MARK_PRICE"));
+        assertEquals(123456L,protectionResult.orderId());
+        assertEquals(1,orderWrites.get());assertEquals(1,protectionWrites.get());
+        if (org.dromara.quant.execution.TradeTimingTelemetry.enabled("TESTNET")) {
+            long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+            while ((timingEvents.isEmpty() || proofEvents.stream().noneMatch(line -> line.contains("stage=ORDER_HTTP")
+                && line.contains("path=/fapi/v1/algoOrder ") && line.contains("headerStarts=1 ")))
+                && System.nanoTime() < until) Thread.sleep(10);
+            assertEquals(1,timingEvents.size(), "Failed CAS/rollback and successful retry must emit only the committed exact anchor");
+            String event = timingEvents.peek();
+            assertTrue(event.contains("positionId=" + POSITION_ID + " "));
+            assertTrue(event.contains("orderId=" + ORDER_ID + " "));
+            assertTrue(event.contains("leg=LONG "));
+            assertTrue(event.contains("cycleKey=" + org.dromara.quant.execution.TradeTimingTelemetry.key("cycle-998877665544332821") + " "));
+            String filled = proofEvents.stream().filter(line -> line.contains("stage=OPEN_FILLED_GATEWAY_RESULT")).findFirst().orElseThrow();
+            String sent = proofEvents.stream().filter(line -> line.contains("stage=ORDER_HTTP")
+                && line.contains("path=/fapi/v1/algoOrder ") && line.contains("headerStarts=1 ")).findFirst().orElseThrow();
+            assertTrue(timingValue(filled,"tickNs") < timingValue(event,"tickNs"));
+            assertTrue(timingValue(event,"tickNs") < timingValue(sent,"headerTickNs"));
+            assertTrue(sent.contains("httpStatus=200 "));
+        } else assertTrue(timingEvents.isEmpty());
+        } finally {
+            gateway.shutdownClockOffsetRefreshExecutor();
+            loopback.stop(0);
+            timingLogger.detachAppender(timingAppender);
+            timingAppender.stop();
+        }
+    }
+
+    private static long timingValue(String line,String field) {
+        var match=java.util.regex.Pattern.compile("(?:^| )"+field+"=(\\d+)(?: |$)").matcher(line);
+        if (!match.find()) throw new AssertionError("Missing timing field "+field);
+        return Long.parseLong(match.group(1));
     }
 
     @Test

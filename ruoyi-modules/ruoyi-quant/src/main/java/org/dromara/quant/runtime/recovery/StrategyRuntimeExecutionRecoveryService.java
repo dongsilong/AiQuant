@@ -1474,6 +1474,12 @@ public class StrategyRuntimeExecutionRecoveryService {
                     stateService.save(runtime.state);
                     return true;
                 }
+                if (org.dromara.quant.execution.TradeTimingTelemetry.enabled(runtime.credential.getRunMode()) && "FILLED".equalsIgnoreCase(order.status())
+                    && "SINGLE".equals(runtime.state.getLegKey())) {
+                    org.dromara.quant.execution.TradeTimingTelemetry.stage(runtime.credential.getRunMode(),"OPEN_FILLED_RECOVERY_VERIFIED",
+                        runtime.instance.getId(), null, runtime.state.getDirection(), runtime.position.getId(),
+                        runtime.state.getPositionCycleKey(), null, order.clientOrderId(), order.orderId(), null);
+                }
                 runtime.state.setInitialPositionQty(order.executedQuantity());
                 runtime.state.setInitialMargin(runtime.position.getMargin());
                 protectionService.freezeFilledProtection(runtime);
@@ -1502,7 +1508,11 @@ public class StrategyRuntimeExecutionRecoveryService {
                 StrategyRuntimeExecutionState.clearPending(runtime.state);
                 runtime.protection.setPartialOpenVerified(false);
                 positionService.updateOtherRecoveryState(runtime.state, false, false);
-                stateService.save(runtime.state);
+                try (var timing = org.dromara.quant.runtime.telemetry.SingleOpenCommitTelemetry.begin(
+                    "FILLED".equalsIgnoreCase(order.status()) ? runtime.credential.getRunMode() : null,
+                    runtime.state, order.clientOrderId(), order.orderId())) {
+                    stateService.save(runtime.state);
+                }
                 protectionService.ensureHardStop(callbacks, runtime);
                 BigDecimal current = runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) != null ? runtime.currentPrice(properties.getMarket().getMaxEventAgeMillis()) : runtime.position.getMarkPrice();
                 if (current != null && current.signum() > 0) {

@@ -50,6 +50,12 @@ public class ExecutionRecordService {
             , idempotencyKey));
     }
 
+    /** Read the exact record with opt-in trigger facts, without claiming or locking it. */
+    public QuantExecutionRecord findWithCloseTriggerFacts(Long credentialId, String idempotencyKey) {
+        if (credentialId == null || idempotencyKey == null || idempotencyKey.isBlank()) return null;
+        return mapper.findWithCloseTriggerFacts(credentialId, idempotencyKey);
+    }
+
     /** 在调用方事务内锁定精确执行记录；不创建记录，也不改变执行状态。 */
     public QuantExecutionRecord findForUpdate(Long credentialId, String idempotencyKey) {
         if (credentialId == null || idempotencyKey == null || idempotencyKey.isBlank()) {

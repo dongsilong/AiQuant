@@ -98,6 +98,24 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     }
 
     @Test
+    void leavesNewProtectionRecoveryMarkIntactWhenItArrivesDuringExchangeCheck() {
+        stubDualHedgeRuntimeIdentity();
+        closedLong.setProtectionRecoveryRevision(7L);
+        var newer = new QuantStrategyPositionState();
+        newer.setId(11L); newer.setInstanceId(21L); newer.setLegKey("LONG"); newer.setStatus("CLOSED");
+        newer.setPositionQty(BigDecimal.ZERO); newer.setPositionId(31L); newer.setPositionCycleKey("long-cycle");
+        newer.setProtectionRecoveryRequired(true); newer.setProtectionUnsafeRecovery(true); newer.setProtectionRecoveryRevision(8L);
+        when(stateService.findByInstance(21L, "LONG")).thenReturn(closedLong, newer);
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(executionService.queryPositionsForRuntime(41L)).thenReturn(List.of());
+        when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
+        when(protectionOrderService.hasActiveProtectionOrdersForPositionSide(41L, "BTCUSDT", "LONG")).thenReturn(false);
+        service.recoverPending();
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
     void keepsRecoveryGateWhenClosedPositionCycleIdentityIsMissing() {
         closedLong.setPositionCycleKey(null);
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
@@ -105,7 +123,8 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(protectionOrderService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -120,7 +139,8 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(protectionOrderService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -147,7 +167,8 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(protectionOrderService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -162,7 +183,8 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(protectionOrderService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -175,7 +197,8 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(protectionOrderService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
@@ -210,7 +233,9 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         service.recoverPending();
 
-        verifyNoInteractions(strategySymbolMapper, symbolMapper, executionService, protectionOrderService);
+        verifyNoInteractions(strategySymbolMapper, symbolMapper, executionService);
+        verify(protectionOrderService).recoverRetiredNativeWholeLegStops();
+        verifyNoMoreInteractions(protectionOrderService);
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 

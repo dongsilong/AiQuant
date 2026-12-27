@@ -37,7 +37,21 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class DualHedgeOpenReservationConsumer implements org.springframework.context.ApplicationEventPublisherAware {
 
-    record FilledHedgeOpen(Long instanceId, Long roundId, boolean perLeg, String legKey) {
+    record FilledHedgeOpen(Long instanceId, Long roundId, boolean perLeg, String legKey, String timingMode) {
+        FilledHedgeOpen(Long instanceId, Long roundId, boolean perLeg, String legKey) {
+            this(instanceId,roundId,perLeg,legKey,null);
+        }
+        // Preserve event identity; the mode is observation-only.
+        @Override public boolean equals(Object o) {
+            return this==o || o instanceof FilledHedgeOpen other
+                && java.util.Objects.equals(instanceId,other.instanceId) && java.util.Objects.equals(roundId,other.roundId)
+                && perLeg==other.perLeg && java.util.Objects.equals(legKey,other.legKey);
+        }
+        @Override public int hashCode() {
+            int h=java.util.Objects.hashCode(instanceId);
+            h=31*h+java.util.Objects.hashCode(roundId);h=31*h+Boolean.hashCode(perLeg);
+            return 31*h+java.util.Objects.hashCode(legKey);
+        }
         FilledHedgeOpen(Long instanceId, Long roundId, boolean perLeg) {
             this(instanceId, roundId, perLeg, null);
         }
@@ -198,13 +212,13 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
         boolean longFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
             "LONG", round.getLongIdempotencyKey(), null);
         if (longFilled) {
-            publishFilled(round, "LONG");
+            publishFilled(round, "LONG", null);
         }
         if (!discardExpiredSignal(round, credential.runMode())) {
             boolean shortFilled = dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen, requiresTradeLease,
                 "SHORT", round.getShortIdempotencyKey(), null);
             if (shortFilled) {
-                publishFilled(round, "SHORT");
+                publishFilled(round, "SHORT", null);
             }
             discardExpiredSignal(round, credential.runMode());
         }
@@ -237,14 +251,14 @@ public class DualHedgeOpenReservationConsumer implements org.springframework.con
     private void dispatchParallelLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
             Long runtimeVersion, long epoch, FrozenExecutionSnapshot frozen, String leg, String key, String runMode) {
         if (dispatchLeg(round, context, runtimeVersion, epoch, frozen, true, leg, key, runMode)) {
-            publishFilled(round, leg);
+            publishFilled(round, leg, runMode);
         }
     }
 
-    private void publishFilled(QuantStrategyHedgeRound round, String legKey) {
+    private void publishFilled(QuantStrategyHedgeRound round, String legKey, String verifiedMode) {
         if (events == null) return;
         try {
-            events.publishEvent(new FilledHedgeOpen(round.getInstanceId(), round.getId(), true, legKey));
+            events.publishEvent(new FilledHedgeOpen(round.getInstanceId(), round.getId(), true, legKey, verifiedMode));
         } catch (RuntimeException ex) {
             log.warn("双向开仓确认唤醒失败，保留定期核验 instanceId={} roundId={}",
                 round.getInstanceId(), round.getId(), ex);

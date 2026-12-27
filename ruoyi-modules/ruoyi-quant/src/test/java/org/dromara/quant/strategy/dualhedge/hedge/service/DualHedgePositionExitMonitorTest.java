@@ -45,6 +45,28 @@ class DualHedgePositionExitMonitorTest {
         verifyNoInteractions(closes);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"LONG","SHORT"})
+    void protectionFailureStillWakesExactFirstProfitAtThresholdWithoutMarketThreadDispatch(String leg) {
+        var state="LONG".equals(leg)?openLong():openShort();
+        state.setInitialPositionQty(state.getPositionQty());
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        state.setProtectionRecoveryRequired(true);state.setRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(state));
+        when(positions.findByInstance(7L,leg)).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+        var publisher=mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor,"protectionEvents",publisher);
+        monitor.onMarketSnapshot(7L,8L,9L,"BTCUSDT",snapshot("LONG".equals(leg)?"100.9":"99.1"));
+        monitor.onMarketSnapshot(7L,8L,9L,"BTCUSDT",snapshot("LONG".equals(leg)?"100.9":"99.1"));
+        verify(publisher,times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L,41L,leg));
+        verifyNoInteractions(closes);
+        state.setOtherUnsafeRecovery(true);
+        monitor.onMarketSnapshot(7L,8L,9L,"BTCUSDT",snapshot("LONG".equals(leg)?"101.1":"98.9"));
+        verifyNoMoreInteractions(publisher);
+    }
+
     @Test
     void safeProtectionOnlyRecoveryStillWakesHigherCommittedStepWithoutCreatingOrders() {
         var state = openLong();
@@ -194,6 +216,119 @@ class DualHedgePositionExitMonitorTest {
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("LONG".equals(leg) ? "106" : "94"));
         monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("LONG".equals(leg) ? "106" : "94"));
         verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, leg));
+        verifyNoInteractions(closes);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"LONG,false", "SHORT,false", "LONG,true", "SHORT,true"})
+    void missingExactRoundDoesNotConsumeFirstProfitWake(String leg, boolean recovery) {
+        var state = "LONG".equals(leg) ? openLong() : openShort();
+        state.setInitialPositionQty(state.getPositionQty());
+        state.setMaximumReturnRate(new BigDecimal("60"));
+        state.setProtectionRecoveryRequired(recovery);
+        state.setRecoveryRequired(recovery);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(state));
+        when(positions.findByInstance(7L, leg)).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(), List.of(openRound()));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        var tick = snapshot("LONG".equals(leg) ? "106" : "94");
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        verifyNoInteractions(publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, leg));
+        verifyNoInteractions(closes);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void failedExactTrailingLookupDoesNotConsumeWake(boolean queryError) {
+        var state = openLong();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("20"));
+        state.setHighestStep(3);
+        state.setConfirmedProtectionStep(3);
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(state));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        var wrong = openRound();
+        wrong.setCredentialId(99L);
+        if (queryError) {
+            when(rounds.findUnfinishedByInstance(7L)).thenThrow(new IllegalStateException("temporary query failure"))
+                .thenReturn(List.of(openRound()));
+        } else {
+            when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(wrong), List.of(openRound()));
+        }
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        var tick = snapshot("101");
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        verifyNoInteractions(publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, "LONG"));
+        verifyNoInteractions(closes);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"LONG,false", "SHORT,false", "LONG,true", "SHORT,true"})
+    void committedStepRetriesMissingRoundOnNextMark(String leg, boolean recovery) {
+        var state = "LONG".equals(leg) ? openLong() : openShort();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("9"));
+        state.setHighestStep(1);
+        state.setConfirmedProtectionStep(1);
+        state.setProtectionRecoveryRequired(recovery);
+        state.setRecoveryRequired(recovery);
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(state));
+        when(positions.findByInstance(7L, leg)).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(), List.of(openRound()));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        var tick = snapshot("LONG".equals(leg) ? "101.2" : "98.8");
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        org.junit.jupiter.api.Assertions.assertEquals(2, state.getHighestStep());
+        verifyNoInteractions(publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", tick);
+        verify(publisher, times(1)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, leg));
+        var nextStepTick = snapshot("LONG".equals(leg) ? "102.4" : "97.6");
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", nextStepTick);
+        org.junit.jupiter.api.Assertions.assertEquals(3, state.getHighestStep());
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", nextStepTick);
+        verify(publisher, times(2)).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, leg));
+        state.setConfirmedProtectionStep(3);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", nextStepTick);
+        verifyNoMoreInteractions(publisher);
+        verifyNoInteractions(closes);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void freshCommittedStepIsNotDroppedWhenWakeDedupIsAtCapacity() throws Exception {
+        var map = (java.util.concurrent.ConcurrentMap<Object, Long>)
+            org.springframework.test.util.ReflectionTestUtils.getField(monitor, "firstProfitChecks");
+        var keyType = Class.forName(DualHedgePositionExitMonitor.class.getName() + "$FirstProfitObservation");
+        var constructor = keyType.getDeclaredConstructor(Long.class, String.class, Long.class, String.class, boolean.class, int.class);
+        constructor.setAccessible(true);
+        long now = System.nanoTime();
+        for (long n = 1; n <= 256; n++) {
+            map.put(constructor.newInstance(1000L+n, "LONG", 1000L+n, "other-cycle-"+n, false, 0), now);
+        }
+        var state = openLong();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("9"));
+        state.setHighestStep(1);
+        state.setConfirmedProtectionStep(1);
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(state));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "protectionEvents", publisher);
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("101.2"));
+        org.junit.jupiter.api.Assertions.assertEquals(2, state.getHighestStep());
+        verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 41L, "LONG"));
         verifyNoInteractions(closes);
     }
 
@@ -504,6 +639,31 @@ class DualHedgePositionExitMonitorTest {
         monitor.onMarketSnapshot(7L,8L,9L,"BTCUSDT",snapshot("101"));
         verify(hedgeState).recordDeferredFullExit(eq(7L),eq("LONG"),eq(31L),eq("cycle-long"),any(),eq(false),eq(new BigDecimal("20")), any(org.dromara.quant.runtime.telemetry.CloseTriggerFacts.class));
         verifyNoInteractions(closes);
+    }
+
+    @org.junit.jupiter.api.Test
+    void onlyTwoUnambiguousClosedLegsCanPauseMarkReads() {
+        var longLeg = openLong();
+        var shortLeg = openShort();
+        for (var leg : List.of(longLeg, shortLeg)) {
+            leg.setStatus("CLOSED");
+            leg.setPositionQty(BigDecimal.ZERO);
+        }
+        when(positions.findHedgeLegs(7L)).thenReturn(List.of(longLeg, shortLeg), List.of(longLeg),
+            List.of(longLeg, longLeg, shortLeg), List.of(longLeg, shortLeg));
+        org.junit.jupiter.api.Assertions.assertTrue(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
+        org.junit.jupiter.api.Assertions.assertFalse(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
+        org.junit.jupiter.api.Assertions.assertFalse(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
+        shortLeg.setPendingAction("CLOSE");
+        org.junit.jupiter.api.Assertions.assertFalse(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
+        shortLeg.setPendingAction(null);
+        shortLeg.setRecoveryRequired(true);
+        org.junit.jupiter.api.Assertions.assertFalse(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
+        shortLeg.setRecoveryRequired(false);
+        when(positions.findHedgeLegs(7L)).thenThrow(new IllegalStateException("unavailable"));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(longLeg);
+        when(positions.findByInstance(7L, "SHORT")).thenReturn(shortLeg);
+        org.junit.jupiter.api.Assertions.assertFalse(monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("100")));
     }
 
     private static QuantStrategyPositionState openLong() {

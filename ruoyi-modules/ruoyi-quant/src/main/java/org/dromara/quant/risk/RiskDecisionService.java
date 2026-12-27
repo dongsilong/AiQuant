@@ -112,6 +112,11 @@ public class RiskDecisionService {
     private OpenRiskRefusal refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode,
                                              String currentKey, String secondKey) {
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
+        return refusalReason(credentialId, symbol, notional, runMode, currentKey, secondKey, risk);
+    }
+
+    private OpenRiskRefusal refusalReason(Long credentialId, String symbol, BigDecimal notional, String runMode,
+                                          String currentKey, String secondKey, QuantRiskConfig risk) {
         if (risk == null) {
             log.warn("交易前风控未通过[未配置风控] credentialId={} symbol={} runMode={} notional={}", credentialId, symbol, runMode, notional);
             return new OpenRiskRefusal("未配置账户风控", true);
@@ -205,7 +210,18 @@ public class RiskDecisionService {
      * 当前请求已创建 PENDING，但不能在频率检查中把自身作为历史订单。
      */
     public void requireOpenApproved(Long credentialId, String symbol, BigDecimal notional, String runMode, String currentKey) {
-        OpenRiskRefusal refusal = refusalReason(credentialId, symbol, notional, runMode, currentKey);
+        requireApproved(symbol, refusalReason(credentialId, symbol, notional, runMode, currentKey));
+    }
+
+    /** 仅使用本次最终派发刚读取的同账户风控配置。 */
+    public void requireLiveDispatchApproved(Long credentialId, String symbol, BigDecimal notional, String currentKey, QuantRiskConfig latestRisk) {
+        if (credentialId == null || latestRisk == null || !credentialId.equals(latestRisk.getCredentialId())) {
+            throw new ServiceException("最终派发缺少本账户最新风控配置");
+        }
+        requireApproved(symbol, refusalReason(credentialId, symbol, notional, "LIVE", currentKey, null, latestRisk));
+    }
+
+    private void requireApproved(String symbol, OpenRiskRefusal refusal) {
         if (refusal != null) {
             throw new ServiceException("交易前风控未通过[" + refusal.message() + "]: " + symbol);
         }

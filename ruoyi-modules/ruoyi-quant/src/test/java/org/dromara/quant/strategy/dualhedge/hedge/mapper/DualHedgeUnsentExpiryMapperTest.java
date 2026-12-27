@@ -44,7 +44,8 @@ class DualHedgeUnsentExpiryMapperTest {
         sql("CREATE TABLE quant_strategy_hedge_round(id BIGINT PRIMARY KEY,credential_id BIGINT,strategy_id BIGINT,instance_id BIGINT,symbol VARCHAR,status VARCHAR,signal_attempt INT,expiry_recheck_after_utc TIMESTAMP,signal_event_time TIMESTAMP,long_leg_status VARCHAR,short_leg_status VARCHAR,long_idempotency_key VARCHAR,short_idempotency_key VARCHAR,long_client_order_id VARCHAR,short_client_order_id VARCHAR,long_order_id BIGINT,short_order_id BIGINT,long_position_id BIGINT,short_position_id BIGINT,updated_at TIMESTAMP,version INT)");
         sql("CREATE TABLE quant_execution_record(credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,operation_type VARCHAR,execution_status VARCHAR,error_message VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,target_quantity DECIMAL,exchange_order_id BIGINT,exchange_order_status VARCHAR,position_id BIGINT,claim_token VARCHAR,claim_until TIMESTAMP,UNIQUE(credential_id,idempotency_key))");
         sql("CREATE TABLE quant_strategy_position_state(instance_id BIGINT,leg_key VARCHAR,direction VARCHAR,status VARCHAR,position_qty DECIMAL,initial_position_qty DECIMAL,position_cycle_key VARCHAR,position_id BIGINT,opened_at TIMESTAMP,pending_action VARCHAR,pending_idempotency_key VARCHAR,pending_client_order_id VARCHAR,pending_order_id BIGINT,recovery_required INT,unsafe_recovery INT,other_recovery_required INT,other_unsafe_recovery INT,protection_recovery_required INT,protection_unsafe_recovery INT)");
-        sql("CREATE TABLE quant_order_dispatch_ticket(credential_id BIGINT,symbol VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,dispatch_status VARCHAR)");
+        sql("CREATE TABLE quant_order_dispatch_ticket(credential_id BIGINT,symbol VARCHAR,idempotency_key VARCHAR,client_order_id VARCHAR,dispatch_status VARCHAR,operation_type VARCHAR,exchange_order_id BIGINT)");
+        sql("CREATE TABLE quant_protection_order(id BIGINT,credential_id BIGINT,symbol VARCHAR,client_order_id VARCHAR,status VARCHAR,close_position BOOLEAN,exchange_order_id BIGINT,executed_quantity DECIMAL,position_cycle_key VARCHAR)");
         sql("CREATE TABLE quant_live_dispatch_guard(credential_id BIGINT,symbol VARCHAR,active_dispatch_key VARCHAR, paired_dispatch_key VARCHAR(160), parallel_round_id BIGINT, active_hedge_leg VARCHAR(8))");
         sql("CREATE TABLE quant_strategy_pre_dispatch_intent(credential_id BIGINT,idempotency_key VARCHAR,client_order_id VARCHAR)");
         sql("CREATE TABLE quant_strategy_order_intent(credential_id BIGINT,symbol VARCHAR,client_order_id VARCHAR)");
@@ -110,6 +111,27 @@ class DualHedgeUnsentExpiryMapperTest {
         sql("UPDATE quant_strategy_hedge_round SET expiry_recheck_after_utc=NULL");
         assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
     }
+    @Test void retiredNativeProofDoesNotBlockFreshUnsentRecheckButOwnOrUnverifiedTicketsStillDo() {
+        sql("DELETE FROM quant_execution_record");
+        sql("UPDATE quant_strategy_hedge_round SET status='SIGNAL_READY',long_leg_status='NOT_STARTED',short_leg_status='NOT_STARTED'");
+        assertEquals(1,mapper.abortExpiredSignalReady(1L,AT.minusSeconds(2),AT,AT));
+        sql("INSERT INTO quant_order_dispatch_ticket VALUES(4,'RIVERUSDT','PROT_CREATE:9:old','QHARD_old','SUPERSEDED','PROTECT_CREATE',NULL)");
+        sql("INSERT INTO quant_protection_order VALUES(9,4,'RIVERUSDT','QHARD_old','SUPERSEDED',TRUE,NULL,0,'old-cycle')");
+        assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
+        sql("UPDATE quant_protection_order SET status='ABSENT_CONFIRMED'");
+        assertTrue(mapper.verifiesUnsentExpiry(row(),REASON));
+        sql("UPDATE quant_order_dispatch_ticket SET idempotency_key='PROT_CREATE:8:wrong'");
+        assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
+        sql("UPDATE quant_order_dispatch_ticket SET idempotency_key='PROT_CREATE:9:old',dispatch_status='UNKNOWN'");
+        assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
+        sql("UPDATE quant_order_dispatch_ticket SET dispatch_status='SUPERSEDED'");
+        sql("UPDATE quant_protection_order SET executed_quantity=1");
+        assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
+        sql("UPDATE quant_protection_order SET executed_quantity=0,client_order_id='L'");
+        sql("UPDATE quant_order_dispatch_ticket SET client_order_id='L'");
+        assertFalse(mapper.verifiesUnsentExpiry(row(),REASON));
+    }
+
     @ParameterizedTest @ValueSource(strings={
         "UPDATE quant_execution_record SET error_message='Exchange price-band rejection' WHERE client_order_id='S'",
         "UPDATE quant_execution_record SET execution_status='UNKNOWN' WHERE client_order_id='S'",
@@ -121,8 +143,8 @@ class DualHedgeUnsentExpiryMapperTest {
         "UPDATE quant_execution_record SET credential_id=99 WHERE client_order_id='S'",
         "UPDATE quant_execution_record SET strategy_instance_id=99 WHERE client_order_id='L'",
         "INSERT INTO quant_execution_record(credential_id,symbol,idempotency_key,client_order_id,execution_status) VALUES(4,'RIVERUSDT','OTHER','OTHER','RESERVED')",
-        "INSERT INTO quant_order_dispatch_ticket VALUES(4,'RIVERUSDT','OTHER','OTHER','UNKNOWN')",
-        "INSERT INTO quant_order_dispatch_ticket VALUES(4,'RIVERUSDT','OTHER','L','ACKED')",
+        "INSERT INTO quant_order_dispatch_ticket(credential_id,symbol,idempotency_key,client_order_id,dispatch_status) VALUES(4,'RIVERUSDT','OTHER','OTHER','UNKNOWN')",
+        "INSERT INTO quant_order_dispatch_ticket(credential_id,symbol,idempotency_key,client_order_id,dispatch_status) VALUES(4,'RIVERUSDT','OTHER','L','ACKED')",
         "INSERT INTO quant_live_dispatch_guard(credential_id,symbol,active_dispatch_key) VALUES(4,'RIVERUSDT','ANY_OWNER')",
         "INSERT INTO quant_strategy_pre_dispatch_intent VALUES(4,'L','L')",
         "INSERT INTO quant_strategy_order_intent VALUES(4,'RIVERUSDT','S')",

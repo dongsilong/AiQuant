@@ -427,4 +427,53 @@ class RestRequestSchedulerTest {
         }
     }
 
+
+    @Test
+    void protectionCreateDoesNotWaitBehindAgedHeavyAccountRead() throws Exception {
+        var scheduler = new RestRequestScheduler(200);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE,80);
+        var bulkDone=new java.util.concurrent.CountDownLatch(1);
+        var createDone=new java.util.concurrent.CountDownLatch(1);
+        var createError=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var bulk=Thread.startVirtualThread(()->{
+            try { scheduler.acquire("demo-fapi.binance.com",RestRequestScheduler.Kind.ACCOUNT,40); }
+            catch (ExchangeMarketPort.RequestDeferredException ignored) {}
+            finally { bulkDone.countDown(); }
+        });
+        try {
+            Thread.sleep(2200);
+            var post=new okhttp3.Request.Builder().url("https://demo-fapi.binance.com/fapi/v1/algoOrder")
+                .post(okhttp3.RequestBody.create("",null)).build();
+            var ordinary=new okhttp3.Request.Builder().url("https://demo-fapi.binance.com/fapi/v1/order")
+                .post(okhttp3.RequestBody.create("",null)).build();
+            assertEquals(RestRequestScheduler.Kind.TRADE,BinanceGatewayAdapter.scheduledKind(ordinary,RestRequestScheduler.Kind.TRADE,1));
+            var kind=BinanceGatewayAdapter.scheduledKind(post,RestRequestScheduler.Kind.TRADE,1);
+            assertEquals(RestRequestScheduler.Kind.PROTECTION_VERIFY,kind);
+            var create=Thread.startVirtualThread(()->{
+                try { scheduler.acquire("demo-fapi.binance.com",kind,1,true); }
+                catch(Throwable ex) {createError.set(ex);}
+                finally {createDone.countDown();}
+            });
+            try {
+                assertTrue(createDone.await(750,java.util.concurrent.TimeUnit.MILLISECONDS),"protection create must not wait for an aged 40-weight account query");
+                assertNull(createError.get());
+                assertEquals(1,bulkDone.getCount());
+            } finally {create.interrupt(); create.join(1000);}
+        } finally {bulk.interrupt();bulk.join(1000);}
+    }
+
+
+    @Test
+    void protectionWriteUsesOriginalTradeDeadlineAndHonorsGlobalBlock() {
+        var scheduler=new RestRequestScheduler(3000);
+        scheduler.acquire(RestRequestScheduler.Kind.TRADE,80);
+        long started=System.nanoTime();
+        var timeout=assertThrows(ExchangeMarketPort.RequestDeferredException.class,
+            ()->scheduler.acquire("demo-fapi.binance.com",RestRequestScheduler.Kind.PROTECTION_VERIFY,1,true));
+        assertEquals("QUEUE_TIMEOUT",timeout.reason());
+        assertTrue(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)<2800);
+        scheduler.blockUntilManualReset();
+        assertEquals("MANUAL_BLOCK",assertThrows(ExchangeMarketPort.RequestDeferredException.class,
+            ()->scheduler.acquire("demo-fapi.binance.com",RestRequestScheduler.Kind.PROTECTION_VERIFY,1,true)).reason());
+    }
 }

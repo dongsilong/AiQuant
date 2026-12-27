@@ -179,6 +179,30 @@ class QuantStrategyHedgeOpeningCoordinatorTest {
         assertTrue(coordinator.reconcileTerminalOpenFacts(11L)); verifyNoInteractions(capacity);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"LONG,true", "SHORT,true", "LONG,false", "SHORT,false"})
+    void externalCloseReusesVerifiedFailedOpenWithoutProjectingAnyLeg(String leg, boolean proven) {
+        var r=round();
+        if ("LONG".equals(leg)) r.setLongLegStatus("FAILED"); else r.setShortLegStatus("FAILED");
+        stoppedLeg(r,leg,false);
+        var key="LONG".equals(leg)?r.getLongIdempotencyKey():r.getShortIdempotencyKey();
+        when(rounds.hasZeroFillProof(r,leg,key,"cycle-"+leg,true,false)).thenReturn(proven);
+        assertEquals(proven,coordinator.verifyFailedClosedLegForExternalClose(r,leg));
+        verify(rounds,never()).projectFailedOpenLeg(any(),anyString());
+        verify(positions,never()).failUnexecutedHedgeLegOpen(anyLong(),anyString(),anyString(),anyString());
+        verify(rounds,never()).finishVerifiedTerminal(any(),anyString());
+        verifyNoInteractions(capacity);
+    }
+    
+    @Test
+    void externalCloseCannotTurnPendingLegIntoFailedLeg() {
+        var r=round();r.setLongLegStatus("FAILED");
+        stoppedLeg(r,"LONG",true);
+        assertFalse(coordinator.verifyFailedClosedLegForExternalClose(r,"LONG"));
+        verify(positions,never()).failUnexecutedHedgeLegOpen(anyLong(),anyString(),anyString(),anyString());
+        verify(rounds,never()).projectFailedOpenLeg(any(),anyString());
+    }
+
     @Test
     void bothClosedLegsNeedBothExactSettledCyclesAndTerminalGuards() {
         var r = round();

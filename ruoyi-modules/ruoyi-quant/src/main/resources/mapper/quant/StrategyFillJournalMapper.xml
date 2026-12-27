@@ -22,6 +22,11 @@
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
     </resultMap>
+    <select id="selectByTradeIds" timeout="3" resultMap="strategyFillJournal">
+        SELECT * FROM quant_strategy_fill_journal
+        WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND exchange_trade_id IN
+        <foreach collection="tradeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
     <select id="selectByKey" timeout="3" resultMap="strategyFillJournal"><![CDATA[SELECT * FROM quant_strategy_fill_journal
 WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND exchange_trade_id=#{tradeId}]]></select>
     <select id="selectByKeyForUpdate" timeout="3" resultMap="strategyFillJournal"><![CDATA[SELECT * FROM quant_strategy_fill_journal
@@ -64,7 +69,7 @@ WHERE id=#{id}
   AND (
       #{status}='CONFLICT'
       OR (
-          attribution_status <> 'CONFLICT'
+          attribution_status <> 'CONFLICT' AND attribution_status <> 'EXTERNAL_CLOSE'
           AND (#{status}='ATTRIBUTED' OR attribution_status <> 'ATTRIBUTED')
       )
   )]]></update>

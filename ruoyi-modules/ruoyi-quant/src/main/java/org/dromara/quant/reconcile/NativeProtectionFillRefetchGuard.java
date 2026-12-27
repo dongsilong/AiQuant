@@ -20,7 +20,8 @@ final class NativeProtectionFillRefetchGuard {
             || q.getClientOrderId()==null || !q.getClientOrderId().equals(x.clientOrderId()) || !"FILLED".equals(x.status())
             || !"MARKET".equals(x.type()) || q.getSide()==null || !q.getSide().equals(x.side())
             || q.getPositionSide()==null || !(q.getPositionSide().equals(x.positionSide()) || "BOTH".equals(x.positionSide()) && Boolean.TRUE.equals(x.reduceOnly()))
-            || "BOTH".equals(x.positionSide()) && !Boolean.TRUE.equals(x.reduceOnly()) || Boolean.TRUE.equals(x.closePosition())
+            || "BOTH".equals(x.positionSide()) && !Boolean.TRUE.equals(x.reduceOnly())
+            || Boolean.TRUE.equals(x.closePosition()) != Boolean.TRUE.equals(q.getClosePosition())
             || q.getExchangeCreatedAt()==null || x.createTime()==null || !q.getExchangeCreatedAt().toInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
                 .equals(x.createTime().truncatedTo(ChronoUnit.MILLIS)) || q.getOriginalQuantity()==null || q.getExecutedQuantity()==null
             || x.originalQuantity()==null || x.executedQuantity()==null || q.getOriginalQuantity().compareTo(q.getExecutedQuantity())!=0

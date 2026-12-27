@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import org.dromara.common.core.utils.StreamUtils;
 import org.dromara.common.core.domain.PageResult;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.mybatis.core.page.PageQuery;
@@ -97,8 +98,11 @@ public class QuantStrategyService {
     public List<String> previewConflicts(Long strategyId, List<Long> credentialIds, List<Long> symbolIds) {
         if (strategyId != null) checkAccess(require(strategyId));
         Long userId = LoginHelper.getUserId();
-        for (Long credentialId : cleanIds(credentialIds)) {
-            QuantCredential credential = credentialMapper.selectById(credentialId);
+        var ids = cleanIds(credentialIds);
+        java.util.Map<Long, QuantCredential> credentialsById = ids.isEmpty() ? java.util.Map.of()
+            : StreamUtils.toIdentityMap(credentialMapper.selectByIds(ids), QuantCredential::getId);
+        for (Long credentialId : ids) {
+            QuantCredential credential = credentialsById.get(credentialId);
             if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !java.util.Objects.equals(userId, credential.getUserId()))) {
                 throw new ServiceException("无权核查该交易账户");
             }
@@ -348,8 +352,11 @@ public class QuantStrategyService {
         var symbolBindings =
             symbolMapper.selectList(new LambdaQueryWrapper<org.dromara.quant.strategy.domain.QuantStrategySymbol>().eq(org.dromara.quant.strategy.domain.QuantStrategySymbol::getStrategyId, id).eq(org.dromara.quant.strategy.domain.QuantStrategySymbol::getStatus, "0"));
         var accounts = new java.util.ArrayList<java.util.Map<String, Object>>();
+        var accountIds = accountBindings.stream().map(row -> row.getCredentialId()).distinct().toList();
+        java.util.Map<Long, QuantCredential> credentialsById = accountIds.isEmpty() ? java.util.Map.of()
+            : StreamUtils.toIdentityMap(credentialMapper.selectByIds(accountIds), QuantCredential::getId);
         for (var binding : accountBindings) {
-            QuantCredential credential = credentialMapper.selectById(binding.getCredentialId());
+            QuantCredential credential = credentialsById.get(binding.getCredentialId());
             if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !userId.equals(credential.getUserId()))) {
                 errors.add("策略账户不存在或无权访问: " + binding.getCredentialId());
                 continue;
@@ -371,8 +378,11 @@ public class QuantStrategyService {
             errors.add("至少配置一个策略账户");
         }
         var symbols = new java.util.ArrayList<java.util.Map<String, Object>>();
+        var symbolIds = symbolBindings.stream().map(row -> row.getSymbolId()).distinct().toList();
+        java.util.Map<Long, QuantSymbol> symbolsById = symbolIds.isEmpty() ? java.util.Map.of()
+            : StreamUtils.toIdentityMap(quantSymbolMapper.selectByIds(symbolIds), QuantSymbol::getId);
         for (var binding : symbolBindings) {
-            QuantSymbol symbol = quantSymbolMapper.selectById(binding.getSymbolId());
+            QuantSymbol symbol = symbolsById.get(binding.getSymbolId());
             if (symbol == null || !"0".equals(symbol.getStatus())) {
                 errors.add("交易对不存在或不可交易: " + binding.getSymbolId());
                 continue;

@@ -30,19 +30,41 @@ public class DualHedgePositionExitMonitor {
     @org.springframework.beans.factory.annotation.Autowired
     private DualHedgePositionStateService hedgePositionStateService;
 
-    private record FirstProfitObservation(Long instanceId, String leg, Long positionId, String cycleKey, boolean trailing) {}
+    private record FirstProfitObservation(Long instanceId, String leg, Long positionId, String cycleKey, boolean trailing, int ladderStep) {}
     // A sustained threshold is one request for exact verification, not one per incoming tick.
     private final java.util.concurrent.ConcurrentMap<FirstProfitObservation,Long> firstProfitChecks = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private boolean shouldCheckFirstProfit(FirstProfitObservation key) {
+    private Long claimProtectionWake(FirstProfitObservation key) {
         long now = System.nanoTime();
         long interval = java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
         if (firstProfitChecks.size() >= 256) {
             firstProfitChecks.entrySet().removeIf(e -> now - e.getValue() >= interval);
-            if (!firstProfitChecks.containsKey(key) && firstProfitChecks.size() >= 256) return false;
+            if (!firstProfitChecks.containsKey(key) && firstProfitChecks.size() >= 256) return null;
         }
         Long old = firstProfitChecks.putIfAbsent(key, now);
-        return old == null || now-old >= interval && firstProfitChecks.replace(key,old,now);
+        return old == null || now-old >= interval && firstProfitChecks.replace(key,old,now) ? now : null;
+    }
+
+    private void wakeThresholdProtection(FirstProfitObservation key, Long strategyId, Long credentialId, String symbol,
+                                         int previousStep, java.time.Instant markEventTime) {
+        Long claimed = claimProtectionWake(key);
+        // Preserve the original immediate new-step wake even when the bounded retry map is full.
+        if (claimed == null && !(key.ladderStep() > 0 && key.ladderStep() > previousStep && !firstProfitChecks.containsKey(key))) return;
+        QuantStrategyHedgeRound exact = null;
+        try {
+            exact = findOpenRound(key.instanceId(), strategyId, credentialId, symbol, key.leg(), key.positionId());
+        } finally {
+            // No event was sent: don't suppress the next fresh MARK's exact-round lookup.
+            if (exact == null && claimed != null) firstProfitChecks.remove(key, claimed);
+        }
+        if (exact != null) {
+            if (key.ladderStep() > 0) {
+                log.info("双向阶梯升级即时核验 instanceId={} roundId={} legKey={} positionId={} previousStep={} highestStep={} markEventTime={} decisionAt={}",
+                    key.instanceId(), exact.getId(), key.leg(), key.positionId(), previousStep, key.ladderStep(), markEventTime, java.time.Instant.now());
+            }
+            protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(
+                key.instanceId(), exact.getId(), key.leg()));
+        }
     }
 
     public boolean hasOpenPositions(Long instanceId) {
@@ -53,23 +75,35 @@ public class DualHedgePositionExitMonitor {
         return isMonitored(rows.longLeg()) || isMonitored(rows.shortLeg());
     }
 
-    public void onMarketSnapshot(Long instanceId, Long strategyId, Long credentialId, String symbol,
+    /** True only when the same read proves both legs fully closed. */
+    public boolean onMarketSnapshot(Long instanceId, Long strategyId, Long credentialId, String symbol,
                                  DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
         if (instanceId == null || strategyId == null || credentialId == null || symbol == null || symbol.isBlank()
             || snapshot == null || !symbol.equalsIgnoreCase(snapshot.symbol()) || snapshot.markPrice() == null
             || snapshot.markPrice().signum() <= 0 || snapshot.markEventTime() == null
             || snapshot.markReceivedAt() == null || snapshot.stale() || snapshot.replay()) {
-            return;
+            return false;
         }
         // One coherent read for both legs, then hard stops before either ordinary ladder update.
         LegRows rows = readLegs(instanceId);
+        if (rows.coherent() && closed(rows.longLeg()) && closed(rows.shortLeg())) return true;
         LegEvaluation longLeg = inspectLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot, rows.longLeg());
         LegEvaluation shortLeg = inspectLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot, rows.shortLeg());
         evaluateLadder(instanceId, strategyId, credentialId, symbol, snapshot, longLeg);
         evaluateLadder(instanceId, strategyId, credentialId, symbol, snapshot, shortLeg);
+        return false;
     }
 
-    private record LegRows(QuantStrategyPositionState longLeg, QuantStrategyPositionState shortLeg) { }
+    private static boolean closed(QuantStrategyPositionState state) {
+        return state != null && "CLOSED".equals(state.getStatus()) && state.getPositionQty() != null
+            && state.getPositionQty().signum() == 0 && state.getPendingAction() == null
+            && state.getPendingIdempotencyKey() == null && state.getPendingClientOrderId() == null && state.getPendingOrderId() == null
+            && Boolean.FALSE.equals(state.getRecoveryRequired()) && Boolean.FALSE.equals(state.getUnsafeRecovery())
+            && Boolean.FALSE.equals(state.getProtectionRecoveryRequired()) && Boolean.FALSE.equals(state.getProtectionUnsafeRecovery())
+            && Boolean.FALSE.equals(state.getOtherRecoveryRequired()) && Boolean.FALSE.equals(state.getOtherUnsafeRecovery());
+    }
+
+    private record LegRows(QuantStrategyPositionState longLeg, QuantStrategyPositionState shortLeg, boolean coherent) { }
 
     private LegRows readLegs(Long instanceId) {
         try {
@@ -88,11 +122,11 @@ public class DualHedgePositionExitMonitor {
             if (longDuplicate || shortDuplicate) {
                 log.warn("Duplicate hedge state rows; only unambiguous legs will be monitored, instanceId={}", instanceId);
             }
-            return new LegRows(longDuplicate ? null : longLeg, shortDuplicate ? null : shortLeg);
+            return new LegRows(longDuplicate ? null : longLeg, shortDuplicate ? null : shortLeg, true);
         } catch (RuntimeException ex) {
             // Preserve the old per-leg failure isolation only when the usual batch read itself fails.
             log.warn("Hedge batch state read failed; retrying each leg independently, instanceId={}", instanceId, ex);
-            return new LegRows(readLegSafely(instanceId, "LONG"), readLegSafely(instanceId, "SHORT"));
+            return new LegRows(readLegSafely(instanceId, "LONG"), readLegSafely(instanceId, "SHORT"), false);
         }
     }
 
@@ -227,26 +261,40 @@ public class DualHedgePositionExitMonitor {
         // No changed facts: use the already read position and still evaluate every exit threshold.
         // Existing close reservation and exchange dispatch re-check the exact cycle and execution facts.
         if (!canObserveOpen(state)) return;
-        if (state.getHighestStep() != null && state.getHighestStep() > previousStep) {
+        int committedStep = state.getHighestStep() == null ? 0 : state.getHighestStep();
+        boolean advanced = committedStep > previousStep;
+        if (advanced) {
+            String timingMode=org.dromara.quant.execution.TradeTimingTelemetry.scopedMode(credentialId);
+            if (org.dromara.quant.execution.TradeTimingTelemetry.enabled(timingMode)) {
+                org.dromara.quant.execution.TradeTimingTelemetry.stage(timingMode,"LADDER_STEP_VERIFIED", instanceId, null, legKey,
+                    positionId, positionCycleKey, committedStep, null, null, "DUAL_HEDGE_STEP_SL");
+            }
             DualHedgeLadderTelemetry.publish(performanceHub, credentialId, symbol, state);
-            // A protection-only recovery may delay exchange confirmation, but must not delay
-            // enqueuing a newer committed ladder target. The recovery worker still verifies ownership,
-            // existing protection and remaining quantity before sending any order.
-            if (DualHedgeFirstProfitPolicy.ladderEligible(state) && (state.getConfirmedProtectionStep() == null
-                    || state.getConfirmedProtectionStep() < highestStep) && protectionEvents != null) {
-                QuantStrategyHedgeRound exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
-                if (exact != null) {
-                    log.info("双向阶梯升级即时核验 instanceId={} roundId={} legKey={} positionId={} previousStep={} highestStep={} markEventTime={} decisionAt={}",
-                        instanceId, exact.getId(), legKey, positionId, previousStep, highestStep, snapshot.markEventTime(), java.time.Instant.now());
-                    protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(instanceId, exact.getId(), legKey));
-                }
+        }
+        boolean ladderEligible = DualHedgeFirstProfitPolicy.ladderEligible(state);
+        BigDecimal committedThreshold = exitEvaluator.protectionRoi(maximum, ladderEligible);
+        // A committed but unconfirmed target needs another wake if the first exact lookup failed.
+        // Each step has its own throttle; retracement still uses the existing full-exit path below.
+        if (committedStep > 0 && ladderEligible && (state.getConfirmedProtectionStep() == null
+                || state.getConfirmedProtectionStep() < committedStep) && protectionEvents != null
+            && (advanced || committedThreshold != null && roi.compareTo(committedThreshold) > 0)) {
+            try {
+                wakeThresholdProtection(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, false, committedStep),
+                    strategyId, credentialId, symbol, previousStep, snapshot.markEventTime());
+            } catch (RuntimeException ex) {
+                log.warn("双向阶梯保护唤醒暂缓，继续评估退出 instanceId={} legKey={} positionId={}", instanceId, legKey, positionId, ex);
             }
         }
         if (Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getProtectionRecoveryRequired())) {
+            // A first-profit crossing also wakes the exact recovery owner even when native protection failed.
+            if (roi.compareTo(DualHedgeExitEvaluator.FIRST_TAKE_PROFIT_ROI) >= 0
+                && DualHedgeIndependentFirstProfitIntent.remaining(state) != null && protectionEvents != null) {
+                wakeThresholdProtection(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, false, 0),
+                    strategyId, credentialId, symbol, previousStep, snapshot.markEventTime());
+            }
             // A not-yet-confirmed staircase must not lose its retracement trigger while protection is reconciled.
             // Persist the exact-cycle intent; the existing recovery consumer still verifies and quiesces venue orders.
-            BigDecimal threshold = exitEvaluator.protectionRoi(maximum, DualHedgeFirstProfitPolicy.ladderEligible(state));
-            if (threshold != null && roi.compareTo(threshold) <= 0
+            if (committedThreshold != null && roi.compareTo(committedThreshold) <= 0
                 && (state.getConfirmedProtectionStep() == null || state.getConfirmedProtectionStep() < highestStep)
                 && hedgePositionStateService != null && DualHedgePositionStateService.deferredExit(state) == null) {
                 var exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
@@ -267,30 +315,24 @@ public class DualHedgePositionExitMonitor {
             remainingFirstTakeProfitQty = remainingFirstTakeProfitQty.subtract(executed);
         }
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
-            roi, maximum, DualHedgeFirstProfitPolicy.ladderEligible(state), state.getPositionQty(), remainingFirstTakeProfitQty);
+            roi, maximum, ladderEligible, state.getPositionQty(), remainingFirstTakeProfitQty);
         // A local threshold crossing asks the existing verified owner to check the native order.
         // WORKING/unknown is not permission to create another close; only the exact rejection path can do so.
-        if (decision.action() == DualHedgeExitEvaluator.Action.CLOSE_HALF && protectionEvents != null
-            && shouldCheckFirstProfit(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, false))) {
-            var exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
-            if (exact != null) {
-                protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(instanceId, exact.getId(), legKey));
-            }
+        if (decision.action() == DualHedgeExitEvaluator.Action.CLOSE_HALF && protectionEvents != null) {
+            wakeThresholdProtection(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, false, 0),
+                strategyId, credentialId, symbol, previousStep, snapshot.markEventTime());
         }
         if (decision.action() != DualHedgeExitEvaluator.Action.CLOSE_ALL) {
             return;
         }
-        BigDecimal trailingProtectionRoi = exitEvaluator.protectionRoi(maximum, DualHedgeFirstProfitPolicy.ladderEligible(state));
-        if (decision.action() == DualHedgeExitEvaluator.Action.CLOSE_ALL
-            && trailingProtectionRoi != null && roi.compareTo(trailingProtectionRoi) <= 0
+        if (committedThreshold != null && roi.compareTo(committedThreshold) <= 0
             && state.getConfirmedProtectionStep() != null
             && state.getConfirmedProtectionStep() >= highestStep) {
             // A formerly confirmed native stop may be terminal or missing now. Wake exact verification,
             // not a second close command. Exchange/position ownership and order identity still gate any fallback.
-            if (protectionEvents != null && shouldCheckFirstProfit(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, true))) {
-                var exact = findOpenRound(instanceId, strategyId, credentialId, symbol, legKey, positionId);
-                if (exact != null) protectionEvents.publishEvent(
-                    new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(instanceId, exact.getId(), legKey));
+            if (protectionEvents != null) {
+                wakeThresholdProtection(new FirstProfitObservation(instanceId, legKey, positionId, positionCycleKey, true, 0),
+                    strategyId, credentialId, symbol, previousStep, snapshot.markEventTime());
             }
             return;
         }

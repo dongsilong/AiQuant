@@ -257,6 +257,177 @@ WHERE e.execution_status='RECOVERED'
   AND t.operation_type IN ('OPEN','CLOSE','CANCEL')
 ORDER BY g.updated_at ASC
 LIMIT 100]]></select>
+    <!-- Keep the candidate and atomic ticket-only CAS on the same strict persisted proof. -->
+    <sql id="recoveredTestnetOpenTicketJoins"><![CDATA[
+STRAIGHT_JOIN quant_credential c ON c.id=t.credential_id AND c.del_flag=0 AND c.run_mode='TESTNET' AND c.credential_runtime_version>0
+STRAIGHT_JOIN quant_execution_record e ON e.credential_id=t.credential_id
+  AND e.idempotency_key=t.idempotency_key AND BINARY e.idempotency_key=BINARY t.idempotency_key
+  AND e.symbol=t.symbol AND BINARY e.symbol=BINARY t.symbol
+  AND BINARY e.client_order_id=BINARY t.client_order_id AND e.strategy_instance_id=t.strategy_instance_id
+STRAIGHT_JOIN quant_strategy_pre_dispatch_intent p ON p.credential_id=e.credential_id AND p.idempotency_key=e.idempotency_key
+  AND BINARY p.idempotency_key=BINARY e.idempotency_key AND BINARY p.symbol=BINARY e.symbol
+  AND BINARY p.client_order_id=BINARY e.client_order_id AND p.strategy_id=e.strategy_id
+  AND p.strategy_instance_id=e.strategy_instance_id AND p.operation_type='OPEN'
+STRAIGHT_JOIN quant_strategy_order_intent i ON i.credential_id=e.credential_id AND i.symbol=e.symbol
+  AND i.exchange_order_id=e.exchange_order_id AND BINARY i.symbol=BINARY e.symbol
+  AND BINARY i.client_order_id=BINARY p.client_order_id AND i.strategy_id=p.strategy_id
+  AND i.strategy_instance_id=p.strategy_instance_id AND i.fill_role='OPEN'
+  AND BINARY i.position_side=BINARY p.position_side AND BINARY i.exchange_side=BINARY p.exchange_side
+  AND BINARY i.position_cycle_key=BINARY p.position_cycle_key
+STRAIGHT_JOIN quant_order o ON o.credential_id=e.credential_id AND o.symbol=e.symbol
+  AND o.exchange_order_id=e.exchange_order_id AND BINARY o.symbol=BINARY e.symbol
+  AND BINARY o.client_order_id=BINARY e.client_order_id AND o.strategy_id=e.strategy_id
+  AND o.strategy_instance_id=e.strategy_instance_id AND BINARY o.position_side=BINARY p.position_side
+  AND BINARY o.side=BINARY p.exchange_side
+    ]]></sql>
+    <sql id="recoveredTestnetOpenTicketFacts"><![CDATA[
+t.dispatch_status='UNKNOWN' AND t.operation_type='OPEN' AND e.operation_type='OPEN'
+  AND e.execution_status='RECOVERED' AND e.exchange_order_status='FILLED'
+  AND e.exchange_order_id>0 AND (t.exchange_order_id IS NULL OR t.exchange_order_id=e.exchange_order_id)
+  AND e.strategy_id>0 AND e.strategy_instance_id>0 AND e.target_quantity>0
+  AND t.lease_epoch>0 AND p.lease_epoch>0
+  AND p.position_cycle_key IS NOT NULL AND p.position_cycle_key<>''
+  AND (e.position_cycle_key IS NULL OR BINARY e.position_cycle_key=BINARY p.position_cycle_key)
+  AND ((p.position_side='LONG' AND p.exchange_side='BUY') OR (p.position_side='SHORT' AND p.exchange_side='SELL'))
+  AND o.status='FILLED' AND o.original_quantity=e.target_quantity AND o.executed_quantity=e.target_quantity
+  AND o.average_price>0 AND o.order_type IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=t.credential_id AND g.symbol=t.symbol
+    AND (g.active_dispatch_key=t.idempotency_key OR g.paired_dispatch_key=t.idempotency_key))
+    ]]></sql>
+    <select id="strandedRecoveredTestnetOpenTickets" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3">
+        SELECT e.id, e.credential_id AS credentialId, e.strategy_id AS strategyId, e.strategy_instance_id AS strategyInstanceId,
+               e.symbol, e.idempotency_key AS idempotencyKey, e.client_order_id AS clientOrderId, e.exchange_order_id AS exchangeOrderId,
+               e.operation_type AS operationType, e.execution_status AS executionStatus, e.exchange_order_status AS exchangeOrderStatus,
+               e.target_quantity AS targetQuantity, p.position_cycle_key AS positionCycleKey
+        FROM quant_order_dispatch_ticket t FORCE INDEX (ix_live_ticket_unresolved)
+        <include refid="recoveredTestnetOpenTicketJoins"/>
+        WHERE <include refid="recoveredTestnetOpenTicketFacts"/>
+        ORDER BY t.id LIMIT 10
+    </select>
+    <update id="recoverUnknownTestnetOpenTicket" timeout="3">
+        UPDATE quant_order_dispatch_ticket t
+        <include refid="recoveredTestnetOpenTicketJoins"/>
+        SET t.dispatch_status='RECOVERED', t.exchange_order_id=e.exchange_order_id, t.updated_at=UTC_TIMESTAMP()
+        WHERE <include refid="recoveredTestnetOpenTicketFacts"/>
+        <![CDATA[
+          AND t.credential_id=#{record.credentialId} AND t.idempotency_key=#{record.idempotencyKey}
+          AND BINARY t.idempotency_key=BINARY #{record.idempotencyKey}
+          AND BINARY t.symbol=BINARY #{record.symbol} AND BINARY t.client_order_id=BINARY #{record.clientOrderId}
+          AND e.id=#{record.id} AND e.strategy_id=#{record.strategyId} AND e.strategy_instance_id=#{record.strategyInstanceId}
+          AND e.exchange_order_id=#{record.exchangeOrderId} AND c.credential_runtime_version=#{runtimeVersion}
+          AND BINARY p.position_cycle_key=BINARY #{record.positionCycleKey}
+          AND BINARY p.exchange_side=BINARY #{side} AND BINARY p.position_side=BINARY #{positionSide}
+          AND BINARY o.order_type=BINARY #{orderType} AND e.target_quantity=#{quantity} AND o.average_price=#{averagePrice}
+        ]]>
+    </update>
+    <sql id="recoveredTestnetCloseTicketJoins"><![CDATA[
+STRAIGHT_JOIN quant_credential c ON c.id=t.credential_id AND c.del_flag=0 AND c.run_mode='TESTNET' AND c.credential_runtime_version>0
+STRAIGHT_JOIN quant_execution_record e ON e.credential_id=t.credential_id
+  AND e.idempotency_key=t.idempotency_key AND BINARY e.idempotency_key=BINARY t.idempotency_key
+  AND e.symbol=t.symbol AND BINARY e.symbol=BINARY t.symbol
+  AND BINARY e.client_order_id=BINARY t.client_order_id AND e.strategy_instance_id=t.strategy_instance_id
+STRAIGHT_JOIN quant_strategy_pre_dispatch_intent p ON p.credential_id=e.credential_id AND p.idempotency_key=e.idempotency_key
+  AND BINARY p.idempotency_key=BINARY e.idempotency_key AND BINARY p.symbol=BINARY e.symbol
+  AND BINARY p.client_order_id=BINARY e.client_order_id AND p.strategy_id=e.strategy_id
+  AND p.strategy_instance_id=e.strategy_instance_id AND p.operation_type='CLOSE'
+STRAIGHT_JOIN quant_strategy_order_intent i ON i.credential_id=e.credential_id AND i.symbol=e.symbol
+  AND i.exchange_order_id=e.exchange_order_id AND BINARY i.symbol=BINARY e.symbol
+  AND BINARY i.client_order_id=BINARY p.client_order_id AND i.strategy_id=p.strategy_id
+  AND i.strategy_instance_id=p.strategy_instance_id AND i.fill_role='CLOSE'
+  AND BINARY i.position_side=BINARY p.position_side AND BINARY i.exchange_side=BINARY p.exchange_side
+  AND BINARY i.position_cycle_key=BINARY p.position_cycle_key
+STRAIGHT_JOIN quant_order o ON o.credential_id=e.credential_id AND o.symbol=e.symbol
+  AND o.exchange_order_id=e.exchange_order_id AND BINARY o.symbol=BINARY e.symbol
+  AND BINARY o.client_order_id=BINARY e.client_order_id AND o.strategy_id=e.strategy_id
+  AND o.strategy_instance_id=e.strategy_instance_id AND BINARY o.position_side=BINARY p.position_side
+  AND BINARY o.side=BINARY p.exchange_side
+STRAIGHT_JOIN quant_position q ON q.id=e.position_id AND q.credential_id=e.credential_id
+  AND BINARY q.symbol=BINARY e.symbol AND BINARY q.position_side=BINARY p.position_side
+    ]]></sql>
+    <sql id="recoveredTestnetCloseTicketFacts"><![CDATA[
+t.dispatch_status='UNKNOWN' AND t.operation_type='CLOSE' AND e.operation_type='CLOSE'
+  AND e.execution_status='RECOVERED' AND e.exchange_order_status='FILLED'
+  AND e.exchange_order_id>0 AND (t.exchange_order_id IS NULL OR t.exchange_order_id=e.exchange_order_id)
+  AND e.strategy_id>0 AND e.strategy_instance_id>0 AND e.position_id>0 AND e.target_quantity>0
+  AND t.lease_epoch>0 AND p.lease_epoch>0
+  AND p.position_cycle_key IS NOT NULL AND p.position_cycle_key<>''
+  AND BINARY e.position_cycle_key=BINARY p.position_cycle_key
+  AND ((p.position_side='LONG' AND p.exchange_side='SELL') OR (p.position_side='SHORT' AND p.exchange_side='BUY'))
+  AND o.status='FILLED' AND o.original_quantity=e.target_quantity AND o.executed_quantity=e.target_quantity
+  AND o.average_price>0 AND o.order_type='MARKET' AND o.reduce_only='1' AND o.close_position='0'
+  AND o.exchange_created_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=t.credential_id AND g.symbol=t.symbol
+    AND (g.active_dispatch_key=t.idempotency_key OR g.paired_dispatch_key=t.idempotency_key))
+  AND EXISTS (
+    SELECT 1 FROM quant_strategy_fill_allocation a FORCE INDEX (ix_strategy_fill_order)
+    LEFT JOIN quant_strategy_fill_journal j FORCE INDEX (uk_strategy_fill_journal_trade) ON j.credential_id=a.credential_id AND j.symbol=a.symbol
+      AND j.exchange_trade_id=a.exchange_trade_id
+    LEFT JOIN quant_trade m FORCE INDEX (uk_quant_trade) ON m.credential_id=a.credential_id AND m.symbol=a.symbol
+      AND m.exchange_trade_id=a.exchange_trade_id
+    WHERE a.credential_id=e.credential_id AND a.symbol=e.symbol AND a.exchange_order_id=e.exchange_order_id
+    GROUP BY a.credential_id,a.symbol,a.exchange_order_id
+    HAVING SUM(a.allocated_qty)=e.target_quantity AND COUNT(*)=SUM(CASE WHEN
+      a.exchange_trade_id>0 AND BINARY a.symbol=BINARY e.symbol
+      AND a.strategy_id=e.strategy_id AND a.strategy_instance_id=e.strategy_instance_id
+      AND BINARY a.position_cycle_key=BINARY e.position_cycle_key AND a.fill_role='CLOSE'
+      AND BINARY a.position_side=BINARY p.position_side AND BINARY a.side=BINARY p.exchange_side
+      AND a.allocated_qty>0 AND a.allocated_price>0
+      AND j.exchange_order_id=e.exchange_order_id AND BINARY j.symbol=BINARY a.symbol
+      AND j.attribution_status='ATTRIBUTED' AND j.quantity=a.allocated_qty AND j.price=a.allocated_price
+      AND BINARY j.position_side=BINARY a.position_side AND BINARY j.side=BINARY a.side
+      AND j.trade_time>=o.exchange_created_at AND j.trade_time<=DATE_ADD(o.exchange_created_at,INTERVAL 60 SECOND)
+      AND m.exchange_order_id=e.exchange_order_id AND BINARY m.symbol=BINARY a.symbol
+      AND m.strategy_id=e.strategy_id AND m.strategy_instance_id=e.strategy_instance_id
+      AND m.quantity=a.allocated_qty AND m.price=a.allocated_price
+      AND BINARY m.position_side=BINARY a.position_side AND BINARY m.side=BINARY a.side
+      THEN 1 ELSE 0 END)
+  )
+    ]]></sql>
+    <select id="strandedRecoveredTestnetCloseTickets" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3">
+        SELECT e.id, e.credential_id AS credentialId, e.strategy_id AS strategyId, e.strategy_instance_id AS strategyInstanceId,
+               e.symbol, e.idempotency_key AS idempotencyKey, e.client_order_id AS clientOrderId, e.exchange_order_id AS exchangeOrderId,
+               e.operation_type AS operationType, e.execution_status AS executionStatus, e.exchange_order_status AS exchangeOrderStatus,
+               e.target_quantity AS targetQuantity, e.position_id AS positionId, e.position_cycle_key AS positionCycleKey
+        FROM quant_order_dispatch_ticket t FORCE INDEX (ix_live_ticket_unresolved)
+        <include refid="recoveredTestnetCloseTicketJoins"/>
+        WHERE <include refid="recoveredTestnetCloseTicketFacts"/>
+        ORDER BY t.id LIMIT 10
+    </select>
+    <update id="recoverUnknownTestnetCloseTicket" timeout="3">
+        UPDATE quant_order_dispatch_ticket t
+        <include refid="recoveredTestnetCloseTicketJoins"/>
+        SET t.dispatch_status='RECOVERED', t.exchange_order_id=e.exchange_order_id, t.updated_at=UTC_TIMESTAMP()
+        WHERE <include refid="recoveredTestnetCloseTicketFacts"/>
+        <![CDATA[
+          AND t.credential_id=#{record.credentialId} AND t.idempotency_key=#{record.idempotencyKey}
+          AND BINARY t.idempotency_key=BINARY #{record.idempotencyKey}
+          AND BINARY t.symbol=BINARY #{record.symbol} AND BINARY t.client_order_id=BINARY #{record.clientOrderId}
+          AND e.id=#{record.id} AND e.strategy_id=#{record.strategyId} AND e.strategy_instance_id=#{record.strategyInstanceId}
+          AND e.exchange_order_id=#{record.exchangeOrderId} AND c.credential_runtime_version=#{runtimeVersion}
+          AND e.position_id=#{record.positionId} AND BINARY e.position_cycle_key=BINARY #{record.positionCycleKey}
+          AND BINARY p.exchange_side=BINARY #{side} AND BINARY p.position_side=BINARY #{positionSide}
+          AND e.target_quantity=#{quantity} AND o.average_price=#{averagePrice}
+          AND o.exchange_created_at=#{exchangeCreatedAt}
+          AND #{exchangeUpdatedAt}>=#{exchangeCreatedAt}
+          AND #{exchangeUpdatedAt}<=DATE_ADD(#{exchangeCreatedAt},INTERVAL 60 SECOND)
+          AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_allocation a FORCE INDEX (ix_strategy_fill_order)
+            JOIN quant_strategy_fill_journal j ON j.credential_id=a.credential_id AND j.symbol=a.symbol
+              AND j.exchange_trade_id=a.exchange_trade_id
+            WHERE a.credential_id=#{record.credentialId} AND a.symbol=#{record.symbol}
+              AND a.exchange_order_id=#{record.exchangeOrderId} AND j.trade_time>#{exchangeUpdatedAt})
+          AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_journal j FORCE INDEX (idx_strategy_fill_journal_time)
+            WHERE j.credential_id=#{record.credentialId} AND j.symbol=#{record.symbol}
+              AND j.trade_time>=#{exchangeCreatedAt} AND j.trade_time<=#{exchangeUpdatedAt}
+              AND j.exchange_order_id=#{record.exchangeOrderId}
+              AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_allocation a
+                WHERE a.credential_id=j.credential_id AND a.symbol=j.symbol AND a.exchange_trade_id=j.exchange_trade_id
+                  AND a.exchange_order_id=#{record.exchangeOrderId}))
+          AND NOT EXISTS (SELECT 1 FROM quant_strategy_fill_journal j FORCE INDEX (idx_strategy_fill_journal_pending)
+            WHERE j.credential_id=#{record.credentialId}
+              AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','EXTERNAL_CLOSE')
+              AND j.symbol=#{record.symbol} AND j.exchange_order_id=#{record.exchangeOrderId})
+        ]]>
+    </update>
     <select id="strandedVerifiedOpenAbsences" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[
  SELECT e.id,e.credential_id AS credentialId,e.symbol,e.strategy_id AS strategyId,
         e.strategy_instance_id AS strategyInstanceId,e.idempotency_key AS idempotencyKey,
@@ -280,6 +451,10 @@ LIMIT 100]]></select>
    AND t.operation_type='OPEN' AND t.dispatch_status='UNKNOWN' AND t.exchange_order_id IS NULL
    AND e.created_at >= UTC_TIMESTAMP() - INTERVAL 3 DAY + INTERVAL 1 MINUTE
  ORDER BY g.updated_at ASC LIMIT 10]]></select>
+    <select id="findWithCloseTriggerFacts" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[
+SELECT * FROM quant_execution_record
+WHERE credential_id=#{credentialId} AND idempotency_key=#{idempotencyKey}
+]]></select>
     <select id="findForUpdate" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord"><![CDATA[
 SELECT * FROM quant_execution_record
         WHERE credential_id = #{credentialId} AND idempotency_key = #{idempotencyKey}

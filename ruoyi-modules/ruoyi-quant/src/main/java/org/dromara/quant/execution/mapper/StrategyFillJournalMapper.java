@@ -11,6 +11,9 @@ import java.util.List;
 @Mapper
 public interface StrategyFillJournalMapper {
 
+    List<StrategyFillJournalRecord> selectByTradeIds(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                      @Param("tradeIds") java.util.Collection<Long> tradeIds);
+
     StrategyFillJournalRecord selectByKey(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
     /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */

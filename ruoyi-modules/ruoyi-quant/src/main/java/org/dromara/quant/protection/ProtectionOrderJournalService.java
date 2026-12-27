@@ -108,6 +108,7 @@ public class ProtectionOrderJournalService {
                 || executedQuantity.compareTo(protection.getExecutedQuantity()) != 0
                 || child.getAveragePrice() == null || child.getAveragePrice().signum() <= 0
                 || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
+                    && !Boolean.TRUE.equals(protection.getClosePosition())
                 || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
                 || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))) {
@@ -147,6 +148,7 @@ public class ProtectionOrderJournalService {
      */
     public BigDecimal priorProtectionExecutedAfter(Long credentialId, QuantProtectionOrder current,
                                                    List<QuantProtectionOrder> candidates, java.time.Instant currentAlgoCreateTime) {
+
         if (credentialId == null || current == null || current.getPositionId() == null || current.getPositionCycleKey() == null
             || current.getSymbol() == null || current.getPositionSide() == null || currentAlgoCreateTime == null || candidates == null
             || candidates.isEmpty()) {
@@ -184,11 +186,13 @@ public class ProtectionOrderJournalService {
             if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
                 || !Objects.equals(child.getIdempotencyKey(), "PROTECTION_CHILD:" + candidate.getId() + ":" + child.getExchangeOrderId())
                 || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(algoCreatedAt)
+
                 || !terminalFill
                 || executedQuantity.compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()
                 || child.getClientOrderId() == null || child.getClientOrderId().isBlank()
                 || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
+                    && !Boolean.TRUE.equals(candidate.getClosePosition())
                 || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
                 || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || current.getPositionSide().equalsIgnoreCase(child.getPositionSide()))) {
@@ -318,7 +322,10 @@ public class ProtectionOrderJournalService {
                 && actual.executedQuantity() != null && actual.executedQuantity().compareTo(childExecutedQuantity) == 0
                 && Set.of("TRIGGERED", "FINISHED").contains(actual.status())
                 && priorExecuted.add(childExecutedQuantity).compareTo(local.getQuantity()) <= 0;
-            if (!quantityMatchesWithoutPriorFills && !reducedQuantityProvenByTerminalChild) conflicts.add("quantity");
+            boolean wholeLeg = Boolean.TRUE.equals(local.getClosePosition());
+            boolean nativeTerminal = wholeLeg && WholeLegHardStopEvidence.terminalParent(local, actual, credential.runMode())
+                && WholeLegHardStopEvidence.terminalChild(local, actual, child, priorExecuted);
+            if (wholeLeg ? !nativeTerminal : !quantityMatchesWithoutPriorFills && !reducedQuantityProvenByTerminalChild) conflicts.add("quantity");
             if (local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0) conflicts.add("triggerPrice");
             if (local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())) conflicts.add("orderType");
             if (!("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())) conflicts.add("childReduceSide");
@@ -326,9 +333,9 @@ public class ProtectionOrderJournalService {
             if (!("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) conflicts.add("positionSide");
             if (!Objects.equals(actual.positionSide(), child.positionSide())) conflicts.add("childPositionSide");
             if (!matchesReduceOnly(actual.positionSide(), actual.reduceOnly())) conflicts.add("algoReduceOnly");
-            if (Boolean.TRUE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
+            if (wholeLeg != Boolean.TRUE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
             if (!matchesReduceOnly(child.positionSide(), child.reduceOnly())) conflicts.add("childReduceOnly");
-            if (Boolean.TRUE.equals(child.closePosition())) conflicts.add("childClosePosition");
+            if (Boolean.TRUE.equals(child.closePosition()) && !nativeTerminal) conflicts.add("childClosePosition");
         }
         if (conflicts.length() > 0) {
             throw new IllegalStateException("保护单实际子订单身份或减仓方向冲突，禁止分配成交；conflicts=" + conflicts

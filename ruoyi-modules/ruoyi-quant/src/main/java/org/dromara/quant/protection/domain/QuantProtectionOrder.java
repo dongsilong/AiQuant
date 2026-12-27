@@ -82,6 +82,8 @@ public class QuantProtectionOrder {
      * 数量。
      */
     private BigDecimal quantity;
+    /** Only new, frozen TESTNET whole-leg HARD_STOP intents set this; quantity remains the original arm amount. */
+    private Boolean closePosition;
     /**
      * 条件单触发价格。
      */

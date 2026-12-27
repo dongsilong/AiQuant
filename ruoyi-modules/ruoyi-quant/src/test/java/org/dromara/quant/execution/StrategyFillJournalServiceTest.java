@@ -60,6 +60,20 @@ class StrategyFillJournalServiceTest {
         return new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN, null, null, Instant.parse("2026-10-17T00:00:00.123Z"), null, "LONG");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void verifiedExternalManualFillCannotBecomeStrategyAllocationOnReplay(boolean claimed) {
+        var fill=fill();
+        var raw=rawRecord(77L,fill);raw.setAttributionStatus("EXTERNAL_CLOSE");
+        when(journal.selectByKey(1L,"BTCUSDT",101L)).thenReturn(raw);
+        when(journal.updateStatus(anyLong(),anyString(),any())).thenReturn(1);
+        QuantOrder order=null;
+        if(claimed){order=new QuantOrder();order.setStrategyId(9L);order.setStrategyInstanceId(11L);}
+        assertEquals(claimed?"CONFLICT":"EXTERNAL_CLOSE",service.attribute(fill,order,1L));
+        verifyNoInteractions(allocations);
+        verify(journal,times(claimed?1:0)).updateStatus(eq(77L),eq("CONFLICT"),anyString());
+    }
+
     @Test
     void persistsUnattributedRawFillWithoutReplacingUnknownMoneyFieldsWithZero() {
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
@@ -679,6 +693,7 @@ class StrategyFillJournalServiceTest {
             String sql = xml.substring(from, to);
             org.junit.jupiter.api.Assertions.assertTrue(sql.contains("#{status}='CONFLICT'"), sql);
             org.junit.jupiter.api.Assertions.assertTrue(sql.contains("attribution_status <> 'CONFLICT'"), sql);
+            org.junit.jupiter.api.Assertions.assertTrue(sql.contains("attribution_status <> 'EXTERNAL_CLOSE'"), sql);
             org.junit.jupiter.api.Assertions.assertTrue(sql.contains("#{status}='ATTRIBUTED' OR attribution_status <> 'ATTRIBUTED'"), sql);
             int pendingFrom = xml.indexOf("selectPending");
             int pendingTo = xml.indexOf("</select>", pendingFrom);

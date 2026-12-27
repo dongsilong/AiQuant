@@ -90,7 +90,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         new ConcurrentHashMap<>();
     private final Map<String, Long> clockOffsetRefreshAttempts = new ConcurrentHashMap<>();
     private final java.util.concurrent.ExecutorService clockOffsetRefreshExecutor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
-    private final Map<String, TradingRules> tradingRules = new ConcurrentHashMap<>();
+    private final TradingRuleCache liveTradingRules = new TradingRuleCache();
+    private final TradingRuleCache testnetTradingRules = new TradingRuleCache();
     /**
      * 进程内共享的 REST 请求节流时间点，避免同一出口 IP 触发 Binance 权重限制。
      */
@@ -227,7 +228,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         boolean tradeAllowed = Boolean.TRUE.equals(canTrade);
         boolean withdrawalDisabled = Boolean.FALSE.equals(canWithdraw);
         if (!tradeAllowed) {
-            return new ConnectivityResult(false, "账户没有 Futures Trade 权限", false, withdrawalDisabled, Instant.now());
+            return new ConnectivityResult(false, "账户没有 Futures Trade 权限，accountConfig.canTrade=" + (canTrade == null ? "未提供" : canTrade), false, withdrawalDisabled, Instant.now());
         }
         return new ConnectivityResult(true, "OK", true, withdrawalDisabled, Instant.now());
     }
@@ -496,7 +497,29 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             if (account.getData() == null || configuration.getData() == null) {
                 return new ConnectivityResult(false, "Binance 凭证校验无响应");
             }
-            return tradingPermissions(configuration.getData().getCanTrade(), configuration.getData().getCanWithdraw());
+            Boolean canTrade = configuration.getData().getCanTrade();
+            Boolean canWithdraw = configuration.getData().getCanWithdraw();
+            var result = tradingPermissions(canTrade, canWithdraw);
+            if (!"TESTNET".equalsIgnoreCase(credential.runMode()) || result.success()) {
+                return result;
+            }
+            String evidence;
+            try {
+                var legacy = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
+                    client -> client.accountInformationV2(RECV_WINDOW_MILLIS).getData());
+                Boolean legacyTrade = legacy == null ? null : legacy.getCanTrade();
+                if (canTrade == null && Boolean.TRUE.equals(legacyTrade)) {
+                    return tradingPermissions(true, canWithdraw);
+                }
+                evidence = legacyTrade == null ? "未提供" : legacyTrade.toString();
+                if (Boolean.TRUE.equals(legacyTrade)) {
+                    evidence += "，两个接口结果不一致";
+                }
+            } catch (RuntimeException unavailable) {
+                evidence = "未取得";
+            }
+            return new ConnectivityResult(false, result.message() + "，account V2.canTrade=" + evidence,
+                false, result.withdrawalDisabled(), Instant.now());
         } catch (RuntimeException ex) {
             return new ConnectivityResult(false, "Binance 连接失败");
         }
@@ -514,24 +537,22 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * 查询交易对的精度、过滤器和下单规则。
      */
     @Override
-    public synchronized SymbolRule queryTradingRule(Credential credential, String symbol) {
+    public SymbolRule queryTradingRule(Credential credential, String symbol) {
         return queryTradingRule(credential, symbol, RestRequestScheduler.Kind.BACKGROUND);
     }
 
     @Override
-    public synchronized SymbolRule queryTradingRuleForProtection(Credential credential, String symbol) {
+    public SymbolRule queryTradingRuleForProtection(Credential credential, String symbol) {
         return queryTradingRule(credential, symbol, RestRequestScheduler.Kind.PROTECTION_VERIFY);
     }
 
     private SymbolRule queryTradingRule(Credential credential, String symbol, RestRequestScheduler.Kind requestKind) {
         String environment = credential != null && "TESTNET".equalsIgnoreCase(credential.runMode()) ? "TESTNET" : "LIVE";
-        TradingRules cached = tradingRules.get(environment);
-        if (cached == null || cached.expiresAt() <= System.currentTimeMillis()) {
-            cached = new TradingRules(System.currentTimeMillis() + 60_000L, queryExchangeInfo(credential, requestKind));
-            tradingRules.put(environment, cached);
-        }
-        return cached.info().symbols().stream().filter(rule -> rule.symbol().equalsIgnoreCase(symbol)).findFirst()
-            .orElseThrow(() -> new ExchangeMarketPort.UnsupportedTradingSymbolException(environment, symbol));
+        return tradingRuleCache(environment).get(environment, symbol, () -> queryExchangeInfo(credential, requestKind));
+    }
+
+    private TradingRuleCache tradingRuleCache(String environment) {
+        return "TESTNET".equalsIgnoreCase(environment) ? testnetTradingRules : liveTradingRules;
     }
 
     private ExchangeInfo queryExchangeInfo(Credential credential) {
@@ -921,6 +942,16 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return queryAccountShared(credential, RestRequestScheduler.Kind.POSITION_VERIFY);
     }
 
+    @Override
+    public AccountSnapshot queryAccountForOpeningProtection(Credential credential) {
+        return queryAccountShared(credential, openingProtectionReadKind(credential));
+    }
+
+    private static RestRequestScheduler.Kind openingProtectionReadKind(Credential credential) {
+        return credential != null && "TESTNET".equalsIgnoreCase(credential.runMode())
+            ? RestRequestScheduler.Kind.PROTECTION_VERIFY : RestRequestScheduler.Kind.POSITION_VERIFY;
+    }
+
     private AccountSnapshot queryAccountShared(Credential credential, RestRequestScheduler.Kind kind) {
         AccountQueryKey key = new AccountQueryKey(credential, kind);
         var result = new java.util.concurrent.CompletableFuture<AccountSnapshot>();
@@ -1100,8 +1131,17 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      */
     @Override
     public List<PositionSnapshot> queryPositions(Credential credential, String symbol) {
+        return queryPositionsShared(credential, symbol, RestRequestScheduler.Kind.POSITION_VERIFY);
+    }
+
+    @Override
+    public List<PositionSnapshot> queryPositionsForOpeningProtection(Credential credential) {
+        return queryPositionsShared(credential, null, openingProtectionReadKind(credential));
+    }
+
+    private List<PositionSnapshot> queryPositionsShared(Credential credential, String symbol, RestRequestScheduler.Kind kind) {
         String normalizedSymbol = symbol == null ? null : symbol.trim().toUpperCase(Locale.ROOT);
-        PositionQueryKey key = new PositionQueryKey(credential, normalizedSymbol);
+        PositionQueryKey key = new PositionQueryKey(credential, normalizedSymbol, kind);
         var result = new java.util.concurrent.CompletableFuture<List<PositionSnapshot>>();
         var running = positionQueries.putIfAbsent(key, result);
         if (running != null) {
@@ -1123,7 +1163,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             }
         }
         try {
-            List<PositionSnapshot> positions = signedRead(credential, RestRequestScheduler.Kind.POSITION_VERIFY,
+            List<PositionSnapshot> positions = signedRead(credential, kind,
                 client -> queryPositions(client, normalizedSymbol));
             result.complete(positions);
             return positions;
@@ -1198,6 +1238,11 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     static RestRequestScheduler.Kind scheduledKind(okhttp3.Request request, RestRequestScheduler.Kind requested, int weight) {
+        // Conditional-order creation protects existing exposure. Do not let aged account reads reserve its token.
+        if (requested == RestRequestScheduler.Kind.TRADE && "POST".equals(request.method())
+            && "/fapi/v1/algoOrder".equals(request.url().encodedPath())) {
+            return RestRequestScheduler.Kind.PROTECTION_VERIFY;
+        }
         return requested == RestRequestScheduler.Kind.PROTECTION_VERIFY && weight == 40
             && "GET".equals(request.method()) && "/fapi/v1/openAlgoOrders".equals(request.url().encodedPath())
             ? RestRequestScheduler.Kind.ACCOUNT : requested;
@@ -1349,7 +1394,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     private record OpenOrdersQueryKey(Credential credential, String symbol) {
     }
     
-    private record PositionQueryKey(Credential credential, String symbol) {
+    private record PositionQueryKey(Credential credential, String symbol, RestRequestScheduler.Kind kind) {
     }
 
     /**
@@ -2103,6 +2148,25 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     private OrderResult placeOrder(OrderRequest request, java.util.function.BooleanSupplier dispatchApproval) {
+        String timingMode = request.credential() == null ? null : request.credential().runMode();
+        if (!request.live() || !org.dromara.quant.execution.TradeTimingTelemetry.enabled(timingMode)) {
+            // Never let an unrelated nested LIVE/PAPER/unknown request inherit a TESTNET listener.
+            try(var ignored = OrderWriteTiming.suppress()) { return placeOrderUnobserved(request, dispatchApproval); }
+        }
+        try (var timing = new OrderWriteTiming(timingMode,"/fapi/v1/order", request.clientOrderId())) {
+            try {
+                var result = placeOrderUnobserved(request, dispatchApproval);
+                timing.returned();
+                return result;
+            } catch (RuntimeException failure) {
+                timing.failed(failure instanceof OrderNotSentException ? "NOT_SENT"
+                    : failure instanceof OrderRejectedException ? "REJECTED" : "UNKNOWN");
+                throw failure;
+            }
+        }
+    }
+
+    private OrderResult placeOrderUnobserved(OrderRequest request, java.util.function.BooleanSupplier dispatchApproval) {
         if (!request.live()) {
             ExchangeTradingPort.requireDispatchApproval(dispatchApproval);
             return new OrderResult(null, request.clientOrderId(), "FILLED");
@@ -2127,8 +2191,15 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         // Captured only by this independent SDK client, never by a shared or thread-local request.
         var rejectedBeforeSend = new java.util.concurrent.atomic.AtomicReference<OrderNotSentException>();
         try {
-            client = dispatchApproval == null ? api(request.credential()) :
-                api(request.credential(), RestRequestScheduler.Kind.BACKGROUND, null, () -> {
+            // Existing exposure must not wait behind ordinary bulk reads. Keep the
+            // regular order HTTP client, timeout, no-replay and physical-send fence unchanged.
+            boolean market = "MARKET".equalsIgnoreCase(request.type());
+            boolean testnet = "TESTNET".equalsIgnoreCase(request.credential().runMode());
+            boolean priorityClose = market && request.reduceOnly() && (testnet || "LIVE".equalsIgnoreCase(request.credential().runMode()));
+            boolean priorityEntry = market && testnet && !request.reduceOnly() && request.validUntil() != null;
+            client = dispatchApproval == null && !priorityClose && !priorityEntry ? api(request.credential()) :
+                api(request.credential(), priorityClose ? RestRequestScheduler.Kind.PROTECTION_VERIFY
+                    : priorityEntry ? RestRequestScheduler.Kind.TRADE : RestRequestScheduler.Kind.BACKGROUND, null, () -> {
                     try {
                         requireOrderDeadline(request);
                         ExchangeTradingPort.requireDispatchApproval(dispatchApproval);
@@ -2157,9 +2228,15 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             if (request.reduceOnly() && ex.getCode() == 400 && Integer.valueOf(-2022).equals(code)) {
                 throw new OrderRejectedException(code, message);
             }
+            // A definitive USD-M margin rejection is not an ambiguous transport failure.
+            // Scope the change to TESTNET opening requests; never release a close or LIVE ticket here.
+            if ("TESTNET".equalsIgnoreCase(request.credential().runMode()) && !request.reduceOnly()
+                && ex.getCode() == 400 && Integer.valueOf(-2019).equals(code)) {
+                throw new OrderRejectedException(code, message);
+            }
             // 只分类已知参数拒绝；503、网络超时及不明确响应仍交给UNKNOWN恢复。
             if (ex.getCode() == 400 && code != null && Set.of(-4023, -4004, -4005, -1111, -4164).contains(code)) {
-                tradingRules.remove("TESTNET".equalsIgnoreCase(request.credential().runMode()) ? "TESTNET" : "LIVE");
+                tradingRuleCache(request.credential().runMode()).invalidate();
                 throw new OrderRejectedException(code, message);
             }
             throw requestFailure("PLACE_ORDER", ex);
@@ -2198,6 +2275,33 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      */
     @Override
     public ProtectionOrderResult placeProtectionOrder(ProtectionOrderRequest request) {
+        String timingMode = request.credential() == null ? null : request.credential().runMode();
+        if (!request.live() || !org.dromara.quant.execution.TradeTimingTelemetry.enabled(timingMode)) {
+            // Never let an unrelated nested LIVE/PAPER/unknown request inherit a TESTNET listener.
+            try(var ignored = OrderWriteTiming.suppress()) { return placeProtectionOrderUnobserved(request); }
+        }
+        try (var timing = new OrderWriteTiming(timingMode,"/fapi/v1/algoOrder", request.clientOrderId())) {
+            try {
+                var result = placeProtectionOrderUnobserved(request);
+                timing.returned();
+                return result;
+            } catch (RuntimeException failure) {
+                timing.failed(failure instanceof OrderNotSentException ? "NOT_SENT"
+                    : failure instanceof OrderRejectedException ? "REJECTED" : "UNKNOWN");
+                throw failure;
+            }
+        }
+    }
+
+    private ProtectionOrderResult placeProtectionOrderUnobserved(ProtectionOrderRequest request) {
+        if (request.closePosition() && (!request.live() || request.credential() == null
+            || !"TESTNET".equalsIgnoreCase(request.credential().runMode())
+            || !"STOP_MARKET".equalsIgnoreCase(request.orderType()) || !"MARK_PRICE".equalsIgnoreCase(request.workingType())
+            || request.quantity() != null || request.stopPrice() == null || request.stopPrice().signum() <= 0
+            || !("LONG".equalsIgnoreCase(request.positionSide()) && "SELL".equalsIgnoreCase(request.side())
+                || "SHORT".equalsIgnoreCase(request.positionSide()) && "BUY".equalsIgnoreCase(request.side())))) {
+            throw new OrderNotSentException("仅允许显式启用的TESTNET整腿MARK硬止损，且不得包含固定数量");
+        }
         if (!request.live()) {
             return new ProtectionOrderResult(null, request.clientOrderId(), "PAPER_ACCEPTED");
         }
@@ -2208,12 +2312,15 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             default -> throw new IllegalArgumentException("不支持的保护单触发价格类型: " + request.workingType());
         };
         NewAlgoOrderRequest algo =
-            new NewAlgoOrderRequest().algoType(AlgoType.CONDITIONAL).symbol(request.symbol()).side(Side.fromValue(request.side().toUpperCase())).type(OrderType.fromValue((request.orderType() == null ? "STOP_MARKET" : request.orderType()).toUpperCase())).quantity(request.quantity().doubleValue()).triggerPrice(request.stopPrice().doubleValue()).workingType(workingType).clientAlgoId(request.clientOrderId());
+            new NewAlgoOrderRequest().algoType(AlgoType.CONDITIONAL).symbol(request.symbol()).side(Side.fromValue(request.side().toUpperCase())).type(OrderType.fromValue((request.orderType() == null ? "STOP_MARKET" : request.orderType()).toUpperCase())).triggerPrice(request.stopPrice().doubleValue()).workingType(workingType).clientAlgoId(request.clientOrderId());
         if (request.positionSide() != null && !request.positionSide().isBlank()) {
             algo.positionSide(request.positionSide().toUpperCase());
         }
-        if (!hedgePositionSide(request.positionSide())) {
-            algo.reduceOnly(ReduceOnly.TRUE);
+        if (request.closePosition()) {
+            algo.closePosition(ClosePosition.TRUE);
+        } else {
+            algo.quantity(request.quantity().doubleValue());
+            if (!hedgePositionSide(request.positionSide())) algo.reduceOnly(ReduceOnly.TRUE);
         }
         DerivativesTradingUsdsFuturesRestApi client;
         try {
@@ -2233,9 +2340,23 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             }
             var error = apiError(ex);
             Integer code = error == null ? null : errorCode(error);
+            // A single explicit 400/-4130 for a TESTNET hedge STOP is a conflict rejection,
+            // not a lost response; never classify 5xx or a transport error as rejected.
+            if (error != null && error.getCode() == 400 && Integer.valueOf(-4130).equals(code)
+                && "TESTNET".equalsIgnoreCase(request.credential().runMode())
+                && "STOP_MARKET".equalsIgnoreCase(request.orderType())
+                && hedgePositionSide(request.positionSide())) {
+                throw new OrderRejectedException(code, "同一持仓方向已有冲突的整腿保护委托");
+            }
+            // A native whole-leg STOP rejected because no position exists has not created an Algo.
+            if (error != null && error.getCode() == 400 && Integer.valueOf(-4509).equals(code)
+                && "TESTNET".equalsIgnoreCase(request.credential().runMode()) && request.closePosition()
+                && "STOP_MARKET".equalsIgnoreCase(request.orderType()) && hedgePositionSide(request.positionSide())) {
+                throw new OrderRejectedException(code, "No open position for native whole-leg protection");
+            }
             if (error != null && error.getCode() == 400 && code != null && Set.of(-4023, -4004, -4005, -1111, -4164, -4014, -2021).contains(code)) {
                 if (code != -2021) {
-                    tradingRules.remove("TESTNET".equalsIgnoreCase(request.credential().runMode()) ? "TESTNET" : "LIVE");
+                    tradingRuleCache(request.credential().runMode()).invalidate();
                 }
                 String rejectionMessage = code == -2021
                     ? "保护单触发条件已满足或越过，无法挂入"
@@ -2397,6 +2518,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     private okhttp3.OkHttpClient restHttpClient(okhttp3.OkHttpClient client, long connectSeconds, long readSeconds, long callSeconds,
                                                 RestRequestScheduler.Kind kind) {
         var builder = client.newBuilder().connectionPool(restPool).dispatcher(restDispatcher);
+        if (OrderWriteTiming.observing()) builder.eventListenerFactory(OrderWriteTiming.wrap(client.eventListenerFactory()));
         // A logical order may encounter a transport-level HTTP follow-up even with SDK retries disabled.
         // Tag it before SDK interceptors so no later physical write can reuse the same order request.
         builder.interceptors().add(0, chain -> {
@@ -2442,9 +2564,21 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 // move this 40-weight bulk GET out of the same FIFO as exact protection verification.
                 RestRequestScheduler.Kind schedulingKind = scheduledKind(request, kind, requestWeight);
                 long queueStarted = System.nanoTime();
+                var orderWriteTiming = OrderWriteTiming.forRequest(request);
+                if (orderWriteTiming != null) orderWriteTiming.queueStarted();
                 try {
-                    restScheduler.acquire(request.url().host(), schedulingKind, requestWeight);
+                    if (kind == RestRequestScheduler.Kind.TRADE && schedulingKind != kind) {
+                        restScheduler.acquire(request.url().host(), schedulingKind, requestWeight, true);
+                    } else if (kind == RestRequestScheduler.Kind.TRADE && "POST".equals(request.method())
+                        && "/fapi/v1/order".equals(request.url().encodedPath())) {
+                        // Time-sensitive TESTNET entry uses the trade lane but keeps the prior queue
+                        // timeout; its original signal deadline is checked immediately before send.
+                        restScheduler.acquire(request.url().host(), schedulingKind, requestWeight, false);
+                    } else {
+                        restScheduler.acquire(request.url().host(), schedulingKind, requestWeight);
+                    }
                 } catch (ExchangeMarketPort.RequestDeferredException deferred) {
+                    if (orderWriteTiming != null) orderWriteTiming.queueDeferred();
                     QueryProtectionTiming protectionTiming = protectionQueryTiming.get();
                     if (protectionTiming != null) {
                         protectionTiming.schedulerQueueNanos += java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(deferred.waitedMillis());
@@ -2453,6 +2587,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                         request.url().host(), request.method(), request.url().encodedPath(), deferred.kind(), requestWeight, deferred.reason(), deferred.queueSize(), java.util.Arrays.toString(deferred.queueSizes()), deferred.waitedMillis(), deferred.retryAfterMillis());
                     throw deferred;
                 }
+                if (orderWriteTiming != null) orderWriteTiming.queueGranted();
                 long queueNanos = System.nanoTime() - queueStarted;
                 long queueMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(queueNanos);
                 ClockSyncTiming syncTiming = clockSyncTiming.get();
@@ -2779,7 +2914,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 return cached;
             }
             long refreshStartedAt = System.currentTimeMillis();
-            ClockSyncResult sync = synchronizeClock(baseUrl);
+            // This single-flight refresh gates signed protection/order requests even if an account reader owns the lock.
+            ClockSyncResult sync = synchronizeClock(baseUrl, RestRequestScheduler.Kind.PROTECTION_VERIFY);
             ClockOffset refreshed = ClockOffset.from(sync);
             ClockOffset effective = clockOffsets.compute(baseUrl, (ignored, current) ->
                 current == null || current.updatedAt() < refreshed.updatedAt() ? refreshed : current);
@@ -2799,7 +2935,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             return;
         }
         long refreshStartedAt = System.currentTimeMillis();
-        ClockSyncResult sync = synchronizeClock(baseUrl);
+        ClockSyncResult sync = synchronizeClock(baseUrl, RestRequestScheduler.Kind.BACKGROUND);
         ClockOffset refreshed = ClockOffset.from(sync);
         clockOffsets.compute(baseUrl, (ignored, current) ->
             current == null || current.updatedAt() < refreshed.updatedAt() ? refreshed : current);
@@ -2816,7 +2952,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 return;
             }
             long refreshStartedAt = System.currentTimeMillis();
-            ClockSyncResult sync = synchronizeClock(baseUrl);
+            ClockSyncResult sync = synchronizeClock(baseUrl, RestRequestScheduler.Kind.PROTECTION_VERIFY);
             ClockOffset refreshed = ClockOffset.from(sync);
             ClockOffset effective = clockOffsets.compute(baseUrl, (ignored, current) ->
                 current == null || current.updatedAt() < refreshed.updatedAt() ? refreshed : current);
@@ -2829,13 +2965,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     /**
      * 发起一次带调度的 Binance 公共服务器时间请求，并从 HTTP 拦截器取得实际往返时间。
      */
-    private ClockSyncResult synchronizeClock(String baseUrl) {
-        ClientConfiguration config = restConfiguration(baseUrl);
+    private ClockSyncResult synchronizeClock(String baseUrl, RestRequestScheduler.Kind kind) {
+        ClientConfiguration config = restConfiguration(baseUrl, kind);
         ClockSyncTiming timing = new ClockSyncTiming();
         clockSyncTiming.set(timing);
         ApiResponse<CheckServerTimeResponse> response;
         try {
-            response = new DerivativesTradingUsdsFuturesRestApi(restClient(new ApiClient(config))).checkServerTime();
+            response = new DerivativesTradingUsdsFuturesRestApi(restClient(new ApiClient(config), kind)).checkServerTime();
         } catch (RuntimeException ex) {
             throw requestFailure("CHECK_SERVER_TIME", ex);
         } finally {
@@ -2872,7 +3008,42 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * 在同一进程内限制 REST 请求启动速率。
      */
 
-    private record TradingRules(long expiresAt, ExchangeInfo info) {
+    /** Separate one-flight rule refresh per environment. Rejection invalidation never waits for REST. */
+    static final class TradingRuleCache {
+        private record Rules(long expiresAt, Map<String, SymbolRule> bySymbol) { }
+        private record Revision(Rules rules) { }
+        private final java.util.concurrent.atomic.AtomicReference<Revision> revision =
+            new java.util.concurrent.atomic.AtomicReference<>(new Revision(null));
+
+        SymbolRule get(String environment, String symbol, java.util.function.Supplier<ExchangeInfo> load) {
+            Revision observed = revision.get();
+            Rules rules = observed.rules();
+            if (rules == null || rules.expiresAt() <= System.currentTimeMillis()) {
+                synchronized (this) {
+                    observed = revision.get();
+                    rules = observed.rules();
+                    if (rules == null || rules.expiresAt() <= System.currentTimeMillis()) {
+                        long expiresAt = System.currentTimeMillis() + 60_000L;
+                        // Preserve case-insensitive first-match semantics, including non-ASCII symbols.
+                        var index = new java.util.TreeMap<String, SymbolRule>(String.CASE_INSENSITIVE_ORDER);
+                        for (SymbolRule rule : load.get().symbols()) {
+                            index.putIfAbsent(rule.symbol(), rule);
+                        }
+                        rules = new Rules(expiresAt, java.util.Collections.unmodifiableMap(index));
+                        if (!revision.compareAndSet(observed, new Revision(rules))) {
+                            throw new IllegalStateException("Trading rules invalidated during refresh; retry with current rules");
+                        }
+                    }
+                }
+            }
+            SymbolRule rule = symbol == null ? null : rules.bySymbol().get(symbol);
+            if (rule == null) throw new ExchangeMarketPort.UnsupportedTradingSymbolException(environment, symbol);
+            return rule;
+        }
+
+        void invalidate() {
+            revision.set(new Revision(null));
+        }
     }
 
     /**

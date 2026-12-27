@@ -198,10 +198,22 @@ public class QuantStrategyHedgeOpeningCoordinator {
     }
 
     private boolean projectZeroFill(QuantStrategyHedgeRound r, boolean isLong) {
+        return projectZeroFill(r, isLong, false);
+    }
+
+    // Caller holds the round row lock. External-close recovery may reuse the exact zero-fill
+    // evidence, but must never change a pending leg or project a failed outcome as a side effect.
+    boolean verifyFailedClosedLegForExternalClose(QuantStrategyHedgeRound r, String leg) {
+        return r != null && ("LONG".equals(leg) || "SHORT".equals(leg))
+            && projectZeroFill(r, "LONG".equals(leg), true);
+    }
+
+    private boolean projectZeroFill(QuantStrategyHedgeRound r, boolean isLong, boolean closedFailedOnly) {
         String leg = isLong ? "LONG" : "SHORT";
         String legState = isLong ? r.getLongLegStatus() : r.getShortLegStatus();
         String key = isLong ? r.getLongIdempotencyKey() : r.getShortIdempotencyKey();
-        if (legState == null || !FAILED_CANDIDATES.contains(legState) || key == null || key.isBlank()
+        if (legState == null || !FAILED_CANDIDATES.contains(legState)
+            || closedFailedOnly && !"FAILED".equals(legState) || key == null || key.isBlank()
             || !key.equals(isLong ? r.getLongClientOrderId() : r.getShortClientOrderId())
             || key.equals(isLong ? r.getShortIdempotencyKey() : r.getLongIdempotencyKey())
             || (isLong ? r.getLongOrderId() : r.getShortOrderId()) != null
@@ -216,6 +228,10 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || state.getPositionId()!=null || state.getInitialPositionQty()==null || state.getInitialPositionQty().signum()!=0
             || state.getOpenedAt()!=null || state.getPendingOrderId()!=null) return false;
         boolean pending = "OPEN_PENDING".equals(state.getStatus());
+        if (closedFailedOnly && (pending || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery()) || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
+            || Boolean.TRUE.equals(state.getOtherUnsafeRecovery()) || Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()))) return false;
         if (pending ? (!"OPEN".equals(state.getPendingAction()) || !key.equals(state.getPendingClientOrderId())
                 || !key.equals(state.getPendingIdempotencyKey()) || state.getPositionQty()==null
                 || state.getPositionQty().compareTo(e.getTargetQuantity())!=0)

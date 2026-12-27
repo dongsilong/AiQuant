@@ -299,6 +299,23 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void auditNormalizesOnlyActualSecondPrecisionAndStillDetectsWrongTime() {
+        insertMainTrade();
+        var service = new StrategyFillJournalService(journal, allocationService, orders, realTrades);
+        assertEquals(Integer.valueOf(1), transaction.execute(status -> service.retryPending(CREDENTIAL_ID)));
+        for (String rawTime : new String[]{"2026-12-07 10:00:00.499", "2026-12-07 09:59:59.500"}) {
+            jdbc.update("UPDATE quant_strategy_fill_journal SET trade_time=? WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+                rawTime, CREDENTIAL_ID, SYMBOL, TRADE_ID);
+            assertEquals(0L, ((Number) allocations.auditAccountFillLedger(CREDENTIAL_ID)
+                .get("journal_trade_mismatch_count")).longValue());
+        }
+        jdbc.update("UPDATE quant_strategy_fill_journal SET trade_time='2026-12-07 10:00:00.500' WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        assertEquals(1L, ((Number) allocations.auditAccountFillLedger(CREDENTIAL_ID)
+            .get("journal_trade_mismatch_count")).longValue());
+    }
+
+    @Test
     void incompleteAllocationFactsCommitPendingJournalStatusInsideOuterTransaction() {
         long pendingTradeId = TRADE_ID + 20;
         long pendingOrderId = ORDER_ID + 20;

@@ -103,6 +103,8 @@ class TradingReconciliationTransactionTest {
     }
 
     private void stubCommonFacts() {
+        when(gateway.queryAccountForOpeningProtection(any())).thenCallRealMethod();
+        when(gateway.queryPositionsForOpeningProtection(any())).thenCallRealMethod();
         when(gateway.queryAccountForPosition(any())).thenAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive(), "Binance called inside DB transaction");
             return new ExchangeGateway.AccountSnapshot(BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO);
@@ -254,6 +256,68 @@ class TradingReconciliationTransactionTest {
             assertNotNull(retries);
             assertTrue(retries.containsKey(1L));
             assertEquals(1, retries.size());
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FLAT", "OTHER_SYMBOL", "SAME_LONG", "SAME_SHORT", "STALE_WATERMARK", "STALE_GENERATION", "LIVE", "CANDIDATE_DRIFT", "MAPPER_FAIL", "PRIVATE_EVENT", "DISCONNECTED", "CACHED_SNAPSHOT"})
+    void periodicTestnetAccountReconciliationReleasesFullyClosedHedgeCapacityWithoutEntryOrExtraRest(String scenario) {
+        stubCommonFacts();
+        var reconciliation = service();
+        var credential = credential();
+        credential.setStatus("0");
+        credential.setRunMode("LIVE".equals(scenario) ? "LIVE" : "TESTNET");
+        credential.setCredentialRuntimeVersion(1L);
+        var capacity = mock(org.dromara.quant.risk.mapper.OpenCapacityMapper.class);
+        var fence = mock(org.dromara.quant.reconcile.mapper.LivePositionSnapshotFenceMapper.class);
+        var watermark = new java.util.concurrent.atomic.AtomicReference<java.time.LocalDateTime>();
+        var privateFence = new TestnetOpeningReadFence();
+        privateFence.connection(1L, !"DISCONNECTED".equals(scenario));
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "testnetOpeningReadFence", privateFence);
+        when(capacity.lockCredentialRuntimeVersion(1L)).thenReturn(1L);
+        when(fence.lockAndRead(1L)).thenAnswer(call -> "STALE_WATERMARK".equals(scenario) && watermark.get() != null ? watermark.get().plusSeconds(1) : watermark.get());
+        when(fence.advance(eq(1L), any())).thenAnswer(call -> {
+            java.time.LocalDateTime start = call.getArgument(1);
+            watermark.set(start.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+            return 1;
+        });
+        var longSlot = java.util.Map.<String,Object>of("idempotency_key", "closed-long", "symbol", "ENAUSDT");
+        var shortSlot = java.util.Map.<String,Object>of("idempotency_key", "closed-short", "symbol", "ENAUSDT");
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        when(capacity.closedTestnetHedgeCapacitySlots(1L)).thenAnswer(call -> {
+            if ("MAPPER_FAIL".equals(scenario)) throw new IllegalStateException("test failure");
+            if ("STALE_GENERATION".equals(scenario)) reconciliation.invalidateRuntimePositionSnapshot(1L);
+            if ("PRIVATE_EVENT".equals(scenario)) privateFence.changed(1L);
+            if ("CANDIDATE_DRIFT".equals(scenario) && reads.incrementAndGet()>1) return List.of(longSlot,
+                java.util.Map.<String,Object>of("idempotency_key", "unexpected", "symbol", "ENAUSDT"));
+            return List.of(longSlot, shortSlot);
+        });
+        when(capacity.release(eq(1L), anyString())).thenReturn(1);
+        if (scenario.startsWith("SAME_") || "OTHER_SYMBOL".equals(scenario)) {
+            boolean shortLeg = "SAME_SHORT".equals(scenario);
+            var position = new ExchangeGateway.PositionSnapshot("OTHER_SYMBOL".equals(scenario) ? "BTCUSDT" : "ENAUSDT",
+                shortLeg ? "SHORT" : "LONG", shortLeg ? BigDecimal.ONE.negate() : BigDecimal.ONE, BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null, java.time.Instant.now());
+            when(gateway.queryPositions(any(),isNull())).thenReturn(List.of(position));
+        }
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "openCapacityMapper", capacity);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "snapshotFence", fence);
+        try {
+            if ("CACHED_SNAPSHOT".equals(scenario)) reconciliation.refreshPositionsOnly(credential);
+            reconciliation.reconcileCredential(credential, 24);
+            if ("FLAT".equals(scenario) || "OTHER_SYMBOL".equals(scenario)) {
+                verify(capacity).release(1L, "closed-long");
+                verify(capacity).release(1L, "closed-short");
+            } else if ("CANDIDATE_DRIFT".equals(scenario)) {
+                verify(capacity).release(1L, "closed-long");
+                verify(capacity, never()).release(1L, "closed-short");
+                verify(capacity, never()).release(1L, "unexpected");
+            } else verify(capacity, never()).release(eq(1L), anyString());
+            if (List.of("LIVE", "DISCONNECTED", "CACHED_SNAPSHOT").contains(scenario)) verify(capacity, never()).closedTestnetHedgeCapacitySlots(anyLong());
+            verify(gateway, times(1)).queryPositions(any(), isNull());
+            verify(gateway, never()).placeOrder(any());
         } finally {
             reconciliation.shutdownPositionSnapshotRetries();
         }
@@ -692,6 +756,63 @@ class TradingReconciliationTransactionTest {
         }
     }
 
+    @Test
+    void nativeClosePriorityRejectsUnboundPartialAndFutureFacts() {
+        var now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        var order = new org.dromara.quant.order.domain.QuantOrder();
+        order.setStrategyInstanceId(99L); order.setExchangeOrderId(1001L);
+        order.setIdempotencyKey("PROTECTION_CHILD:876:1001");
+        order.setOrderType("MARKET"); order.setStatus("FILLED");
+        order.setCreatedAt(now.minusSeconds(1)); order.setExchangeCreatedAt(now.minusSeconds(2));
+        order.setPositionSide("LONG"); order.setSide("SELL"); order.setClientOrderId("child-id");
+        order.setOriginalQuantity(BigDecimal.ONE); order.setExecutedQuantity(BigDecimal.ONE);
+        assertTrue(TradingReconciliationService.recentNativeProtectionCloseNeedsVerification(order, now));
+        order.setIdempotencyKey("PROTECTION_CHILD:876:9999");
+        assertFalse(TradingReconciliationService.recentNativeProtectionCloseNeedsVerification(order, now));
+        order.setIdempotencyKey("PROTECTION_CHILD:876:1001"); order.setExecutedQuantity(new BigDecimal("0.5"));
+        assertFalse(TradingReconciliationService.recentNativeProtectionCloseNeedsVerification(order, now));
+        order.setExecutedQuantity(BigDecimal.ONE); order.setExchangeCreatedAt(now.plusSeconds(6));
+        assertFalse(TradingReconciliationService.recentNativeProtectionCloseNeedsVerification(order, now));
+        order.setExchangeCreatedAt(now.minusSeconds(2)); order.setStrategyInstanceId(null);
+        assertFalse(TradingReconciliationService.recentNativeProtectionCloseNeedsVerification(order, now));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"TESTNET,3,true", "TESTNET,61,false", "LIVE,3,false"})
+    void recentNativeClosePriorityKeepsExistingExactProofAndLiveUnchanged(String mode, int ageSeconds, boolean priority) {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var account = credential(); account.setRunMode(mode);
+            var at = Instant.ofEpochMilli(Instant.now().minusSeconds(ageSeconds).toEpochMilli());
+            var order = new org.dromara.quant.order.domain.QuantOrder();
+            order.setStrategyInstanceId(99L);
+            order.setSymbol("BTCUSDT"); order.setExchangeOrderId(1001L);
+            order.setIdempotencyKey("PROTECTION_CHILD:876:1001");
+            order.setOrderType("MARKET"); order.setStatus("FILLED");
+            order.setCreatedAt(java.time.LocalDateTime.ofInstant(at.plusSeconds(1), java.time.ZoneOffset.UTC));
+            order.setExchangeCreatedAt(java.time.LocalDateTime.ofInstant(at, java.time.ZoneOffset.UTC));
+            order.setPositionSide("SHORT"); order.setSide("BUY");
+            order.setClientOrderId("child-id"); order.setOriginalQuantity(BigDecimal.ONE); order.setExecutedQuantity(BigDecimal.ONE);
+            when(orders.selectOne(any())).thenReturn(order);
+            var fact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1001L, "child-id", "BUY", "MARKET", "FILLED",
+                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, at.plusSeconds(1), BigDecimal.TEN, "SHORT", false, at, false);
+            if (priority) {
+                when(gateway.queryOrderForProtection(any(), eq("BTCUSDT"), eq(1001L), eq("child-id"))).thenReturn(fact);
+                when(gateway.queryTradesByOrderForProtection(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong())).thenReturn(List.of());
+            } else {
+                when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("child-id"))).thenReturn(fact);
+                when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong())).thenReturn(List.of());
+            }
+            assertThrows(IllegalStateException.class, () -> reconciliation.reconcileOrderFills(account, "BTCUSDT", 1001L));
+            verify(gateway, times(priority ? 1 : 0)).queryOrderForProtection(any(), eq("BTCUSDT"), eq(1001L), eq("child-id"));
+            verify(gateway, times(priority ? 1 : 0)).queryTradesByOrderForProtection(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong());
+            verify(gateway, times(priority ? 0 : 1)).queryOrder(any(), eq("BTCUSDT"), eq(1001L), eq("child-id"));
+            verify(gateway, times(priority ? 0 : 1)).queryTradesByOrder(any(), eq("BTCUSDT"), eq(1001L), any(), anyLong());
+            verify(orders, never()).mergeExchangeFactIfMonotonic(any());
+            verifyNoInteractions(trades);
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void samePassFilledOpeningFactSkipsOnlyRedundantOrderQuery(boolean matching) {
@@ -760,7 +881,9 @@ class TradingReconciliationTransactionTest {
             when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
             assertTrue(reconciliation.canPrepareOpeningFills(testnet,"BTCUSDT",1001L));
             order.setAveragePrice(null);
+            testnet.setRunMode("LIVE");
             assertFalse(reconciliation.canPrepareOpeningFills(testnet,"BTCUSDT",1001L));
+            testnet.setRunMode("TESTNET");
             order.setAveragePrice(new BigDecimal("100"));
             assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,mismatch));
             var proof = reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,exact);
@@ -782,6 +905,83 @@ class TradingReconciliationTransactionTest {
                 verifyNoInteractions(trades);
             }
             verify(capacity).lockCredentialRuntimeVersion(1L);
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void testnetFreshAcknowledgementCanPrepareExactFacts(boolean sameVersion) {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var testnet = credential(); testnet.setRunMode("TESTNET"); testnet.setCredentialRuntimeVersion(1L);
+            var capacity = mock(org.dromara.quant.risk.mapper.OpenCapacityMapper.class);
+            org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "openCapacityMapper", capacity);
+            when(capacity.lockCredentialRuntimeVersion(1L)).thenReturn(sameVersion ? 1L : 2L);
+            var created = Instant.ofEpochMilli(Instant.now().minusSeconds(3).toEpochMilli());
+            var updated = created.plusSeconds(1);
+            var order = new org.dromara.quant.order.domain.QuantOrder();
+            order.setId(101L); order.setCredentialId(1L); order.setStrategyId(3L); order.setStrategyInstanceId(7L);
+            order.setSymbol("BTCUSDT"); order.setExchangeOrderId(1001L); order.setClientOrderId("QOPEN_test");
+            order.setSide("BUY"); order.setOrderType("MARKET"); order.setStatus("FILLED"); order.setPositionSide("LONG");
+            order.setOriginalQuantity(BigDecimal.ONE); order.setExecutedQuantity(BigDecimal.ONE); order.setAveragePrice(null);
+            order.setReduceOnly(false); order.setClosePosition(false);
+            order.setCreatedAt(java.time.LocalDateTime.ofInstant(created, java.time.ZoneOffset.UTC));
+            order.setExchangeCreatedAt(null); order.setUpdatedAt(java.time.LocalDateTime.ofInstant(updated, java.time.ZoneOffset.UTC));
+            when(orders.selectOne(any())).thenReturn(order);
+            when(orders.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+            var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT",1001L,"QOPEN_test","BUY","MARKET","FILLED",
+                BigDecimal.ZERO,BigDecimal.ONE,BigDecimal.ONE,updated,new BigDecimal("100"),"LONG",false,created,false);
+            var mismatch = new ExchangeGateway.OrderSnapshot("BTCUSDT",1001L,"other-client","BUY","MARKET","FILLED",
+                BigDecimal.ZERO,BigDecimal.ONE,BigDecimal.ONE,updated,new BigDecimal("100"),"LONG",false,created,false);
+            when(gateway.queryOrderForProtection(any(), eq("BTCUSDT"), eq(1001L), eq("QOPEN_test"))).thenReturn(exact);
+            var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT",2001L,1001L,"BUY",BigDecimal.ONE,new BigDecimal("100"),
+                new BigDecimal("0.01"),BigDecimal.ZERO,updated,"USDT","LONG");
+            when(gateway.queryTradesByOrderForProtection(any(),eq("BTCUSDT"),eq(1001L),any(),anyLong())).thenReturn(List.of(fill));
+            when(trades.selectOne(any())).thenReturn(null);
+            when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+            assertTrue(reconciliation.canPrepareOpeningFills(testnet,"BTCUSDT",1001L));
+            order.setAveragePrice(null);
+            assertTrue(reconciliation.canPrepareOpeningFills(testnet,"BTCUSDT",1001L));
+            order.setAveragePrice(null);
+            assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,mismatch));
+            order.setAveragePrice(new BigDecimal("101"));
+            assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,exact));
+            order.setAveragePrice(null);
+            order.setExchangeCreatedAt(java.time.LocalDateTime.ofInstant(created.minusSeconds(1),java.time.ZoneOffset.UTC));
+            assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,exact));
+            order.setExchangeCreatedAt(null);
+            var stale = new ExchangeGateway.OrderSnapshot("BTCUSDT",1001L,"QOPEN_test","BUY","MARKET","FILLED",
+                BigDecimal.ZERO,BigDecimal.ONE,BigDecimal.ONE,updated,new BigDecimal("100"),"LONG",false,created.minusSeconds(70),false);
+            var wrongSide = new ExchangeGateway.OrderSnapshot("BTCUSDT",1001L,"QOPEN_test","SELL","MARKET","FILLED",
+                BigDecimal.ZERO,BigDecimal.ONE,BigDecimal.ONE,updated,new BigDecimal("100"),"SHORT",false,created,false);
+            assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,stale));
+            assertNull(reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,wrongSide));
+            var proof = reconciliation.prepareOpeningFills(testnet,"BTCUSDT",1001L,exact);
+            assertNotNull(proof);
+            verify(gateway, never()).queryOrderForProtection(any(),eq("BTCUSDT"),eq(1001L),eq("QOPEN_test"));
+            verify(gateway).queryTradesByOrderForProtection(any(),eq("BTCUSDT"),eq(1001L),any(),anyLong());
+            verify(orders, never()).mergeExchangeFactIfMonotonic(any());
+            verifyNoInteractions(trades, capacity);
+            var restored = mock(Runnable.class);
+            assertNull(order.getAveragePrice()); assertNull(order.getExchangeCreatedAt());
+            if (sameVersion) {
+                order.setAveragePrice(new BigDecimal("101"));
+                assertThrows(IllegalStateException.class, () -> reconciliation.commitOpeningFills(testnet,proof,restored));
+                verifyNoInteractions(restored, trades);
+                order.setAveragePrice(null);
+                assertEquals(1,reconciliation.commitOpeningFills(testnet,proof, restored));
+                verify(restored).run();
+                assertEquals(0, new BigDecimal("100").compareTo(order.getAveragePrice()));
+                assertEquals(created, order.getExchangeCreatedAt().toInstant(java.time.ZoneOffset.UTC));
+                verify(trades).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
+            } else {
+                assertThrows(TradingReconciliationService.SnapshotSupersededException.class,
+                    () -> reconciliation.commitOpeningFills(testnet,proof, restored));
+                verifyNoInteractions(restored);
+                verify(orders, never()).mergeExchangeFactIfMonotonic(any());
+                verifyNoInteractions(trades);
+            }
+            verify(capacity,times(sameVersion?2:1)).lockCredentialRuntimeVersion(1L);
         } finally { reconciliation.shutdownPositionSnapshotRetries(); }
     }
 
@@ -1310,6 +1510,197 @@ class TradingReconciliationTransactionTest {
         verify(positions).selectList(any());
         verify(state).markClosedByPositionId(502L);
         verify(positions, never()).updateById(flat);
+    }
+
+    @Test
+    void simultaneousOpeningPositionReadersShareOneInFlightProofAndNeverUseACompletedCache() throws Exception {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential(); testnet.setRunMode("TESTNET"); testnet.setCredentialRuntimeVersion(1L);
+        var fence = new TestnetOpeningReadFence(); fence.connection(1L,true);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation,"testnetOpeningReadFence",fence);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(gateway.queryPositions(any(),isNull())).thenAnswer(inv -> {
+            started.countDown(); assertTrue(release.await(3,java.util.concurrent.TimeUnit.SECONDS)); return List.of();
+        });
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+             var timing=new org.dromara.quant.execution.TimingFixtureSupport.Events()) {
+            var leader = executor.submit(() -> reconciliation.prepareTestnetOpenPositions(testnet));
+            assertTrue(started.await(2,java.util.concurrent.TimeUnit.SECONDS));
+            for(String mode:new String[]{"LIVE","PAPER",null,"UNKNOWN"}) {
+                var other=credential();other.setRunMode(mode);other.setCredentialRuntimeVersion(1L);
+                assertNull(reconciliation.prepareTestnetOpenPositions(other),
+                    "Different/unknown environment must not join existing TESTNET future");
+            }
+            verify(gateway).queryPositions(any(),isNull());
+            var followerResult = new java.util.concurrent.CompletableFuture<TradingReconciliationService.PreparedTestnetOpenPositions>();
+            Thread follower = Thread.startVirtualThread(() -> {
+                try { followerResult.complete(reconciliation.prepareTestnetOpenPositions(testnet)); }
+                catch (Throwable ex) { followerResult.completeExceptionally(ex); }
+            });
+            try {
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (follower.getState() != Thread.State.WAITING && !followerResult.isDone() && System.nanoTime() < deadline) Thread.sleep(1);
+                assertEquals(Thread.State.WAITING, follower.getState());
+            } finally { release.countDown(); }
+            var first = leader.get(3,java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(first);
+            assertSame(first, followerResult.get(3,java.util.concurrent.TimeUnit.SECONDS));
+            verify(gateway).queryPositions(any(),isNull());
+            assertNotSame(first,reconciliation.prepareTestnetOpenPositions(testnet));
+            verify(gateway,times(2)).queryPositions(any(),isNull());
+            verifyNoInteractions(accounts,positions);
+            if(org.dromara.quant.execution.TradeTimingTelemetry.enabled("TESTNET")) {
+                long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                while(timing.lines().stream().filter(x->x.contains("stage=READ_SPAN")).count()<5 && System.nanoTime()<until) Thread.sleep(10);
+                assertEquals(1,timing.lines().stream().filter(x->x.contains("phase=OPENING_POSITION_SHARED_WAIT ")).count());
+                assertTrue(timing.lines().stream().allMatch(x->x.endsWith("runMode=TESTNET")));
+            } else assertTrue(timing.isEmpty());
+        } finally { release.countDown(); reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @Test
+    void overlappedExactPositionReadCannotOverwriteAnotherNodesNewerWatermark() {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential(); testnet.setRunMode("TESTNET"); testnet.setCredentialRuntimeVersion(1L);
+        var fence = new TestnetOpeningReadFence(); fence.connection(1L,true);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation,"testnetOpeningReadFence",fence);
+        var capacity = mock(org.dromara.quant.risk.mapper.OpenCapacityMapper.class);
+        var watermark = mock(org.dromara.quant.reconcile.mapper.LivePositionSnapshotFenceMapper.class);
+        when(capacity.lockCredentialRuntimeVersion(1L)).thenReturn(1L);
+        when(watermark.lockAndRead(1L)).thenReturn(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).plusMinutes(1));
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation,"openCapacityMapper",capacity);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation,"snapshotFence",watermark);
+        var now = Instant.now();
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT",101L,"open-key","BUY","MARKET","FILLED",BigDecimal.ZERO,
+            BigDecimal.ONE,BigDecimal.ONE,now,BigDecimal.TEN,"LONG",false,now.minusSeconds(1),false);
+        var position = new ExchangeGateway.PositionSnapshot("BTCUSDT","LONG",BigDecimal.ONE,BigDecimal.TEN,
+            BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null,now);
+        when(gateway.queryPositions(any(),isNull())).thenReturn(List.of(position));
+        try {
+            var proof = reconciliation.prepareTestnetOpenPositions(testnet);
+            assertNotNull(proof);
+            assertNull(reconciliation.tryCommitTestnetOpenPositions(testnet,proof,exact,"LONG",10));
+            verifyNoInteractions(accounts,positions);
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"LONG","SHORT"})
+    void overlappedExactPositionReadCommitsOnceOnlyAfterMatchingFullFill(String leg) {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET"); testnet.setCredentialRuntimeVersion(1L);
+        var fence = new TestnetOpeningReadFence(); fence.connection(testnet.getId(), true);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "testnetOpeningReadFence", fence);
+        var now = Instant.now();
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 101L, "open-key",
+            "LONG".equals(leg) ? "BUY" : "SELL", "MARKET", "FILLED", BigDecimal.ZERO,
+            BigDecimal.ONE, BigDecimal.ONE, now, BigDecimal.TEN, leg, false, now.minusSeconds(1), false);
+        var position = new ExchangeGateway.PositionSnapshot("BTCUSDT", leg,
+            "LONG".equals(leg) ? BigDecimal.ONE : BigDecimal.ONE.negate(), BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null, now);
+        when(gateway.queryPositions(any(), isNull())).thenReturn(List.of(position));
+        try {
+            var proof = reconciliation.prepareTestnetOpenPositions(testnet);
+            assertNotNull(proof);
+            verifyNoInteractions(accounts, positions);
+            assertEquals(List.of(position), reconciliation.tryCommitTestnetOpenPositions(testnet, proof, exact, leg, 10));
+            assertNull(reconciliation.tryCommitTestnetOpenPositions(testnet, proof, exact, leg, 10));
+            verify(accounts).insert(any(org.dromara.quant.account.domain.QuantAccountSnapshot.class));
+            verify(gateway).queryPositions(any(), isNull());
+            verify(gateway).queryAccountForPosition(any());
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FLAT","QUANTITY","PRICE","LEVERAGE","POSITION_TIME","GENERATION","CREDENTIAL","SIDE","PARTIAL","DUPLICATE","PRIVATE_EVENT","DISCONNECTED"})
+    void overlappedProofNeverCommitsWhenAnExactOpeningFactIsMissing(String mismatch) {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential(); testnet.setRunMode("TESTNET"); testnet.setCredentialRuntimeVersion(1L);
+        var fence = new TestnetOpeningReadFence(); fence.connection(testnet.getId(), true);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "testnetOpeningReadFence", fence);
+        var now = Instant.now();
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 101L, "open-key",
+            "BUY", "MARKET", "PARTIAL".equals(mismatch) ? "PARTIALLY_FILLED" : "FILLED", BigDecimal.ZERO,
+            BigDecimal.ONE, BigDecimal.ONE, now, BigDecimal.TEN, "LONG", false, now.minusSeconds(1), false);
+        var position = new ExchangeGateway.PositionSnapshot("BTCUSDT", "SIDE".equals(mismatch) ? "SHORT" : "LONG",
+            "QUANTITY".equals(mismatch) ? BigDecimal.valueOf(2) : BigDecimal.ONE,
+            "PRICE".equals(mismatch) ? BigDecimal.valueOf(11) : BigDecimal.TEN,
+            BigDecimal.TEN, BigDecimal.ZERO, null, null, "LEVERAGE".equals(mismatch) ? 20 : 10,
+            null, null, "POSITION_TIME".equals(mismatch) ? now.minusMillis(1) : now);
+        when(gateway.queryPositions(any(), isNull())).thenReturn("FLAT".equals(mismatch) ? List.of()
+            : "DUPLICATE".equals(mismatch) ? List.of(position,position) : List.of(position));
+        try {
+            var proof = reconciliation.prepareTestnetOpenPositions(testnet);
+            assertNotNull(proof);
+            if ("GENERATION".equals(mismatch)) reconciliation.invalidateRuntimePositionSnapshot(testnet.getId());
+            if ("CREDENTIAL".equals(mismatch)) testnet.setCredentialRuntimeVersion(2L);
+            if ("PRIVATE_EVENT".equals(mismatch)) fence.changed(testnet.getId());
+            if ("DISCONNECTED".equals(mismatch)) fence.connection(testnet.getId(), false);
+            assertNull(reconciliation.tryCommitTestnetOpenPositions(testnet, proof, exact, "LONG", 10));
+            verifyNoInteractions(accounts, positions);
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @Test
+    void testnetOpenRecoveryOverlapsIndependentReadsAndCommitsOnlyAfterBoth() throws Exception {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET");
+        var both = new java.util.concurrent.CountDownLatch(2);
+        when(gateway.queryAccountForPosition(any())).thenAnswer(inv -> {
+            both.countDown();
+            assertTrue(both.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return new ExchangeGateway.AccountSnapshot(BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO);
+        });
+        when(gateway.queryPositions(any(), isNull())).thenAnswer(inv -> {
+            both.countDown();
+            assertTrue(both.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return List.of();
+        });
+        try {
+            assertTrue(reconciliation.refreshPositionsForOpenRecovery(testnet).isEmpty());
+            verify(gateway).queryAccountForOpeningProtection(any());
+            verify(gateway).queryPositionsForOpeningProtection(any());
+            verify(accounts).insert(any(org.dromara.quant.account.domain.QuantAccountSnapshot.class));
+            verify(gateway).queryAccountForPosition(any());
+            verify(gateway).queryPositions(any(), isNull());
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @Test
+    void testnetOpenRecoveryDoesNotCommitEitherFactIfAccountReadFails() {
+        stubCommonFacts();
+        var reconciliation = service();
+        var testnet = credential();
+        testnet.setRunMode("TESTNET");
+        when(gateway.queryAccountForPosition(any())).thenThrow(new IllegalStateException("account read failed"));
+        try {
+            assertThrows(IllegalStateException.class, () -> reconciliation.refreshPositionsForOpenRecovery(testnet));
+            verifyNoInteractions(accounts, positions);
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
+    }
+
+    @Test
+    void liveOpenRecoveryPreservesSerialAccountThenPositionRead() {
+        stubCommonFacts();
+        var reconciliation = service();
+        try {
+            reconciliation.refreshPositionsForOpenRecovery(credential());
+            var ordered = inOrder(gateway);
+            ordered.verify(gateway).queryAccountForPosition(any());
+            ordered.verify(gateway).queryPositions(any(), isNull());
+            verify(gateway, never()).queryAccountForOpeningProtection(any());
+            verify(gateway, never()).queryPositionsForOpeningProtection(any());
+        } finally { reconciliation.shutdownPositionSnapshotRetries(); }
     }
 
     @Test
@@ -2173,6 +2564,49 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void bulkPositionsKeepBothDirectionsAndStillConfirmStaleRowsFlat() {
+        initializeManualSyncMapperMetadata();
+        var old = new org.dromara.quant.position.domain.QuantPosition();
+        old.setId(100L);
+        old.setCredentialId(1L);
+        old.setSymbol("BTCUSDT");
+        old.setPositionSide("SHORT");
+        var stale = new org.dromara.quant.position.domain.QuantPosition();
+        stale.setId(101L);
+        stale.setSymbol("ETHUSDT");
+        stale.setPositionSide("LONG");
+        stale.setQuantity(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(old), List.of(old, stale));
+        var snapshots = List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.TEN.negate(), null, null, null, null, null, 5, null, null),
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, null, null, null, null, null, 5, null, null));
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service(), "syncPositions", credential(), snapshots);
+        verify(positions, never()).selectOne(any());
+        verify(positions, times(2)).selectList(any());
+        verify(positions).updateById(old);
+        assertEquals(BigDecimal.TEN, old.getQuantity());
+        verify(positions).insert(any(org.dromara.quant.position.domain.QuantPosition.class));
+        verify(state).markClosedByPositionId(101L);
+        assertEquals(BigDecimal.ZERO, stale.getQuantity());
+    }
+
+    @Test
+    void oneHundredNewFillsReadOrdersAndTradeIdentitiesOncePerPage() {
+        initializeManualSyncMapperMetadata();
+        var fills = java.util.stream.LongStream.rangeClosed(1, 100).mapToObj(id ->
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", id, id + 100L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+                new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:01:00Z"), "USDT")).toList();
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service(), "syncTrades", credential(), fills);
+        assertEquals(100, accepted);
+        verify(orders).selectList(any());
+        verify(trades).selectList(any());
+        verify(orders, never()).selectOne(any());
+        verify(trades, never()).selectOne(any());
+        verify(trades, times(100)).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
+    }
+
+    @Test
     void incompleteTestnetFillIsJournaledAndDoesNotAbortCompleteFills() {
         initializeManualSyncMapperMetadata();
         var incomplete = new ExchangeGateway.TradeSnapshot("JCTUSDT", 502L, 203L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
@@ -2327,7 +2761,7 @@ class TradingReconciliationTransactionTest {
         storedPnl.setRealizedPnl(new BigDecimal("0.25"));
         storedPnl.setTradeTime(java.time.LocalDateTime.ofInstant(pnlFill.time(), java.time.ZoneOffset.UTC));
 
-        when(trades.selectOne(any())).thenReturn(storedAsset, storedPnl);
+        when(trades.selectList(any())).thenReturn(List.of(storedPnl, storedAsset));
 
         var reconciliation = service();
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncTrades", credential(),
@@ -2572,9 +3006,11 @@ class TradingReconciliationTransactionTest {
         var secondOrder = new org.dromara.quant.order.domain.QuantOrder();
         secondOrder.setId(703L);
         secondOrder.setCredentialId(1L);
-        when(orders.selectOne(any())).thenReturn(firstOrder, secondOrder);
-        when(trades.selectOne(any())).thenReturn(
-            persistedTradeForBalanceTest(firstFill), persistedTradeForBalanceTest(secondFill));
+        firstOrder.setExchangeOrderId(firstFill.orderId());
+        secondOrder.setExchangeOrderId(secondFill.orderId());
+        when(orders.selectList(any())).thenReturn(List.of(secondOrder, firstOrder));
+        when(trades.selectList(any())).thenReturn(List.of(
+            persistedTradeForBalanceTest(secondFill), persistedTradeForBalanceTest(firstFill)));
         when(orders.claimPostFillBalanceSnapshot(anyLong(), any(), any())).thenReturn(1);
         when(orders.savePostFillBalanceSnapshot(anyLong(), eq(BigDecimal.TEN), any())).thenReturn(1);
         when(gateway.queryAccountFresh(any())).thenReturn(

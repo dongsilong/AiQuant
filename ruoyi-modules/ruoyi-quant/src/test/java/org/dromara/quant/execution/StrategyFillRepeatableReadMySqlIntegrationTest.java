@@ -167,8 +167,10 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
             LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
         jdbc.update("""
             INSERT INTO quant_order
-              (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id, executed_quantity)
-            VALUES (?, ?, ?, ?, ?, ?, 0)
+              (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id,
+               client_order_id, side, order_type, status, original_quantity, executed_quantity, idempotency_key, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'repeatable-read-order', 'BUY', 'MARKET', 'NEW', 1, 0,
+                'repeatable-read-order', UTC_TIMESTAMP(), UTC_TIMESTAMP())
             """, LOCK_TEST_ORDER_ID, LOCK_TEST_CREDENTIAL_ID, LOCK_TEST_STRATEGY_ID,
             LOCK_TEST_INSTANCE_ID, SYMBOL, LOCK_TEST_ORDER_ID);
 

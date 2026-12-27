@@ -172,8 +172,9 @@ public class StrategyPositionStateService {
     public boolean clearProtectionRecoveryStateIfUnchanged(QuantStrategyPositionState state) {
         return state != null && state.getId() != null && state.getPositionId() != null
             && state.getPositionCycleKey() != null && state.getUpdatedAt() != null
+            && state.getProtectionRecoveryRevision() != null
             && mapper.clearProtectionRecoveryStateIfUnchanged(state.getId(), state.getPositionId(),
-                state.getPositionCycleKey(), state.getUpdatedAt()) == 1;
+                state.getPositionCycleKey(), state.getUpdatedAt(), state.getProtectionRecoveryRevision()) == 1;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -317,6 +318,7 @@ public class StrategyPositionStateService {
                 updateExisting(state);
             }
         }
+        org.dromara.quant.runtime.telemetry.SingleOpenCommitTelemetry.observeSavedState(state);
     }
 
     private void updateExisting(QuantStrategyPositionState state) {

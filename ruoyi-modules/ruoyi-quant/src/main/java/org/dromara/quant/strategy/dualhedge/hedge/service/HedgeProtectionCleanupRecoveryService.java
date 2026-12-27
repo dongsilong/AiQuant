@@ -41,6 +41,7 @@ public class HedgeProtectionCleanupRecoveryService {
     public void recoverPending() {
         recoverLeg("LONG");
         recoverLeg("SHORT");
+        protectionOrderService.recoverRetiredNativeWholeLegStops();
     }
 
     private void recoverLeg(String legKey) {
@@ -94,7 +95,8 @@ public class HedgeProtectionCleanupRecoveryService {
         }
 
         QuantStrategyPositionState confirmed = stateService.findByInstance(latest.getInstanceId(), legKey);
-        if (!sameClosedCycle(latest, confirmed) || !hasProtectionRecovery(confirmed)) {
+        if (!sameClosedCycle(latest, confirmed) || !hasProtectionRecovery(confirmed)
+            || !Objects.equals(latest.getProtectionRecoveryRevision(), confirmed.getProtectionRecoveryRevision())) {
             return;
         }
         if (!stateService.clearProtectionRecoveryStateIfUnchanged(confirmed)) {

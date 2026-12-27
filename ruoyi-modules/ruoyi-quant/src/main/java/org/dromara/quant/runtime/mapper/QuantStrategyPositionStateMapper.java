@@ -47,7 +47,8 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
 
     int clearProtectionRecoveryStateIfUnchanged(@Param("id") Long id, @Param("positionId") Long positionId,
                                                 @Param("cycleKey") String cycleKey,
-                                                @Param("updatedAt") java.time.LocalDateTime updatedAt);
+                                                @Param("updatedAt") java.time.LocalDateTime updatedAt,
+                                                @Param("protectionRevision") Long protectionRevision);
 
     int clearOpenNotificationSnapshot(@Param("id") Long id, @Param("positionId") Long positionId,
                                       @Param("cycleKey") String cycleKey, @Param("snapshot") String snapshot);

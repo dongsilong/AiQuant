@@ -301,7 +301,9 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
 
     private record PreparedHedgeOpenRead(Long credentialId, Long instanceId, String symbol, String leg,
                                          String key, Long orderId, ExecutionRecoveryService.PreparedHedgeOpenOrder order,
-                                         org.dromara.quant.reconcile.TradingReconciliationService.PreparedOpeningFills trades) implements PreparedHedgeOpen { }
+                                         org.dromara.quant.reconcile.TradingReconciliationService.PreparedOpeningFills trades,
+                                         org.dromara.quant.reconcile.TradingReconciliationService.PreparedTestnetOpenPositions positions,
+                                         java.util.concurrent.atomic.AtomicBoolean fillsCommitted) implements PreparedHedgeOpen { }
 
     @Override
     public PreparedHedgeOpen prepareHedgeOpenForRuntime(Long credentialId, Long instanceId, String symbol, String leg,
@@ -312,9 +314,22 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         var exact = executionRecoveryService.prepareFilledHedgeOpen(credentialId, instanceId, symbol, leg, idempotencyKey, exchangeOrderId);
         if (exact == null) return null;
         if (!executionRecoveryService.matchesCredential(exact, credential)) return null;
-        var trades = tradingReconciliation.prepareOpeningFills(credential, symbol, exchangeOrderId, exact.order());
+        org.dromara.quant.reconcile.TradingReconciliationService.PreparedOpeningFills trades;
+        org.dromara.quant.reconcile.TradingReconciliationService.PreparedTestnetOpenPositions positions = null;
+        if ("TESTNET".equalsIgnoreCase(credential.getRunMode())
+            && !org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            // The order is already authenticated FILLED; only independent read-only facts overlap.
+            try (var reads = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                var positionRead = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> tradingReconciliation.prepareTestnetOpenPositions(credential), reads);
+                trades = tradingReconciliation.prepareOpeningFills(credential, symbol, exchangeOrderId, exact.order());
+                positions = positionRead.join();
+            }
+        } else {
+            trades = tradingReconciliation.prepareOpeningFills(credential, symbol, exchangeOrderId, exact.order());
+        }
         return trades == null ? null : new PreparedHedgeOpenRead(credentialId, instanceId, symbol, leg, idempotencyKey,
-            exchangeOrderId, exact, trades);
+            exchangeOrderId, exact, trades, positions, new java.util.concurrent.atomic.AtomicBoolean());
     }
 
     @Override
@@ -332,7 +347,22 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
             () -> restored.set(executionRecoveryService.applyPreparedHedgeOpen(read.order(), credential)));
         // Only after the fenced transaction commits may the existing LIVE exact-ticket waiter be released.
         executionRecoveryService.releasePreparedHedgeOpen(read.order(), requireCredential(credentialId), restored.get());
+        read.fillsCommitted().set(true);
         return count;
+    }
+
+    @Override
+    public java.util.List<ExchangeGateway.PositionSnapshot> tryCommitPreparedHedgeOpenPositions(
+            PreparedHedgeOpen proof, Long credentialId, Long instanceId, String symbol, String leg,
+            String idempotencyKey, Long exchangeOrderId, Integer leverage) {
+        if (!(proof instanceof PreparedHedgeOpenRead read) || !read.fillsCommitted().get()
+            || !java.util.Objects.equals(read.credentialId(), credentialId) || !java.util.Objects.equals(read.instanceId(), instanceId)
+            || !java.util.Objects.equals(read.symbol(), symbol) || !java.util.Objects.equals(read.leg(), leg)
+            || !java.util.Objects.equals(read.key(), idempotencyKey) || !java.util.Objects.equals(read.orderId(), exchangeOrderId)
+            || read.positions() == null) return null;
+        var credential = requireCredential(credentialId);
+        if (!executionRecoveryService.matchesCredential(read.order(), credential)) return null;
+        return tradingReconciliation.tryCommitTestnetOpenPositions(credential, read.positions(), read.order().order(), leg, leverage);
     }
 
     @Override
@@ -563,6 +593,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         if (credential == null) {
             throw new ServiceException("凭证不存在");
         }
+        TradeTimingTelemetry.observeCredentialMode(credential.getId(), credential.getRunMode());
         return credential;
     }
 
@@ -589,7 +620,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         if ("PAPER".equalsIgnoreCase(credential.runMode())) {
             return currentSide == null || currentSide.isBlank() ? null : currentSide.toUpperCase();
         }
-        ExchangeGateway.PositionMode mode = gateway.queryPositionMode(credential);
+        ExchangeGateway.PositionMode mode = gateway.queryPositionModeForProtection(credential);
         if (mode.hedgeMode()) {
             if (currentSide != null && !currentSide.isBlank() && !"BOTH".equalsIgnoreCase(currentSide)) {
                 return currentSide.toUpperCase();

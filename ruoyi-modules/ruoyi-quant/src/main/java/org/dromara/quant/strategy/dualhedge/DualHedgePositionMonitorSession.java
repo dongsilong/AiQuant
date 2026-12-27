@@ -40,10 +40,31 @@ public final class DualHedgePositionMonitorSession {
         return exitMonitor.hasOpenPositions(instanceId);
     }
 
-    public boolean start(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
-                         String runMode, String symbol) {
+    public PreparedMonitor start(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
+                                 String runMode, String symbol) {
+        ProtectionFeed feed = install(context, strategyId, credentialId, runMode, symbol, true);
+        return feed.active() ? new PreparedMonitor(strategyId, credentialId, runMode, symbol, feed::activate) : null;
+    }
+
+    /** Subscribe before entry, but never evaluate or read a position until the committed link activates it. */
+    public PreparedMonitor prepare(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
+                                   String runMode, String symbol) {
+        ProtectionFeed feed = install(context, strategyId, credentialId, runMode, symbol, false);
+        return new PreparedMonitor(strategyId, credentialId, runMode, symbol, feed::activate);
+    }
+
+    public record PreparedMonitor(Long strategyId, Long credentialId, String runMode, String symbol,
+                                  java.util.function.BooleanSupplier activate) {
+        public boolean matches(Long strategyId, Long credentialId, String runMode, String symbol) {
+            return Objects.equals(this.strategyId, strategyId) && Objects.equals(this.credentialId, credentialId)
+                && Objects.equals(this.runMode, runMode) && Objects.equals(this.symbol, symbol);
+        }
+    }
+
+    private ProtectionFeed install(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
+                                   String runMode, String symbol, boolean armed) {
         Objects.requireNonNull(context, "context");
-        ProtectionFeed feed = new ProtectionFeed(context, strategyId, credentialId, runMode, symbol);
+        ProtectionFeed feed = new ProtectionFeed(context, strategyId, credentialId, runMode, symbol, armed);
         AutoCloseable subscription = marketDataSubscription.subscribeProtectionMarks(context, runMode, symbol,
             event -> feed.accept(event, true));
         try {
@@ -66,7 +87,7 @@ public final class DualHedgePositionMonitorSession {
             }
             throw ex;
         }
-        return true;
+        return feed;
     }
 
     private final class ProtectionFeed {
@@ -76,13 +97,16 @@ public final class DualHedgePositionMonitorSession {
         private final String runMode;
         private final String symbol;
         private final AtomicBoolean closed = new AtomicBoolean();
+        private final AtomicBoolean armed = new AtomicBoolean();
         private final AtomicBoolean querying = new AtomicBoolean();
         private volatile long lastWsReceiptNanos;
         private volatile long nextErrorLogAt;
         private Instant lastEventTime;
+        private volatile boolean confirmedFlat;
 
         private ProtectionFeed(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
-                               String runMode, String symbol) {
+                               String runMode, String symbol, boolean armed) {
+            this.armed.set(armed);
             this.context = context;
             this.strategyId = strategyId;
             this.credentialId = credentialId;
@@ -91,7 +115,13 @@ public final class DualHedgePositionMonitorSession {
         }
 
         private boolean active() {
-            return !closed.get() && !context.isClosed();
+            return armed.get() && !closed.get() && !context.isClosed();
+        }
+
+        private synchronized boolean activate() {
+            if (closed.get() || context.isClosed()) return false;
+            if (armed.compareAndSet(false, true) || confirmedFlat) pollIfNeeded();
+            return active();
         }
 
         private boolean wsFresh() {
@@ -101,7 +131,7 @@ public final class DualHedgePositionMonitorSession {
         }
 
         private synchronized void accept(ExchangeGateway.MarketEvent event, boolean websocket) {
-            if (!active() || event == null || !"MARK".equals(event.type()) || !symbol.equalsIgnoreCase(event.symbol())
+            if (!active() || confirmedFlat || event == null || !"MARK".equals(event.type()) || !symbol.equalsIgnoreCase(event.symbol())
                 || event.price() == null || event.price().signum() <= 0 || event.replay() || event.stale()) {
                 return;
             }
@@ -115,18 +145,27 @@ public final class DualHedgePositionMonitorSession {
                     return;
                 }
                 lastEventTime = event.eventTime();
-                if (websocket) lastWsReceiptNanos = System.nanoTime();
+                if (websocket) {
+                    // Queueing or handing a newly linked leg the latest raw tick does not make it newer.
+                    long ageNanos = Math.max(0L, java.time.Duration.between(event.receivedAt(), now).toNanos());
+                    lastWsReceiptNanos = System.nanoTime() - ageNanos;
+                }
                 if (!active()) return;
                 // No entry KLINE/angle required. Only the exit monitor receives this snapshot.
-                exitMonitor.onMarketSnapshot(context.instanceId(), strategyId, credentialId, symbol,
-                    new DualHedgeSlopeSignalEvaluator.MarketSnapshot(symbol, "15m", null, null,
-                        event.price(), event.eventTime(), event.receivedAt(), false, false));
+                try (var timing=org.dromara.quant.execution.TradeTimingTelemetry.credentialScope(credentialId)) {
+                    org.dromara.quant.execution.TradeTimingTelemetry.observeCredentialMode(credentialId,runMode);
+                    confirmedFlat = exitMonitor.onMarketSnapshot(context.instanceId(), strategyId, credentialId, symbol,
+                        new DualHedgeSlopeSignalEvaluator.MarketSnapshot(symbol, "15m", null, null,
+                            event.price(), event.eventTime(), event.receivedAt(), false, false));
+                }
             } catch (RuntimeException ex) {
                 warn(ex);
             }
         }
 
         private void pollIfNeeded() {
+            // A remote link may not publish a local event. The next fresh MARK must probe even with a healthy socket.
+            confirmedFlat = false;
             if (!active() || wsFresh() || !querying.compareAndSet(false, true)) return;
             // A slow public REST read must not occupy the shared scheduler or queue more requests.
             Thread.startVirtualThread(() -> {

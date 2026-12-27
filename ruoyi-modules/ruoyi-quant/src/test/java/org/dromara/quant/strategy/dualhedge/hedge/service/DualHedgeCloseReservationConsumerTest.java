@@ -38,6 +38,49 @@ class DualHedgeCloseReservationConsumerTest {
             .thenReturn(StrategyProtectionCapability.HedgeFirstProfitQuiescence.NONE);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"safe","entry-storage-rounding","entry-next-unit","busy","unknown","entry","quantity","unsafe","other-close","live","second-proof","bad-trigger","hard-stop","hard-stop-busy"})
+    void independentFirstProfitNeedsTwoProofsAndExactReservedPartialOwnership(String scenario) throws Exception {
+        var record=reservation(); record.setClaimToken("claim-token");
+        var state=positionState();state.setInitialPositionQty(new BigDecimal("2"));
+        state.setFirstTakeProfitTargetQty(BigDecimal.ONE);state.setEntryPrice(BigDecimal.TEN);state.setFrozenLeverage(10);
+        state.setRecoveryRequired(true);state.setProtectionRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        state.setOtherUnsafeRecovery("unsafe".equals(scenario));
+        String key=DualHedgeIndependentFirstProfitIntent.key(),client=DualHedgeIndependentFirstProfitIntent.client(key);
+        record.setIdempotencyKey(key);record.setClientOrderId(client);
+        state.setPendingIdempotencyKey(key);state.setPendingClientOrderId(client);
+        var trig=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("10.1"),java.time.Instant.now(),"PRECHECK_MARK");
+        record.setCloseTriggerMarkPrice(trig.markPrice()); record.setCloseTriggerAtEpochMs(trig.markAtEpochMs());
+        record.setCloseTriggerLeverage(trig.leverage());record.setCloseTriggerReturnRate("bad-trigger".equals(scenario)?BigDecimal.ZERO:trig.returnRate());
+        record.setCloseTriggerSource(trig.source());
+        if ("hard-stop".equals(scenario)||"hard-stop-busy".equals(scenario)) {
+            var stop=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("9.9"),java.time.Instant.now(),"REALTIME_MARK");
+            var params=new java.util.LinkedHashMap<>(org.dromara.quant.util.QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()));
+            params.put("_hedgeDeferredFullExit",java.util.Map.of("cycle","cycle-long","hardStop",true,"time",stop.markAtEpochMs(),"trigger",stop.toMap()));
+            state.setStrategyParamsSnapshot(org.dromara.quant.util.QuantJsonMapper.writeMap(params));
+            when(executions.failReservedManualClose(eq(record),eq("claim-token"),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX))).thenReturn(true);
+        }
+        when(positionStates.findByInstance(7L,"LONG")).thenReturn(state);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L,"live".equals(scenario)?"LIVE":"TESTNET","0",4L));
+        when(leases.acquireOrRenew(7L,8L,"BTCUSDT",4L)).thenReturn(true);
+        when(executions.provesNeverSentClose(record,"claim-token")).thenReturn(!"unknown".equals(scenario));
+        when(protection.provesIndependentFirstProfitSafe(eq(8L),eq(7L),eq(501L),eq("cycle-long"),eq("BTCUSDT"),eq("LONG"),any()))
+            .thenReturn(!"busy".equals(scenario)&&!"hard-stop-busy".equals(scenario),!"second-proof".equals(scenario));
+        when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(List.of(new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT","LONG",new BigDecimal("quantity".equals(scenario)?"1":"2.00"),new BigDecimal("entry".equals(scenario)?"11":"entry-storage-rounding".equals(scenario)?"10.0000000049":"entry-next-unit".equals(scenario)?"10.0000000051":"10"),
+            BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null)));
+        if ("other-close".equals(scenario)) {
+            var competing=reservation(); competing.setId(91L);
+            when(executions.findUnresolvedByStrategyInstance(7L)).thenReturn(List.of(competing));
+        }
+        consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(record,"LONG","claim-token",new BigDecimal("2.00"))));
+        verify(execution,times("safe".equals(scenario)||"entry-storage-rounding".equals(scenario)?1:0)).closeReservedByRuntime(record,"LONG","claim-token",4L,null);
+        if ("hard-stop".equals(scenario)||"hard-stop-busy".equals(scenario)) verify(executions).failReservedManualClose(eq(record),eq("claim-token"),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX));
+        verify(protection,never()).quiesceHedgeFirstTakeProfit(anyLong(),anyLong(),anyString(),anyString(),anyString());
+        verify(protection,never()).quiesceHedgeStopCloseProtections(anyLong(),anyLong(),anyString(),anyString(),anyString());
+    }
+
     @Test
     void hardStopWinsBetweenLocalSignalAndFinalDispatch() {
         var record = reservation();
@@ -286,6 +329,51 @@ class DualHedgeCloseReservationConsumerTest {
         verify(protection, never()).quiesceHedgeFirstTakeProfit(anyLong(),anyLong(),anyString(),anyString(),anyString());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"flat", "unknown-ticket", "active-order", "reopened", "uncertain"})
+    void flatLegRetiresOnlyNeverSentReservationAndRequestsReconciliation(String scenario) {
+        var claims=claimStopClose(false,false,true);
+        var c=claims.getFirst();
+        stubShortExchangePosition();
+        when(executions.provesNeverSentClose(eq(c.record()),eq(c.claimToken()))).thenReturn(!"unknown-ticket".equals(scenario));
+        when(protection.provesPristineHedgeProtection(8L,502L,"cycle-short","BTCUSDT","SHORT")).thenReturn(false);
+        when(protection.hasAnyActiveOrderForPositionSide(8L,"BTCUSDT","SHORT")).thenReturn("active-order".equals(scenario));
+        var flat=java.util.List.<ExchangeGateway.PositionSnapshot>of();
+        var open=List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT","SHORT",new BigDecimal("2.00"),BigDecimal.TEN,BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null));
+        if ("reopened".equals(scenario)) when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(flat,open);
+        else if ("uncertain".equals(scenario)) when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(null);
+        else when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(flat);
+        when(executions.failReservedManualClose(eq(c.record()),eq(c.claimToken()),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX))).thenReturn(true);
+        assertEquals("flat".equals(scenario),consumer.dispatch(claims));
+        verify(executions,times("flat".equals(scenario)?1:0)).failReservedManualClose(eq(c.record()),eq(c.claimToken()),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX));
+        verify(execution,never()).closeReservedByRuntime(any(),anyString(),anyString(),anyLong(),any());
+        verify(protection,never()).quiesceHedgeStopCloseProtections(anyLong(),anyLong(),anyString(),anyString(),anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"flat", "unknown-ticket", "active-order", "reopened", "uncertain", "live"})
+    void flatExactStopCloseRetiresOnlyNeverSentReservation(String scenario) {
+        var claims=claimStopClose(false,true);
+        assertEquals(1,claims.size());
+        var c=claims.getFirst();
+        stubShortExchangePosition();
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of());
+        if ("live".equals(scenario)) when(execution.requireRuntimeCredential(8L))
+            .thenReturn(new RuntimeCredentialSnapshot(8L,"LIVE","0",4L));
+        when(executions.provesNeverSentClose(eq(c.record()),eq(c.claimToken()))).thenReturn(!"unknown-ticket".equals(scenario));
+        when(protection.hasAnyActiveOrderForPositionSide(8L,"BTCUSDT","SHORT")).thenReturn("active-order".equals(scenario));
+        var flat=java.util.List.<ExchangeGateway.PositionSnapshot>of();
+        var open=List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT","SHORT",new BigDecimal("2.00"),BigDecimal.TEN,BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null));
+        if ("reopened".equals(scenario)) when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(flat,open);
+        else if ("uncertain".equals(scenario)) when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(null);
+        else when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(flat);
+        when(executions.failReservedManualClose(eq(c.record()),eq(c.claimToken()),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX))).thenReturn(true);
+        assertEquals("flat".equals(scenario),consumer.dispatch(claims));
+        verify(executions,times("flat".equals(scenario)?1:0)).failReservedManualClose(eq(c.record()),eq(c.claimToken()),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX));
+        verify(execution,never()).closeReservedByRuntime(any(),anyString(),anyString(),anyLong(),any());
+        verify(protection,never()).quiesceHedgeStopCloseProtections(anyLong(),anyLong(),anyString(),anyString(),anyString());
+    }
+
     private List<DualHedgeCloseReservationConsumer.ClaimedClose> claimStopClose(boolean otherRecovery, boolean generatedByStop) {
         return claimStopClose(otherRecovery, generatedByStop, false);
     }
@@ -385,5 +473,63 @@ class DualHedgeCloseReservationConsumerTest {
         record.setClientOrderId("close-client");
         record.setExecutionStatus("RESERVED");
         return record;
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "LONG,safe","LONG,proof-invalid","LONG,unknown","LONG,quantity-change","LONG,hard-stop-latched",
+        "SHORT,safe","SHORT,proof-invalid","SHORT,unknown","SHORT,quantity-change","SHORT,hard-stop-latched"
+    })
+    void coordinatorGeneratedIndependentIntentSurvivesDispatchOnlyWithCurrentProof(String side, String scenario) throws Exception {
+        var record=reservation(); record.setClaimToken("claim-token");
+        var state=positionState();
+        state.setLegKey(side);state.setDirection(side);state.setStatus("OPEN");state.setPendingAction(null);state.setPendingIdempotencyKey(null);state.setPendingClientOrderId(null);
+        state.setInitialPositionQty(new BigDecimal("2.00"));state.setFirstTakeProfitTargetQty(BigDecimal.ONE);
+        state.setEntryPrice(BigDecimal.TEN);state.setFrozenLeverage(10);
+        state.setRecoveryRequired(true);state.setProtectionRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        var position=new org.dromara.quant.position.domain.QuantPosition();
+        position.setId(501L);position.setCredentialId(8L);position.setSymbol("BTCUSDT");position.setPositionSide(side);
+        position.setProtectionCycleKey("cycle-long");position.setQuantity(new BigDecimal("2.00"));position.setEntryPrice(BigDecimal.TEN);
+        var resolver=mock(DualHedgeProtectionPositionResolver.class);
+        var trading=mock(org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess.class);
+        var notify=mock(org.dromara.quant.notification.spi.StrategyTradeNotificationCapability.class);
+        var closeService=mock(QuantStrategyHedgeCloseService.class);
+        var coordinator=new DualHedgeProtectionCoordinator(resolver,protection,positionStates,trading,notify,closeService);
+        when(resolver.requireProtectionPositionForRecovery(1L,side)).thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(22L,position,new BigDecimal("0.03"),state));
+        when(trading.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L,"TESTNET","0",4L));
+        when(positionStates.updateHedgeProtectionRecoveryByCycle(22L,501L,"cycle-long",true)).thenReturn(true);
+        when(protection.ensureMarginHardStop(eq(8L),same(position),any(),eq(true))).thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("mock exchange native stop not sent"));
+        when(protection.freshHedgeRecoveryMark("TESTNET","BTCUSDT")).thenReturn(new StrategyProtectionCapability.CloseDecisionMark(new BigDecimal("LONG".equals(side)?"10.1":"9.9"),java.time.Instant.now()));
+        when(protection.provesIndependentFirstProfitSafe(eq(8L),eq(7L),eq(501L),eq("cycle-long"),eq("BTCUSDT"),eq(side),any())).thenReturn(true,true,!"proof-invalid".equals(scenario));
+        when(protection.executableFirstProfitFallbackQuantity(eq(8L),same(position),eq(new BigDecimal("2.00")),eq(BigDecimal.ZERO),eq(BigDecimal.ONE))).thenReturn(BigDecimal.ONE);
+        // Simulated persistence boundary transfers the actual generated identity and trigger unchanged.
+        when(closeService.beginLegClose(eq(1L),eq(side),eq(501L),eq("cycle-long"),eq(BigDecimal.ONE),anyString(),anyString(),eq("FIRST_TAKE_PROFIT"),any())).thenAnswer(call -> {
+            String key=call.getArgument(5), client=call.getArgument(6);
+            var trigger=(org.dromara.quant.runtime.telemetry.CloseTriggerFacts)call.getArgument(8);
+            record.setIdempotencyKey(key);record.setClientOrderId(client);
+            record.setCloseTriggerMarkPrice(trigger.markPrice());record.setCloseTriggerAtEpochMs(trigger.markAtEpochMs());
+            record.setCloseTriggerLeverage(trigger.leverage());record.setCloseTriggerReturnRate(trigger.returnRate());record.setCloseTriggerSource(trigger.source());
+            state.setStatus("EXIT_PENDING");state.setPendingAction("FIRST_TAKE_PROFIT");state.setPendingIdempotencyKey(key);state.setPendingClientOrderId(client);
+            return new QuantStrategyHedgeRound();
+        });
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.ensureHardStop(1L,side));
+        org.junit.jupiter.api.Assertions.assertTrue(DualHedgeIndependentFirstProfitIntent.reserved(state,record));
+        when(positionStates.findByInstance(7L,side)).thenReturn(state);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(new RuntimeCredentialSnapshot(8L,"TESTNET","0",4L));
+        when(leases.acquireOrRenew(7L,8L,"BTCUSDT",4L)).thenReturn(true);
+        when(executions.provesNeverSentClose(record,"claim-token")).thenReturn(!"unknown".equals(scenario));
+        when(execution.queryClosePositionsForRuntime(8L,"BTCUSDT")).thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT",side,new BigDecimal("quantity-change".equals(scenario)?"1.00":"2.00"),BigDecimal.TEN,BigDecimal.TEN,BigDecimal.ZERO,null,null,10,null,null)));
+        if ("hard-stop-latched".equals(scenario)) {
+            var stop=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("LONG".equals(side)?"9.9":"10.1"),java.time.Instant.now(),"REALTIME_MARK");
+            var params=new java.util.LinkedHashMap<>(org.dromara.quant.util.QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()));
+            params.put("_hedgeDeferredFullExit",java.util.Map.of("cycle","cycle-long","hardStop",true,"time",stop.markAtEpochMs(),"trigger",stop.toMap()));
+            state.setStrategyParamsSnapshot(org.dromara.quant.util.QuantJsonMapper.writeMap(params));
+            when(executions.failReservedManualClose(eq(record),eq("claim-token"),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX))).thenReturn(true);
+        }
+        consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(record,side,"claim-token",new BigDecimal("2.00"))));
+        if ("hard-stop-latched".equals(scenario)) verify(executions).failReservedManualClose(eq(record),eq("claim-token"),startsWith(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX));
+        verify(execution,times("safe".equals(scenario)?1:0)).closeReservedByRuntime(record,side,"claim-token",4L,null);
+        verify(protection,never()).quiesceHedgeFirstTakeProfit(anyLong(),anyLong(),anyString(),anyString(),anyString());
+        verify(protection,never()).quiesceHedgeStopCloseProtections(anyLong(),anyLong(),anyString(),anyString(),anyString());
     }
 }

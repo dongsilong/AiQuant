@@ -358,7 +358,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         }, () -> {
             ExchangeGateway.SymbolRule rule = command.symbolRule();
             if (sendsToExchange(command.runMode())) {
-                ExchangeGateway.SymbolRule actual = gateway.queryTradingRule(command.credential(), command.symbol());
+                ExchangeGateway.SymbolRule actual = gateway.queryTradingRuleForProtection(command.credential(), command.symbol());
                 if (actual != null) {
                     rule = actual;
                 }
@@ -518,6 +518,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             return reservation.result();
         }
         recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "REQUESTED", "执行请求", null, null, null, null);
+        if (TradeTimingTelemetry.enabled(runMode) && "OPEN".equalsIgnoreCase(operationType)
+            && credential!=null && TradeTimingTelemetry.enabled(credential.runMode())) {
+            if (reservation.record() != null) {
+                TradeTimingTelemetry.stage(runMode,"OPEN_DECISION_RECORD_RETURN", strategyInstanceId, null, null,
+                    null, null, null, reservation.record().getClientOrderId(), null, null);
+            }
+        }
         ExchangeGateway.OrderRequest logRequest = null;
         ExchangeGateway.OrderResult exchangeResult = null;
         boolean exchangeAttempted = false;
@@ -792,6 +799,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 exchangeResult = openCommand != null && openCommand.dispatchApproval() != null
                     ? gateway.placeGuardedOrder(request, openCommand.dispatchApproval()) : gateway.placeOrder(request);
                 long exchangeElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted);
+                if (TradeTimingTelemetry.enabled(runMode) && "OPEN".equalsIgnoreCase(operationType)
+                    && exchangeResult != null && "FILLED".equals(exchangeResult.status())) {
+                    if (request.live() && request.credential()!=null && TradeTimingTelemetry.enabled(request.credential().runMode())) {
+                        TradeTimingTelemetry.stage(request.credential().runMode(),"OPEN_FILLED_GATEWAY_RESULT", strategyInstanceId, null,
+                            request.positionSide(), null, null, null, request.clientOrderId(), exchangeResult.orderId(), null);
+                    }
+                }
                 if (preapprovedHedgeLeg) {
                     log.info("双向开仓交易所派发计时 instanceId={} symbol={} legKey={} runMode={} signalAt={} requestAt={} responseAt={} requestMs={} orderId={} status={}",
                         strategyInstanceId, symbol, request.positionSide(), runMode, openCommand.signalEventTime(), hedgeSendAt,
@@ -1064,7 +1078,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             if (latestRisk == null || riskDecisionService == null || notional == null || notional.signum() <= 0) {
                 throw new LiveTradingGate.LiveTradingBlockedException(java.util.List.of("最终派发缺少最新风控配置或有效订单金额"));
             }
-            riskDecisionService.requireOpenApproved(credentialId, symbol, notional, "LIVE", idempotencyKey);
+            riskDecisionService.requireLiveDispatchApproved(credentialId, symbol, notional, idempotencyKey, latestRisk);
             approved = true;
         }
         if (safety == null || quantProperties == null) {

@@ -166,11 +166,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         var policy = StrategyRuntimeContextService.protectionPolicy(runtime.plugin);
         var frozen = contextService.hasFrozenProtectionFacts(runtime) ? contextService.frozenParams(runtime) : null;
         if (frozen != null && policy.supportsStepProtection(frozen)) {
-            int reached = policy.reachedProtectionStep(contextService.buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
-             runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozen);
+            var event = new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
+                runtime.strategySymbol.getIntervalCode(), price, null, Instant.now());
+            int reached = policy.reachedProtectionStep(contextService.buildPositionContext(runtime, price, event, frozen), frozen);
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
                 runtime.state.setHighestStep(reached);
-                runtime.extremaPriceEventPending |= contextService.usesMarkPricePeak(runtime);
+                runtime.extremaPriceEventPending |= contextService.usesMarkPricePeak(runtime, frozen);
                 changed = true;
             }
         }

@@ -38,6 +38,15 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
     /** 保护单拒绝时，只认领同一腿、同一周期已存在的全平事实，不重发已有命令。 */
     @Transactional(readOnly = true)
     public boolean hasExistingFullClose(Long roundId, String legKey, Long positionId, String cycleKey) {
+        return hasExistingFullClose(roundId, legKey, positionId, cycleKey, false);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasExistingReservedFullClose(Long roundId, String legKey, Long positionId, String cycleKey) {
+        return hasExistingFullClose(roundId, legKey, positionId, cycleKey, true);
+    }
+
+    private boolean hasExistingFullClose(Long roundId, String legKey, Long positionId, String cycleKey, boolean reservedOnly) {
         var round = roundMapper.selectById(roundId);
         boolean longLeg = "LONG".equals(legKey);
         if (round == null || positionId == null || cycleKey == null || !"CLOSING".equals(round.getStatus())
@@ -52,7 +61,8 @@ public class QuantStrategyHedgeCloseService implements org.springframework.conte
             return false;
         }
         var existing = executionRecordService.find(round.getCredentialId(), state.getPendingIdempotencyKey());
-        return DualHedgeStopCloseIntent.matchesFullClose(state, existing)
+        return (reservedOnly ? DualHedgeStopCloseIntent.matchesReservation(state, existing)
+            : DualHedgeStopCloseIntent.matchesFullClose(state, existing))
             && Objects.equals(round.getCredentialId(), existing.getCredentialId())
             && Objects.equals(round.getStrategyId(), existing.getStrategyId())
             && Objects.equals(round.getSymbol(), existing.getSymbol())

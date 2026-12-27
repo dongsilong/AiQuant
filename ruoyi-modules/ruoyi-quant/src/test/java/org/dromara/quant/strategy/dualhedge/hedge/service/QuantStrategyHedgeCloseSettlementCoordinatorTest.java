@@ -158,6 +158,35 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void failedIndependentPartialCanReopenOnlyAfterExactQuantityRecheck(boolean valid) {
+        var round=recoveryRound("LONG");
+        var state=pendingState("LONG");
+        var execution=failedClose();
+        String key=DualHedgeIndependentFirstProfitIntent.key(), client=DualHedgeIndependentFirstProfitIntent.client(key);
+        state.setPendingAction("FIRST_TAKE_PROFIT");state.setPendingIdempotencyKey(key);state.setPendingClientOrderId(client);
+        state.setInitialPositionQty(BigDecimal.TEN);state.setFirstTakeProfitTargetQty(new BigDecimal("5"));
+        state.setEntryPrice(BigDecimal.TEN);state.setFrozenLeverage(10);
+        state.setRecoveryRequired(true);state.setProtectionRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        var trigger=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("10.1"),java.time.Instant.now(),"PRECHECK_MARK");
+        execution.setIdempotencyKey(key);execution.setClientOrderId(client);
+        execution.setCloseTriggerMarkPrice(trigger.markPrice());execution.setCloseTriggerAtEpochMs(trigger.markAtEpochMs());
+        execution.setCloseTriggerLeverage(trigger.leverage());execution.setCloseTriggerSource(trigger.source());
+        execution.setCloseTriggerReturnRate(valid?trigger.returnRate():BigDecimal.ZERO);
+        execution.setErrorMessage(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX+"hard stop won before send");
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L,key)).thenReturn(execution);
+        when(positions.findByInstance(30L,"LONG")).thenReturn(state);
+        when(positions.findByInstanceForUpdate(30L,"LONG")).thenReturn(state);
+        assertFalse(coordinator.recoverDefinitelyFailed(7L,"LONG"));
+        assertFalse(coordinator.recoverDefinitelyFailed(7L,"LONG",execution.getId(),new BigDecimal("5")));
+        assertEquals(valid,coordinator.recoverDefinitelyFailed(7L,"LONG",execution.getId(),BigDecimal.TEN));
+        verify(hedgePositions,times(valid?1:0)).settleConfirmedHedgeLegClose(
+            30L,"LONG",101L,"cycle-a",key,client,BigDecimal.TEN,"FIRST_TAKE_PROFIT",BigDecimal.ZERO);
+    }
+
     @Test
     void unknownCloseIsNeverReleased() {
         var round = recoveryRound("LONG");

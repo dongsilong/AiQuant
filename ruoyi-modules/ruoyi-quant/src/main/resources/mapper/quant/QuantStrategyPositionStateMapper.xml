@@ -84,6 +84,7 @@ SET protection_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0'
     protection_unsafe_recovery=CASE WHEN #{unsafeRecovery} THEN '1' ELSE '0' END,
     recovery_required=CASE WHEN other_recovery_required='1' OR #{recoveryRequired} THEN '1' ELSE '0' END,
     unsafe_recovery=CASE WHEN other_unsafe_recovery='1' OR #{unsafeRecovery} THEN '1' ELSE '0' END,
+    protection_recovery_revision=protection_recovery_revision+1,
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
@@ -91,6 +92,7 @@ WHERE id=#{id}
 UPDATE quant_strategy_position_state
 SET protection_recovery_required=CASE WHEN #{required} THEN '1' ELSE '0' END,
     recovery_required=CASE WHEN other_recovery_required='1' OR #{required} THEN '1' ELSE '0' END,
+    protection_recovery_revision=protection_recovery_revision+1,
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id} AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
   AND leg_key IN ('LONG','SHORT') AND status='OPEN' AND pending_action IS NULL
@@ -102,6 +104,7 @@ SET protection_recovery_required='0',
     protection_unsafe_recovery='0',
     recovery_required=other_recovery_required,
     unsafe_recovery=other_unsafe_recovery,
+    protection_recovery_revision=protection_recovery_revision+1,
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     AND status='CLOSED'
@@ -109,6 +112,7 @@ WHERE id=#{id}
     AND position_id=#{positionId}
     AND position_cycle_key=#{cycleKey}
     AND updated_at=#{updatedAt}
+    AND protection_recovery_revision=#{protectionRevision}
     ]]></update>
     <update id="clearOpenNotificationSnapshot" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_state

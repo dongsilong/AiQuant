@@ -70,14 +70,15 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
             org.junit.jupiter.api.Assertions.assertTrue(coordinator.isRecoveryInProgress(7L));
             coordinator.reconcileManagedPositions(7L); // cannot recursively enter a periodic recovery
             org.junit.jupiter.api.Assertions.assertFalse(coordinator.tryVerifyPrivateChild(null, target));
-            var busy = coordinator.recoverBeforeAdmission(7L, () -> org.junit.jupiter.api.Assertions.fail("overlapping stale-round work"));
-            org.junit.jupiter.api.Assertions.assertFalse(busy.mayStartSignalCalculation());
+            boolean acquired = coordinator.recoverBeforeAdmission(7L, () -> org.junit.jupiter.api.Assertions.fail("overlapping stale-round work"));
+            org.junit.jupiter.api.Assertions.assertFalse(acquired);
             return null;
         }).when(protectionCloseRecovery).reconcile(7L);
         coordinator.recoverBeforeAdmission(7L, () -> {
             org.junit.jupiter.api.Assertions.assertTrue(coordinator.isRecoveryInProgress(7L));
             coordinator.onHedgeCloseReserved(new QuantStrategyHedgeCloseService.HedgeCloseReserved(7L, 11L));
             verify(rounds, never()).findById(11L);
+            verify(admission, times(1)).inspect(7L);
         });
         org.junit.jupiter.api.Assertions.assertFalse(coordinator.isRecoveryInProgress(7L));
         verify(protectionCloseRecovery, times(1)).reconcile(7L);
@@ -139,6 +140,24 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.retryPendingFillWakes();
         verify(protectionCloseRecovery).reconcile(7L, exact.getId(), "LONG");
         verify(protection, times(2)).ensureHardStop(exact.getId(), "LONG");
+        verifyNoInteractions(closeReservations);
+    }
+
+    @Test
+    void exactWakeOnUnsettledReductionReconcilesOnlySameLegAndRateLimitsAttempts() {
+        var exact = round("OPEN", "OPEN", "CLOSED");
+        exact.setCredentialId(9L); exact.setSymbol("BTCUSDT"); exact.setLongPositionId(31L);
+        when(rounds.findById(exact.getId())).thenReturn(exact);
+        var pending = new DualHedgeProtectionPositionResolver.UnsettledReductionException(11L, "LONG", 9L, 31L, "BTCUSDT", "cycle-1");
+        when(protection.ensureHardStop(exact.getId(), "LONG")).thenThrow(pending, pending).thenReturn(true);
+        coordinator.setFillReconciliationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        coordinator.onProtectionRefreshRequested(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, exact.getId(), "LONG"));
+        coordinator.retryPendingFillWakes();
+        coordinator.retryPendingFillWakes();
+        verify(protectionCloseRecovery, times(1)).reconcile(7L, exact.getId(), "LONG");
+        verify(protectionCloseRecovery, never()).reconcile(anyLong());
+        verify(protectionCloseRecovery, never()).reconcile(anyLong(), anyLong(), eq("SHORT"));
+        verify(protection, times(3)).ensureHardStop(exact.getId(), "LONG");
         verifyNoInteractions(closeReservations);
     }
 
@@ -357,6 +376,37 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         verify(executionCapability,never()).reconcileOrderFillsForRuntime(9L,"BTCUSDT",91L);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"LONG,CLOSED", "SHORT,FAILED"})
+    void isolatedFilledLegUsesExactPreparedTradeAndPositionReadWithoutWaitingForTerminalSibling(String leg, String siblingStatus) {
+        boolean isLong = "LONG".equals(leg);
+        var target = round("DEGRADED", isLong ? "ACCEPTED" : siblingStatus, isLong ? siblingStatus : "ACCEPTED");
+        target.setCredentialId(9L);
+        String key = isLong ? "long-entry" : "short-entry";
+        Long orderId = isLong ? 91L : 92L;
+        if (isLong) { target.setLongIdempotencyKey(key); target.setLongOrderId(orderId); }
+        else { target.setShortIdempotencyKey(key); target.setShortOrderId(orderId); }
+        when(rounds.findById(11L)).thenReturn(target);
+        when(executions.find(9L,key)).thenReturn(recoveredExecution(orderId));
+        var proof = mock(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.PreparedHedgeOpen.class);
+        when(executionCapability.prepareHedgeOpenForRuntime(9L,7L,"BTCUSDT",leg,key,orderId)).thenReturn(proof);
+        when(executionCapability.commitHedgeOpenForRuntime(proof,9L,7L,"BTCUSDT",leg,key,orderId)).thenReturn(1);
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot("BTCUSDT",leg,
+            isLong ? java.math.BigDecimal.ONE : java.math.BigDecimal.ONE.negate(),java.math.BigDecimal.TEN,java.math.BigDecimal.TEN,
+            java.math.BigDecimal.ZERO,null,null,10,null,null);
+        when(executionCapability.tryCommitPreparedHedgeOpenPositions(eq(proof),eq(9L),eq(7L),eq("BTCUSDT"),eq(leg),eq(key),eq(orderId),any()))
+            .thenReturn(List.of(snapshot));
+        coordinator.setFillReconciliationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        coordinator.onFilledHedgeOpen(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L,11L,true,leg));
+        verify(executionCapability).prepareHedgeOpenForRuntime(9L,7L,"BTCUSDT",leg,key,orderId);
+        verify(executionCapability,never()).prepareHedgeOpenForRuntime(anyLong(),anyLong(),anyString(),eq(isLong ? "SHORT" : "LONG"),anyString(),anyLong());
+        verify(executionCapability).commitHedgeOpenForRuntime(proof,9L,7L,"BTCUSDT",leg,key,orderId);
+        verify(executionCapability,never()).recheckFilledHedgeOpenForRuntime(anyLong(),anyLong(),anyString(),eq(leg),anyString(),anyLong());
+        verify(executionCapability,never()).reconcilePositionsForOpenRecovery(9L);
+        verify(recovery).recoverConfirmedOpenLegAfterFlatSnapshot(11L,leg,List.of(snapshot));
+        verify(recovery).recoverConfirmedOpenLeg(11L,leg);
+    }
+
     @Test
     void shortFillWakeRechecksShortBeforeLong() {
         var target = round("OPENING", "ACCEPTED", "ACCEPTED");
@@ -374,8 +424,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void fasterShortProofGetsHardStopWhilePreferredLongReadStillBlocked(boolean staggered) throws InterruptedException {
+    @org.junit.jupiter.params.provider.CsvSource({"true,true","true,false","false,true","false,false"})
+    void fasterShortProofGetsHardStopWhilePreferredLongReadStillBlocked(boolean staggered, boolean overlappedPosition) throws InterruptedException {
         var initial = round("OPENING", "ACCEPTED", "ACCEPTED");
         var bothAccepted = round("OPENING", "ACCEPTED", "ACCEPTED");
         var shortLinked = round("DEGRADED", "ACCEPTED", "OPEN");
@@ -414,6 +464,13 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         when(executions.find(9L,"long-entry")).thenReturn(recoveredExecution(91L));
         when(executions.find(9L,"short-entry")).thenReturn(recoveredExecution(92L));
         when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
+        if (overlappedPosition) {
+            var shortSnapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot("BTCUSDT","SHORT",
+                java.math.BigDecimal.ONE.negate(),java.math.BigDecimal.TEN,java.math.BigDecimal.TEN,
+                java.math.BigDecimal.ZERO,null,null,10,null,null);
+            when(executionCapability.tryCommitPreparedHedgeOpenPositions(eq(shortProof),eq(9L),eq(7L),eq("BTCUSDT"),eq("SHORT"),
+                eq("short-entry"),eq(92L),any())).thenReturn(List.of(shortSnapshot));
+        }
         doAnswer(ignored -> { current.set(shortLinked); return null; }).when(recovery).recoverConfirmedOpenLeg(11L,"SHORT");
         doAnswer(ignored -> { current.set(bothLinked); return null; }).when(recovery).recoverConfirmedOpenLeg(11L,"LONG");
         when(protection.ensureEntryHardStopOnly(11L,"SHORT")).thenAnswer(ignored -> { shortProtected.countDown(); return true; });
@@ -437,6 +494,87 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         ordered.verify(recovery).recoverConfirmedOpenLeg(11L,"LONG");
         verify(executionCapability,never()).reconcileOrderFillsForRuntime(anyLong(),anyString(),anyLong());
         verify(executionCapability,never()).reconcileOrderFillsForRuntime(anyLong(),anyString(),anyLong(),any());
+        verify(executionCapability,times(overlappedPosition ? 1 : 2)).reconcilePositionsForOpenRecovery(9L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"TESTNET,true,false", "TESTNET,false,false", "LIVE,false,false", "TESTNET,true,true", "TESTNET,false,true"})
+    void lateSiblingReadStartsDuringFirstNativeStopWithoutMovingCommits(String mode, boolean usableProof, boolean wakeAfterLink) throws InterruptedException {
+        var initial = round("OPENING", "ACCEPTED", "DISPATCHING");
+        var linked = round("DEGRADED", "OPEN", "ACCEPTED");
+        var both = round("OPEN", "OPEN", "OPEN");
+        for (var r : List.of(initial, linked, both)) {
+            r.setCredentialId(9L); r.setLongIdempotencyKey("long-entry"); r.setShortIdempotencyKey("short-entry");
+            r.setLongOrderId(91L); r.setShortOrderId(92L);
+        }
+        initial.setShortOrderId(null);
+        var current = new java.util.concurrent.atomic.AtomicReference<>(initial);
+        if (wakeAfterLink) {
+            linked.setShortOrderId(null);
+            var ready = round("DEGRADED", "OPEN", "ACCEPTED");
+            ready.setCredentialId(9L); ready.setLongIdempotencyKey("long-entry"); ready.setShortIdempotencyKey("short-entry");
+            ready.setLongOrderId(91L); ready.setShortOrderId(92L);
+            org.springframework.context.ApplicationEventPublisher publisher = event -> {
+                if (event instanceof DualHedgeRuntimeRecoveryCoordinator.PositionLinked e && "LONG".equals(e.legKey())) {
+                    current.set(ready);
+                    coordinator.onFilledHedgeOpen(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L,11L,true,"SHORT"));
+                }
+            };
+            org.springframework.test.util.ReflectionTestUtils.setField(coordinator,"positionEvents",publisher);
+        }
+        when(rounds.findById(11L)).thenAnswer(ignored -> current.get());
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(
+            new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L,mode,"0",1L));
+        var longProof = mock(StrategyRuntimeExecutionCapability.PreparedHedgeOpen.class);
+        var shortProof = mock(StrategyRuntimeExecutionCapability.PreparedHedgeOpen.class);
+        var shortReadStarted = new java.util.concurrent.CountDownLatch(1);
+        var firstProtected = new java.util.concurrent.CountDownLatch(1);
+        Thread caller = Thread.currentThread();
+        when(executionCapability.prepareHedgeOpenForRuntime(9L,7L,"BTCUSDT","LONG","long-entry",91L)).thenReturn(longProof);
+        when(executionCapability.prepareHedgeOpenForRuntime(9L,7L,"BTCUSDT","SHORT","short-entry",92L)).thenAnswer(ignored -> {
+            org.junit.jupiter.api.Assertions.assertNotEquals(caller,Thread.currentThread());
+            shortReadStarted.countDown();
+            org.junit.jupiter.api.Assertions.assertTrue(firstProtected.await(3,java.util.concurrent.TimeUnit.SECONDS));
+            return usableProof ? shortProof : null;
+        });
+        when(executionCapability.commitHedgeOpenForRuntime(longProof,9L,7L,"BTCUSDT","LONG","long-entry",91L)).thenReturn(1);
+        when(executionCapability.commitHedgeOpenForRuntime(shortProof,9L,7L,"BTCUSDT","SHORT","short-entry",92L)).thenAnswer(ignored -> {
+            org.junit.jupiter.api.Assertions.assertEquals(caller,Thread.currentThread());
+            org.junit.jupiter.api.Assertions.assertEquals(0,firstProtected.getCount());
+            return 1;
+        });
+        when(executions.find(9L,"long-entry")).thenReturn(recoveredExecution(91L));
+        when(executions.find(9L,"short-entry")).thenReturn(recoveredExecution(92L));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
+        doAnswer(ignored -> {current.set(linked);return null;}).when(recovery).recoverConfirmedOpenLeg(11L,"LONG");
+        doAnswer(ignored -> {current.set(both);return null;}).when(recovery).recoverConfirmedOpenLeg(11L,"SHORT");
+        when(protection.ensureEntryHardStopOnly(11L,"LONG")).thenAnswer(ignored -> {
+            try {
+                if ("TESTNET".equals(mode)) {
+                    org.junit.jupiter.api.Assertions.assertTrue(shortReadStarted.await(3,java.util.concurrent.TimeUnit.SECONDS),
+                        "late sibling proof must overlap first hard stop");
+                } else {
+                    org.junit.jupiter.api.Assertions.assertEquals(1,shortReadStarted.getCount());
+                }
+                return true;
+            } finally { firstProtected.countDown(); }
+        });
+        when(protection.ensureHardStop(11L,"LONG")).thenReturn(true);
+        when(protection.ensureHardStop(11L,"SHORT")).thenReturn(true);
+        coordinator.setFillReconciliationExecutor(new org.springframework.core.task.SyncTaskExecutor());
+        coordinator.onFilledHedgeOpen(new DualHedgeOpenReservationConsumer.FilledHedgeOpen(7L,11L,true,"LONG"));
+        var ordered=inOrder(executionCapability,recovery,protection);
+        ordered.verify(executionCapability).commitHedgeOpenForRuntime(longProof,9L,7L,"BTCUSDT","LONG","long-entry",91L);
+        ordered.verify(recovery).recoverConfirmedOpenLeg(11L,"LONG");
+        ordered.verify(protection).ensureEntryHardStopOnly(11L,"LONG");
+        if (usableProof) {
+            ordered.verify(executionCapability).commitHedgeOpenForRuntime(shortProof,9L,7L,"BTCUSDT","SHORT","short-entry",92L);
+            verify(executionCapability,never()).recheckFilledHedgeOpenForRuntime(9L,7L,"BTCUSDT","SHORT","short-entry",92L);
+        } else {
+            ordered.verify(executionCapability).recheckFilledHedgeOpenForRuntime(9L,7L,"BTCUSDT","SHORT","short-entry",92L);
+        }
+        ordered.verify(recovery).recoverConfirmedOpenLeg(11L,"SHORT");
+        verify(executionCapability,times("TESTNET".equals(mode)?1:0)).prepareHedgeOpenForRuntime(9L,7L,"BTCUSDT","SHORT","short-entry",92L);
     }
 
     @Test
@@ -488,6 +626,48 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.retryPendingFillWakes();
         org.junit.jupiter.api.Assertions.assertTrue(queued.isEmpty());
         verify(protection, times(2)).ensureHardStop(11L, "LONG");
+        verify(rounds, never()).findUnfinishedByInstance(anyLong());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void agedCommittedCloseWakeKeepsBoundedExactRetryButGenericWakeExpires(boolean dispatchClose) throws Exception {
+        var target = round("CLOSING", "CLOSING", "CLOSED");
+        when(rounds.findById(11L)).thenReturn(target);
+        when(closeReservations.claimReservedCloses(7L, 11L)).thenReturn(List.of());
+        when(closeReservations.dispatch(anyList())).thenReturn(true);
+        List<Runnable> queued = new java.util.ArrayList<>();
+        coordinator.setFillReconciliationExecutor(queued::add);
+        coordinator.onHedgeCloseReserved(new QuantStrategyHedgeCloseService.HedgeCloseReserved(7L, 11L));
+        queued.removeFirst().run();
+        var wakes = (java.util.Map) org.springframework.test.util.ReflectionTestUtils.getField(coordinator, "pendingFillWakes");
+        var wake = wakes.get(7L);
+        org.junit.jupiter.api.Assertions.assertNotNull(wake);
+        var ctor = wake.getClass().getDeclaredConstructor(Long.class, long.class, boolean.class, String.class, long.class);
+        ctor.setAccessible(true);
+        long aged = System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(16);
+        wakes.put(7L, ctor.newInstance(11L, aged, dispatchClose, null, 0L));
+        coordinator.retryPendingFillWakes();
+        if (dispatchClose) {
+            org.junit.jupiter.api.Assertions.assertEquals(1, queued.size());
+            queued.removeFirst().run();
+            var retained = wakes.get(7L);
+            org.junit.jupiter.api.Assertions.assertNotNull(retained);
+            org.junit.jupiter.api.Assertions.assertTrue((Long) org.springframework.test.util.ReflectionTestUtils.invokeMethod(retained, "retryAfterNanos") > System.nanoTime());
+            coordinator.retryPendingFillWakes();
+            org.junit.jupiter.api.Assertions.assertTrue(queued.isEmpty());
+            when(rounds.findById(11L)).thenReturn(round("CLOSED", "CLOSED", "CLOSED"));
+            wakes.put(7L, ctor.newInstance(11L, aged, true, null, 0L));
+            coordinator.retryPendingFillWakes();
+            queued.removeFirst().run();
+            org.junit.jupiter.api.Assertions.assertFalse(wakes.containsKey(7L));
+        } else {
+            org.junit.jupiter.api.Assertions.assertTrue(queued.isEmpty());
+            org.junit.jupiter.api.Assertions.assertFalse(wakes.containsKey(7L));
+        }
+        verify(closeReservations, times(dispatchClose ? 2 : 1)).claimReservedCloses(7L, 11L);
+        verify(closeReservations, never()).claimReservedCloses(anyLong());
         verify(rounds, never()).findUnfinishedByInstance(anyLong());
     }
 
@@ -836,6 +1016,43 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "TESTNET,FLAT,true", "TESTNET,NONFLAT,false", "TESTNET,UNKNOWN,false",
+        "TESTNET,WRONG_CYCLE,false", "LIVE,FLAT,false", "TESTNET,OWNED_ORDER,false",
+        "TESTNET,ALREADY_RECOVERED,false"
+    })
+    void zeroExchangeLegAfterFailedUnsentStopWakesOnlyExactNativeRecovery(String mode, String scenario, boolean wake) {
+        var closing = round("CLOSING","CLOSING","CLOSED");
+        closing.setCredentialId(9L); closing.setStrategyId(4L); closing.setLongPositionId(301L);
+        var position = new QuantStrategyPositionState();
+        position.setInstanceId(7L); position.setPositionId(301L); position.setLegKey("LONG"); position.setDirection("LONG");
+        position.setStatus("EXIT_PENDING"); position.setPendingAction("CLOSE"); position.setPositionCycleKey("cycle-a");
+        position.setPositionQty(java.math.BigDecimal.ONE); position.setPendingIdempotencyKey("close-key");
+        position.setPendingClientOrderId("close-client");
+        var execution = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setId(81L); execution.setOperationType("CLOSE"); execution.setExecutionStatus("FAILED");
+        execution.setCredentialId(9L); execution.setStrategyId(4L); execution.setStrategyInstanceId(7L); execution.setSymbol("BTCUSDT");
+        execution.setPositionId(301L); execution.setPositionCycleKey("WRONG_CYCLE".equals(scenario) ? "old-cycle" : "cycle-a");
+        execution.setIdempotencyKey("close-key"); execution.setClientOrderId("close-client"); execution.setTargetQuantity(java.math.BigDecimal.ONE);
+        execution.setErrorMessage(ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "Exchange quantity changed before send");
+        if ("OWNED_ORDER".equals(scenario)) execution.setExchangeOrderId(99L);
+        when(positions.findByInstance(7L,"LONG")).thenReturn(position);
+        when(executions.find(9L,"close-key")).thenReturn(execution);
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L,mode,"0",1L));
+        if ("UNKNOWN".equals(scenario)) when(executionCapability.queryClosePositionsForRuntime(9L,"BTCUSDT")).thenReturn(null);
+        else if ("NONFLAT".equals(scenario)) when(executionCapability.queryClosePositionsForRuntime(9L,"BTCUSDT")).thenReturn(List.of(
+            new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot("BTCUSDT","LONG",java.math.BigDecimal.ONE,
+                java.math.BigDecimal.TEN,java.math.BigDecimal.TEN,java.math.BigDecimal.ZERO,null,null,10,null,null)));
+        else when(executionCapability.queryClosePositionsForRuntime(9L,"BTCUSDT")).thenReturn(List.of());
+        if ("ALREADY_RECOVERED".equals(scenario)) when(settlement.recoverDefinitelyFailed(11L,"LONG",81L,java.math.BigDecimal.ZERO)).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(coordinator,"settleCloseIfConfirmed",closing,"LONG");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(coordinator,"settleCloseIfConfirmed",closing,"LONG");
+        verify(protectionCloseRecovery,times(wake ? 1 : 0)).reconcile(7L,11L,"LONG");
+        verify(settlement,never()).settle(11L,"LONG");
+        verifyNoInteractions(closeReservations, protection);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"true,false", "false,false", "false,true"})
     void reconcilesExactCloseOrderFillsBeforeSettlement(boolean needsQuantityRule, boolean firstLookupPending) {
         QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
@@ -967,6 +1184,43 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         // An exact claim with no admissible reservation cannot invent an order in either mode.
         ordered.verify(closeReservations).dispatch(List.of());
         ordered.verify(executionCapability).reconcileOrderFillsForRuntime(9L, "BTCUSDT", 102L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"TESTNET,true,true","TESTNET,false,false","LIVE,true,false"})
+    void newlyLinkedSecondLegReservedStopIsClaimedBeforeSiblingFirstProfit(String mode, boolean firstProtected, boolean expedited) {
+        var initial = round("OPENING", "ACCEPTED", "ACCEPTED");
+        var linked = round("DEGRADED", "OPEN", "ACCEPTED");
+        var both = round("OPEN", "OPEN", "OPEN");
+        var closing = round("CLOSING", "OPEN", "CLOSING");
+        closing.setShortPositionId(302L);
+        for (var r : List.of(initial, linked, both, closing)) {
+            r.setCredentialId(9L); r.setLongIdempotencyKey("long-open-key"); r.setShortIdempotencyKey("short-open-key");
+        }
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(initial));
+        var secondLinked = new java.util.concurrent.atomic.AtomicBoolean();
+        var secondClosing = new java.util.concurrent.atomic.AtomicBoolean();
+        when(rounds.findById(11L)).thenAnswer(ignored -> secondClosing.get() ? closing : secondLinked.get() ? both : linked);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+        when(executionCapability.reconcilePositionsForOpenRecovery(9L)).thenReturn(List.of());
+        when(executionCapability.reconcileOrderFillsForRuntime(9L,"BTCUSDT",102L)).thenAnswer(ignored -> { secondLinked.set(true); return 1; });
+        when(executionCapability.requireRuntimeCredential(9L)).thenReturn(new org.dromara.quant.execution.spi.RuntimeCredentialSnapshot(9L,mode,"0",1L));
+        when(protection.ensureEntryHardStopOnly(11L,"LONG")).thenReturn(firstProtected);
+        when(protection.ensureHardStop(11L,"SHORT")).thenAnswer(ignored -> { secondClosing.set(true); return false; });
+        when(protection.ensureHardStop(11L,"LONG")).thenReturn(true);
+        when(closeReservations.claimReservedCloses(7L,11L)).thenReturn(List.of());
+        coordinator.reconcileManagedPositions(7L);
+        var ordered = inOrder(protection, closeReservations);
+        ordered.verify(protection).ensureEntryHardStopOnly(11L,"LONG");
+        ordered.verify(protection).ensureHardStop(11L,"SHORT");
+        if (expedited) {
+            ordered.verify(closeReservations).claimReservedCloses(7L,11L);
+            ordered.verify(closeReservations).dispatch(List.of());
+        } else {
+            verify(closeReservations, never()).claimReservedCloses(7L,11L);
+        }
+        ordered.verify(protection).ensureHardStop(11L,"LONG");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -1268,6 +1522,29 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> coordinator.reconcileManagedPositions(null));
         verifyNoInteractions(rounds, protection, settlement);
+    }
+
+    @Test
+    void telemetryRetainsEarliestPendingRoundWakeWithoutChangingCurrentWakeAge() throws Exception {
+        var c = Class.forName(DualHedgeRuntimeRecoveryCoordinator.class.getName() + "$FillWake");
+        var ctor = c.getDeclaredConstructor(Long.class, long.class, boolean.class, String.class, long.class);
+        ctor.setAccessible(true);
+        var mode=c.getDeclaredMethod("withTimingMode",String.class);mode.setAccessible(true);
+        var first = mode.invoke(ctor.newInstance(11L, 100L, false, "LONG", 0L),"TESTNET");
+        var latest = mode.invoke(ctor.newInstance(11L, 200L, false, "SHORT", 0L),"TESTNET");
+        var method = c.getDeclaredMethod("retainFirstPendingRoundWake",c);
+        method.setAccessible(true);
+        var firstTime = c.getDeclaredMethod("firstPendingRoundWakeNanos");
+        firstTime.setAccessible(true);
+        var accepted = c.getDeclaredMethod("acceptedAtNanos");
+        accepted.setAccessible(true);
+        var retained = method.invoke(latest,first);
+        org.junit.jupiter.api.Assertions.assertEquals(org.dromara.quant.execution.TradeTimingTelemetry.enabled("TESTNET") ? 100L : 200L, firstTime.invoke(retained));
+        org.junit.jupiter.api.Assertions.assertEquals(latest, retained);
+        org.junit.jupiter.api.Assertions.assertEquals(latest.hashCode(), retained.hashCode());
+        org.junit.jupiter.api.Assertions.assertEquals(200L, accepted.invoke(retained));
+        var different = ctor.newInstance(12L,300L,false,"LONG",0L);
+        org.junit.jupiter.api.Assertions.assertEquals(300L, firstTime.invoke(method.invoke(different,retained)));
     }
 
     private QuantStrategyHedgeRound round(String status, String longStatus, String shortStatus) {

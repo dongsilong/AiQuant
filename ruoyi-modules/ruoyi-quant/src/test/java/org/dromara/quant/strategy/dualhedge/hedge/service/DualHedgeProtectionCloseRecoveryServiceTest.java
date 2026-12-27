@@ -255,6 +255,30 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
         verify(positions, times(1)).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void nativeWholeLegPartialFirstProfitRefetchesExactChildBeforeProtectionWake(boolean refetchSucceeds) {
+        var round = round("CLOSING", "CLOSED", "CLOSING", "SHORT", 22L);
+        var state = state("OPEN", new BigDecimal("2"), null, null);
+        state.setLegKey("SHORT"); state.setDirection("SHORT"); state.setPositionId(22L);
+        state.setPositionCycleKey("short-cycle");
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        prepare(round, state, List.of(positionSnapshot("SHORT", new BigDecimal("1"))), BigDecimal.ONE);
+        when(execution.requireRuntimeCredential(3L)).thenReturn(new RuntimeCredentialSnapshot(3L, "TESTNET", "0", 1L));
+        when(protections.recoverConfirmedFillSince(eq(3L), any(QuantPosition.class), eq(state.getOpenedAt()), eq(BigDecimal.ONE)))
+            .thenReturn(new ProtectionOrderJournalService.ConfirmedProtectionFill(BigDecimal.ONE, new BigDecimal("99"),
+                Instant.now(), List.of(901L), BigDecimal.ONE));
+        if (!refetchSucceeds) when(execution.reconcileOrderFillsForRuntime(3L,"BTCUSDT",901L)).thenThrow(new IllegalStateException("temporary fetch failure"));
+        var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionEvents", publisher);
+        service.reconcile(7L);
+        var ordered = inOrder(rounds, execution, publisher);
+        ordered.verify(rounds).reconcileProtectionTriggeredLeg(51L, "SHORT", 22L, "OPEN", 8);
+        ordered.verify(execution).reconcileOrderFillsForRuntime(3L,"BTCUSDT",901L);
+        ordered.verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L,51L,"SHORT"));
+        verify(execution, times(1)).reconcileOrderFillsForRuntime(3L,"BTCUSDT",901L);
+    }
+
     @Test
     void reconcilesPartialProtectionFillUsingCurrentExchangeRemainder() {
         QuantStrategyHedgeRound round = round("CLOSING", "OPEN", "CLOSING", "SHORT", 22L);
@@ -270,6 +294,7 @@ class DualHedgeProtectionCloseRecoveryServiceTest {
 
         service.reconcile(7L);
         verify(publisher).publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(7L, 51L, "SHORT"));
+        verify(execution, never()).reconcileOrderFillsForRuntime(anyLong(), anyString(), anyLong());
 
         verify(positions).update(isNull(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
         verify(hedgeStates).reconcileProtectionTriggeredClose(

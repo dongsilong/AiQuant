@@ -97,10 +97,10 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
             VALUES (?, ?, 'XML Mapper Query Test')
             """, CREDENTIAL_ID, USER_ID);
         jdbc.update("""
-            INSERT INTO sys_user (user_id, status, del_flag)
-            VALUES (?, '0', '0'), (?, '1', '0')
+            INSERT INTO sys_user (user_id, user_name, nick_name, status, del_flag)
+            VALUES (?, 'xml-query-enabled', 'XML Enabled', '0', '0'), (?, 'xml-query-disabled', 'XML Disabled', '1', '0')
             """, USER_ID, DISABLED_USER_ID);
-        jdbc.update("INSERT INTO sys_role (role_id, role_key) VALUES (?, 'admin')", ROLE_ID);
+        jdbc.update("INSERT INTO sys_role (role_id, role_name, role_key, role_sort, status) VALUES (?, 'XML Admin', 'admin', 1, '0')", ROLE_ID);
         jdbc.update("INSERT INTO sys_user_role (user_id, role_id) VALUES (?, ?), (?, ?)",
             USER_ID, ROLE_ID, DISABLED_USER_ID, ROLE_ID);
 

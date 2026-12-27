@@ -275,6 +275,9 @@ public class MarketStreamHub {
         private final Key key;
         private final Map<UUID, StreamEventConsumer<Incoming>> listeners = new ConcurrentHashMap<>();
         private final Set<UUID> protectionMarkListeners = ConcurrentHashMap.newKeySet();
+        // At most one actual raw MARK per upstream generation, never a synthetic or recovered KLINE sample.
+        private final java.util.concurrent.atomic.AtomicReference<Incoming> latestRawProtectionMark =
+            new java.util.concurrent.atomic.AtomicReference<>();
         private final Map<UUID, Predicate<ExchangeGateway.MarketEvent>> listenerFilters = new ConcurrentHashMap<>();
         private final Map<UUID, Long> nextSubscriberDiagnosticAt = new ConcurrentHashMap<>();
         private final Map<UUID, Long> consumedTradeIds = new ConcurrentHashMap<>();
@@ -431,7 +434,12 @@ public class MarketStreamHub {
             if (listeners.size() == 1) {
                 start();
                 watchdog = scheduler.scheduleAtFixedRate(this::checkHealth, 5, 5, TimeUnit.SECONDS);
-            } else if (!protectionMarks) {
+            } else if (protectionMarks) {
+                // A newly linked position need not wait for the next WS tick. The normal protection
+                // consumer still verifies generation, source, exchange time and original reception time.
+                Incoming latest = latestRawProtectionMark.get();
+                if (latest != null && latest.generation() == generation) consumer.accept(latest);
+            } else {
                 // 持有共享流锁，保证参考回放先于该订阅者的实时事件和就绪通知入队。
                 for (ExchangeGateway.Kline kline : referenceKlines.values()) {
                     ExchangeGateway.MarketEvent event = withOneMinuteMa(new ExchangeGateway.MarketEvent("KLINE", key.symbol(), key.interval(), null, kline, Instant.now(), null,
@@ -516,6 +524,7 @@ public class MarketStreamHub {
                 return;
             }
             long attempt = ++generation;
+            latestRawProtectionMark.set(null);
             connected = false;
             recovering = true;
             lastEventTime.clear();
@@ -548,6 +557,16 @@ public class MarketStreamHub {
                             }
                         }
                         if ("MARK".equals(event.type()) && !closed && attempt == generation) {
+                            // Preserve the original event and clocks; never advance freshness by resubscription.
+                            if (!event.replay() && !event.stale() && event.eventTime() != null && event.receivedAt() != null
+                                && event.price() != null && event.price().signum() > 0
+                                && key.symbol().equalsIgnoreCase(event.symbol()) && key.interval().equalsIgnoreCase(event.interval())) {
+                                var incoming = new Incoming(attempt, event);
+                                latestRawProtectionMark.accumulateAndGet(incoming, (old, next) ->
+                                    old == null || next.generation() > old.generation()
+                                        || next.generation() == old.generation() && next.event().eventTime().isAfter(old.event().eventTime())
+                                        ? next : old);
+                            }
                             // Raw MARK is evaluated by the dedicated consumer with its own exchange/local freshness checks.
                             for (UUID id : protectionMarkListeners) {
                                 StreamEventConsumer<Incoming> protection = listeners.get(id);

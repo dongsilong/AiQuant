@@ -91,6 +91,30 @@ class DualHedgeEntryRoundFactoryTest {
         verify(rounds).createNewSignal(any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void onlyExplicitlyEnabledTestnetNewRoundFreezesWholeLegHardStop(boolean enabled) throws Exception {
+        properties.getProtection().setTestnetWholeLegHardStopEnabled(enabled);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"),1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+        when(rounds.createNewSignal(any())).thenAnswer(call -> call.getArgument(0));
+        var round=factory.create("TESTNET",strategy(),instance(),strategySymbol(),prepared(),signal(),17L,
+            Map.of("marginRatio",new BigDecimal("0.10"),"_executionSnapshot",Map.of("nativeWholeLegHardStopVersion",1)));
+        assertEquals(enabled,DualHedgeWholeLegHardStopPolicy.frozen(round.getStrategyParamsSnapshot(),"TESTNET"));
+        assertFalse(DualHedgeWholeLegHardStopPolicy.frozen(round.getStrategyParamsSnapshot(),"LIVE"));
+        assertEquals(2,((Map<?,?>)org.dromara.quant.util.QuantJsonMapper.readMap(round.getStrategyParamsSnapshot()).get("_executionSnapshot")).get("firstProfitQuantityPolicyVersion"));
+        properties.getProtection().setTestnetWholeLegHardStopEnabled(!enabled);
+        assertEquals(enabled,DualHedgeWholeLegHardStopPolicy.frozen(round.getStrategyParamsSnapshot(),"TESTNET"));
+        assertFalse(DualHedgeWholeLegHardStopPolicy.frozen("{}","TESTNET"));
+    }
+
+    @Test
+    void wholeLegFlagCannotBeFrozenForLiveEvenIfPreviouslyPresent() throws Exception {
+        var map=new java.util.LinkedHashMap<String,Object>(); map.put("nativeWholeLegHardStopVersion",1);
+        DualHedgeWholeLegHardStopPolicy.freeze(map,"LIVE",true);
+        assertFalse(DualHedgeWholeLegHardStopPolicy.frozen(org.dromara.quant.util.QuantJsonMapper.writeMap(Map.of("_executionSnapshot",map)),"TESTNET"));
+    }
+
     @Test void retryRebuildsEquityPriceSizeAndEpochFromItsOwnLiveEvaluation() throws Exception {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("8000"), 2L));
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(2L));

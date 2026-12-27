@@ -43,7 +43,11 @@ public final class DualHedgeStopCloseIntent {
     }
 
     private static boolean matchesPending(QuantStrategyPositionState state) {
-        return state != null && "EXIT_PENDING".equals(state.getStatus()) && "CLOSE".equals(state.getPendingAction())
+        return state != null && "CLOSE".equals(state.getPendingAction()) && matchesPendingExit(state);
+    }
+
+    private static boolean matchesPendingExit(QuantStrategyPositionState state) {
+        return "EXIT_PENDING".equals(state.getStatus())
             && state.getPositionId() != null && state.getPositionId() > 0
             && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()
             && state.getPendingIdempotencyKey() != null && !state.getPendingIdempotencyKey().isBlank()
@@ -54,19 +58,52 @@ public final class DualHedgeStopCloseIntent {
     }
 
     public static boolean matchesReservation(QuantStrategyPositionState state, QuantExecutionRecord execution) {
-        return matchesFullClose(state, execution) && state.getPendingOrderId() == null
+        return matchesFullClose(state, execution) && unsent(state, execution);
+    }
+
+    private static boolean unsent(QuantStrategyPositionState state, QuantExecutionRecord execution) {
+        return state.getPendingOrderId() == null
             && "RESERVED".equals(execution.getExecutionStatus()) && execution.getExchangeOrderId() == null
             && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank());
     }
 
     public static boolean matchesFullClose(QuantStrategyPositionState state, QuantExecutionRecord execution) {
-        return matchesPending(state) && execution != null && execution.getId() != null && "CLOSE".equals(execution.getOperationType())
+        return matchesPending(state) && sameClose(state, execution)
+            && state.getPositionQty().compareTo(execution.getTargetQuantity()) == 0;
+    }
+
+    /** Only admits management. The consumer still locks, claims and verifies the exact reservation. */
+    static boolean ordinaryReservation(QuantStrategyPositionState state, QuantExecutionRecord execution) {
+        if (!matchesPendingExit(state) || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || !sameClose(state, execution) || !unsent(state, execution)) return false;
+        boolean full = "CLOSE".equals(state.getPendingAction());
+        if (!full && !"FIRST_TAKE_PROFIT".equals(state.getPendingAction())) return false;
+        String prefix = full ? "dh-exit:" : "dh-first-tp:";
+        String key = execution.getIdempotencyKey();
+        if (!key.startsWith(prefix)) return false;
+        try {
+            if (!key.equals(prefix + UUID.fromString(key.substring(prefix.length())))
+                || !execution.getClientOrderId().equals(UUID.fromString(execution.getClientOrderId()).toString())) return false;
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+        var quantity = execution.getTargetQuantity();
+        if (full) return state.getPositionQty().compareTo(quantity) == 0;
+        var executed = state.getFirstTakeProfitExecutedQty();
+        return !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()) && state.getFirstTakeProfitTargetQty() != null
+            && (executed == null || executed.signum() >= 0) && quantity.signum() > 0
+            && quantity.compareTo(state.getPositionQty()) <= 0
+            && quantity.compareTo(state.getFirstTakeProfitTargetQty().subtract(executed == null ? java.math.BigDecimal.ZERO : executed)) <= 0;
+    }
+
+    private static boolean sameClose(QuantStrategyPositionState state, QuantExecutionRecord execution) {
+        return execution != null && execution.getId() != null && "CLOSE".equals(execution.getOperationType())
             && Objects.equals(state.getInstanceId(), execution.getStrategyInstanceId())
             && Objects.equals(state.getPositionId(), execution.getPositionId())
             && Objects.equals(state.getPositionCycleKey(), execution.getPositionCycleKey())
             && Objects.equals(state.getPendingIdempotencyKey(), execution.getIdempotencyKey())
             && Objects.equals(state.getPendingClientOrderId(), execution.getClientOrderId())
             && state.getPositionQty() != null && state.getPositionQty().signum() > 0
-            && execution.getTargetQuantity() != null && state.getPositionQty().compareTo(execution.getTargetQuantity()) == 0;
+            && execution.getTargetQuantity() != null;
     }
 }

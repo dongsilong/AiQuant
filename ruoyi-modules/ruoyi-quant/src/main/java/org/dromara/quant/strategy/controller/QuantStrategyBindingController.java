@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.dromara.common.core.utils.StreamUtils;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -75,8 +76,13 @@ public class QuantStrategyBindingController {
                 var symbols = symbolMapper.selectList(new LambdaQueryWrapper<QuantStrategySymbol>()
                     .eq(QuantStrategySymbol::getStrategyId, strategyId).eq(QuantStrategySymbol::getStatus, "0")
                     .in(QuantStrategySymbol::getSymbolId, changedIds));
+                if (accounts.isEmpty() || symbols.isEmpty()) return;
+                var credentialsById = StreamUtils.toIdentityMap(credentialMapper.selectByIds(
+                    accounts.stream().map(QuantStrategyAccount::getCredentialId).distinct().toList()), QuantCredential::getId);
+                var symbolsById = StreamUtils.toIdentityMap(quantSymbolMapper.selectByIds(
+                    symbols.stream().map(QuantStrategySymbol::getSymbolId).distinct().toList()), QuantSymbol::getId);
                 for (QuantStrategyAccount account : accounts) {
-                    QuantCredential credential = credentialMapper.selectById(account.getCredentialId());
+                    QuantCredential credential = credentialsById.get(account.getCredentialId());
                     if (credential == null || !"0".equals(credential.getStatus())) {
                         continue;
                     }
@@ -88,7 +94,7 @@ public class QuantStrategyBindingController {
                         if (Boolean.FALSE.equals(binding.getRuntimeEnabled())) {
                             continue;
                         }
-                        QuantSymbol symbol = quantSymbolMapper.selectById(binding.getSymbolId());
+                        QuantSymbol symbol = symbolsById.get(binding.getSymbolId());
                         if (symbol == null || !"0".equals(symbol.getStatus())) {
                             continue;
                         }
@@ -125,8 +131,10 @@ public class QuantStrategyBindingController {
         checkStrategy(strategyId);
         List<Long> ids = request == null || request.credentialIds() == null ? List.of() : request.credentialIds().stream().distinct().toList();
         Long userId = LoginHelper.getUserId();
+        java.util.Map<Long, QuantCredential> credentialsById = ids.isEmpty() ? java.util.Map.of()
+            : StreamUtils.toIdentityMap(credentialMapper.selectByIds(ids), QuantCredential::getId);
         for (Long id : ids) {
-            QuantCredential credential = credentialMapper.selectById(id);
+            QuantCredential credential = credentialsById.get(id);
             if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !userId.equals(credential.getUserId()))) {
                 throw new IllegalArgumentException("无权绑定该交易账户");
             }
@@ -201,8 +209,11 @@ public class QuantStrategyBindingController {
                 symbolMapper.deleteById(old.getId());
             }
         }
+        var existingBySymbol = StreamUtils.toIdentityMap(existing, QuantStrategySymbol::getSymbolId);
+        java.util.Map<Long, QuantSymbol> symbolsById = incomingIds.isEmpty() ? java.util.Map.of()
+            : StreamUtils.toIdentityMap(quantSymbolMapper.selectByIds(incomingIds), QuantSymbol::getId);
         for (QuantStrategySymbol item : items) {
-            QuantSymbol symbol = quantSymbolMapper.selectById(item.getSymbolId());
+            QuantSymbol symbol = symbolsById.get(item.getSymbolId());
             if (symbol == null || !"0".equals(symbol.getStatus())) {
                 throw new IllegalArgumentException("交易对不存在或不可交易: " + item.getSymbolId());
             }
@@ -232,7 +243,7 @@ public class QuantStrategyBindingController {
             if (item.getStatus() == null || item.getStatus().isBlank()) {
                 item.setStatus("0");
             }
-            QuantStrategySymbol old = existing.stream().filter(e -> java.util.Objects.equals(e.getSymbolId(), item.getSymbolId())).findFirst().orElse(null);
+            QuantStrategySymbol old = existingBySymbol.get(item.getSymbolId());
             // 编辑其他交易对参数时，未提交运行开关就保留原值，避免意外恢复已暂停的交易对。
             if (item.getRuntimeEnabled() == null) item.setRuntimeEnabled(old == null ? Boolean.TRUE : old.getRuntimeEnabled());
             if ("0".equals(item.getStatus()) && !Boolean.FALSE.equals(item.getRuntimeEnabled())

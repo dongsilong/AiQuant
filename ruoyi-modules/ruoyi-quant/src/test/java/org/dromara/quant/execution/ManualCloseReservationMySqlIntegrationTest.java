@@ -127,6 +127,28 @@ class ManualCloseReservationMySqlIntegrationTest {
     }
 
     @Test
+    void exactRecoveryReadIncludesOptInTriggerFactsWithoutChangingFailedRecord() throws Exception {
+        try (Connection connection=dataSource.getConnection(); Statement statement=connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET execution_status='FAILED', "
+                + "close_trigger_mark_price=0.36532439, close_trigger_at_epoch_ms=1798137247000, "
+                + "close_trigger_leverage=10, close_trigger_return_rate=0.0664398564, close_trigger_source='PRECHECK_MARK' WHERE id="+RECORD_ID);
+        }
+        try (SqlSession session=sessionFactory.openSession(true)) {
+            var mapper=session.getMapper(QuantExecutionRecordMapper.class);
+            var row=mapper.findWithCloseTriggerFacts(CREDENTIAL_ID,"manual-close-mysql-idempotency");
+            assertEquals("FAILED",row.getExecutionStatus());
+            assertEquals(0,new BigDecimal("0.36532439").compareTo(row.getCloseTriggerMarkPrice()));
+            assertEquals(1798137247000L,row.getCloseTriggerAtEpochMs());
+            assertEquals(10,row.getCloseTriggerLeverage());
+            assertEquals(0,new BigDecimal("0.0664398564").compareTo(row.getCloseTriggerReturnRate()));
+            assertEquals("PRECHECK_MARK",row.getCloseTriggerSource());
+            assertNull(row.getExchangeOrderId());assertNull(row.getClaimToken());
+            assertNull(mapper.findWithCloseTriggerFacts(CREDENTIAL_ID+1L,"manual-close-mysql-idempotency"));
+            assertNull(mapper.findWithCloseTriggerFacts(CREDENTIAL_ID,"wrong-key"));
+        }
+    }
+
+    @Test
     void concurrentMysqlClaimsAllowOnlyOneRuntimeToOwnReservation() throws Exception {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         CountDownLatch ready = new CountDownLatch(2);

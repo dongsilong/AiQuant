@@ -366,12 +366,13 @@ class StrategyPositionStateServiceTest {
         state.setPositionId(7L);
         state.setPositionCycleKey("cycle");
         state.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 12, 0));
+        state.setProtectionRecoveryRevision(9L);
 
-        when(mapper.clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt())).thenReturn(1);
+        when(mapper.clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt(), 9L)).thenReturn(1);
 
         org.junit.jupiter.api.Assertions.assertTrue(service.clearProtectionRecoveryStateIfUnchanged(state));
 
-        verify(mapper).clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt());
+        verify(mapper).clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt(), 9L);
         verify(mapper, never()).updateOtherRecoveryState(1L, false, false);
     }
 

@@ -405,4 +405,78 @@ class BinanceGatewayAccountQueryTest {
             executor.shutdownNow();
         }
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"TESTNET", "LIVE"})
+    void openingProtectionReadsKeepBothExactEndpointsAndOnlyElevateTestnet(String mode) throws Exception {
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath(); calls.add(path);
+            String payload = path.endsWith("/time") ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
+                : path.endsWith("/account") ? "{\"totalWalletBalance\":\"100\",\"availableBalance\":\"90\",\"totalMarginBalance\":\"100\",\"totalUnrealizedProfit\":\"0\"}" : "[]";
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length); exchange.getResponseBody().write(data); exchange.close();
+        });
+        server.start();
+        var properties = new QuantProperties();
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        properties.getBinance().setBaseUrl(url); properties.getBinance().setTestnetUrl(url);
+        var gateway = new BinanceGatewayAdapter(properties);
+        try {
+            gateway.exchangeTimeOffsetMillis(mode);
+            var scheduler = org.mockito.Mockito.mock(RestRequestScheduler.class);
+            org.springframework.test.util.ReflectionTestUtils.setField(gateway, "restScheduler", scheduler);
+            var credential = new ExchangeGateway.Credential("test", "test", "HMAC", mode);
+            assertEquals(0, BigDecimal.valueOf(100).compareTo(gateway.queryAccountForOpeningProtection(credential).walletBalance()));
+            assertTrue(gateway.queryPositionsForOpeningProtection(credential).isEmpty());
+            var expected = "TESTNET".equals(mode) ? RestRequestScheduler.Kind.PROTECTION_VERIFY : RestRequestScheduler.Kind.POSITION_VERIFY;
+            org.mockito.Mockito.verify(scheduler, org.mockito.Mockito.times(2)).acquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(expected), org.mockito.ArgumentMatchers.eq(5));
+            assertEquals(1, calls.stream().filter(x -> x.equals("/fapi/v3/account")).count());
+            assertEquals(1, calls.stream().filter(x -> x.equals("/fapi/v3/positionRisk")).count());
+        } finally { gateway.shutdownClockOffsetRefreshExecutor(); server.stop(0); }
+    }
+
+    @Test
+    void filledOpeningProtectionReadDoesNotWaitForAgedFortyWeightAccountRequest() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String payload = path.endsWith("/time") ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
+                : path.endsWith("/account") ? "{\"totalWalletBalance\":\"100\",\"availableBalance\":\"90\",\"totalMarginBalance\":\"100\",\"totalUnrealizedProfit\":\"0\"}" : "[]";
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length); exchange.getResponseBody().write(data); exchange.close();
+        });
+        server.start();
+        var properties = new QuantProperties(); properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        var gateway = new BinanceGatewayAdapter(properties);
+        var scheduler = new RestRequestScheduler(100);
+        var bulkDone = new java.util.concurrent.CountDownLatch(1);
+        var bulkError = new AtomicReference<Throwable>();
+        Thread bulk = null;
+        try {
+            gateway.exchangeTimeOffsetMillis("TESTNET");
+            org.springframework.test.util.ReflectionTestUtils.setField(gateway, "restScheduler", scheduler);
+            scheduler.acquire("127.0.0.1", RestRequestScheduler.Kind.TRADE, 80);
+            bulk = Thread.startVirtualThread(() -> {
+                try { scheduler.acquire("127.0.0.1", RestRequestScheduler.Kind.ACCOUNT, 40); }
+                catch (Throwable ex) { bulkError.set(ex); } finally { bulkDone.countDown(); }
+            });
+            long queuedDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
+            while (!scheduler.diagnostics().contains("ACCOUNT_LIVE=1(") && System.nanoTime() < queuedDeadline) Thread.sleep(2);
+            assertTrue(scheduler.diagnostics().contains("ACCOUNT_LIVE=1("));
+            Thread.sleep(2100); // Exercise the aged ACCOUNT reservation with insufficient weight for its bulk request.
+            var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+            long started = System.nanoTime();
+            try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                var account = executor.submit(() -> gateway.queryAccountForOpeningProtection(credential));
+                var positions = executor.submit(() -> gateway.queryPositionsForOpeningProtection(credential));
+                assertEquals(0, BigDecimal.valueOf(100).compareTo(account.get(1200,java.util.concurrent.TimeUnit.MILLISECONDS).walletBalance()));
+                assertTrue(positions.get(1200,java.util.concurrent.TimeUnit.MILLISECONDS).isEmpty());
+                assertEquals(1, bulkDone.getCount(), "exact opening facts must precede the aged bulk query");
+            }
+            System.out.println("Opening protection parallel HTTP bounded latency ms=" + java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+            assertTrue(bulkDone.await(5,java.util.concurrent.TimeUnit.SECONDS)); assertEquals(null,bulkError.get());
+        } finally { if (bulk!=null) { bulk.interrupt(); bulk.join(1000); } gateway.shutdownClockOffsetRefreshExecutor(); server.stop(0); }
+    }
+
 }

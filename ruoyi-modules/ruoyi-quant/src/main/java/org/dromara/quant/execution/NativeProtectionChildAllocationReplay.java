@@ -50,7 +50,7 @@ public class NativeProtectionChildAllocationReplay implements VerifiedNativeClos
             || !s.symbol().equals(q.getSymbol()) || !s.strategyId().equals(q.getStrategyId())
             || !s.instanceId().equals(q.getStrategyInstanceId()) || !("LONG".equals(s.leg()) ? "SELL" : "BUY").equals(q.getSide())
             || !(s.leg().equals(q.getPositionSide()) || "BOTH".equals(q.getPositionSide()) && Boolean.TRUE.equals(q.getReduceOnly()))
-            || Boolean.TRUE.equals(q.getClosePosition()) || !"MARKET".equals(q.getOrderType()) || !"FILLED".equals(q.getStatus())
+            || Boolean.TRUE.equals(q.getClosePosition()) && !s.leg().equals(q.getPositionSide()) || !"MARKET".equals(q.getOrderType()) || !"FILLED".equals(q.getStatus())
             || !equal(s.quantity(),q.getOriginalQuantity()) || !equal(s.quantity(),q.getExecutedQuantity())
             || q.getExchangeCreatedAt() == null || q.getExchangeCreatedAt().isBefore(s.openedAt())) return Result.NONE;
         // The candidate query verifies the exact canonical key persisted by recordVerifiedProtectionChild's

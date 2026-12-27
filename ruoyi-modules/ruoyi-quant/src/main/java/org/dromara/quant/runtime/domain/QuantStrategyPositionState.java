@@ -170,6 +170,9 @@ public class QuantStrategyPositionState {
     /** 保护单不安全恢复来源；由专用原子更新接口维护。 */
     @TableField(insertStrategy = FieldStrategy.NOT_NULL, updateStrategy = FieldStrategy.NEVER)
     private Boolean protectionUnsafeRecovery;
+    /** Independent protection-recovery fence; database-only atomic updates, not generic state saves. */
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long protectionRecoveryRevision;
     /**
      * 待确认订单连续未查询到的确认次数。
      */

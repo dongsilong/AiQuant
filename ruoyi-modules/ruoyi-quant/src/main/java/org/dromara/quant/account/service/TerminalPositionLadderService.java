@@ -27,7 +27,8 @@ public class TerminalPositionLadderService {
     public record Position(@JsonUnwrapped ExchangeGateway.PositionSnapshot snapshot, Ladder ladder) {}
 
     public record Ladder(String positionId, String cycleKey, BigDecimal maximumReturnRate,
-                         int highestStep, int confirmedProtectionStep, BigDecimal triggerPrice) {}
+                         int highestStep, int confirmedProtectionStep, BigDecimal triggerPrice,
+                         BigDecimal markMaximumReturnRate) {}
 
     public List<Position> project(Long credentialId, List<ExchangeGateway.PositionSnapshot> snapshots) {
         if (snapshots.isEmpty()) {
@@ -64,7 +65,7 @@ public class TerminalPositionLadderService {
         var fact = candidates.getFirst();
         if (fact.getPositionId() == null || fact.getCycleKey() == null
             || fact.getQuantity() == null || fact.getQuantity().compareTo(snapshot.quantity().abs()) != 0
-            || fact.getEntryPrice() == null || fact.getEntryPrice().compareTo(snapshot.entryPrice()) != 0) {
+            || fact.getEntryPrice() == null || fact.getEntryPrice().compareTo(snapshot.entryPrice().setScale(8, java.math.RoundingMode.HALF_UP)) != 0) {
             return null;
         }
         BigDecimal peak = null;
@@ -93,8 +94,10 @@ public class TerminalPositionLadderService {
                 }
             }
         }
+        // The MARK peak and the ladder peak come from the same verified cycle and SELECT.
+        // Legacy contract-price policies intentionally keep their ladder peak separate.
         return new Ladder(fact.getPositionId().toString(), fact.getCycleKey(), peak,
-            highestStep, nonnegative(fact.getConfirmedStep()), fact.getTriggerPrice());
+            highestStep, nonnegative(fact.getConfirmedStep()), fact.getTriggerPrice(), fact.getMaximumReturnRate());
     }
 
     private static BigDecimal contractPeak(TerminalPositionLadderFacts fact, StrategyPositionPerformancePolicy policy,

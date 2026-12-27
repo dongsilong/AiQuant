@@ -43,6 +43,60 @@ class BinanceGatewayProtectionOrderTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {400, 503})
+    void explicitSameDirectionConflictIsRejectedButServerFailureStaysUnknown(int status) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var sends = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/", exchange -> {
+            boolean time = exchange.getRequestURI().getPath().contains("time");
+            if (!time) sends.incrementAndGet();
+            String response = time ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
+                : "{\"code\":-4130,\"msg\":\"An open stop or take profit order with GTE and closePosition in the direction is existing.\"}";
+            byte[] data = response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(time ? 200 : status, data.length);
+            exchange.getResponseBody().write(data); exchange.close();
+        });
+        server.start();
+        try {
+            var props = new QuantProperties();
+            props.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(props);
+            var req = new ExchangeGateway.ProtectionOrderRequest(new ExchangeGateway.Credential("synthetic","synthetic","HMAC","TESTNET"),
+                "ENAUSDT","BUY","SHORT","STOP_MARKET",null,new BigDecimal("0.1334"),"QSTOP_test",true,"MARK_PRICE",true);
+            var failure = assertThrows(ExchangeTradingPort.ExchangeRequestException.class, () -> gateway.placeProtectionOrder(req));
+            assertEquals(status == 400, failure instanceof ExchangeTradingPort.OrderRejectedException);
+            assertEquals(1,sends.get());
+        } finally { server.stop(0); }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"400,true", "503,true", "400,false"})
+    void explicitNoOpenPositionRejectsOnlyNativeTestnetWholeLegStop(int status, boolean wholeLeg) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var sends = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/", exchange -> {
+            boolean time = exchange.getRequestURI().getPath().contains("time");
+            if (!time) sends.incrementAndGet();
+            String response = time ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
+                : "{\"code\":-4509,\"msg\":\"Time in Force (TIF) GTE can only be used with open positions. Please ensure that positions are available.\"}";
+            byte[] data = response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(time ? 200 : status, data.length);
+            exchange.getResponseBody().write(data); exchange.close();
+        });
+        server.start();
+        try {
+            var props = new QuantProperties();
+            props.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(props);
+            var req = new ExchangeGateway.ProtectionOrderRequest(new ExchangeGateway.Credential("synthetic","synthetic","HMAC","TESTNET"),
+                "FRAXUSDT","SELL","LONG","STOP_MARKET",wholeLeg ? null : BigDecimal.ONE,new BigDecimal("0.3685"),"QHARD_test",true,"MARK_PRICE",wholeLeg);
+            var failure = assertThrows(ExchangeTradingPort.ExchangeRequestException.class, () -> gateway.placeProtectionOrder(req));
+            assertEquals(status == 400 && wholeLeg, failure instanceof ExchangeTradingPort.OrderRejectedException);
+            assertEquals(1,sends.get());
+        } finally { server.stop(0); }
+    }
+
     @org.junit.jupiter.api.Test
     void concurrentExactProtectionQueriesShareOneExchangeRequest() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

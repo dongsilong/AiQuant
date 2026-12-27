@@ -237,7 +237,8 @@ class DualHedgeStrategyRuntimePluginTest {
         var signals = mock(DualHedgeSignalSession.class);
         var monitor = mock(DualHedgePositionMonitorSession.class);
         when(monitor.hasOpenPositions(11L)).thenReturn(false, true);
-        when(monitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(true);
+        when(monitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(
+            new DualHedgePositionMonitorSession.PreparedMonitor(22L, 22L, "TESTNET", "BTCUSDT", () -> true));
         when(execution.requireRuntimeCredential(22L)).thenReturn(new RuntimeCredentialSnapshot(22L, "TESTNET", "0", 1L));
         var binding = new QuantStrategySymbol(); binding.setStrategyId(22L); binding.setSymbolId(44L); binding.setStatus("0"); binding.setIntervalCode("15m");
         when(bindings.selectById(33L)).thenReturn(binding);
@@ -260,6 +261,46 @@ class DualHedgeStrategyRuntimePluginTest {
     }
 
     @Test
+    void testnetPrewarmDoesNotActivateUntilExactCommittedPositionLink() {
+        var leases = mock(StrategyRuntimeLeaseService.class);
+        var execution = mock(StrategyRuntimeTradingAccess.class);
+        var bindings = mock(QuantStrategySymbolMapper.class);
+        var symbols = mock(QuantSymbolMapper.class);
+        var signals = mock(DualHedgeSignalSession.class);
+        var positionMonitor = mock(DualHedgePositionMonitorSession.class);
+        var lease = mock(StrategyRuntimeLeaseService.ComputeLease.class);
+        when(lease.isValid()).thenReturn(true);
+        when(lease.epoch()).thenReturn(7L);
+        when(leases.acquireComputeLease(11L,22L,22L,"BTCUSDT",1L)).thenReturn(lease);
+        when(execution.requireRuntimeCredential(22L)).thenReturn(new RuntimeCredentialSnapshot(22L,"TESTNET","0",1L));
+        var binding = new QuantStrategySymbol(); binding.setStrategyId(22L); binding.setSymbolId(44L); binding.setStatus("0"); binding.setIntervalCode("15m");
+        when(bindings.selectById(33L)).thenReturn(binding);
+        var symbol = new QuantSymbol(); symbol.setSymbol("BTCUSDT"); symbol.setStatus("0"); symbol.setExchangeStatus("TRADING");
+        when(symbols.selectById(44L)).thenReturn(symbol);
+        var context = new StrategyRuntimeInstanceContext(11L,22L,33L);
+        var activation = mock(java.util.function.BooleanSupplier.class);
+        when(activation.getAsBoolean()).thenReturn(true);
+        when(positionMonitor.prepare(context,22L,22L,"TESTNET","BTCUSDT")).thenReturn(
+            new DualHedgePositionMonitorSession.PreparedMonitor(22L,22L,"TESTNET","BTCUSDT",activation));
+        var plugin = new DualHedgeStrategyRuntimePlugin(leases,execution,bindings,symbols,signals,mock(DualHedgeEntryRoundFactory.class),
+            mock(DualHedgeOpenReservationConsumer.class),positionMonitor,mock(QuantStrategyHedgeRoundService.class),mock(DualHedgeRuntimeRecoveryCoordinator.class),
+            mock(HedgeProtectionCleanupRecoveryService.class),mock(DualHedgeRuntimeAdmissionFactsService.class));
+        var instance = new StrategyRuntimeInstanceSnapshot(11L,22L,33L,22L);
+        var strategy = new StrategyRuntimeDefinitionSnapshot(22L,"dual_hedge_slope",10,"ISOLATED");
+        try {
+            assertTrue(plugin.ensureRuntime(instance,strategy,Map.of(),new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(true,true),context));
+            verify(positionMonitor,timeout(2000).times(1)).prepare(context,22L,22L,"TESTNET","BTCUSDT");
+            verify(activation,never()).getAsBoolean();
+            plugin.onPositionLinked(new DualHedgeRuntimeRecoveryCoordinator.PositionLinked(11L,99L,"BTCUSDT",71L,"LONG",81L));
+            verify(activation,never()).getAsBoolean();
+            when(positionMonitor.hasOpenPositions(11L)).thenReturn(true);
+            plugin.onPositionLinked(new DualHedgeRuntimeRecoveryCoordinator.PositionLinked(11L,22L,"BTCUSDT",71L,"LONG",81L));
+            verify(activation,timeout(2000).times(1)).getAsBoolean();
+            verify(positionMonitor,never()).start(any(),anyLong(),anyLong(),anyString(),anyString());
+        } finally { context.close(); }
+    }
+
+    @Test
     void firstRuntimeKeepsPositionManagementAndRetriesComputeLeaseBeforeEntryPreparation() {
         var leases = mock(StrategyRuntimeLeaseService.class);
         var execution = mock(StrategyRuntimeTradingAccess.class);
@@ -268,7 +309,8 @@ class DualHedgeStrategyRuntimePluginTest {
         var signals = mock(DualHedgeSignalSession.class);
         var positionMonitor = mock(DualHedgePositionMonitorSession.class);
         when(positionMonitor.hasOpenPositions(11L)).thenReturn(true);
-        when(positionMonitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(true);
+        when(positionMonitor.start(any(), eq(22L), eq(22L), eq("TESTNET"), eq("BTCUSDT"))).thenReturn(
+            new DualHedgePositionMonitorSession.PreparedMonitor(22L, 22L, "TESTNET", "BTCUSDT", () -> true));
         var recovery = mock(DualHedgeRuntimeRecoveryCoordinator.class);
         var entryFactory = mock(DualHedgeEntryRoundFactory.class);
         var reservations = mock(DualHedgeOpenReservationConsumer.class);
@@ -522,6 +564,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(org.dromara.quant.execution.spi.VerifiedNativeCloseAllocations.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
                 () -> mock(DualHedgeRuntimeRecoveryCoordinator.class));
+            applicationContext.registerBean(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeExternalManualCloseRecoveryService.class,
+                () -> mock(org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeExternalManualCloseRecoveryService.class));
             applicationContext.registerBean(HedgeProtectionCleanupRecoveryService.class,
                 () -> mock(HedgeProtectionCleanupRecoveryService.class));
             applicationContext.registerBean(DualHedgeRuntimeAdmissionFactsService.class,

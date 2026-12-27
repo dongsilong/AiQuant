@@ -171,6 +171,11 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
                                  String leg, String idempotencyKey, Long exchangeOrderId);
 
 
+    /** Optional single-pass position fact, usable only after the exact trade proof is committed. */
+    default List<ExchangeGateway.PositionSnapshot> tryCommitPreparedHedgeOpenPositions(
+            PreparedHedgeOpen proof, Long credentialId, Long instanceId, String symbol, String leg,
+            String idempotencyKey, Long exchangeOrderId, Integer leverage) { return null; }
+
     /** 消费已经原子领取的 CLOSE RESERVED，不创建第二份执行意图。 */
     ExecutionResult closeReservedByRuntime(
         QuantExecutionRecord reservation, String direction, String claimToken,

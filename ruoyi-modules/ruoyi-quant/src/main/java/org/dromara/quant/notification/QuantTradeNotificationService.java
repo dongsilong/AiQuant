@@ -459,7 +459,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         try {
             List<Long> adminIds = tradeNotificationQueryMapper.selectActiveAdminUserIds();
             if (!adminIds.isEmpty()) {
-                messageService.publishMessage(adminIds, PushPayloadDTO.of(PushTypeEnum.MESSAGE, PushSourceEnum.WORKFLOW, content, null, "/quant/terminal/index"));
+                messageService.publishMessage(adminIds, systemMessagePayload(content));
             }
             log.warn("开仓已阻止信息：{}", content);
         } catch (RuntimeException ex) {
@@ -2284,9 +2284,21 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         }
     }
 
+    // sys_message.message is VARCHAR(500); its noticeContent/detail is LONGTEXT.
+    // Keep short messages unchanged and preserve the full original outbox/notification detail.
+    private static PushPayloadDTO systemMessagePayload(String text) {
+        if (text != null && text.codePointCount(0, text.length()) > 500) {
+            String suffix = "\n…（完整内容见消息详情）";
+            int limit = 500 - suffix.codePointCount(0, suffix.length());
+            String summary = text.substring(0, text.offsetByCodePoints(0, limit)) + suffix;
+            return PushPayloadDTO.of(PushTypeEnum.MESSAGE, PushSourceEnum.WORKFLOW, summary,
+                java.util.Map.of("noticeContent", text), "/quant/terminal/index");
+        }
+        return PushPayloadDTO.of(PushTypeEnum.MESSAGE, PushSourceEnum.WORKFLOW, text, null, "/quant/terminal/index");
+    }
+
     private void publishSystemMessageToUser(Long userId, String subject, String content) {
-        messageService.publishMessage(List.of(userId), PushPayloadDTO.of(PushTypeEnum.MESSAGE,
-            PushSourceEnum.WORKFLOW, subject + "\n" + content, null, "/quant/terminal/index"));
+        messageService.publishMessage(List.of(userId), systemMessagePayload(subject + "\n" + content));
     }
 
     private void publishSystemMessage(Long credentialId, String subject, String content) {
@@ -2308,8 +2320,7 @@ public class QuantTradeNotificationService implements StrategyTradeNotificationC
         if (recipients.isEmpty()) {
             throw new IllegalStateException("量化交易系统消息没有有效接收人");
         }
-        messageService.publishMessage(new java.util.ArrayList<>(recipients), PushPayloadDTO.of(PushTypeEnum.MESSAGE, PushSourceEnum.WORKFLOW, subject + "\n" + content, null,
-            "/quant/terminal/index"));
+        messageService.publishMessage(new java.util.ArrayList<>(recipients), systemMessagePayload(subject + "\n" + content));
     }
 
     @org.springframework.transaction.event.TransactionalEventListener(fallbackExecution = true)

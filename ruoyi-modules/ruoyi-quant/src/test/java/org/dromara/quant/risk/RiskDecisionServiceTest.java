@@ -26,6 +26,25 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class RiskDecisionServiceTest {
+    @Test
+    void finalApprovalChecksTheExactFreshRowWithoutAnotherLookup() {
+        var risks = mock(QuantRiskConfigMapper.class);
+        var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class), mock(QuantExecutionRecordMapper.class),
+            mock(QuantTradeMapper.class), mock(QuantFinancialEventMapper.class));
+        var risk = new QuantRiskConfig();
+        risk.setCredentialId(2L);
+        assertThrows(ServiceException.class, () -> service.requireLiveDispatchApproved(1L, "BTCUSDT", BigDecimal.ONE, "key", null));
+        assertThrows(ServiceException.class, () -> service.requireLiveDispatchApproved(1L, "BTCUSDT", BigDecimal.ONE, "key", risk));
+        risk.setCredentialId(1L);
+        var rejection = assertThrows(ServiceException.class, () -> service.requireLiveDispatchApproved(1L, "BTCUSDT", BigDecimal.ONE, "key", risk));
+        assertTrue(rejection.getMessage().contains("白名单"));
+        risk.setWhitelist(true);
+        risk.setLiveEnabled(true);
+        var stale = assertThrows(ServiceException.class, () -> service.requireLiveDispatchApproved(1L, "BTCUSDT", BigDecimal.ONE, "key", risk));
+        assertTrue(stale.getMessage().contains("持仓快照"));
+        verifyNoInteractions(risks);
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"100,true", "0,true", "-999,true", "-1000,false", "-1200,false"})
     void dailyLossBlocksOnlyAtOrBeyondLimit(String realized, boolean approved) {

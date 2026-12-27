@@ -91,6 +91,34 @@ class ProtectionTargetCoordinatorMySqlIntegrationTest {
     }
 
     @Test
+    void independentFirstProfitAllowsOnlyIdleTargetsOrExactRetainedHardStop() {
+        var f=fixture();var cycle=f.position.getProtectionCycleKey();var id=f.position.getId();
+        try {
+            assertTrue(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",null));
+            try(var lease=f.first.acquire(1L,f.position,"HARD_STOP")) {
+                assertFalse(f.second.idleForIndependentFirstProfit(1L,id,cycle,"LONG",null));
+            }
+            assertTrue(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",null));
+            f.jdbc.update("UPDATE quant_protection_target SET current_order_id=99 WHERE position_cycle_key=?",cycle);
+            assertTrue(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",null));
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",98L));
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id+1,cycle,"LONG",99L));
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"SHORT",99L));
+            f.jdbc.update("UPDATE quant_protection_target SET pending_order_id=100 WHERE position_cycle_key=?",cycle);
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+            f.jdbc.update("UPDATE quant_protection_target SET pending_order_id=NULL,previous_order_id=100 WHERE position_cycle_key=?",cycle);
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+            f.jdbc.update("UPDATE quant_protection_target SET previous_order_id=NULL,owner_token='foreign' WHERE position_cycle_key=?",cycle);
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+            f.jdbc.update("UPDATE quant_protection_target SET owner_token=NULL,lease_until=UTC_TIMESTAMP() WHERE position_cycle_key=?",cycle);
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+            f.jdbc.update("UPDATE quant_protection_target SET lease_until=NULL,protection_type='FIRST_TP' WHERE position_cycle_key=?",cycle);
+            assertFalse(f.first.idleForIndependentFirstProfit(1L,id,cycle,"LONG",99L));
+        } finally {f.jdbc.update("DELETE FROM quant_protection_target WHERE position_cycle_key=?",cycle);}
+    }
+
+    @Test
     void concurrentNodesAcquireOnlyOneProtectionTargetLease() throws Exception {
         var f = fixture();
         var ready = new CountDownLatch(2);

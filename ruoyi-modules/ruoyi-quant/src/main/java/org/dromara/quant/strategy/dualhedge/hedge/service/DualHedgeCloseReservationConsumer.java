@@ -133,17 +133,38 @@ public class DualHedgeCloseReservationConsumer {
                     record.getSymbol(), credential.credentialRuntimeVersion())) {
                     continue;
                 }
+                boolean independentFirstProfit = DualHedgeIndependentFirstProfitIntent.identity(record.getIdempotencyKey(), record.getClientOrderId());
+                if (DualHedgeIndependentFirstProfitIntent.isKey(record.getIdempotencyKey()) && !independentFirstProfit) continue;
+                if (independentFirstProfit) {
+                    var state = positionStateService.findByInstance(record.getStrategyInstanceId(), claimed.legKey());
+                    if (!"TESTNET".equalsIgnoreCase(credential.runMode())
+                        || !DualHedgeIndependentFirstProfitIntent.reserved(state, record)
+                        || !executionRecordService.provesNeverSentClose(record, claimed.claimToken())) continue;
+                    // A proven never-sent partial must not block a latched hard stop while exchange queries are unavailable.
+                    var deferred = DualHedgePositionStateService.deferredExit(state);
+                    if (deferred != null && deferred.hardStop() && deferred.trigger() != null
+                        && deferred.trigger().validFor(record.getPositionId(), record.getPositionCycleKey())
+                        && deferred.trigger().returnRate().compareTo(new BigDecimal("-0.03")) <= 0) {
+                        recheckProtection |= executionRecordService.failReservedManualClose(record, claimed.claimToken(),
+                            ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "Independent first-profit not sent; latched hard stop takes priority");
+                        continue;
+                    }
+                    if (!protectionService.provesIndependentFirstProfitSafe(credential.credentialId(), record.getStrategyInstanceId(), record.getPositionId(),
+                        record.getPositionCycleKey(), record.getSymbol(), claimed.legKey(), claimed.positionQuantity())) continue;
+                }
                 boolean stopClose = DualHedgeStopCloseIntent.hasIdentity(record.getPositionId(), record.getPositionCycleKey(),
                     record.getIdempotencyKey(), record.getClientOrderId());
                 boolean protectionRecovery = stopClose || claimed.protectionRecovery();
                 boolean pristineRecovery = protectionRecovery && !stopClose && !protectionService.hasRejectedHardStop(
                     credential.credentialId(), record.getPositionId(), record.getPositionCycleKey());
                 if (pristineRecovery && !pristineLocalClose(claimed, credential)) {
+                    if (retireUnsentFlatClose(claimed, credential)) { recheckProtection = true; continue; }
                     log.warn("双向策略尚未核实硬止损拒单或未挂载证明，保留平仓预留 instanceId={} legKey={} executionRecordId={}",
                         record.getStrategyInstanceId(), claimed.legKey(), record.getId());
                     continue;
                 }
                 if (protectionRecovery && !matchesExchangePosition(claimed)) {
+                    if ((pristineRecovery || stopClose) && retireUnsentFlatClose(claimed, credential)) { recheckProtection = true; continue; }
                     log.warn("双向策略平仓派发前交易所持仓与持仓腿状态不一致，保留预留命令 instanceId={} symbol={} legKey={} executionRecordId={}",
                         record.getStrategyInstanceId(), record.getSymbol(), claimed.legKey(), record.getId());
                     continue;
@@ -151,7 +172,7 @@ public class DualHedgeCloseReservationConsumer {
                 // Never let an exchange first-TP and a local close reduce the same leg concurrently.
                 // A proven pristine recovery has NO local intent and must not cancel anything; its stricter
                 // all-orders check below plus the repeated pristine proof fail closed on any newer intent.
-                if (!pristineRecovery) {
+                if (!pristineRecovery && !independentFirstProfit) {
                     var firstProfit = protectionService.quiesceHedgeFirstTakeProfit(credential.credentialId(), record.getPositionId(),
                         record.getPositionCycleKey(), record.getSymbol(), claimed.legKey());
                     if (firstProfit != StrategyProtectionCapability.HedgeFirstProfitQuiescence.NONE
@@ -216,6 +237,32 @@ public class DualHedgeCloseReservationConsumer {
                     log.warn("双向未挂载恢复的持仓身份或未发送证明已变化，保留未发送预留 executionRecordId={}", record.getId());
                     continue;
                 }
+                if (independentFirstProfit && (!DualHedgeIndependentFirstProfitIntent.reserved(state, record)
+                    || !matchesPristineExchangeIdentity(finalSnapshots, record, state, claimed.legKey())
+                    || !executionRecordService.provesNeverSentClose(record, claimed.claimToken())
+                    || executionRecordService.findUnresolvedByStrategyInstance(record.getStrategyInstanceId()).stream()
+                        .anyMatch(other -> !Objects.equals(record.getId(), other.getId())
+                            && Objects.equals(record.getPositionId(), other.getPositionId())
+                            && Objects.equals(record.getPositionCycleKey(), other.getPositionCycleKey()))
+                    || !protectionService.provesIndependentFirstProfitSafe(credential.credentialId(), record.getStrategyInstanceId(), record.getPositionId(),
+                        record.getPositionCycleKey(), record.getSymbol(), claimed.legKey(), current))) continue;
+                if (independentFirstProfit) {
+                    var latest = positionStateService.findByInstance(record.getStrategyInstanceId(), claimed.legKey());
+                    if (!DualHedgeIndependentFirstProfitIntent.reserved(latest, record)
+                        || latest.getPositionQty().compareTo(current) != 0) continue;
+                    var deferred = DualHedgePositionStateService.deferredExit(latest);
+                    if (deferred != null && deferred.hardStop() && deferred.trigger() != null
+                        && deferred.trigger().validFor(record.getPositionId(), record.getPositionCycleKey())
+                        && deferred.trigger().returnRate().compareTo(new BigDecimal("-0.03")) <= 0) {
+                        // The partial has never entered execution. Retire it through the existing exact recheck path,
+                        // so the persisted full stop can take priority without sending two reductions.
+                        if (executionRecordService.provesNeverSentClose(record, claimed.claimToken())) {
+                            recheckProtection |= executionRecordService.failReservedManualClose(record, claimed.claimToken(),
+                                ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "独立首盈待派发期间本地硬止损已触发，原首盈未发送");
+                        }
+                        continue;
+                    }
+                }
                 enteredExecution = true;
                 executionService.closeReservedByRuntime(record, claimed.legKey(), claimed.claimToken(),
                     credential.credentialRuntimeVersion(), null);
@@ -259,6 +306,26 @@ public class DualHedgeCloseReservationConsumer {
         return matches.isEmpty() ? BigDecimal.ZERO : matches.size() == 1 ? matches.getFirst().quantity().abs() : null;
     }
 
+    /** Retire only this never-dispatched reservation after independent flat facts; never claim the external fill. */
+    private boolean retireUnsentFlatClose(ClaimedClose claimed, RuntimeCredentialSnapshot credential) {
+        QuantExecutionRecord record = claimed.record();
+        if (!"TESTNET".equalsIgnoreCase(credential.runMode()) || record.getIdempotencyKey() == null
+            || !(record.getIdempotencyKey().startsWith("dh-exit:")
+                || DualHedgeStopCloseIntent.hasIdentity(record.getPositionId(), record.getPositionCycleKey(),
+                    record.getIdempotencyKey(), record.getClientOrderId())) || !readyForProtectionClose(claimed)
+            || !executionRecordService.provesNeverSentClose(record, claimed.claimToken())) return false;
+        var first = exchangeLegQuantity(executionService.queryClosePositionsForRuntime(record.getCredentialId(), record.getSymbol()),
+            record.getSymbol(), claimed.legKey());
+        if (first == null || first.signum() != 0 || protectionService.hasAnyActiveOrderForPositionSide(
+            credential.credentialId(), record.getSymbol(), claimed.legKey())) return false;
+        var second = exchangeLegQuantity(executionService.queryClosePositionsForRuntime(record.getCredentialId(), record.getSymbol()),
+            record.getSymbol(), claimed.legKey());
+        if (second == null || second.signum() != 0 || !readyForProtectionClose(claimed)
+            || !executionRecordService.provesNeverSentClose(record, claimed.claimToken())) return false;
+        return executionRecordService.failReservedManualClose(record, claimed.claimToken(),
+            ExecutionRecordService.CLOSE_PROTECTION_RECHECK_PREFIX + "交易所该腿已为零，原本地平仓未发送；等待独立成交归属核验");
+    }
+
     private boolean pristineLocalClose(ClaimedClose claimed, RuntimeCredentialSnapshot credential) {
         QuantExecutionRecord record = claimed.record();
         // Never grant the ordinary local reservation authority to cancel an active native order.
@@ -276,7 +343,10 @@ public class DualHedgeCloseReservationConsumer {
         var rows = snapshots.stream().filter(p -> p != null && record.getSymbol().equalsIgnoreCase(p.symbol())
             && leg.equalsIgnoreCase(p.side())).toList();
         return rows.size()==1 && rows.getFirst().entryPrice()!=null
-            && state.getEntryPrice().compareTo(rows.getFirst().entryPrice())==0
+            // Both persisted position entry prices are DECIMAL(20,8). Compare the exact stored representation,
+            // not an arbitrary price tolerance; the raw venue snapshot may have more decimal places.
+            && rows.getFirst().entryPrice().signum()>0
+            && state.getEntryPrice().compareTo(rows.getFirst().entryPrice().setScale(8, java.math.RoundingMode.HALF_UP))==0
             && state.getFrozenLeverage().equals(rows.getFirst().leverage());
     }
 
@@ -386,7 +456,8 @@ public class DualHedgeCloseReservationConsumer {
             && !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
             && !Boolean.TRUE.equals(state.getOtherRecoveryRequired())
             && (!Boolean.TRUE.equals(state.getRecoveryRequired())
-                || DualHedgeStopCloseIntent.matchesReservation(state, record));
+                || DualHedgeStopCloseIntent.matchesReservation(state, record)
+                || DualHedgeIndependentFirstProfitIntent.reserved(state, record));
     }
 
     private static boolean matchesExecution(QuantExecutionRecord execution, QuantExecutionRecord candidate,

@@ -675,6 +675,96 @@ public class ExecutionRecoveryService {
     }
 
     /**
+     * TESTNET ordinary strategy orders persist provenance without the LIVE symbol guard.
+     * A terminal execution may already be recovered while its original UNKNOWN ticket remains.
+     * Do not touch DISPATCHING (a sender may still own it); only recheck strictly complete UNKNOWN OPEN/CLOSE facts.
+     */
+    @Scheduled(fixedDelay=60000, initialDelay=20000)
+    void recoverStrandedUnknownTestnetTickets() {
+        if (!properties.getReconcile().isEnabled()) return;
+        recoverStrandedUnknownTestnetTickets(false);
+        recoverStrandedUnknownTestnetTickets(true);
+    }
+
+    private void recoverStrandedUnknownTestnetTickets(boolean close) {
+        final List<QuantExecutionRecord> candidates;
+        try {
+            candidates = close ? recordMapper.strandedRecoveredTestnetCloseTickets() : recordMapper.strandedRecoveredTestnetOpenTickets();
+        } catch (RuntimeException unavailable) {
+            log.warn("TESTNET 已成交{}票据核查不可用，保留原 UNKNOWN 状态", close ? "平仓" : "开仓", unavailable);
+            return;
+        }
+        if (candidates == null) return;
+        for (QuantExecutionRecord record : candidates) {
+            try {
+                if (record == null || record.getId() == null || record.getCredentialId() == null
+                    || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+                    || !"RECOVERED".equals(record.getExecutionStatus()) || !"FILLED".equals(record.getExchangeOrderStatus())
+                    || !(close ? "CLOSE" : "OPEN").equals(record.getOperationType()) || record.getSymbol() == null
+                    || close && (record.getPositionId() == null || record.getPositionId() <= 0)
+                    || record.getClientOrderId() == null || record.getIdempotencyKey() == null
+                    || record.getPositionCycleKey() == null || record.getPositionCycleKey().isBlank()
+                    || record.getExchangeOrderId() == null || record.getExchangeOrderId() <= 0
+                    || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0) continue;
+                var credential = credentialMapper.selectById(record.getCredentialId());
+                if (credential == null || !"TESTNET".equals(credential.getRunMode())
+                    || !Integer.valueOf(0).equals(credential.getDelFlag()) || credential.getCredentialRuntimeVersion() == null
+                    || credential.getCredentialRuntimeVersion() <= 0) continue;
+                var exchange = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
+                    credential.getSignatureType(), credential.getRunMode());
+                var exact = gateway.queryOrder(exchange, record.getSymbol(), record.getExchangeOrderId(), record.getClientOrderId());
+                int recovered;
+                if (close) {
+                    if (!verifiedFilledTestnetClose(record, exact)) continue;
+                    recovered = recordMapper.recoverUnknownTestnetCloseTicket(record, credential.getCredentialRuntimeVersion(),
+                        exact.side(), exact.positionSide(), exact.originalQuantity(), exact.averagePrice().setScale(16, java.math.RoundingMode.HALF_UP),
+                        LocalDateTime.ofInstant(exact.createTime(), ZoneOffset.UTC), LocalDateTime.ofInstant(exact.updateTime(), ZoneOffset.UTC));
+                } else {
+                    if (!verifiedFilledTestnetOpen(record, exact)) continue;
+                    recovered = recordMapper.recoverUnknownTestnetOpenTicket(record, credential.getCredentialRuntimeVersion(),
+                        exact.side(), exact.positionSide(), exact.type(), exact.originalQuantity(),
+                        exact.averagePrice().setScale(16, java.math.RoundingMode.HALF_UP));
+                }
+                if (recovered == 1) {
+                    log.info("TESTNET 已精确核实{}成交并补齐原 UNKNOWN 票据 credentialId={} executionId={} symbol={} orderId={}",
+                        close ? "平仓" : "开仓", record.getCredentialId(), record.getId(), record.getSymbol(), record.getExchangeOrderId());
+                }
+            } catch (RuntimeException unavailable) {
+                log.warn("TESTNET 已成交{}票据核验未完成，保留原 UNKNOWN 状态", close ? "平仓" : "开仓", unavailable);
+            }
+        }
+    }
+
+    private static boolean verifiedFilledTestnetClose(QuantExecutionRecord record, ExchangeGateway.OrderSnapshot exact) {
+        return exact != null && "FILLED".equals(exact.status()) && "MARKET".equals(exact.type())
+            && record.getExchangeOrderId().equals(exact.orderId()) && record.getClientOrderId().equals(exact.clientOrderId())
+            && record.getSymbol().equals(exact.symbol())
+            && (("LONG".equals(exact.positionSide()) && "SELL".equals(exact.side()))
+                || ("SHORT".equals(exact.positionSide()) && "BUY".equals(exact.side())))
+            // Binance hedge-mode market closes do not always return reduceOnly=true; durable CLOSE intent and ledger establish ownership.
+            && !Boolean.TRUE.equals(exact.closePosition()) && exact.createTime() != null && exact.updateTime() != null
+            && !exact.updateTime().isBefore(exact.createTime())
+            && Duration.between(exact.createTime(), exact.updateTime()).compareTo(Duration.ofSeconds(60)) <= 0
+            && exact.originalQuantity() != null && exact.executedQuantity() != null
+            && record.getTargetQuantity().compareTo(exact.originalQuantity()) == 0
+            && record.getTargetQuantity().compareTo(exact.executedQuantity()) == 0
+            && exact.averagePrice() != null && exact.averagePrice().signum() > 0;
+    }
+
+    private static boolean verifiedFilledTestnetOpen(QuantExecutionRecord record, ExchangeGateway.OrderSnapshot exact) {
+        return exact != null && "FILLED".equals(exact.status())
+            && record.getExchangeOrderId().equals(exact.orderId()) && record.getClientOrderId().equals(exact.clientOrderId())
+            && record.getSymbol().equals(exact.symbol()) && exact.type() != null
+            && (("LONG".equals(exact.positionSide()) && "BUY".equals(exact.side()))
+                || ("SHORT".equals(exact.positionSide()) && "SELL".equals(exact.side())))
+            && !Boolean.TRUE.equals(exact.reduceOnly()) && !Boolean.TRUE.equals(exact.closePosition())
+            && exact.originalQuantity() != null && exact.executedQuantity() != null
+            && record.getTargetQuantity().compareTo(exact.originalQuantity()) == 0
+            && record.getTargetQuantity().compareTo(exact.executedQuantity()) == 0
+            && exact.averagePrice() != null && exact.averagePrice().signum() > 0;
+    }
+
+    /**
      * Old TESTNET executions could be finalized as FAILED after both complete absence
      * checks but leave an UNKNOWN OPEN ticket holding its account-symbol guard.
      * Only this exact persisted proof is eligible; independently repeat complete

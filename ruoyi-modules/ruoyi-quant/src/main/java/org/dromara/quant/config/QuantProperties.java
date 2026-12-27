@@ -57,6 +57,8 @@ public class QuantProperties {
 
     @Data
     public static class Protection {
+        /** Experimental native close-all, default off; strictly TESTNET-only. */
+        private boolean testnetWholeLegHardStopEnabled = false;
         /**
          * 触发保护后给予交易所的成交确认时间，毫秒；等待不占用行情线程。
          */

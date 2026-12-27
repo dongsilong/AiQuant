@@ -76,8 +76,22 @@ class QuantStrategyHedgeCloseServiceTest {
         when(executionRecordService.find(closing.getCredentialId(), "market-close")).thenReturn(record);
 
         assertTrue(service.hasExistingFullClose(1L, "LONG", 101L, "cycle-a"));
+        assertTrue(service.hasExistingReservedFullClose(1L, "LONG", 101L, "cycle-a"));
+        assertFalse(service.hasExistingReservedFullClose(1L, "SHORT", 101L, "cycle-a"));
+        assertFalse(service.hasExistingReservedFullClose(1L, "LONG", 101L, "old-cycle"));
+        record.setExecutionStatus("UNKNOWN");
+        assertTrue(service.hasExistingFullClose(1L, "LONG", 101L, "cycle-a"));
+        assertFalse(service.hasExistingReservedFullClose(1L, "LONG", 101L, "cycle-a"));
+        record.setExecutionStatus("RESERVED");
+        record.setExchangeOrderId(987L);
+        assertFalse(service.hasExistingReservedFullClose(1L, "LONG", 101L, "cycle-a"));
+        record.setExchangeOrderId(null);
+        state.setOtherUnsafeRecovery(true);
+        assertFalse(service.hasExistingReservedFullClose(1L, "LONG", 101L, "cycle-a"));
+        state.setOtherUnsafeRecovery(false);
         assertFalse(service.hasExistingFullClose(1L, "LONG", 101L, "old-cycle"));
         record.setTargetQuantity(new BigDecimal("0.5"));
+        assertFalse(service.hasExistingReservedFullClose(1L, "LONG", 101L, "cycle-a"));
         assertFalse(service.hasExistingFullClose(1L, "LONG", 101L, "cycle-a"));
         verifyNoInteractions(stateService);
     }

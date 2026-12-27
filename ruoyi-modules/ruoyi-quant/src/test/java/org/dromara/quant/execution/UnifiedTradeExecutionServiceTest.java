@@ -540,6 +540,46 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway).placeOrder(any());
     }
 
+    @Test
+    void actualUnifiedOpeningEmitsAutomaticDecisionAndFilledAroundLoopbackWire() throws Exception {
+        try(var venue=new TimingFixtureSupport.Venue();var events=new TimingFixtureSupport.Events()) {
+            var gateway=mock(ExchangeGateway.class);
+            var records=mock(ExecutionRecordService.class);
+            when(records.tryCreatePending(any(),any(),any(),any(),any(),any(),any())).thenAnswer(call->{
+                var record=new QuantExecutionRecord();record.setClientOrderId(call.getArgument(6));return record;
+            });
+            when(gateway.placeOrder(any())).thenAnswer(call->{
+                ExchangeGateway.OrderRequest request=call.getArgument(0);
+                venue.openClient.set(request.clientOrderId());
+                return venue.gateway.placeOrder(request);
+            });
+            var rule=new ExchangeGateway.SymbolRule("BTCUSDT","USDT",2,0,new BigDecimal("0.01"),
+                BigDecimal.ONE,BigDecimal.ONE,BigDecimal.ONE,"TRADING");
+            when(gateway.queryTradingRule(any(),any())).thenReturn(rule);
+            var service=new UnifiedTradeExecutionService(gateway,new LiveTradingGate(),records,mock(OrderLedgerService.class),
+                mock(org.dromara.quant.risk.OpenCapacityService.class),mock(org.dromara.quant.market.AccountPositionCache.class),
+                balanceCache(),preparation(gateway));
+            service.setRuntimeLease(validLease());service.setLiveDispatcher(validDispatcher());
+            configureTestnetDispatch(service);
+            var result=service.open(new OpenPositionCommand(1L,2L,3L,
+                new ExchangeGateway.Credential("synthetic","synthetic","HMAC","TESTNET"),"BTCUSDT","BUY","MARKET",
+                BigDecimal.ONE,BigDecimal.TEN,null,"timing-auto-open","TESTNET",rule,1,"ISOLATED",
+                new ExecutionSafetyContext(true,true,true,true,true,true,true,true)));
+            assertTrue(result.accepted());assertEquals("FILLED",result.status());assertEquals(901L,result.orderId());
+            assertEquals(1,venue.orderWrites.get());
+            if(TradeTimingTelemetry.enabled("TESTNET")) {
+                String client=venue.openClient.get();
+                String decision=events.await("OPEN_DECISION_RECORD_RETURN",client);
+                String wire=events.await("ORDER_HTTP",client);
+                String filled=events.await("OPEN_FILLED_GATEWAY_RESULT",client);
+                assertTrue(TimingFixtureSupport.value(decision,"tickNs")<TimingFixtureSupport.value(wire,"headerTickNs"));
+                assertTrue(TimingFixtureSupport.value(wire,"headerTickNs")<TimingFixtureSupport.value(filled,"tickNs"));
+                assertTrue(wire.contains("headerStarts=1 "));assertTrue(filled.contains("orderId=901 "));
+                assertTrue(decision.contains("instanceId=3 "));assertTrue(filled.contains("instanceId=3 "));
+            } else assertTrue(events.isEmpty());
+        }
+    }
+
     private static LiveOrderDispatcher validDispatcher() {
         var dispatcher = mock(LiveOrderDispatcher.class);
         when(dispatcher.begin(anyLong(), anyString(), anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
@@ -637,15 +677,17 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway).placeOrder(argThat(request -> new BigDecimal("3.0").compareTo(request.quantity()) == 0));
     }
 
-    @Test
-    void explicitRejectionIsFailedButTimeoutRemainsUnknown() {
-        for (boolean rejected : new boolean[]{true, false}) {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {-4023, -2019, 0})
+    void explicitRejectionIsFailedButTimeoutRemainsUnknown(int errorCode) {
+        {
+            boolean rejected = errorCode != 0;
             ExchangeGateway gateway = mock(ExchangeGateway.class);
             when(gateway.queryPrice(any())).thenReturn(new ExchangeGateway.PriceSnapshot("ONDOUSDT", BigDecimal.TEN, BigDecimal.TEN, java.time.Instant.now()));
             ExecutionRecordService records = mock(ExecutionRecordService.class);
             QuantExecutionRecord record = new QuantExecutionRecord();
             when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
-            RuntimeException failure = rejected ? new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-4023, "step size") : new IllegalStateException(
+            RuntimeException failure = rejected ? new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(errorCode, "explicit rejection") : new IllegalStateException(
                 "timeout", new java.net.SocketTimeoutException());
             when(gateway.placeOrder(any())).thenThrow(failure);
             var rule = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 2, 1, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
@@ -843,7 +885,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(55L, "close", "FILLED"));
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
@@ -941,7 +983,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var actual = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(actual);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(actual);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(55L, "close", "FILLED"));
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
@@ -964,7 +1006,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         service.setRuntimeLease(validLease());
@@ -1003,7 +1045,7 @@ class UnifiedTradeExecutionServiceTest {
         when(gateway.placeOrder(any())).thenThrow(failure);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
             balanceCache(), preparation(gateway));
@@ -1042,7 +1084,7 @@ class UnifiedTradeExecutionServiceTest {
         reserved.setClaimToken("claim-token");
         when(records.findById(91L)).thenReturn(reserved);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
         when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(11L, 11L, 12L);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -1103,7 +1145,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
@@ -1123,7 +1165,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
@@ -1143,7 +1185,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
-        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);

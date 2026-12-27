@@ -149,6 +149,96 @@ class DualHedgeRuntimeAdmissionFactsServiceTest {
     }
 
     @Test
+    void independentFirstProfitReservationResumesOnlyManagementAfterRestart() {
+        var state=position("EXIT_PENDING","2");
+        state.setInstanceId(33L);state.setLegKey("SHORT");state.setDirection("SHORT");state.setPositionId(42L);
+        state.setPositionCycleKey("cycle-short");state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setInitialPositionQty(new BigDecimal("2"));state.setEntryPrice(BigDecimal.TEN);state.setFrozenLeverage(10);
+        state.setFirstTakeProfitTargetQty(BigDecimal.ONE);state.setProtectionRecoveryRequired(true);state.setRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        String key=org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeIndependentFirstProfitIntent.key();
+        String client=org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeIndependentFirstProfitIntent.client(key);
+        state.setPendingIdempotencyKey(key);state.setPendingClientOrderId(client);
+        var round=new QuantStrategyHedgeRound();round.setInstanceId(33L);round.setCredentialId(3L);round.setStrategyId(2L);
+        round.setSymbol("FRAXUSDT");round.setStatus("CLOSING");round.setLongLegStatus("CLOSED");
+        round.setShortLegStatus("CLOSING");round.setShortPositionId(42L);
+        var execution=new QuantExecutionRecord();execution.setId(51L);execution.setStrategyInstanceId(33L);
+        execution.setStrategyId(2L);execution.setCredentialId(3L);execution.setSymbol("FRAXUSDT");execution.setPositionId(42L);
+        execution.setPositionCycleKey("cycle-short");execution.setOperationType("CLOSE");execution.setExecutionStatus("RESERVED");
+        execution.setTargetQuantity(BigDecimal.ONE);execution.setIdempotencyKey(key);execution.setClientOrderId(client);
+        var trigger=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("9.9"),java.time.Instant.now(),"PRECHECK_MARK");
+        execution.setCloseTriggerMarkPrice(trigger.markPrice());execution.setCloseTriggerAtEpochMs(trigger.markAtEpochMs());
+        execution.setCloseTriggerLeverage(trigger.leverage());execution.setCloseTriggerReturnRate(trigger.returnRate());execution.setCloseTriggerSource(trigger.source());
+        when(positions.findByInstance(33L,"SHORT")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(33L)).thenReturn(List.of(round));
+        when(executions.findUnresolvedByStrategyInstance(33L)).thenReturn(List.of(execution));
+        var admission=service.inspect(33L).runtimeAdmission(true).orElseThrow();
+        assertTrue(admission.allowPositionManagement());assertFalse(admission.allowNewEntries());
+        execution.setExecutionStatus("UNKNOWN");
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"CLOSE", "FIRST_TAKE_PROFIT"})
+    void lastLegUnsentReservationMayResumeManagementOnly(String action) {
+        boolean full = "CLOSE".equals(action);
+        var state = position("EXIT_PENDING", "3");
+        state.setInstanceId(33L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionId(42L);
+        state.setPositionCycleKey("cycle-short");
+        state.setPendingAction(action);
+        state.setFirstTakeProfitTargetQty(new BigDecimal("2"));
+        state.setFirstTakeProfitExecutedQty(BigDecimal.ONE);
+        state.setPendingIdempotencyKey((full ? "dh-exit:" : "dh-first-tp:") + java.util.UUID.randomUUID());
+        state.setPendingClientOrderId(java.util.UUID.randomUUID().toString());
+        var round = new QuantStrategyHedgeRound();
+        round.setId(8L);
+        round.setInstanceId(33L);
+        round.setCredentialId(3L);
+        round.setStrategyId(2L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("CLOSING");
+        round.setLongLegStatus("CLOSED");
+        round.setShortLegStatus("CLOSING");
+        round.setShortPositionId(42L);
+        var record = new QuantExecutionRecord();
+        record.setId(51L);
+        record.setStrategyInstanceId(33L);
+        record.setStrategyId(2L);
+        record.setCredentialId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setPositionId(42L);
+        record.setPositionCycleKey("cycle-short");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("RESERVED");
+        record.setTargetQuantity(full ? new BigDecimal("3") : BigDecimal.ONE);
+        record.setIdempotencyKey(state.getPendingIdempotencyKey());
+        record.setClientOrderId(state.getPendingClientOrderId());
+        when(positions.findByInstance(33L, "SHORT")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(33L)).thenReturn(List.of(round));
+        when(executions.findUnresolvedByStrategyInstance(33L)).thenReturn(List.of(record));
+
+        var admission = service.inspect(33L).runtimeAdmission(false).orElseThrow();
+        assertTrue(admission.allowPositionManagement());
+        assertFalse(service.inspect(33L).runtimeAdmission(true).orElseThrow().allowNewEntries());
+        for (var status : List.of("PENDING", "UNKNOWN")) {
+            record.setExecutionStatus(status);
+            assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+        }
+        record.setExecutionStatus("RESERVED");
+        record.setPositionCycleKey("previous");
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+        record.setPositionCycleKey("cycle-short");
+        record.setClientOrderId("different");
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+        record.setClientOrderId(state.getPendingClientOrderId());
+        record.setTargetQuantity(new BigDecimal("2"));
+        assertTrue(service.inspect(33L).runtimeAdmission(true).isEmpty());
+    }
+
+    @Test
     void exactReservedStopCloseCanResumeInManagementModeAfterRestart() {
         var state = position("EXIT_PENDING", "2");
         state.setInstanceId(33L);

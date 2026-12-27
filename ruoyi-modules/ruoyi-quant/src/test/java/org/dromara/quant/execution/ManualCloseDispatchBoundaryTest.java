@@ -22,7 +22,7 @@ class ManualCloseDispatchBoundaryTest {
         var reserved = reservedRecord();
         when(records.findById(99L)).thenReturn(reserved);
         when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(false);
-        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
+        when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
 
         var dispatcher = testnetDispatcher();
         var service = service(gateway, records);
@@ -46,7 +46,7 @@ class ManualCloseDispatchBoundaryTest {
         var reserved = reservedRecord();
         when(records.findById(99L)).thenReturn(reserved);
         when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(true);
-        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
+        when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(123L, CLIENT_ORDER_ID, "FILLED"));
 
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, ledger,
@@ -99,7 +99,7 @@ class ManualCloseDispatchBoundaryTest {
 
         when(records.findById(99L)).thenReturn(reserved);
         when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(false);
-        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
+        when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
         when(dispatcher.beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
             eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"))).thenReturn(ticket);
         when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
@@ -152,7 +152,7 @@ class ManualCloseDispatchBoundaryTest {
 
         when(records.findById(99L)).thenReturn(reserved);
         when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(true);
-        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
+        when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
         when(gateway.placeOrder(any())).thenReturn(exchangeResult);
         when(dispatcher.beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
             eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"))).thenReturn(ticket);

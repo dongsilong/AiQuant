@@ -36,6 +36,7 @@ class TerminalPositionLadderServiceTest {
         assertEquals("2134631744014426116", json.at("/ladder/positionId").asText());
         assertEquals("cycle-1", json.at("/ladder/cycleKey").asText());
         assertEquals(0, new BigDecimal("18.5").compareTo(json.at("/ladder/maximumReturnRate").decimalValue()));
+        assertEquals(0, new BigDecimal("18.5").compareTo(json.at("/ladder/markMaximumReturnRate").decimalValue()));
         assertEquals(2, json.at("/ladder/highestStep").asInt());
         assertEquals(1, json.at("/ladder/confirmedProtectionStep").asInt());
         assertEquals(0, new BigDecimal("1.23").compareTo(json.at("/ladder/triggerPrice").decimalValue()));
@@ -64,6 +65,7 @@ class TerminalPositionLadderServiceTest {
 
         var ladder = service.project(10L, List.of(snapshot("LONG", "3", "2"))).getFirst().ladder();
         assertEquals(0, new BigDecimal("100").compareTo(ladder.maximumReturnRate()));
+        assertEquals(0, new BigDecimal("180").compareTo(new ObjectMapper().valueToTree(ladder).at("/markMaximumReturnRate").decimalValue()));
         assertEquals(0, ladder.highestStep());
         assertEquals(0, ladder.confirmedProtectionStep());
         assertNull(ladder.triggerPrice());
@@ -124,6 +126,18 @@ class TerminalPositionLadderServiceTest {
         assertNotNull(rows.get(1).ladder());
         assertNull(rows.get(2).ladder());
         assertNull(rows.get(3).ladder());
+    }
+
+    @Test
+    void matchesOnlyExactDecimalEightStorageRepresentation() {
+        var fact = facts("dual_hedge_slope", "LONG");
+        fact.setEntryPrice(new BigDecimal("0.36289718"));
+        when(mapper.selectActive(10L, List.of("BTCUSDT"))).thenReturn(List.of(fact));
+        var rows = service.project(10L, List.of(snapshot("LONG", "3", "0.362897183924904664"),
+            snapshot("LONG", "3", "0.36289719"), snapshot("LONG", "2", "0.362897183924904664")));
+        assertNotNull(rows.get(0).ladder());
+        assertNull(rows.get(1).ladder());
+        assertNull(rows.get(2).ladder());
     }
 
     private static TerminalPositionLadderFacts facts(String plugin, String direction) {

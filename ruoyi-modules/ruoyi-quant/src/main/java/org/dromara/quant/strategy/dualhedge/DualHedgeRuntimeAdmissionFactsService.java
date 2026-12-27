@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy.dualhedge;
 
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeIndependentFirstProfitIntent;
+
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 
 import lombok.RequiredArgsConstructor;
@@ -132,12 +134,12 @@ public class DualHedgeRuntimeAdmissionFactsService {
     private boolean hasReservedStopClose(QuantStrategyPositionState state, String legKey,
                                           List<QuantStrategyHedgeRound> rounds, List<QuantExecutionRecord> executions) {
         if (state == null || state.getPositionId() == null
-            || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())
-            || (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
-                && !DualHedgeStopCloseIntent.hasIdentity(state.getPositionId(), state.getPositionCycleKey(),
-                    state.getPendingIdempotencyKey(), state.getPendingClientOrderId()))) {
+            || !legKey.equals(state.getLegKey()) || !legKey.equals(state.getDirection())) {
             return false;
         }
+        boolean emergency = DualHedgeStopCloseIntent.isProtectionRecovery(state)
+            || DualHedgeStopCloseIntent.hasIdentity(state.getPositionId(), state.getPositionCycleKey(),
+                state.getPendingIdempotencyKey(), state.getPendingClientOrderId());
         return rounds.stream().anyMatch(round -> "CLOSING".equals(round.getStatus())
             && Objects.equals(round.getInstanceId(), state.getInstanceId())
             && ("LONG".equals(legKey)
@@ -146,7 +148,11 @@ public class DualHedgeRuntimeAdmissionFactsService {
             && executions.stream().anyMatch(record -> Objects.equals(round.getCredentialId(), record.getCredentialId())
                 && Objects.equals(round.getStrategyId(), record.getStrategyId())
                 && Objects.equals(round.getSymbol(), record.getSymbol())
-                && DualHedgeStopCloseIntent.matchesReservation(state, record)));
+                && (emergency && DualHedgeStopCloseIntent.matchesReservation(state, record)
+                    || DualHedgeIndependentFirstProfitIntent.reserved(state, record)
+                    || round.getId() != null && round.getCredentialId() != null && round.getStrategyId() != null
+                        && round.getSymbol() != null && state.getInstanceId() != null
+                        && DualHedgeStopCloseIntent.ordinaryReservation(state, record))));
     }
 
     private boolean hasUnresolvedRound(List<QuantStrategyHedgeRound> rounds) {

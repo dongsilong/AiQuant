@@ -32,6 +32,78 @@ import static org.mockito.Mockito.when;
 class TradeExecutionApplicationServiceTest {
 
     @Test
+    void verifiedTestnetOpeningOverlapsTradeAndPositionReadsButPositionCommitRequiresTradeCommit() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentials = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var reconciliation = mock(TradingReconciliationService.class);
+        var recovery = mock(ExecutionRecoveryService.class);
+        ReflectionTestUtils.setField(service, "tradingReconciliation", reconciliation);
+        ReflectionTestUtils.setField(service, "executionRecoveryService", recovery);
+        var credential = new QuantCredential(); credential.setId(3L); credential.setRunMode("TESTNET");
+        credential.setStatus("0"); credential.setCredentialRuntimeVersion(7L);
+        when(credentials.selectById(3L)).thenReturn(credential);
+        var exact = mock(ExecutionRecoveryService.PreparedHedgeOpenOrder.class);
+        var order = mock(ExchangeGateway.OrderSnapshot.class);
+        var fills = mock(TradingReconciliationService.PreparedOpeningFills.class);
+        var positions = mock(TradingReconciliationService.PreparedTestnetOpenPositions.class);
+        when(exact.order()).thenReturn(order);
+        when(reconciliation.canPrepareOpeningFills(credential, "BTCUSDT", 101L)).thenReturn(true);
+        when(recovery.prepareFilledHedgeOpen(3L, 7L, "BTCUSDT", "LONG", "open-key", 101L)).thenReturn(exact);
+        when(recovery.matchesCredential(exact, credential)).thenReturn(true);
+        var both = new java.util.concurrent.CountDownLatch(2);
+        when(reconciliation.prepareTestnetOpenPositions(credential)).thenAnswer(i -> {
+            both.countDown();
+            org.junit.jupiter.api.Assertions.assertTrue(both.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            return positions;
+        });
+        when(reconciliation.prepareOpeningFills(credential,"BTCUSDT",101L,order)).thenAnswer(i -> {
+            both.countDown();
+            org.junit.jupiter.api.Assertions.assertTrue(both.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            return fills;
+        });
+        when(reconciliation.commitOpeningFills(org.mockito.ArgumentMatchers.eq(credential),org.mockito.ArgumentMatchers.eq(fills),any())).thenReturn(1);
+        when(reconciliation.tryCommitTestnetOpenPositions(credential,positions,order,"LONG",10)).thenReturn(List.of());
+        var proof = service.prepareHedgeOpenForRuntime(3L,7L,"BTCUSDT","LONG","open-key",101L);
+        org.junit.jupiter.api.Assertions.assertNotNull(proof);
+        org.junit.jupiter.api.Assertions.assertNull(service.tryCommitPreparedHedgeOpenPositions(
+            proof,3L,7L,"BTCUSDT","LONG","open-key",101L,10));
+        verify(reconciliation, org.mockito.Mockito.never()).tryCommitTestnetOpenPositions(any(),any(),any(),any(),any());
+        assertEquals(1, service.commitHedgeOpenForRuntime(proof,3L,7L,"BTCUSDT","LONG","open-key",101L));
+        assertEquals(List.of(), service.tryCommitPreparedHedgeOpenPositions(proof,3L,7L,"BTCUSDT","LONG","open-key",101L,10));
+        org.junit.jupiter.api.Assertions.assertNull(service.tryCommitPreparedHedgeOpenPositions(
+            proof,3L,7L,"BTCUSDT","SHORT","open-key",101L,10));
+        verify(reconciliation).tryCommitTestnetOpenPositions(credential,positions,order,"LONG",10);
+    }
+
+    @Test
+    void originalCredentialReadAuthorizesOnlyItsExactScopedTestnetObservationWithoutExtraReads() throws Exception {
+        var constructor=TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments=Arrays.stream(constructor.getParameterTypes())
+            .map(type->type==QuantProperties.class?new QuantProperties():mock(type)).toArray();
+        var service=(TradeExecutionApplicationService)constructor.newInstance(arguments);
+        var credentials=(QuantCredentialMapper)ReflectionTestUtils.getField(service,"credentialMapper");
+        var reconciliation=mock(TradingReconciliationService.class);
+        ReflectionTestUtils.setField(service,"tradingReconciliation",reconciliation);
+        for(String mode:new String[]{"TESTNET","LIVE","PAPER",null,"TESTNET"}) {
+            var credential=new QuantCredential();credential.setId(3L);credential.setRunMode(mode);
+            when(credentials.selectById(3L)).thenReturn(credential);
+            when(reconciliation.refreshPositionsForOpenRecovery(credential)).thenReturn(List.of());
+            try(var scope=TradeTimingTelemetry.credentialScope(3L)) {
+                assertEquals(null,TradeTimingTelemetry.scopedMode(3L));
+                assertEquals(List.of(),service.reconcilePositionsForOpenRecovery(3L));
+                assertEquals(TradeTimingTelemetry.enabled(mode)?"TESTNET":null,TradeTimingTelemetry.scopedMode(3L));
+                assertEquals(null,TradeTimingTelemetry.scopedMode(4L));
+            }
+            assertEquals(null,TradeTimingTelemetry.scopedMode(3L));
+        }
+        verify(credentials,org.mockito.Mockito.times(5)).selectById(3L);
+        verify(reconciliation,org.mockito.Mockito.times(5)).refreshPositionsForOpenRecovery(any());
+    }
+
+    @Test
     void openRecoveryUsesCommittedAccountReconciliationRatherThanRawPositionQuery() throws Exception {
         var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
         Object[] arguments = Arrays.stream(constructor.getParameterTypes())
@@ -151,9 +223,10 @@ class TradeExecutionApplicationServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"LONG,SELL,true,0", "SHORT,BUY,true,0", "LONG,SELL,false,0", "SHORT,BUY,false,0",
-        "LONG,SELL,true,1", "SHORT,BUY,true,1", "LONG,SELL,false,1", "SHORT,BUY,false,1"})
-    void hedgeCloseMapsDirectionWithoutReadingEntryRisk(String direction, String expectedSide, boolean reserved, String symbolStatus) throws Exception {
+    @CsvSource({"LONG,SELL,true,0,LIVE", "SHORT,BUY,true,0,LIVE", "LONG,SELL,false,0,LIVE", "SHORT,BUY,false,0,LIVE",
+        "LONG,SELL,true,1,LIVE", "SHORT,BUY,true,1,LIVE", "LONG,SELL,false,1,LIVE", "SHORT,BUY,false,1,LIVE",
+        "LONG,SELL,true,0,TESTNET", "SHORT,BUY,true,1,TESTNET", "LONG,SELL,false,0,TESTNET"})
+    void hedgeCloseMapsDirectionWithoutReadingEntryRisk(String direction, String expectedSide, boolean reserved, String symbolStatus, String runMode) throws Exception {
         var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
         Object[] arguments = Arrays.stream(constructor.getParameterTypes())
             .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
@@ -168,7 +241,7 @@ class TradeExecutionApplicationServiceTest {
 
         var credential = new QuantCredential();
         credential.setId(3L);
-        credential.setRunMode("LIVE");
+        credential.setRunMode(runMode);
         credential.setCredentialRuntimeVersion(7L);
         credential.setStatus("0");
         credential.setTradePermission(true);
@@ -183,7 +256,7 @@ class TradeExecutionApplicationServiceTest {
         symbol.setStatus(symbolStatus);
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(riskMapper.selectOne(any())).thenThrow(new org.springframework.dao.DataRetrievalFailureException("risk table unavailable"));
-        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(gateway.queryPositionModeForProtection(any())).thenReturn(new ExchangeGateway.PositionMode(true));
         when(executionPort.close(any())).thenReturn(new ExecutionResult(true, "NEW", 123L, "manual-close-client"));
 
         var reservation = new QuantExecutionRecord();
@@ -220,7 +293,8 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(7L, command.credentialRuntimeVersion());
         assertEquals(44L, command.positionId());
         assertEquals("hedge-cycle", command.positionCycleKey());
-        verify(gateway).queryPositionMode(any());
+        verify(gateway).queryPositionModeForProtection(any());
+        verify(gateway, org.mockito.Mockito.never()).queryPositionMode(any());
         verifyNoInteractions(riskMapper);
     }
 
@@ -249,7 +323,7 @@ class TradeExecutionApplicationServiceTest {
         when(gateway.queryPositions(any(), org.mockito.ArgumentMatchers.eq("BTCUSDT"))).thenReturn(java.util.List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 10, null, null)));
-        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(gateway.queryPositionModeForProtection(any())).thenReturn(new ExchangeGateway.PositionMode(true));
         when(execution.close(any())).thenReturn(new ExecutionResult(true, "NEW", 55L, "manual-close"));
         var request = new ClosePositionRequest();
         request.setCredentialId(3L);
@@ -295,7 +369,7 @@ class TradeExecutionApplicationServiceTest {
         symbol.setQuantityPrecision(3);
         when(symbols.selectOne(any())).thenReturn(symbol);
         when(risks.selectOne(any())).thenReturn(new QuantRiskConfig());
-        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(gateway.queryPositionModeForProtection(any())).thenReturn(new ExchangeGateway.PositionMode(true));
 
         BigDecimal quantity = new BigDecimal("0.25");
         BigDecimal price = new BigDecimal("100");

@@ -13,6 +13,58 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
+    void ruleCachesDoNotSerializeLiveAndTestnetAndWarmLookupDoesNotReload() throws Exception {
+        var testnet = new BinanceGatewayAdapter.TradingRuleCache();
+        var live = new BinanceGatewayAdapter.TradingRuleCache();
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 1, 2, null, null, null, null, "TRADING");
+        var both = new java.util.concurrent.CountDownLatch(2);
+        java.util.function.Supplier<ExchangeGateway.ExchangeInfo> load = () -> {
+            both.countDown();
+            try { assertTrue(both.await(3, java.util.concurrent.TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { throw new AssertionError(e); }
+            return new ExchangeGateway.ExchangeInfo(List.of(rule));
+        };
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = executor.submit(() -> testnet.get("TESTNET", "btcusdt", load));
+            var b = executor.submit(() -> live.get("LIVE", "BTCUSDT", load));
+            assertSame(rule, a.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertSame(rule, b.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertSame(rule, testnet.get("TESTNET", "BTCUSDT", () -> { throw new AssertionError("warm rule reloaded"); }));
+        assertThrows(org.dromara.quant.exchange.ExchangeMarketPort.UnsupportedTradingSymbolException.class,
+            () -> live.get("LIVE", "UNKNOWN", () -> { throw new AssertionError("warm rule reloaded"); }));
+    }
+
+    @Test
+    void tradingRuleCacheRejectsAnInFlightLoadInvalidatedByExchangeRejection() {
+        var cache = new BinanceGatewayAdapter.TradingRuleCache();
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 1, 2, null, null, null, null, "TRADING");
+        assertThrows(IllegalStateException.class, () -> cache.get("TESTNET", "BTCUSDT", () -> {
+            cache.invalidate();
+            return new ExchangeGateway.ExchangeInfo(List.of(rule));
+        }));
+        assertSame(rule, cache.get("TESTNET", "BTCUSDT", () -> new ExchangeGateway.ExchangeInfo(List.of(rule))));
+    }
+
+    @Test
+    void tradingRuleCacheCoalescesSameEnvironmentRefresh() throws Exception {
+        var cache = new BinanceGatewayAdapter.TradingRuleCache();
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 1, 2, null, null, null, null, "TRADING");
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<ExchangeGateway.ExchangeInfo> load = () -> {
+            calls.incrementAndGet();
+            try { Thread.sleep(30); } catch (InterruptedException e) { throw new AssertionError(e); }
+            return new ExchangeGateway.ExchangeInfo(List.of(rule));
+        };
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var futures = java.util.stream.IntStream.range(0, 20)
+                .mapToObj(i -> executor.submit(() -> cache.get("TESTNET", "BTCUSDT", load))).toList();
+            for (var f : futures) assertSame(rule, f.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertEquals(1, calls.get());
+    }
+
+    @Test
     void parsesOnlyActualOrderTradeUpdatesAsTypedFills() {
         var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
         String filled = "{\"e\":\"ORDER_TRADE_UPDATE\",\"E\":1796461200000,\"o\":{\"x\":\"TRADE\",\"s\":\"BTCUSDT\",\"S\":\"BUY\",\"i\":101,\"t\":501,\"l\":\"0.02\",\"z\":\"0.05\",\"L\":\"91000.5\",\"T\":1796461200000,\"ps\":\"LONG\"}}";

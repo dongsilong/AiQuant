@@ -126,7 +126,13 @@ SELECT EXISTS (SELECT 1 FROM quant_strategy_hedge_round h
        (t.idempotency_key IN (h.long_idempotency_key,h.short_idempotency_key)
         OR t.client_order_id IN (h.long_client_order_id,h.short_client_order_id)
         OR (t.symbol=h.symbol AND (t.dispatch_status IS NULL OR t.dispatch_status NOT IN
-               ('ACKED','RECOVERED','FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED')))))
+               ('ACKED','RECOVERED','FAILED_NOT_SENT','VERIFIED_NOT_EXECUTED'))
+            AND NOT (COALESCE(t.dispatch_status,'')='SUPERSEDED' AND COALESCE(t.operation_type,'')='PROTECT_CREATE'
+                AND t.exchange_order_id IS NULL AND EXISTS (SELECT 1 FROM quant_protection_order p
+                    WHERE p.credential_id=t.credential_id AND p.symbol=t.symbol AND p.client_order_id=t.client_order_id
+                      AND t.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
+                      AND p.status='ABSENT_CONFIRMED' AND p.close_position=1 AND p.exchange_order_id IS NULL
+                      AND p.executed_quantity=0 AND p.position_cycle_key IS NOT NULL)))))
    AND NOT EXISTS (SELECT 1 FROM quant_execution_record e WHERE e.credential_id=h.credential_id AND
        ((e.symbol=h.symbol AND (e.execution_status IS NULL OR e.execution_status IN ('UNKNOWN','RESERVED','PENDING')
           OR (e.execution_status='CONFIRMED' AND (e.exchange_order_status IS NULL OR e.exchange_order_status IN

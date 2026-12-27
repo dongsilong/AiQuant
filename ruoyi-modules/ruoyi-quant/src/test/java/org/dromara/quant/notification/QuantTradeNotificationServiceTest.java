@@ -1861,4 +1861,32 @@ class QuantTradeNotificationServiceTest {
         assertEquals("EXCHANGE_ORDER", snapshots.getAllValues().get(2).eventSource());
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
+
+    @Test
+    void oversizedPersistedSystemAlertCanRetryWithoutLosingOutboxContent() {
+        var mapper=mock(QuantNotificationMapper.class);
+        var message=mock(MessageService.class);
+        var row=new QuantNotification();
+        String reason="SQL exception: Illegal mix of collations\n" + "故障😀".repeat(1200);
+        row.setId(42L); row.setChannel("SYSTEM"); row.setRetryCount(1); row.setRecipient("7");
+        row.setSubject("RIVERUSDT SHORT protection"); row.setContent(reason);
+        var service=new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class),mapper,new QuantProperties(),
+            message,mock(QuantTradeNotificationQueryMapper.class),mock(ExchangeGateway.class),mock(TaskExecutor.class));
+        when(mapper.selectById(42L)).thenReturn(row);
+        when(mapper.claim(eq(42L),anyString(),any())).thenReturn(1);
+        when(mapper.completeClaimedDelivery(eq(42L),anyString(),eq("SENT"),eq(1),notNull(),isNull(),isNull())).thenReturn(1);
+        doAnswer(invocation->{
+            org.dromara.system.api.domain.PushPayloadDTO payload=invocation.getArgument(1);
+            assertTrue(payload.getMessage().codePointCount(0,payload.getMessage().length())<=500,
+                "sys_message.message is varchar(500)");
+            assertTrue(payload.getMessage().startsWith("RIVERUSDT SHORT protection\nSQL exception"));
+            assertEquals(row.getSubject()+"\n"+reason,((java.util.Map<?,?>)payload.getData()).get("noticeContent"));
+            return null;
+        }).when(message).publishMessage(eq(List.of(7L)),any());
+        service.retry(42L);
+        verify(message).publishMessage(eq(List.of(7L)),any());
+        assertEquals(reason,row.getContent(),"outbox body remains unchanged for email/audit");
+        verify(mapper).completeClaimedDelivery(eq(42L),anyString(),eq("SENT"),eq(1),notNull(),isNull(),isNull());
+    }
+
 }

@@ -267,6 +267,14 @@ public class OpenCapacityService {
             if (!"PAPER".equalsIgnoreCase(command.runMode()) && (balance == null || !balance.fresh() || !command.credentialId().equals(balance.credentialId()))) {
                 throw new CapacityBlockedException("缺少当前账户的可信可用余额快照，暂停新开仓");
             }
+            if (!("PAPER".equalsIgnoreCase(command.runMode())) && mapper.countUnprotectedHedgeRecoveryLegs(command.credentialId()) > 0) {
+                throw new CapacityBlockedException("Existing hedge leg in recovery has no confirmed hard-stop; new admissions suspended");
+            }
+            // Even after flat, an old native close-all could otherwise close a future holding.
+            if ("TESTNET".equalsIgnoreCase(command.runMode()) &&
+                mapper.countUnresolvedWholeLegStops(command.credentialId(), command.symbol()) > 0) {
+                throw new CapacityBlockedException("Unresolved native whole-leg stop for this account and symbol");
+            }
             List<Map<String, Object>> configs = mapper.riskConfigs(command.credentialId());
             if (configs.size() != 1) {
                 throw new CapacityBlockedException("账户风控配置缺失或不唯一");

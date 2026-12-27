@@ -16,6 +16,9 @@ public interface ProtectionTargetMapper {
     Long countNonPristineCycleTargets(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
         @Param("cycleKey") String cycleKey, @Param("side") String side);
 
+    Long countBusyFirstProfitFallbackTargets(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("side") String side, @Param("retainedHardStopId") Long retainedHardStopId);
+
     int insertTarget(@Param("key") String key, @Param("credentialId") Long credentialId, @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                      @Param("side") String side, @Param("type") String type);
 

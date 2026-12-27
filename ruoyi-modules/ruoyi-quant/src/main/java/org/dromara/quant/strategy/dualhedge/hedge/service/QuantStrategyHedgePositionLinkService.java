@@ -211,7 +211,18 @@ public class QuantStrategyHedgePositionLinkService {
         if (updated != 1) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
-        return confirmedOpenExecution(round, legKey, idempotencyKey, order, position);
+        var linked = confirmedOpenExecution(round, legKey, idempotencyKey, order, position);
+        String timingMode = org.dromara.quant.execution.TradeTimingTelemetry.scopedMode(round.getCredentialId());
+        if (org.dromara.quant.execution.TradeTimingTelemetry.enabled(timingMode) && state != null
+            && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()) {
+            Long linkedId = position.getId();
+            String committedCycle = state.getPositionCycleKey();
+            Long instanceId = round.getInstanceId();
+            org.dromara.quant.execution.TradeTimingTelemetry.afterCommit(timingMode,() ->
+                org.dromara.quant.execution.TradeTimingTelemetry.stage(timingMode,"OPEN_POSITION_LINK_COMMITTED",
+                    instanceId, roundId, legKey, linkedId, committedCycle, null, clientOrderId, orderId, null));
+        }
+        return linked;
     }
 
 

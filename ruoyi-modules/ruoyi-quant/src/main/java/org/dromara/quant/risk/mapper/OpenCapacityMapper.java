@@ -19,6 +19,10 @@ public interface OpenCapacityMapper {
     /** Same account row lock; verify the credential generation before committing remote facts. */
     Long lockCredentialRuntimeVersion(@Param("credentialId") Long credentialId);
 
+    int countUnprotectedHedgeRecoveryLegs(@Param("credentialId") Long credentialId);
+
+    int countUnresolvedWholeLegStops(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
     List<Map<String, Object>> riskConfigs(@Param("credentialId") Long credentialId);
 
     List<Map<String, Object>> strategyLimits(@Param("strategyId") Long strategyId);
@@ -38,6 +42,7 @@ public interface OpenCapacityMapper {
 
     List<String> closedKeys(@Param("credentialId") Long credentialId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol);
 
+    List<Map<String, Object>> closedTestnetHedgeCapacitySlots(@Param("credentialId") Long credentialId);
     List<String> balanceCoverage(@Param("credentialId") Long credentialId);
 
     List<Map<String, Object>> marginReservations(@Param("credentialId") Long credentialId);

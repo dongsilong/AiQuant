@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 双向轮次两条持仓腿的硬止损及双向阶梯保护协调入口。
@@ -66,6 +67,8 @@ public class DualHedgeProtectionCoordinator {
             QuantPosition position = facts.position();
             RuntimeCredentialSnapshot credential = executionApplicationService.requireRuntimeCredential(position.getCredentialId());
             String runMode = credential == null ? null : credential.runMode();
+            position.setNativeWholeLegHardStop(facts.state() != null
+                && DualHedgeWholeLegHardStopPolicy.frozen(facts.state().getStrategyParamsSnapshot(), runMode));
             boolean confirmed = ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
                 && protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
             if (!positionStateService.updateHedgeProtectionRecoveryByCycle(
@@ -133,6 +136,15 @@ public class DualHedgeProtectionCoordinator {
                 throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
             }
             exchangeProtectionApplicable = true;
+            position.setNativeWholeLegHardStop(facts.state() != null
+                && DualHedgeWholeLegHardStopPolicy.frozen(facts.state().getStrategyParamsSnapshot(), runMode));
+            // The local MARK monitor can commit a full close after the resolver captured OPEN.
+            // No native creation is needed once that exact reservation owns the exit.
+            if (position.isNativeWholeLegHardStop() && hasExactReservedClose(roundId, legKey, position)) {
+                log.info("双向本地全平预留已接管，跳过原生硬止损挂载 roundId={} legKey={} positionId={}",
+                    roundId, legKey, position.getId());
+                return false;
+            }
             var deferred = DualHedgePositionStateService.deferredExit(facts.state());
             if (deferred != null && (deferred.hardStop() || DualHedgeFirstProfitPolicy.ladderEligible(facts.state()))) {
                 var state = facts.state();
@@ -145,7 +157,7 @@ public class DualHedgeProtectionCoordinator {
                 position.getCredentialId(), position, facts.marginLossRatio(), true);
             // For the v3 target this call already verified the exact Binance Algo before returning WORKING.
             if (!samePassConfirmedHardStop(position, hardStop)
-                && !protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
+                && (position.isNativeWholeLegHardStop() || !protectionOrderService.isHardStopWorking(position.getCredentialId(), position))) {
                 throw new IllegalStateException("双向策略 " + legKey + " 腿硬止损尚未确认，持仓保持保护阻断");
             }
             hardStopConfirmed = true;
@@ -226,12 +238,47 @@ public class DualHedgeProtectionCoordinator {
             }
             boolean sameOpenCycle = positionStateService.updateHedgeProtectionRecoveryByCycle(
                 facts.stateId(), position.getId(), position.getProtectionCycleKey(), true);
+            // The existing SQL fence proved no exchange request was sent. Only the exact still
+            // RESERVED full-close record can explain this race; failed ticket finalization and
+            // UNKNOWN/PENDING remain on the original error and reconciliation paths.
+            if (!hardStopConfirmed && ex instanceof org.dromara.quant.protection.ProtectionOrderService.WholeLegHardStopOwnerNotVerifiedException
+                && ex.getSuppressed().length == 0 && position.isNativeWholeLegHardStop()
+                && hasExactReservedClose(roundId, legKey, position)) {
+                log.info("双向本地全平预留已接管，原生硬止损未发送，等待原命令成交确认 roundId={} legKey={} positionId={}",
+                    roundId, legKey, position.getId());
+                return false;
+            }
+            // No-position rejection is not a close fill. Reconcile native child facts immediately.
+            boolean nativeNoOpenPosition = !hardStopConfirmed && position.isNativeWholeLegHardStop()
+                && "TESTNET".equalsIgnoreCase(runMode) && ex.getSuppressed().length == 0
+                && ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejected
+                && Integer.valueOf(-4509).equals(rejected.code());
+            if (!nativeNoOpenPosition && !hardStopOnly && !evaluatingStepProtection && !crossedBeforeSubmit
+                && !(ex instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejected
+                    && Integer.valueOf(-2021).equals(rejected.code()))
+                && position.isNativeWholeLegHardStop() && sameOpenCycle && ex.getSuppressed().length == 0) {
+                try {
+                    if (reserveIndependentFirstProfit(roundId, legKey, facts, runMode)) {
+                        if (!hardStopConfirmed) {
+                            tradeNotifications.notifyProtectionFailure(position.getCredentialId(), position.getId(), roundId, legKey,
+                                position.getSymbol(), "硬止损仍未确认；独立本地首盈已预留，剩余仓位继续恢复保护");
+                        }
+                        return false;
+                    }
+                } catch (RuntimeException recoveryPending) {
+                    ex.addSuppressed(recoveryPending);
+                }
+            }
             if (sameOpenCycle && exchangeProtectionApplicable) {
                 String reason = hardStopConfirmed
                     ? "硬止损已确认，其他保护待核验：" + ex.getMessage() : ex.getMessage();
                 // Do not suppress a persistent TP/ladder problem; report the confirmed
                 // hard stop separately from pending protection/reduction facts.
-                if (hardStopConfirmed && ex instanceof org.dromara.quant.protection.ProtectionExecutionPendingException pending
+                if (ex instanceof org.dromara.quant.protection.ProtectionOrderService.ConfirmedFullProtectionSettlementPendingException settled
+                    && settled.isRecent(System.currentTimeMillis())) {
+                    log.info("双向保护全量成交已核实，等待持仓及成交对账 roundId={} legKey={} positionId={}",
+                        roundId, legKey, position.getId());
+                } else if (hardStopConfirmed && ex instanceof org.dromara.quant.protection.ProtectionExecutionPendingException pending
                     && pending.isRecentConfirmedFirstProfit(System.currentTimeMillis())) {
                     log.info("双向首盈已成交待结算，硬止损已确认，保留恢复门禁 roundId={} legKey={} positionId={}",
                         roundId, legKey, position.getId());
@@ -240,7 +287,22 @@ public class DualHedgeProtectionCoordinator {
                         roundId, legKey, position.getSymbol(), reason);
                 }
             }
+            if (nativeNoOpenPosition) {
+                var pending = new org.dromara.quant.protection.ProtectionExecutionPendingException("Native hard-stop rejected for absent position; verify exact close facts");
+                pending.initCause(ex);
+                throw pending;
+            }
             throw ex;
+        }
+    }
+
+    private boolean hasExactReservedClose(Long roundId, String legKey, QuantPosition position) {
+        try {
+            return hedgeCloseService.hasExistingReservedFullClose(roundId, legKey, position.getId(), position.getProtectionCycleKey());
+        } catch (RuntimeException unavailable) {
+            // A read failure is not proof of a close; retain the authoritative dispatch gate.
+            log.warn("双向本地平仓预留暂无法精确核查 roundId={} legKey={}", roundId, legKey, unavailable);
+            return false;
         }
     }
 
@@ -257,7 +319,9 @@ public class DualHedgeProtectionCoordinator {
             && java.util.Objects.equals(position.getId(), order.getPositionId())
             && position.getSymbol().equalsIgnoreCase(order.getSymbol())
             && position.getPositionSide().equalsIgnoreCase(order.getPositionSide())
-            && order.getQuantity() != null && order.getQuantity().compareTo(position.getQuantity()) == 0
+            && position.isNativeWholeLegHardStop() == Boolean.TRUE.equals(order.getClosePosition())
+            && order.getQuantity() != null && (position.isNativeWholeLegHardStop()
+                ? order.getQuantity().compareTo(position.getQuantity()) >= 0 : order.getQuantity().compareTo(position.getQuantity()) == 0)
             && order.getStopPrice() != null && order.getStopPrice().signum() > 0;
     }
 
@@ -329,6 +393,12 @@ public class DualHedgeProtectionCoordinator {
             if (!Integer.valueOf(-2021).equals(ex.code())) {
                 throw ex;
             }
+            if (position.isNativeWholeLegHardStop() && Boolean.TRUE.equals(state.getRecoveryRequired())) {
+                // A recovery-gated partial reservation needs its own strict identity and proof at dispatch.
+                if (reserveIndependentFirstProfit(roundId, leg, facts, runMode)) return true;
+                throw new org.dromara.quant.protection.ProtectionExecutionPendingException(
+                    "首盈越线，但本地独立减仓证据尚未完整；等待精确核验");
+            }
             var observedTrigger = rejectionTrigger(state, runMode, position.getSymbol());
             // This exchange rejection proves the new Algo was not accepted. Recheck the leg
             // before staging a local fallback; the close dispatcher still quiesces FIRST_TP.
@@ -361,6 +431,35 @@ public class DualHedgeProtectionCoordinator {
                 roundId, leg, fallbackQuantity);
             return true;
         }
+    }
+
+    private boolean reserveIndependentFirstProfit(Long roundId, String leg,
+            DualHedgeProtectionPositionResolver.ProtectionPosition original, String runMode) {
+        if (!"TESTNET".equalsIgnoreCase(runMode)
+            || DualHedgeIndependentFirstProfitIntent.remaining(original.state()) == null) return false;
+        var mark = protectionOrderService.freshHedgeRecoveryMark(runMode, original.position().getSymbol());
+        if (mark == null) return false;
+        var current = positionResolver.requireProtectionPositionForRecovery(roundId, leg);
+        var state = current.state();
+        var position = current.position();
+        BigDecimal left = DualHedgeIndependentFirstProfitIntent.remaining(state);
+        if (left == null || !Objects.equals(original.position().getId(), position.getId())
+            || !Objects.equals(original.state().getPositionCycleKey(), state.getPositionCycleKey())
+            || original.position().getQuantity().compareTo(position.getQuantity()) != 0
+            || state.getPositionQty().compareTo(position.getQuantity()) != 0) return false;
+        var trigger = org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state, mark.price(), mark.observedAt(), "PRECHECK_MARK");
+        if (trigger == null || trigger.returnRate().compareTo(new BigDecimal("0.05")) < 0) return false;
+        if (!protectionOrderService.provesIndependentFirstProfitSafe(position.getCredentialId(), state.getInstanceId(), position.getId(),
+            state.getPositionCycleKey(), position.getSymbol(), leg, state.getPositionQty())) return false;
+        var combined = state.getFirstTakeProfitExecutedQty() == null ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+        BigDecimal quantity = protectionOrderService.executableFirstProfitFallbackQuantity(position.getCredentialId(),
+            position, state.getInitialPositionQty(), combined, left);
+        if (quantity == null || quantity.signum() <= 0 || quantity.compareTo(left) > 0) return false;
+        String key = DualHedgeIndependentFirstProfitIntent.key();
+        beginCloseWithTrigger(roundId, leg, position.getId(), state.getPositionCycleKey(), quantity, key,
+            DualHedgeIndependentFirstProfitIntent.client(key), "FIRST_TAKE_PROFIT", trigger);
+        log.info("双向独立本地首盈预留，保留有效整腿止损且不重复减仓 roundId={} legKey={} quantity={}", roundId, leg, quantity);
+        return true;
     }
 
     private org.dromara.quant.runtime.telemetry.CloseTriggerFacts rejectionTrigger(
@@ -421,8 +520,13 @@ public class DualHedgeProtectionCoordinator {
         DualHedgeProtectionPositionResolver.ProtectionPosition longFacts = positionResolver.requireProtectionPosition(roundId, "LONG");
         QuantPosition longPosition = longFacts.position();
         try {
-            protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, longFacts.marginLossRatio(), true);
-            if (!protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
+            if (longFacts.state() != null && DualHedgeWholeLegHardStopPolicy.frozen(longFacts.state().getStrategyParamsSnapshot(), "TESTNET")) {
+                var credential = executionApplicationService.requireRuntimeCredential(longPosition.getCredentialId());
+                longPosition.setNativeWholeLegHardStop(credential != null && "TESTNET".equalsIgnoreCase(credential.runMode()));
+            }
+            var stop = protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, longFacts.marginLossRatio(), true);
+            if (longPosition.isNativeWholeLegHardStop() ? !samePassConfirmedHardStop(longPosition, stop)
+                : !protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
                 throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
             }
         } catch (RuntimeException ex) {
@@ -443,8 +547,13 @@ public class DualHedgeProtectionCoordinator {
         }
         QuantPosition shortPosition = shortFacts.position();
         try {
-            protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
-            if (!protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
+            if (shortFacts.state() != null && DualHedgeWholeLegHardStopPolicy.frozen(shortFacts.state().getStrategyParamsSnapshot(), "TESTNET")) {
+                var credential = executionApplicationService.requireRuntimeCredential(shortPosition.getCredentialId());
+                shortPosition.setNativeWholeLegHardStop(credential != null && "TESTNET".equalsIgnoreCase(credential.runMode()));
+            }
+            var stop = protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
+            if (shortPosition.isNativeWholeLegHardStop() ? !samePassConfirmedHardStop(shortPosition, stop)
+                : !protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
                 throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
             }
         } catch (RuntimeException ex) {

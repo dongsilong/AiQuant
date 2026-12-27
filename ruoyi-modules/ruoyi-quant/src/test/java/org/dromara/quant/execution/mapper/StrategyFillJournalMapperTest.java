@@ -190,6 +190,10 @@ class StrategyFillJournalMapperTest {
         jdbc.execute("ALTER TABLE quant_order ADD close_position INT DEFAULT 0");
         jdbc.execute("ALTER TABLE quant_order ADD reduce_only INT DEFAULT 0");
         jdbc.execute("ALTER TABLE quant_order ADD original_quantity DECIMAL(25,10) DEFAULT 1");
+        jdbc.execute("ALTER TABLE quant_protection_order ADD close_position INT");
+        jdbc.execute("ALTER TABLE quant_protection_order ADD protection_type VARCHAR(20)");
+        jdbc.execute("ALTER TABLE quant_protection_order ADD order_type VARCHAR(20)");
+        jdbc.execute("CREATE TABLE quant_credential (id BIGINT,run_mode VARCHAR(20))");
         var intentMapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
             .getMapper(org.dromara.quant.execution.StrategyOrderIntentMapper.class);
         assertEquals(1, intentMapper.countVerifiedTerminalProtectionChild(33L));

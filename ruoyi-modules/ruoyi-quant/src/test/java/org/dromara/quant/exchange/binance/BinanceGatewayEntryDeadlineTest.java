@@ -49,6 +49,11 @@ class BinanceGatewayEntryDeadlineTest {
                 return null;
             }).when(scheduler).acquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyInt());
+            org.mockito.Mockito.doAnswer(call -> {
+                if (clockReceived.get()) approved.set(false);
+                return null;
+            }).when(scheduler).acquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(RestRequestScheduler.Kind.TRADE),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.eq(false));
             org.springframework.test.util.ReflectionTestUtils.setField(gateway, "restScheduler", scheduler);
             var request = new ExchangeGateway.OrderRequest(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
                 "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, false, "BOTH", "guarded", true, Instant.now().plusSeconds(30));
@@ -97,4 +102,43 @@ class BinanceGatewayEntryDeadlineTest {
             server.stop(0);
         }
     }
+    @Test
+    void unguardedTestnetEntryExpiringInRestQueueIsProvenNotSent() throws Exception {
+        var orders = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String response;
+                if (exchange.getRequestURI().getPath().contains("time")) {
+                    response = "{\"serverTime\":" + System.currentTimeMillis() + "}";
+                } else {
+                    orders.incrementAndGet();
+                    response = "{\"orderId\":1,\"clientOrderId\":\"deadline\",\"status\":\"FILLED\"}";
+                }
+                byte[] data = response.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200,data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        var properties = new QuantProperties();
+        properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        var gateway = new BinanceGatewayAdapter(properties);
+        try {
+            gateway.exchangeTimeOffsetMillis("TESTNET");
+            var scheduler = org.mockito.Mockito.mock(RestRequestScheduler.class);
+            org.mockito.Mockito.doAnswer(call -> { Thread.sleep(650); return null; }).when(scheduler)
+                .acquire(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(RestRequestScheduler.Kind.TRADE),
+                    org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.eq(false));
+            org.springframework.test.util.ReflectionTestUtils.setField(gateway,"restScheduler",scheduler);
+            var request = new ExchangeGateway.OrderRequest(new ExchangeGateway.Credential("test","test","HMAC","TESTNET"),
+                "BTCUSDT","BUY","MARKET",BigDecimal.ONE,null,false,"LONG","deadline",true,Instant.now().plusMillis(500));
+            assertThrows(ExchangeTradingPort.OrderNotSentException.class, () -> gateway.placeOrder(request));
+            assertEquals(0,orders.get());
+        } finally {
+            gateway.shutdownClockOffsetRefreshExecutor();
+            server.stop(0);
+        }
+    }
+
 }

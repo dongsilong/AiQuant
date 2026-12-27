@@ -59,7 +59,7 @@ class StrategyBindingConflictTest {
     @Test void previewIsReadOnlyAndRejectsUnauthorizedCredential() {
         when(mapper.selectById(1L)).thenReturn(strategy("0"));
         QuantCredential credential = new QuantCredential(); credential.setId(11L); credential.setUserId(7L);
-        when(credentialMapper.selectById(11L)).thenReturn(credential);
+        when(credentialMapper.selectByIds(List.of(11L))).thenReturn(List.of(credential));
         when(mapper.findEnabledSymbolConflicts(1L, List.of(11L), List.of(21L))).thenReturn(List.of(conflict()));
         try (var login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(7L);

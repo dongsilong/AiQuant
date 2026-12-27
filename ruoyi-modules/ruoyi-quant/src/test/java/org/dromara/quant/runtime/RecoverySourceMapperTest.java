@@ -42,6 +42,7 @@ class RecoverySourceMapperTest {
                     other_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
                     protection_recovery_required CHAR(1) NOT NULL DEFAULT '0',
                     protection_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+                    protection_recovery_revision BIGINT NOT NULL DEFAULT 0,
                     recovery_required CHAR(1) NOT NULL DEFAULT '0',
                     unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
                     status VARCHAR(20),
@@ -89,7 +90,7 @@ class RecoverySourceMapperTest {
         try (SqlSession session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
             assertEquals(1, mapper.updateProtectionRecoveryState(1L, true, true));
-            assertEquals(0, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", staleSnapshot));
+            assertEquals(0, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", staleSnapshot, 0L));
         }
         java.time.LocalDateTime currentSnapshot;
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
@@ -99,7 +100,7 @@ class RecoverySourceMapperTest {
         }
         try (SqlSession session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
-            assertEquals(1, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", currentSnapshot));
+            assertEquals(1, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", currentSnapshot, 1L));
         }
         assertState("0", "0", "0", "0", "0", "0");
     }

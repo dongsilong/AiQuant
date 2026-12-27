@@ -1,6 +1,104 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.protection.mapper.QuantProtectionOrderMapper">
+    <resultMap id="retiredNativeWholeLegStop" type="org.dromara.quant.protection.domain.QuantProtectionOrder" autoMapping="true">
+        <result column="created_at_epoch_ms" property="createdAtEpochMillis"/>
+    </resultMap>
+    <select id="findRetiredNativeWholeLegStops" resultMap="retiredNativeWholeLegStop" timeout="3">
+        SELECT p.* FROM quant_protection_order p JOIN quant_credential c ON c.id=p.credential_id
+        WHERE c.run_mode='TESTNET' AND c.status='0' AND p.close_position=1
+          AND p.status='SUPERSEDED' AND p.exchange_order_id IS NULL AND p.executed_quantity=0
+          AND p.position_cycle_key IS NOT NULL AND p.created_at_epoch_ms&gt;0 AND p.id&gt;#{afterId}
+          AND p.protection_type IN ('HARD_STOP','DUAL_HEDGE_STEP_SL')
+          AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+            AND t.client_order_id=p.client_order_id AND t.operation_type='PROTECT_CREATE'
+            AND t.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
+            AND t.dispatch_status='SUPERSEDED' AND t.exchange_order_id IS NULL
+            AND t.updated_at &lt; DATE_SUB(UTC_TIMESTAMP(), INTERVAL 120 SECOND))=1
+        ORDER BY p.id LIMIT 8
+    </select>
+    <select id="testnetCredentialVersion" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT credential_runtime_version FROM quant_credential WHERE id=#{credentialId} AND run_mode='TESTNET' AND status='0'
+]]></select>
+    <update id="markVerifiedAbsentNativeWholeLegStop" timeout="3"><![CDATA[
+UPDATE quant_protection_order p JOIN quant_credential c ON c.id=p.credential_id
+LEFT JOIN (quant_protection_target retiredTarget FORCE INDEX (uk_quant_protection_target_cycle)
+  LEFT JOIN quant_protection_target busy FORCE INDEX (idx_quant_protection_target_position)
+    ON busy.credential_id=retiredTarget.credential_id AND busy.position_id=retiredTarget.position_id
+    AND busy.position_cycle_key=retiredTarget.position_cycle_key AND busy.target_key<>retiredTarget.target_key
+    AND (busy.owner_token IS NOT NULL OR busy.lease_until IS NOT NULL))
+  ON retiredTarget.credential_id=p.credential_id AND retiredTarget.position_id=p.position_id
+    AND retiredTarget.position_cycle_key=p.position_cycle_key AND BINARY retiredTarget.position_cycle_key=BINARY p.position_cycle_key
+    AND retiredTarget.position_side=p.position_side AND BINARY retiredTarget.position_side=BINARY p.position_side
+    AND retiredTarget.protection_type=p.protection_type AND BINARY retiredTarget.protection_type=BINARY p.protection_type
+    AND BINARY retiredTarget.target_key=BINARY SHA2(CONCAT(p.credential_id,':',p.position_cycle_key,':',p.position_side,':',p.protection_type),256)
+    AND retiredTarget.pending_order_id=p.id AND retiredTarget.current_order_id IS NULL AND retiredTarget.previous_order_id IS NULL
+    AND retiredTarget.owner_token IS NULL AND retiredTarget.lease_until IS NULL AND busy.target_key IS NULL
+    AND p.target_version>0 AND retiredTarget.target_version=p.target_version AND retiredTarget.step_index=p.step_index
+    AND p.quantity>0 AND retiredTarget.quantity=p.quantity AND p.stop_price>0 AND retiredTarget.trigger_price=p.stop_price
+    AND BINARY retiredTarget.order_type=BINARY p.order_type
+    AND p.trigger_time_epoch_ms IS NULL AND p.child_created_at_epoch_ms IS NULL AND p.actual_fill_price IS NULL
+    AND p.trigger_mark_price IS NULL AND p.trigger_mark_price_at_epoch_ms IS NULL
+    AND p.trigger_contract_trade_price IS NULL AND p.trigger_contract_trade_at_epoch_ms IS NULL
+    AND p.trigger_to_child_delay_ms IS NULL AND p.adverse_slippage_pct IS NULL
+    AND c.del_flag=0 AND c.credential_runtime_version>0 AND p.position_side IN ('LONG','SHORT')
+    AND EXISTS (SELECT 1 FROM quant_strategy_instance inst JOIN quant_strategy strat ON strat.id=inst.strategy_id
+      JOIN quant_strategy_symbol binding ON binding.id=inst.strategy_symbol_id AND binding.strategy_id=inst.strategy_id
+      JOIN quant_symbol sym ON sym.id=binding.symbol_id
+      WHERE inst.id=p.strategy_instance_id AND inst.credential_id=p.credential_id AND inst.strategy_id=p.strategy_id
+        AND BINARY strat.plugin_code=BINARY 'dual_hedge_slope' AND BINARY sym.symbol=BINARY p.symbol)
+    AND (SELECT COUNT(*) FROM quant_strategy_hedge_round r
+      JOIN quant_strategy_order_intent opening ON opening.credential_id=r.credential_id AND opening.symbol=r.symbol
+        AND opening.exchange_order_id=CASE WHEN p.position_side='LONG' THEN r.long_order_id ELSE r.short_order_id END
+        AND BINARY opening.symbol=BINARY p.symbol AND opening.strategy_id=p.strategy_id AND opening.strategy_instance_id=p.strategy_instance_id
+        AND BINARY opening.position_cycle_key=BINARY p.position_cycle_key AND opening.fill_role='OPEN'
+        AND BINARY opening.position_side=BINARY p.position_side
+        AND opening.exchange_side=CASE WHEN p.position_side='LONG' THEN 'BUY' ELSE 'SELL' END
+      WHERE r.credential_id=p.credential_id AND r.symbol=p.symbol AND BINARY r.symbol=BINARY p.symbol
+        AND r.strategy_id=p.strategy_id AND r.instance_id=p.strategy_instance_id
+        AND r.status='CLOSED' AND r.long_leg_status='CLOSED' AND r.short_leg_status='CLOSED' AND r.active_scope_key IS NULL
+        AND p.position_id=CASE WHEN p.position_side='LONG' THEN r.long_position_id ELSE r.short_position_id END)=1
+    AND NOT EXISTS (SELECT 1 FROM quant_strategy_hedge_round r WHERE r.credential_id=p.credential_id AND r.symbol=p.symbol
+        AND r.status NOT IN ('CLOSED','ABORTED'))
+    AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state st
+      JOIN quant_strategy_instance inst ON inst.id=st.instance_id AND inst.credential_id=p.credential_id
+      JOIN quant_strategy_symbol binding ON binding.id=inst.strategy_symbol_id
+      JOIN quant_symbol sym ON sym.id=binding.symbol_id AND sym.symbol=p.symbol
+      WHERE st.status<>'CLOSED' OR st.position_qty IS NULL OR st.position_qty<>0 OR st.pending_action IS NOT NULL
+        OR st.pending_idempotency_key IS NOT NULL OR st.pending_client_order_id IS NOT NULL OR st.pending_order_id IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM quant_order_dispatch_ticket exactTicket WHERE exactTicket.credential_id=p.credential_id
+      AND exactTicket.symbol=p.symbol AND BINARY exactTicket.symbol=BINARY p.symbol
+      AND BINARY exactTicket.client_order_id=BINARY p.client_order_id AND exactTicket.operation_type='PROTECT_CREATE'
+      AND BINARY LEFT(exactTicket.idempotency_key,CHAR_LENGTH(CONCAT('PROT_CREATE:',p.id,':')))=BINARY CONCAT('PROT_CREATE:',p.id,':')
+      AND exactTicket.dispatch_status='SUPERSEDED' AND exactTicket.exchange_order_id IS NULL)
+SET p.status='ABSENT_CONFIRMED',retiredTarget.pending_order_id=NULL,retiredTarget.updated_at=UTC_TIMESTAMP(6)
+WHERE p.id=#{p.id} AND p.credential_id=#{p.credentialId} AND p.symbol=#{p.symbol}
+  AND p.position_id=#{p.positionId} AND p.position_side=#{p.positionSide}
+  AND p.position_cycle_key=#{p.positionCycleKey} AND p.client_order_id=#{p.clientOrderId}
+  AND p.created_at_epoch_ms=#{p.createdAtEpochMillis} AND p.created_at_epoch_ms>0
+  AND p.status='SUPERSEDED' AND p.close_position=1 AND p.exchange_order_id IS NULL AND p.executed_quantity=0
+  AND p.protection_type IN ('HARD_STOP','DUAL_HEDGE_STEP_SL') AND p.order_type='STOP_MARKET' AND p.working_type='MARK_PRICE'
+  AND c.run_mode='TESTNET' AND c.status='0' AND c.credential_runtime_version=#{credentialVersion}
+  AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+       AND t.client_order_id=p.client_order_id AND t.operation_type='PROTECT_CREATE'
+       AND t.idempotency_key LIKE CONCAT('PROT!_CREATE:',p.id,':%') ESCAPE '!'
+       AND t.dispatch_status='SUPERSEDED' AND t.exchange_order_id IS NULL
+       AND t.updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 120 SECOND))=1
+  AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+       AND t.client_order_id=p.client_order_id AND t.operation_type='PROTECT_CREATE')=1
+  AND NOT EXISTS (SELECT 1 FROM quant_live_dispatch_guard g WHERE g.credential_id=p.credential_id AND g.symbol=p.symbol
+       AND (g.active_dispatch_key IS NOT NULL OR g.paired_dispatch_key IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket t WHERE t.credential_id=p.credential_id AND t.symbol=p.symbol
+       AND (t.dispatch_status IS NULL OR t.dispatch_status IN ('RESERVED','PENDING','DISPATCHING','UNKNOWN','CONFIG_APPLIED')))
+  AND NOT EXISTS (SELECT 1 FROM quant_execution_record e WHERE e.credential_id=p.credential_id AND e.symbol=p.symbol
+       AND (e.execution_status IS NULL OR e.execution_status IN ('RESERVED','PENDING','DISPATCHING','UNKNOWN','PARTIALLY_FILLED')))
+  AND NOT EXISTS (SELECT 1 FROM quant_order o WHERE o.credential_id=p.credential_id AND o.symbol=p.symbol
+       AND (o.status IS NULL OR o.status IN ('NEW','PARTIALLY_FILLED','PENDING','UNKNOWN','ACCEPTED','DISPATCHING')))
+  AND EXISTS (SELECT 1 FROM quant_position q WHERE q.id=p.position_id AND q.credential_id=p.credential_id
+       AND q.symbol=p.symbol AND q.position_side=p.position_side AND q.quantity=0)
+  AND NOT EXISTS (SELECT 1 FROM quant_position q WHERE q.credential_id=p.credential_id AND q.symbol=p.symbol
+       AND (q.quantity IS NULL OR q.quantity<>0))
+]]></update>
     <select id="cycleOwners" resultType="map" timeout="3"><![CDATA[SELECT i.strategy_id, s.instance_id
 FROM quant_strategy_position_state s
 JOIN quant_strategy_instance i ON i.id=s.instance_id
@@ -122,5 +220,192 @@ WHERE p.id=#{id} AND ps.status='OPEN' AND ps.pending_action IS NULL
   AND ps.other_recovery_required='0' AND ps.other_unsafe_recovery='0'
   AND ps.unsafe_recovery='0' AND ps.protection_unsafe_recovery='0'
   AND (ps.recovery_required='0' OR ps.protection_recovery_required='1')
+]]></select>
+    <select id="countOpenWholeLegHardStopOwner" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_protection_order p
+JOIN quant_credential c ON c.id=p.credential_id AND c.run_mode='TESTNET'
+JOIN quant_strategy s ON s.id=p.strategy_id AND s.plugin_code='dual_hedge_slope'
+JOIN quant_strategy_instance i ON i.id=p.strategy_instance_id AND i.strategy_id=p.strategy_id AND i.credential_id=p.credential_id
+JOIN quant_strategy_position_state ps ON ps.instance_id=i.id AND ps.position_id=p.position_id
+  AND ps.position_cycle_key=p.position_cycle_key AND ps.leg_key=p.position_side AND ps.direction=p.position_side
+JOIN quant_position q ON q.id=p.position_id AND q.credential_id=p.credential_id AND q.symbol=p.symbol AND q.position_side=p.position_side
+WHERE p.id=#{id} AND p.close_position=1 AND p.protection_type IN ('HARD_STOP','DUAL_HEDGE_STEP_SL') AND p.order_type='STOP_MARKET'
+  AND p.working_type='MARK_PRICE' AND p.position_side IN ('LONG','SHORT')
+  AND JSON_TYPE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._executionSnapshot.nativeWholeLegHardStopVersion'))='INTEGER'
+  AND JSON_UNQUOTE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._executionSnapshot.nativeWholeLegHardStopVersion'))='1'
+  AND EXISTS (SELECT 1 FROM quant_strategy_hedge_round r
+     WHERE r.credential_id=p.credential_id AND r.instance_id=p.strategy_instance_id AND r.symbol=p.symbol
+       AND r.strategy_id=p.strategy_id
+        AND (CAST(r.strategy_params_snapshot AS JSON)=CAST(ps.strategy_params_snapshot AS JSON)
+          OR ps.first_take_profit_target_qty=0
+             AND JSON_UNQUOTE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._wholePositionLadderCycle'))=ps.position_cycle_key
+             AND JSON_REMOVE(ps.strategy_params_snapshot,'$._wholePositionLadderCycle')=CAST(r.strategy_params_snapshot AS JSON))
+       AND ((p.position_side='LONG' AND r.long_position_id=p.position_id AND r.long_leg_status='OPEN')
+         OR (p.position_side='SHORT' AND r.short_position_id=p.position_id AND r.short_leg_status='OPEN')))
+  AND ps.status='OPEN' AND ps.pending_action IS NULL AND ps.position_qty=ABS(q.quantity)
+  AND ps.position_qty>0 AND p.quantity>=ps.position_qty
+   AND (p.status<>'DISPATCHING' OR p.quantity=ps.position_qty)
+   AND (p.protection_type='HARD_STOP' OR (p.step_index>0
+       AND (ps.first_take_profit_triggered='1' OR (ps.first_take_profit_target_qty=0
+         AND JSON_UNQUOTE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._wholePositionLadderCycle'))=ps.position_cycle_key))
+       AND (p.status<>'DISPATCHING' OR p.step_index>=COALESCE(ps.confirmed_protection_step,0))))
+  AND ps.other_recovery_required='0' AND ps.other_unsafe_recovery='0' AND ps.unsafe_recovery='0'
+  AND ps.protection_unsafe_recovery='0' AND (ps.recovery_required='0' OR ps.protection_recovery_required='1')
+  AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_state o
+     JOIN quant_strategy_instance oi ON oi.id=o.instance_id AND oi.credential_id=p.credential_id
+     WHERE o.id<>ps.id AND o.position_id=p.position_id AND o.status<>'CLOSED')
+  AND NOT EXISTS (SELECT 1 FROM quant_protection_order old
+     WHERE old.credential_id=p.credential_id AND old.symbol=p.symbol AND old.position_side=p.position_side
+       AND old.id<>p.id AND (old.position_cycle_key IS NULL OR old.position_cycle_key<>p.position_cycle_key)
+       AND (old.status IS NULL OR old.status NOT IN ('FINISHED','CANCELED','EXPIRED','REJECTED','NOT_SENT','PAPER_ACCEPTED'))
+ AND NOT (COALESCE(old.status,'')='ABSENT_CONFIRMED' AND old.close_position=1 AND old.exchange_order_id IS NULL
+       AND old.executed_quantity IS NOT NULL AND old.executed_quantity=0 AND old.position_cycle_key IS NOT NULL
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket d WHERE d.credential_id=old.credential_id AND d.symbol=old.symbol
+         AND d.client_order_id=old.client_order_id AND d.operation_type='PROTECT_CREATE'
+         AND d.idempotency_key LIKE CONCAT('PROT!_CREATE:',old.id,':%') ESCAPE '!'
+         AND d.dispatch_status='SUPERSEDED' AND d.exchange_order_id IS NULL)=1
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket d WHERE d.credential_id=old.credential_id AND d.symbol=old.symbol
+         AND d.client_order_id=old.client_order_id AND d.operation_type='PROTECT_CREATE')=1))
+]]></select>
+    <!-- No native order ever reached the venue; preserve exact close reservation and REST position checks. -->
+    <select id="countSealedNeverSentWholeLegHardStop" resultType="int" timeout="3"><![CDATA[
+ SELECT COUNT(*) FROM quant_protection_order p
+ JOIN quant_credential c ON c.id=p.credential_id AND c.run_mode='TESTNET'
+ JOIN quant_strategy s ON s.id=p.strategy_id AND s.plugin_code='dual_hedge_slope'
+ JOIN quant_strategy_instance i ON i.id=p.strategy_instance_id AND i.strategy_id=p.strategy_id AND i.credential_id=p.credential_id
+ JOIN quant_strategy_position_state ps ON ps.instance_id=i.id AND ps.position_id=p.position_id
+   AND ps.position_cycle_key=p.position_cycle_key AND ps.leg_key=p.position_side AND ps.direction=p.position_side
+ JOIN quant_position q ON q.id=p.position_id AND q.credential_id=p.credential_id AND q.symbol=p.symbol AND q.position_side=p.position_side
+ JOIN quant_protection_target t ON t.credential_id=p.credential_id AND t.position_id=p.position_id
+   AND t.position_cycle_key=p.position_cycle_key AND t.position_side=p.position_side AND t.protection_type='HARD_STOP'
+ WHERE p.credential_id=#{credentialId} AND p.position_id=#{positionId} AND p.position_cycle_key=#{cycleKey}
+   AND p.symbol=#{symbol} AND p.position_side=#{side} AND p.close_position=1
+   AND p.protection_type='HARD_STOP' AND p.order_type='STOP_MARKET' AND p.working_type='MARK_PRICE'
+   AND p.status='NOT_SENT' AND p.exchange_order_id IS NULL AND p.executed_quantity=0
+   AND p.trigger_time_epoch_ms IS NULL AND p.client_order_id IS NOT NULL AND p.client_order_id<>''
+   AND p.quantity>0 AND p.quantity=ps.position_qty AND ps.position_qty=ABS(q.quantity)
+   AND ps.status='EXIT_PENDING' AND ps.pending_action='CLOSE' AND ps.protection_recovery_required='1'
+   AND ps.other_recovery_required='0' AND ps.other_unsafe_recovery='0' AND ps.unsafe_recovery='0' AND ps.protection_unsafe_recovery='0'
+   AND JSON_TYPE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._executionSnapshot.nativeWholeLegHardStopVersion'))='INTEGER'
+   AND JSON_UNQUOTE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._executionSnapshot.nativeWholeLegHardStopVersion'))='1'
+   AND EXISTS (SELECT 1 FROM quant_strategy_hedge_round r
+       WHERE r.credential_id=p.credential_id AND r.instance_id=p.strategy_instance_id AND r.symbol=p.symbol
+         AND r.strategy_id=p.strategy_id
+         AND (CAST(r.strategy_params_snapshot AS JSON)=CAST(ps.strategy_params_snapshot AS JSON)
+           OR ps.first_take_profit_target_qty=0
+              AND JSON_UNQUOTE(JSON_EXTRACT(ps.strategy_params_snapshot,'$._wholePositionLadderCycle'))=ps.position_cycle_key
+              AND JSON_REMOVE(ps.strategy_params_snapshot,'$._wholePositionLadderCycle')=CAST(r.strategy_params_snapshot AS JSON))
+         AND ((p.position_side='LONG' AND r.long_position_id=p.position_id AND r.long_leg_status='CLOSING')
+           OR (p.position_side='SHORT' AND r.short_position_id=p.position_id AND r.short_leg_status='CLOSING')))
+   AND t.target_version=1 AND t.step_index=0 AND t.confirmed_step=0 AND t.quantity=p.quantity
+   AND t.trigger_price=p.stop_price AND t.order_type=p.order_type
+   AND t.current_order_id IS NULL AND t.pending_order_id IS NULL AND t.previous_order_id IS NULL
+   AND t.owner_token IS NULL AND t.lease_until IS NULL
+   AND NOT EXISTS (SELECT 1 FROM quant_protection_target x WHERE x.credential_id=p.credential_id
+        AND x.position_cycle_key=p.position_cycle_key AND x.target_key<>t.target_key)
+   AND NOT EXISTS (SELECT 1 FROM quant_protection_order x WHERE x.credential_id=p.credential_id
+        AND x.position_cycle_key=p.position_cycle_key AND x.id<>p.id)
+   AND NOT EXISTS (SELECT 1 FROM quant_protection_order x WHERE x.credential_id=p.credential_id
+        AND x.symbol=p.symbol AND x.position_side=p.position_side AND x.close_position=1 AND x.id<>p.id
+        AND (x.status IS NULL OR x.status NOT IN ('FINISHED','CANCELED','EXPIRED','REJECTED','NOT_SENT'))
+       AND (x.position_cycle_key IS NULL OR x.position_cycle_key<>p.position_cycle_key)
+ AND NOT (COALESCE(x.status,'')='ABSENT_CONFIRMED' AND x.close_position=1 AND x.exchange_order_id IS NULL
+       AND x.executed_quantity IS NOT NULL AND x.executed_quantity=0 AND x.position_cycle_key IS NOT NULL
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket d WHERE d.credential_id=x.credential_id AND d.symbol=x.symbol
+         AND d.client_order_id=x.client_order_id AND d.operation_type='PROTECT_CREATE'
+         AND d.idempotency_key LIKE CONCAT('PROT!_CREATE:',x.id,':%') ESCAPE '!'
+         AND d.dispatch_status='SUPERSEDED' AND d.exchange_order_id IS NULL)=1
+       AND (SELECT COUNT(*) FROM quant_order_dispatch_ticket d WHERE d.credential_id=x.credential_id AND d.symbol=x.symbol
+         AND d.client_order_id=x.client_order_id AND d.operation_type='PROTECT_CREATE')=1))
+   AND EXISTS (SELECT 1 FROM quant_order_dispatch_ticket d WHERE d.credential_id=p.credential_id AND d.client_order_id=p.client_order_id)
+   AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket d WHERE d.credential_id=p.credential_id AND d.client_order_id=p.client_order_id
+       AND (d.symbol IS NULL OR d.symbol<>p.symbol OR d.operation_type IS NULL OR d.operation_type<>'PROTECT_CREATE'
+           OR d.dispatch_status IS NULL OR d.dispatch_status<>'FAILED_NOT_SENT' OR d.exchange_order_id IS NOT NULL
+           OR d.idempotency_key IS NULL OR LEFT(d.idempotency_key,LENGTH(CONCAT('PROT_CREATE:',p.id,':')))<>CONCAT('PROT_CREATE:',p.id,':')
+           OR LENGTH(d.idempotency_key)<=LENGTH(CONCAT('PROT_CREATE:',p.id,':'))))
+   AND NOT EXISTS (SELECT 1 FROM quant_order_dispatch_ticket d WHERE d.credential_id=p.credential_id AND d.symbol=p.symbol
+       AND d.dispatch_status IN ('RESERVED','PENDING','DISPATCHING','UNKNOWN'))
+   AND NOT EXISTS (SELECT 1 FROM quant_order q2 WHERE q2.credential_id=p.credential_id AND q2.symbol=p.symbol
+       AND (q2.client_order_id=p.client_order_id OR LEFT(q2.idempotency_key,LENGTH(CONCAT('PROTECTION_CHILD:',p.id,':')))=CONCAT('PROTECTION_CHILD:',p.id,':')))
+ ]]></select>
+    <select id="verifiedPriorNativeReduction" resultType="java.math.BigDecimal" timeout="3"><![CDATA[
+SELECT COALESCE(SUM(v.qty),0) FROM (
+  SELECT q.exchange_order_id, q.executed_quantity AS qty
+  FROM quant_protection_order p
+  JOIN quant_order q ON q.credential_id=p.credential_id AND q.symbol=p.symbol
+    AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+  JOIN quant_strategy_order_intent i ON i.credential_id=q.credential_id AND i.symbol=q.symbol
+    AND i.exchange_order_id=q.exchange_order_id AND i.client_order_id=q.client_order_id
+    AND i.strategy_id=p.strategy_id AND i.strategy_instance_id=p.strategy_instance_id
+    AND i.fill_role='CLOSE' AND i.position_cycle_key=p.position_cycle_key AND i.position_side=p.position_side
+    AND i.exchange_side=q.side
+  JOIN quant_strategy_fill_allocation a ON a.credential_id=q.credential_id AND a.symbol=q.symbol
+    AND a.exchange_order_id=q.exchange_order_id AND a.strategy_id=p.strategy_id
+    AND a.strategy_instance_id=p.strategy_instance_id AND a.position_cycle_key=p.position_cycle_key
+    AND a.position_side=p.position_side AND a.fill_role='CLOSE' AND a.side=q.side
+  JOIN quant_strategy_fill_journal j ON j.credential_id=a.credential_id AND j.symbol=a.symbol
+    AND j.exchange_trade_id=a.exchange_trade_id AND j.exchange_order_id=a.exchange_order_id
+    AND j.attribution_status='ATTRIBUTED' AND j.quantity=a.allocated_qty AND j.price=a.allocated_price
+    AND j.position_side=a.position_side AND j.side COLLATE utf8mb4_0900_ai_ci=a.side
+  WHERE p.id<>#{parent.id} AND p.credential_id=#{parent.credentialId} AND p.symbol=#{parent.symbol}
+    AND p.position_id=#{parent.positionId} AND p.position_cycle_key=#{parent.positionCycleKey}
+    AND p.strategy_id=#{parent.strategyId} AND p.strategy_instance_id=#{parent.strategyInstanceId}
+    AND p.position_side=#{parent.positionSide} AND p.status='FINISHED' AND p.exchange_order_id>0
+    AND q.strategy_id=p.strategy_id AND q.strategy_instance_id=p.strategy_instance_id
+    AND q.position_side=p.position_side AND q.side=CASE WHEN p.position_side='LONG' THEN 'SELL' ELSE 'BUY' END
+    AND q.order_type='MARKET' AND q.executed_quantity=p.executed_quantity AND q.executed_quantity>0
+    AND q.original_quantity>=q.executed_quantity AND q.average_price>0
+    AND (q.status='FILLED' AND q.original_quantity=q.executed_quantity OR q.status IN ('CANCELED','EXPIRED'))
+    AND q.exchange_created_at>#{createdAt} AND q.exchange_created_at<#{cutoff}
+    AND j.trade_time>#{createdAt} AND j.trade_time<#{cutoff} AND a.allocated_qty>0
+    AND (COALESCE(p.close_position,0)=0 AND COALESCE(q.close_position,0)=0
+        OR p.close_position=1 AND p.protection_type IN ('HARD_STOP','DUAL_HEDGE_STEP_SL') AND p.order_type='STOP_MARKET')
+    AND NOT EXISTS (SELECT 1 FROM quant_order other WHERE other.credential_id=p.credential_id AND other.symbol=p.symbol
+        AND other.exchange_order_id<>q.exchange_order_id AND other.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',other.exchange_order_id))
+  GROUP BY q.exchange_order_id,q.executed_quantity
+  HAVING SUM(a.allocated_qty)=q.executed_quantity
+) v
+]]></select>
+    <select id="verifiedSettledFirstProfit" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM (
+  SELECT q.exchange_order_id,q.executed_quantity
+  FROM quant_protection_order p
+  JOIN quant_order q ON q.credential_id=p.credential_id AND q.symbol=p.symbol
+    AND q.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',q.exchange_order_id)
+    AND q.client_order_id=p.client_order_id
+  JOIN quant_strategy_order_intent i ON i.credential_id=q.credential_id AND i.symbol=q.symbol
+    AND i.exchange_order_id=q.exchange_order_id AND i.client_order_id=q.client_order_id
+    AND i.strategy_id=p.strategy_id AND i.strategy_instance_id=p.strategy_instance_id
+    AND i.fill_role='CLOSE' AND i.position_cycle_key=p.position_cycle_key AND i.position_side=p.position_side AND i.exchange_side=q.side
+  JOIN quant_strategy_fill_allocation a ON a.credential_id=q.credential_id AND a.symbol=q.symbol
+    AND a.exchange_order_id=q.exchange_order_id AND a.strategy_id=p.strategy_id AND a.strategy_instance_id=p.strategy_instance_id
+    AND a.position_cycle_key=p.position_cycle_key AND a.position_side=p.position_side AND a.fill_role='CLOSE' AND a.side=q.side
+  JOIN quant_strategy_fill_journal j ON j.credential_id=a.credential_id AND j.symbol=a.symbol
+    AND j.exchange_trade_id=a.exchange_trade_id AND j.exchange_order_id=a.exchange_order_id
+    AND j.attribution_status='ATTRIBUTED' AND j.quantity=a.allocated_qty AND j.price=a.allocated_price
+    AND j.position_side=a.position_side AND j.side COLLATE utf8mb4_0900_ai_ci=a.side
+  WHERE p.id=#{p.id} AND p.credential_id=#{p.credentialId} AND p.symbol=#{p.symbol}
+    AND p.position_id=#{p.positionId} AND p.position_cycle_key=#{p.positionCycleKey}
+    AND p.strategy_id=#{p.strategyId} AND p.strategy_instance_id=#{p.strategyInstanceId}
+    AND p.position_side=#{p.positionSide} AND p.client_order_id=#{p.clientOrderId}
+    AND p.exchange_order_id=#{p.exchangeOrderId} AND p.exchange_order_id>0
+    AND p.protection_type='FIRST_TP' AND p.order_type='TAKE_PROFIT_MARKET' AND p.working_type='MARK_PRICE'
+    AND p.status='FINISHED' AND COALESCE(p.close_position,0)=0 AND p.quantity>0
+    AND p.quantity=#{p.quantity} AND p.executed_quantity=p.quantity AND p.actual_fill_price>0
+    AND p.created_at_epoch_ms>0 AND p.trigger_time_epoch_ms>=p.created_at_epoch_ms
+    AND p.child_created_at_epoch_ms>=p.trigger_time_epoch_ms
+    AND q.strategy_id=p.strategy_id AND q.strategy_instance_id=p.strategy_instance_id
+    AND q.position_side=p.position_side AND q.side=CASE WHEN p.position_side='LONG' THEN 'SELL' ELSE 'BUY' END
+    AND q.order_type='MARKET' AND q.status='FILLED' AND q.executed_quantity=p.executed_quantity
+    AND q.original_quantity=q.executed_quantity AND q.average_price=p.actual_fill_price
+    AND q.reduce_only=1 AND COALESCE(q.close_position,0)=0
+    AND TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',q.exchange_created_at) DIV 1000=p.child_created_at_epoch_ms
+    AND j.trade_time>=q.exchange_created_at AND a.allocated_qty>0
+    AND NOT EXISTS (SELECT 1 FROM quant_order other WHERE other.credential_id=p.credential_id AND other.symbol=p.symbol
+        AND other.exchange_order_id<>q.exchange_order_id AND other.idempotency_key=CONCAT('PROTECTION_CHILD:',p.id,':',other.exchange_order_id))
+  GROUP BY q.exchange_order_id,q.executed_quantity
+  HAVING SUM(a.allocated_qty)=q.executed_quantity AND COUNT(*)=(SELECT COUNT(*) FROM quant_strategy_fill_journal all_j
+    WHERE all_j.credential_id=#{p.credentialId} AND all_j.symbol=#{p.symbol} AND all_j.exchange_order_id=q.exchange_order_id)
+) verified
 ]]></select>
 </mapper>

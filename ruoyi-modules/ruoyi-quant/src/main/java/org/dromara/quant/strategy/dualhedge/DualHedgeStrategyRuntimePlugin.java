@@ -265,6 +265,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         synchronized (handle) {
             handle.instance = instance;
             handle.strategy = strategy;
+            // The signal subscription captures its parameters. Do not reuse a management-only
+            // subscription built with fallback parameters after configuration is repaired.
+            if (handle.sessionStarted && !handle.params.equals(params)) {
+                stopSignalSession(handle);
+                handle.latestEvaluatedSnapshot = null;
+            }
             handle.params = new LinkedHashMap<>(params == null ? Map.of() : params);
             if (!admission.allowNewEntries()) {
                 handle.managementOnlyAdmission = true;
@@ -371,7 +377,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     public void onPositionLinked(DualHedgeRuntimeRecoveryCoordinator.PositionLinked event) {
         if (event == null || event.instanceId() == null || event.positionId() == null) return;
         RuntimeHandle handle = runtimes.get(event.instanceId());
-        if (handle == null || handle.context.isClosed() || handle.positionMonitorStarted || handle.instance == null
+        if (handle == null || handle.context.isClosed() || handle.instance == null
             || !java.util.Objects.equals(handle.instance.credentialId(), event.credentialId())
             || handle.symbol != null && !handle.symbol.equalsIgnoreCase(event.symbol())
             || !handle.positionMonitorWakeQueued.compareAndSet(false, true)) return;
@@ -380,6 +386,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             try {
                 synchronized (handle) {
                     if (runtimes.get(event.instanceId()) != handle || handle.context.isClosed() || handle.strategy == null) return;
+                    if (handle.positionMonitorStarted) {
+                        handle.preparedPositionMonitor.activate().getAsBoolean();
+                        return;
+                    }
                     ensurePositionMonitor(handle);
                     if (handle.positionMonitorStarted) {
                         log.info("双向本地MARK保护即时启动 instanceId={} roundId={} legKey={} positionId={}",
@@ -418,9 +428,17 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         }
         handle.runMode = credential.runMode().toUpperCase(java.util.Locale.ROOT);
         handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
-        handle.positionMonitorStarted = positionMonitorSession.start(
+        var prepared = handle.preparedPositionMonitor;
+        if (prepared != null && prepared.matches(handle.strategy.id(), handle.instance.credentialId(), handle.runMode, handle.symbol)
+            && prepared.activate().getAsBoolean()) {
+            handle.positionMonitorStarted = true;
+            log.info("双向本地MARK预热保护即时激活 instanceId={} symbol={}", handle.instance.id(), handle.symbol);
+            return;
+        }
+        handle.preparedPositionMonitor = positionMonitorSession.start(
             handle.context, handle.strategy.id(), handle.instance.credentialId(),
             handle.runMode, handle.symbol);
+        handle.positionMonitorStarted = handle.preparedPositionMonitor != null;
     }
 
     private boolean ensureSignalSession(RuntimeHandle handle) {
@@ -498,9 +516,34 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             executionService.requireReadyForRuntime(credential.credentialId(), handle.symbol, handle.leverage, handle.marginMode);
         executionService.requireCurrentPreparationForRuntime(credential.credentialId(), handle.symbol, prepared);
 
+        requestProtectionPrewarm(handle);
         dispatchPendingOpenRounds(handle, prepared);
         processLatestEvaluatedSnapshot(handle, prepared);
         return true;
+    }
+
+    /** Only prepare a public feed. Entry submission and native protection never wait for it. */
+    private void requestProtectionPrewarm(RuntimeHandle handle) {
+        if (!"TESTNET".equals(handle.runMode) || handle.positionMonitorStarted || handle.preparedPositionMonitor != null
+            || !handle.positionMonitorPrewarmQueued.compareAndSet(false, true)) return;
+        Thread.startVirtualThread(() -> {
+            try {
+                synchronized (handle) {
+                    if (runtimes.get(handle.instance.id()) != handle || handle.context.isClosed()
+                        || !handle.allowNewEntries || !handle.context.canOpenEntries() || !"TESTNET".equals(handle.runMode)
+                        || handle.positionMonitorStarted || handle.preparedPositionMonitor != null) return;
+                    handle.preparedPositionMonitor = positionMonitorSession.prepare(handle.context, handle.strategy.id(),
+                        handle.instance.credentialId(), handle.runMode, handle.symbol);
+                    if (handle.preparedPositionMonitor != null) {
+                        log.info("双向本地MARK保护已预热 instanceId={} symbol={}", handle.instance.id(), handle.symbol);
+                    }
+                }
+            } catch (RuntimeException unavailable) {
+                log.warn("双向本地MARK保护预热暂不可用，保留原成交后启动路径 instanceId={}", handle.instance.id(), unavailable);
+            } finally {
+                handle.positionMonitorPrewarmQueued.set(false);
+            }
+        });
     }
 
     private void dispatchPendingOpenRounds(RuntimeHandle handle, RuntimeTradingPreparationSnapshot prepared) {
@@ -526,10 +569,14 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (!handle.allowNewEntries || !handle.dispatchInFlight.compareAndSet(false, true)) {
             return;
         }
+        long submittedAt = System.nanoTime();
         try {
             entryExecutor.execute(() -> {
                 try {
                     if (handle.allowNewEntries && !handle.context.isClosed()) {
+                        long queueMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - submittedAt);
+                        if (queueMs >= 10) log.info("双向开仓派发任务等待 instanceId={} roundId={} executorQueueMs={}",
+                            handle.instance.id(), round.getId(), queueMs);
                         consumeRound(handle, round, prepared);
                     }
                 } finally {
@@ -657,6 +704,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             }
         }
 
+        long decisionStarted = System.nanoTime();
         QuantStrategyHedgeRound round;
         RuntimeTradingPreparationSnapshot currentPreparation;
         try {
@@ -687,9 +735,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             }
             handle.lastProcessedKline = klineOpenTime;
             handle.latestEvaluatedSnapshot = null;
-            log.info("双向策略新入场信号已记录，等待双腿派发 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={}",
+            log.info("双向策略新入场信号已记录，等待双腿派发 instanceId={} symbol={} price={} slopePercent={} degrees={} roundId={} decisionRecordMs={} receiveToRecordMs={} signalEventAt={} signalReceivedAt={} decisionRecordedAt={}",
                 handle.instance.id(), snapshot.symbol(), evaluated.evaluation().currentPrice(),
-                evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId());
+                evaluated.evaluation().slopePercent(), evaluated.evaluation().angleDegrees(), round.getId(),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - decisionStarted),
+                java.time.Duration.between(snapshot.markReceivedAt(), Instant.now()).toMillis(),
+                snapshot.markEventTime(), snapshot.markReceivedAt(), Instant.now());
         } catch (QuantStrategyHedgeRoundService.RecheckExpired ex) {
             handle.latestEvaluatedSnapshot = null;
             return; // wait for a newer live event, never consume the old one again
@@ -967,6 +1018,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
         private volatile boolean positionMonitorStarted;
+        private volatile DualHedgePositionMonitorSession.PreparedMonitor preparedPositionMonitor;
+        private final java.util.concurrent.atomic.AtomicBoolean positionMonitorPrewarmQueued = new java.util.concurrent.atomic.AtomicBoolean();
         private final java.util.concurrent.atomic.AtomicBoolean positionMonitorWakeQueued = new java.util.concurrent.atomic.AtomicBoolean();
         private volatile long nextPreparationRequestAtNanos;
         private volatile RenewableComputeLease computeLease;

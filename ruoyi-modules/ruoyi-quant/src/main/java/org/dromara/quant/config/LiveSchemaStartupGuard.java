@@ -45,6 +45,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_execution_record|close_trigger_leverage|int|YES|<NULL>",
         "quant_execution_record|close_trigger_return_rate|decimal(38,16)|YES|<NULL>",
         "quant_execution_record|close_trigger_source|varchar(32)|YES|<NULL>",
+        "quant_protection_order|close_position|tinyint(1)|YES|<NULL>",
+        "quant_strategy_position_state|protection_recovery_revision|bigint|NO|0",
         "quant_risk_config|credential_id|bigint|NO|<NULL>",
         "quant_risk_config|max_open_positions|int|NO|1",
         "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",
@@ -230,6 +232,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (!missingPositionCycleKeyColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261103_01__trade_history_position_cycle_key.sql");
+            }
+            if (missingCoreDependencyColumns.contains("quant_strategy_position_state|protection_recovery_revision|bigint|NO|0")) {
+                requiredMigrations.add("script/sql/quant/V20261225_01__protection_recovery_revision.sql");
             }
             String migrationHint = requiredMigrations.isEmpty()
                 ? "apply the migrations corresponding to the missing schema contracts"

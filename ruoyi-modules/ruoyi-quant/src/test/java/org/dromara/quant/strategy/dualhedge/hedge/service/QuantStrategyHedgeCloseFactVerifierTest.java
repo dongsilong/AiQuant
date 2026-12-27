@@ -273,6 +273,33 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void independentFirstProfitMaySettleInProtectionOnlyRecoveryButRequiresTriggerProof(boolean valid) {
+        stubBase("RECOVERED",new BigDecimal("2"));
+        var state=positions.findByInstanceForUpdate(30L,"LONG");
+        state.setInstanceId(30L);state.setLegKey("LONG");state.setDirection("LONG");
+        state.setPendingAction("FIRST_TAKE_PROFIT");state.setInitialPositionQty(BigDecimal.TEN);
+        state.setEntryPrice(BigDecimal.TEN);state.setFrozenLeverage(10);
+        state.setFirstTakeProfitTargetQty(new BigDecimal("5"));state.setRecoveryRequired(true);state.setProtectionRecoveryRequired(true);
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        var record=executions.findForUpdate(10L,"close-key");
+        String key=DualHedgeIndependentFirstProfitIntent.key(),client=DualHedgeIndependentFirstProfitIntent.client(key);
+        record.setId(600L); record.setIdempotencyKey(key);record.setClientOrderId(client);
+        state.setPendingIdempotencyKey(key);state.setPendingClientOrderId(client);
+        var trigger=org.dromara.quant.runtime.telemetry.CloseTriggerFacts.from(state,new BigDecimal("10.1"),java.time.Instant.now(),"PRECHECK_MARK");
+        record.setCloseTriggerMarkPrice(trigger.markPrice());record.setCloseTriggerAtEpochMs(trigger.markAtEpochMs());
+        record.setCloseTriggerLeverage(trigger.leverage());record.setCloseTriggerSource(trigger.source());
+        record.setCloseTriggerReturnRate(valid?trigger.returnRate():BigDecimal.ZERO);
+        when(executions.findForUpdate(10L,key)).thenReturn(record);
+        var order=orders.findByExchangeOrderForUpdate(10L,"BTCUSDT",500L);
+        order.setClientOrderId(client);
+        when(intents.find(10L,"BTCUSDT",500L)).thenReturn(Map.of("strategy_id",20L,"strategy_instance_id",30L,
+            "position_side","LONG","fill_role","CLOSE","position_cycle_key","cycle-a","exchange_side","SELL","client_order_id",client));
+        if (valid) assertEquals(new BigDecimal("8"),verifier.verify(1L,"LONG").remainingQuantity());
+        else assertThrows(IllegalStateException.class,()->verifier.verify(1L,"LONG"));
+    }
+
     @Test
     void settlesVerifiedStopCloseEvenWhileProtectionRecoveryIsPending() {
         stubBase("RECOVERED", new BigDecimal("2"), true);

@@ -357,7 +357,11 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
      * @param workingType   条件单触发价格类型：MARK_PRICE 或 CONTRACT_PRICE
      */
     record ProtectionOrderRequest(Credential credential, String symbol, String side, String positionSide, String orderType, BigDecimal quantity, BigDecimal stopPrice,
-                                  String clientOrderId, boolean live, String workingType) {
+                                  String clientOrderId, boolean live, String workingType, boolean closePosition) {
+        public ProtectionOrderRequest(Credential credential, String symbol, String side, String positionSide, String orderType, BigDecimal quantity, BigDecimal stopPrice,
+                                      String clientOrderId, boolean live, String workingType) {
+            this(credential, symbol, side, positionSide, orderType, quantity, stopPrice, clientOrderId, live, workingType, false);
+        }
         public ProtectionOrderRequest(Credential credential, String symbol, String side, String positionSide, String orderType, BigDecimal quantity, BigDecimal stopPrice,
                                        String clientOrderId, boolean live) {
             this(credential, symbol, side, positionSide, orderType, quantity, stopPrice, clientOrderId, live, "CONTRACT_PRICE");

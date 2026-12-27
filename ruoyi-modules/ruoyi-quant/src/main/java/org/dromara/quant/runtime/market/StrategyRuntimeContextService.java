@@ -10,6 +10,7 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
+import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;
 import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
@@ -74,12 +75,25 @@ public class StrategyRuntimeContextService {
     }
 
     public StrategyContext buildContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event, BigDecimal mark) {
+        return buildContext(runtime, price, event, mark, null);
+    }
+
+    public StrategyContext buildPositionContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event,
+                                                Map<String, Object> frozen) {
+        return buildContext(runtime, price, event, freshMarkPrice(runtime), frozen);
+    }
+
+    private StrategyContext buildContext(ActiveRuntime runtime, BigDecimal price, ExchangeGateway.MarketEvent event,
+                                         BigDecimal mark, Map<String, Object> params) {
         QuantPosition position = runtime.position;
         int leverage = runtime.state != null && runtime.state.getFrozenLeverage() != null ? runtime.state.getFrozenLeverage() : runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         int highestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-        if (position != null && runtime.state != null && runtime.state.getMaximumReturnRate() != null && usesMarkPricePeak(runtime)) {
-            highestStep = Math.max(highestStep, protectionPolicy(runtime.plugin).stepFromMarkPeak(runtime.state.getMaximumReturnRate(), frozenParams(runtime)));
+        if (position != null && runtime.state != null && runtime.state.getMaximumReturnRate() != null) {
+            var frozen = params == null ? frozenParams(runtime) : params;
+            if (usesMarkPricePeak(runtime, frozen)) {
+                highestStep = Math.max(highestStep, protectionPolicy(runtime.plugin).stepFromMarkPeak(runtime.state.getMaximumReturnRate(), frozen));
+            }
         }
         return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
  runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
@@ -91,7 +105,12 @@ runtime.market.previousKlineOpenPrice(referenceKlineLookbackBars(runtime.plugin,
     }
 
     public boolean usesMarkPricePeak(ActiveRuntime runtime) {
-        return runtime.market.crossover() != null || org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy.resolve(runtime.plugin).usesMarkPricePeak(frozenParams(runtime));
+        return usesMarkPricePeak(runtime, null);
+    }
+
+    public boolean usesMarkPricePeak(ActiveRuntime runtime, Map<String, Object> frozen) {
+        return runtime.market.crossover() != null || StrategyPositionPerformancePolicy.resolve(runtime.plugin)
+            .usesMarkPricePeak(frozen == null ? frozenParams(runtime) : frozen);
     }
 
     public boolean isPositionPriceAfterEntry(ActiveRuntime runtime, Instant observedAt) {

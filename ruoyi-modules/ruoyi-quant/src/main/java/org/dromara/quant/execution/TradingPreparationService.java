@@ -246,6 +246,33 @@ public class TradingPreparationService {
         }
     }
 
+    /**
+     * TESTNET 后台准备等待账户级持仓校准，再读取可信事实；行情和派发线程仍只读快照。
+     * 连接失效、校准失败或代次变化时 requirePositions 仍拒绝，绝不把未知持仓视为空仓。
+     */
+    private java.util.List<ExchangeGateway.PositionSnapshot> requirePositionsAfterRefresh(State state) {
+        try {
+            return positions.requirePositions(state.id);
+        } catch (OpenCapacityService.CapacityBlockedException unavailable) {
+            if (!"TESTNET".equalsIgnoreCase(state.credential.runMode())) {
+                throw unavailable;
+            }
+            CompletableFuture<Void> positionRefresh = positions.refresh(state.id);
+            if (positionRefresh != null) {
+                try {
+                    // 最多等待原重试周期，不取消其他消费者共享的校准任务。
+                    positionRefresh.get(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw unavailable;
+                } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException failed) {
+                    throw unavailable;
+                }
+            }
+            return positions.requirePositions(state.id);
+        }
+    }
+
     private CompletableFuture<Void> refresh(String key, State state) {
         synchronized (state) {
             if (state.loading != null) {
@@ -279,7 +306,15 @@ public class TradingPreparationService {
                         requireBalanceAfterRefresh(state.id);
                         stage = "POSITION_SNAPSHOT";
                         updateLoadingStage(state, stage);
-                        var active = positions.requirePositions(state.id);
+                        var active = requirePositionsAfterRefresh(state);
+                        // 等待期间若策略/凭证准备代次已经变化，不继续发起规则或配置请求。
+                        if ("TESTNET".equalsIgnoreCase(state.credential.runMode())) {
+                            synchronized (state) {
+                                if (states.get(key) != state || revision != state.revision) {
+                                    return;
+                                }
+                            }
+                        }
                         stage = "POSITION_MODE";
                         updateLoadingStage(state, stage);
                         var mode = queryPositionMode(state.id, state.credential);

@@ -67,6 +67,7 @@ public final class ActiveRuntime {
     private volatile boolean protectionOnly;
     /** 开仓专用初始化失败时保留持仓管理，待下次监督成功准备后解除开仓阻断。 */
     private volatile boolean entrySetupBlocked;
+    private volatile boolean awaitingReferenceBar;
     /**
      * 当前策略运行实例定义。
      */
@@ -167,6 +168,11 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
      * 更新对应业务状态。
      */
     public void updateKline(ExchangeGateway.Kline kline, Instant eventTime) {
+        if (awaitingReferenceBar && kline != null && market.currentKline != null
+            && market.currentKline.closeTime().plusMillis(1).equals(kline.openTime())
+            && market.currentKline.open() != null && market.currentKline.open().signum() > 0) {
+            awaitingReferenceBar = false;
+        }
         market.updateKline(kline);
         if (kline != null && kline.openTime().equals(market.currentKlineOpen())) {
             if (market.lastKlineEventAt == null || eventTime != null && !eventTime.isBefore(market.lastKlineEventAt)) {
@@ -242,6 +248,15 @@ StrategyPlugin plugin, Map<String, Object> params, MarketRuntime initial) {
     public void enterProtectionOnlyMode() {
         runtimeEnabled = false;
         protectionOnly = true;
+    }
+
+    public void awaitReferenceBar() {
+        awaitingReferenceBar = true;
+        blockEntrySetup();
+    }
+
+    public boolean isAwaitingReferenceBar() {
+        return awaitingReferenceBar;
     }
 
     public boolean isEntrySetupBlocked() {

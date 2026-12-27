@@ -178,18 +178,18 @@ class MySqlAtomicConcurrencyTest {
         var source = source();
         var jdbc = new JdbcTemplate(source);
         for (var name : List.of("quant_open_capacity", "quant_execution_record", "quant_strategy_position_state", "quant_strategy_instance", "quant_strategy_symbol",
-            "quant_symbol", "quant_position", "quant_risk_config", "quant_strategy", "quant_credential")) {
+            "quant_symbol", "quant_position", "quant_risk_config", "quant_strategy", "quant_credential", "quant_protection_order", "quant_order_dispatch_ticket", "quant_strategy_hedge_round")) {
             jdbc.execute("DROP TABLE IF EXISTS " + name);
         }
         jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64)) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16), id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at DATETIME," +
-            " pending_action VARCHAR(32)) ENGINE=InnoDB");
+            " pending_action VARCHAR(32), leg_key VARCHAR(8) DEFAULT 'SINGLE', position_id BIGINT, position_cycle_key VARCHAR(36), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32)) " +
             "ENGINE=InnoDB");
         jdbc.execute("""
@@ -198,6 +198,9 @@ class MySqlAtomicConcurrencyTest {
             status VARCHAR(16), created_at DATETIME, updated_at DATETIME,
             PRIMARY KEY (credential_id,idempotency_key)) ENGINE=InnoDB
             """);
+        jdbc.execute("CREATE TABLE quant_protection_order (id BIGINT, credential_id BIGINT, symbol VARCHAR(32), close_position TINYINT, status VARCHAR(20), exchange_order_id BIGINT, executed_quantity DECIMAL(20,8), position_cycle_key VARCHAR(36), client_order_id VARCHAR(128), position_id BIGINT, position_side VARCHAR(8), protection_type VARCHAR(32), order_type VARCHAR(32), working_type VARCHAR(16), quantity DECIMAL(20,8)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_order_dispatch_ticket (credential_id BIGINT, symbol VARCHAR(32), client_order_id VARCHAR(80), operation_type VARCHAR(16), idempotency_key VARCHAR(160), dispatch_status VARCHAR(32), exchange_order_id BIGINT) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_strategy_hedge_round (credential_id BIGINT,strategy_id BIGINT,instance_id BIGINT,symbol VARCHAR(32),long_idempotency_key VARCHAR(160),short_idempotency_key VARCHAR(160),long_leg_status VARCHAR(32),short_leg_status VARCHAR(32),long_position_id BIGINT,short_position_id BIGINT) ENGINE=InnoDB");
         jdbc.update("INSERT INTO quant_credential VALUES (1)");
         jdbc.update("INSERT INTO quant_risk_config VALUES (1,1)");
         jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,1)");
@@ -239,6 +242,9 @@ class MySqlAtomicConcurrencyTest {
         jdbc.execute("DROP TABLE IF EXISTS quant_order_dispatch_ticket");
         jdbc.execute("DROP TABLE IF EXISTS quant_live_account_settings_intent");
         jdbc.execute("DROP TABLE IF EXISTS quant_live_dispatch_guard");
+        jdbc.execute("DROP TABLE IF EXISTS quant_strategy_runtime_lease");
+        jdbc.execute("CREATE TABLE quant_strategy_runtime_lease (credential_id BIGINT,symbol VARCHAR(32),instance_id BIGINT,lease_type VARCHAR(16),scope_strategy_id BIGINT,lease_epoch BIGINT,lease_until DATETIME(6),owner_token VARCHAR(40)) ENGINE=InnoDB");
+        jdbc.update("INSERT INTO quant_strategy_runtime_lease VALUES(1,'BTCUSDT',10,'TRADE',0,4,DATE_ADD(NOW(),INTERVAL 1 HOUR),'owner')");
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
@@ -280,7 +286,7 @@ class MySqlAtomicConcurrencyTest {
             var two = pool.submit(() -> {
                 gate.await();
                 try {
-                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", 20L, 5L);
+                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", 10L, 4L);
                 } catch (IllegalStateException blocked) {
                     return null;
                 }
@@ -292,6 +298,7 @@ class MySqlAtomicConcurrencyTest {
             var winning = ticket1 == null ? ticket2 : ticket1;
             (ticket1 == null ? second : first).unknown(winning);
             assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_order_dispatch_ticket WHERE dispatch_status='UNKNOWN'", Long.class));
+            jdbc.update("UPDATE quant_strategy_runtime_lease SET lease_epoch=6 WHERE credential_id=1 AND symbol='BTCUSDT'");
             assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "restarted", "OPEN", "cid-restart", 10L, 6L));
             assertFalse(first.recoveredFromExchange(1L, "BTCUSDT", winning.key(), "wrong-client", 990L));
             String expectedClient = ticket1 == null ? "cid-node2" : "cid-node1";
@@ -367,7 +374,8 @@ class MySqlAtomicConcurrencyTest {
               client_order_id VARCHAR(120), side VARCHAR(8), order_type VARCHAR(24),
               status VARCHAR(32), position_side VARCHAR(8),
               price DECIMAL(30,12), original_quantity DECIMAL(30,12),
-              executed_quantity DECIMAL(30,12), reduce_only BOOLEAN,
+              executed_quantity DECIMAL(30,12), reduce_only BOOLEAN, reduce_only_source VARCHAR(32), close_position BOOLEAN,
+              average_price DECIMAL(30,12), leverage_snapshot INT, price_tick_size_snapshot DECIMAL(30,12), exchange_created_at DATETIME,
               updated_at DATETIME
             ) ENGINE=InnoDB
             """);

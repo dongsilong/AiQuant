@@ -59,12 +59,17 @@ public interface TradeCycleMapper {
                                         @Param("generation") long generation);
 
     long countCycles(@Param("ids") List<Long> ids, @Param("symbol") String symbol,
-                     @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+                     @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
+                     @Param("openingStrategy") String openingStrategy);
 
     List<Map<String, Object>> selectCycles(@Param("ids") List<Long> ids, @Param("symbol") String symbol,
                                            @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
                                            @Param("sortField") String sortField, @Param("sortOrder") String sortOrder,
-                                           @Param("offset") long offset, @Param("pageSize") int pageSize);
+                                           @Param("offset") long offset, @Param("pageSize") int pageSize,
+                                           @Param("openingStrategy") String openingStrategy);
+
+    List<Map<String, Object>> selectOpeningStrategyNames(@Param("cycleIds") List<Long> cycleIds,
+                                                           @Param("ids") List<Long> credentialIds);
 
     int countIncompleteScopes(@Param("ids") List<Long> ids, @Param("symbol") String symbol);
 

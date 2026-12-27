@@ -182,6 +182,7 @@ public class DualHedgeEntryRoundFactory {
             "quantityPerLeg", legQuantity,
             "computeEpoch", computeEpoch));
         DualHedgeFirstProfitPolicy.freeze(executionSnapshot, prepared.rule());
+        DualHedgeWholeLegHardStopPolicy.freeze(executionSnapshot, runMode, properties.getProtection().isTestnetWholeLegHardStopEnabled());
         snapshotParams.put("_executionSnapshot", executionSnapshot);
         try {
             round.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(snapshotParams));

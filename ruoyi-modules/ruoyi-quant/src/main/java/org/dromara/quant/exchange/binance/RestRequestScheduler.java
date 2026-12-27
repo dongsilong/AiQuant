@@ -46,6 +46,11 @@ final class RestRequestScheduler {
     }
 
     synchronized void acquire(String host, Kind kind, int requestWeight) {
+        acquire(host, kind, requestWeight, kind == Kind.TRADE);
+    }
+
+    // A protected write keeps the short write deadline even when using the protection priority lane.
+    synchronized void acquire(String host, Kind kind, int requestWeight, boolean tradeDeadline) {
         if (requestWeight < 1 || requestWeight > TOKEN_CAPACITY) {
             throw new IllegalArgumentException("Binance REST 请求权重超出调度器支持范围: " + requestWeight);
         }
@@ -67,7 +72,7 @@ final class RestRequestScheduler {
         if (queue.size() == 1) {
             notifyAll();
         }
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(kind == Kind.TRADE ? 2 : 8);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(tradeDeadline ? 2 : 8);
         try {
             for (;;) {
                 if (Thread.currentThread().isInterrupted()) {

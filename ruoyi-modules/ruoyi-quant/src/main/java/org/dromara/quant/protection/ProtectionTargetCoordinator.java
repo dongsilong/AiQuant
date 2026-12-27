@@ -39,6 +39,10 @@ public class ProtectionTargetCoordinator {
         return Long.valueOf(0L).equals(mapper.countNonPristineCycleTargets(credentialId, positionId, cycleKey, side));
     }
 
+    public boolean idleForIndependentFirstProfit(Long credentialId, Long positionId, String cycleKey, String side, Long retainedHardStopId) {
+        return Long.valueOf(0L).equals(mapper.countBusyFirstProfitFallbackTargets(credentialId, positionId, cycleKey, side, retainedHardStopId));
+    }
+
     private static State convert(Map<String, Object> row) {
         return new State(((Number) row.get("target_version")).longValue(), ((Number) row.get("step_index")).intValue(), ((Number) row.get("confirmed_step")).intValue(),
             number(row.get("current_order_id")), number(row.get("pending_order_id")), number(row.get("previous_order_id")), (BigDecimal) row.get("quantity"),

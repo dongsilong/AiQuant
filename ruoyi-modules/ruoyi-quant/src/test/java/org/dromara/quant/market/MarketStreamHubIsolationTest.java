@@ -70,6 +70,70 @@ class MarketStreamHubIsolationTest {
     }
 
     @Test
+    void lateProtectionSubscriberReceivesOriginalFreshMarkWithoutAnotherTickOrRestRecovery() throws Exception {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        var callback = new java.util.concurrent.atomic.AtomicReference<Consumer<ExchangeGateway.MarketEvent>>();
+        var recoveryStarted = new CountDownLatch(1);
+        var releaseHistory = new CountDownLatch(1);
+        var received = new java.util.concurrent.CompletableFuture<ExchangeGateway.MarketEvent>();
+        when(gateway.subscribeMarket(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any())).thenAnswer(call -> {
+            callback.set(call.getArgument(3));
+            return mock(ExchangeGateway.MarketStreamSession.class);
+        });
+        when(gateway.queryKlines(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), anyInt())).thenAnswer(call -> {
+            recoveryStarted.countDown(); releaseHistory.await(5, TimeUnit.SECONDS); return java.util.List.of();
+        });
+        var hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
+        try {
+            hub.subscribe("TESTNET", "BTCUSDT", "15m", ignored -> {}, ignored -> {});
+            org.junit.jupiter.api.Assertions.assertTrue(recoveryStarted.await(2, TimeUnit.SECONDS));
+            Instant now = Instant.now();
+            var mark = new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.TEN, null, now, null, now, false);
+            callback.get().accept(mark);
+            callback.get().accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.ONE,
+                null, now.minusMillis(50), null, now, false));
+            hub.subscribeProtectionMarks("TESTNET", "BTCUSDT", "15m", received::complete);
+            assertEquals(mark, received.get(2, TimeUnit.SECONDS));
+            verify(gateway, times(1)).subscribeMarket(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any());
+        } finally { releaseHistory.countDown(); hub.close(); scheduler.shutdownNow(); }
+    }
+
+    @Test
+    void staleOrReplayedMarkCannotSeedLateProtectionConsumer() throws Exception {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        var callback = new java.util.concurrent.atomic.AtomicReference<Consumer<ExchangeGateway.MarketEvent>>();
+        var recoveryStarted = new CountDownLatch(1);
+        var releaseHistory = new CountDownLatch(1);
+        var received = new java.util.concurrent.CompletableFuture<ExchangeGateway.MarketEvent>();
+        when(gateway.subscribeMarket(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any())).thenAnswer(call -> {
+            callback.set(call.getArgument(3)); return mock(ExchangeGateway.MarketStreamSession.class);
+        });
+        when(gateway.queryKlines(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), anyInt())).thenAnswer(call -> {
+            recoveryStarted.countDown(); releaseHistory.await(5, TimeUnit.SECONDS); return java.util.List.of();
+        });
+        var hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
+        try {
+            hub.subscribe("TESTNET", "BTCUSDT", "15m", ignored -> {}, ignored -> {});
+            org.junit.jupiter.api.Assertions.assertTrue(recoveryStarted.await(2, TimeUnit.SECONDS));
+            Instant now = Instant.now();
+            callback.get().accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.ONE,
+                null, now.minusSeconds(10), null, now.minusSeconds(10), false));
+            callback.get().accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.ONE,
+                null, now, null, now, true));
+            hub.subscribeProtectionMarks("TESTNET", "BTCUSDT", "15m", received::complete);
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                () -> received.get(200, TimeUnit.MILLISECONDS));
+            Instant current = Instant.now();
+            var fresh = new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m", BigDecimal.TEN,
+                null, current, null, current, false);
+            callback.get().accept(fresh);
+            assertEquals(fresh, received.get(2, TimeUnit.SECONDS));
+        } finally { releaseHistory.countDown(); hub.close(); scheduler.shutdownNow(); }
+    }
+
+    @Test
     void lateProtectionMarkSubscriptionCannotPinReplayWatermarksOrQueueTradeCursors() throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         var scheduler = Executors.newSingleThreadScheduledExecutor();

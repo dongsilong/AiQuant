@@ -1102,6 +1102,44 @@ class StrategyRuntimeSafetyTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {10, 100, 500})
+    void supervisionLoadsEachBaseTableOncePerPass(int count) throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = coldStartFixture(f, f.plugin);
+            var instances = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+            var strategies = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+            var bindings = f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper.class);
+            var credentials = f.dependencies.get(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+            var symbols = f.dependencies.get(org.dromara.quant.market.mapper.QuantSymbolMapper.class);
+            var rows = java.util.stream.LongStream.rangeClosed(1, count).mapToObj(id -> {
+                var row = new QuantStrategyInstance();
+                row.setId(id);
+                row.setStrategyId(2L);
+                row.setCredentialId(id);
+                row.setStrategySymbolId(8L);
+                return row;
+            }).toList();
+            when(instances.selectList(any())).thenReturn(rows);
+            when(bindings.selectByIds(List.of(8L))).thenReturn(List.of(runtime.strategySymbol));
+            when(strategies.selectByIds(List.of(2L))).thenReturn(List.of(runtime.strategy));
+            when(symbols.selectByIds(List.of(9L))).thenReturn(List.of(runtime.symbol));
+            when(credentials.selectByIds(anyCollection())).thenReturn(List.of());
+            f.service.supervise();
+            verify(credentials).selectByIds(rows.stream().map(QuantStrategyInstance::getCredentialId).toList());
+            verify(bindings).selectByIds(List.of(8L));
+            verify(strategies).selectByIds(List.of(2L));
+            verify(symbols).selectByIds(List.of(9L));
+            verify(credentials, never()).selectById(any());
+            verify(strategies, never()).selectById(any());
+            verify(bindings, never()).selectById(any());
+            verify(symbols, never()).selectById(any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void foreignPositionRejectsCleanStartupAndReleasesOnlyUnusedLease(boolean unresolved) throws Exception {
         Fixture f = fixture();
@@ -1281,6 +1319,116 @@ class StrategyRuntimeSafetyTest {
             assertFalse(runtime.isProtectionOnly());
             assertFalse(runtime.isClosed());
             assertTrue(runtime.ensureEventLease());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    private ActiveRuntime coldStartFixture(Fixture f, StrategyPlugin plugin) {
+        var runtime = (ActiveRuntime) f.runtime;
+        ((Map<?, ?>) ReflectionTestUtils.getField(f.service, "activeRuntimes")).clear();
+        runtime.instance.setStrategyId(2L);
+        runtime.instance.setCredentialId(3L);
+        runtime.instance.setStrategySymbolId(8L);
+        runtime.strategy.setPluginCode("test-strategy");
+        runtime.strategy.setStatus("1");
+        runtime.strategySymbol.setId(8L);
+        runtime.strategySymbol.setStrategyId(2L);
+        runtime.strategySymbol.setSymbolId(9L);
+        runtime.strategySymbol.setStatus("0");
+        runtime.credential.setStatus("0");
+        runtime.credential.setRunMode("TESTNET");
+        runtime.symbol.setId(9L);
+        runtime.symbol.setStatus("0");
+        f.dependencies.get(QuantProperties.class).getRuntime().setEnabled(true);
+        when(f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class).selectList(any())).thenReturn(List.of(runtime.instance));
+        when(f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class).selectById(2L)).thenReturn(runtime.strategy);
+        when(f.dependencies.get(org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper.class).selectById(8L)).thenReturn(runtime.strategySymbol);
+        when(f.dependencies.get(org.dromara.quant.credential.mapper.QuantCredentialMapper.class).selectById(3L)).thenReturn(runtime.credential);
+        when(f.dependencies.get(org.dromara.quant.market.mapper.QuantSymbolMapper.class).selectById(9L)).thenReturn(runtime.symbol);
+        when(f.dependencies.get(StrategyPluginRegistry.class).require("test-strategy")).thenReturn(plugin);
+        when(f.dependencies.get(StrategyPositionStateService.class).findByInstance(1L)).thenReturn(runtime.state);
+        when(f.protection.recoverDispatchBeforeStrategyStart(3L, "BTCUSDT")).thenReturn(true);
+        when(f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class).selectList(any())).thenReturn(List.of(runtime.position));
+        when(f.dependencies.get(org.dromara.quant.exchange.ExchangeTradingRuleCache.class).get(eq("TESTNET"), any(), eq("BTCUSDT")))
+            .thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+                new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
+        return runtime;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "gap", "timeout", "invalid", "foreign", "flat"})
+    void coldStartKeepsOwnedSlopeProtectionWithoutEntryInputs(String failure) throws Exception {
+        Fixture f = fixture();
+        try {
+            var plugin = new KlineSlopeRateStrategy();
+            var original = coldStartFixture(f, plugin);
+            original.state.setStrategyParamsSnapshot(StrategyRuntimeContextService.writeParams(plugin.snapshotPositionParams(Map.of())));
+            var previous = new ExchangeGateway.Kline(Instant.EPOCH, Instant.ofEpochMilli(59999), BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, true);
+            var current = new ExchangeGateway.Kline(Instant.ofEpochSecond(60), Instant.ofEpochMilli(119999), BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, false);
+            var history = when(f.dependencies.get(ExchangeGateway.class).queryKlines(eq("TESTNET"), eq("BTCUSDT"), eq("1m"), anyInt()));
+            switch (failure) {
+                case "timeout" -> history.thenThrow(new IllegalStateException("history unavailable"));
+                case "invalid" -> {
+                    history.thenReturn(List.of(previous, current));
+                    original.strategy.setParamsJson("{\"entryAngleDegrees\":100}");
+                }
+                case "foreign" -> {
+                    history.thenReturn(List.of());
+                    original.state.setPositionId(66L);
+                }
+                case "flat" -> {
+                    history.thenReturn(List.of());
+                    original.state.setStatus("CLOSED");
+                    original.state.setPositionQty(BigDecimal.ZERO);
+                    when(f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class).selectList(any())).thenReturn(List.of());
+                }
+                case "gap" -> history.thenReturn(List.of(previous, new ExchangeGateway.Kline(Instant.ofEpochSecond(120),
+                    Instant.ofEpochMilli(179999), BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, false)));
+                default -> history.thenReturn(List.of());
+            }
+            var protection = mock(StrategyRuntimeProtectionService.class);
+            f.dependencies.replace("protectionService", protection);
+            f.service.supervise();
+            var active = (ActiveRuntime) ((Map<?, ?>) ReflectionTestUtils.getField(f.service, "activeRuntimes")).get(1L);
+            if ("foreign".equals(failure) || "flat".equals(failure)) {
+                assertNull(active);
+                verify(protection, never()).ensureHardStop(any(), any());
+                return;
+            }
+            assertNotNull(active);
+            verify(protection).ensureHardStop(any(), eq(active));
+            verify(f.dependencies.get(MarketStreamHub.class)).subscribeProtectionMarks(eq("TESTNET"), eq("BTCUSDT"), eq("1m"), any());
+            assertTrue(active.isEntrySetupBlocked() || active.isProtectionOnly());
+            f.service.supervise();
+            assertTrue(active.isEntrySetupBlocked() || active.isProtectionOnly());
+            original.strategy.setParamsJson("{}");
+            active.updateKline(previous, previous.closeTime());
+            active.updateKline(current, current.openTime());
+            f.service.supervise();
+            assertFalse(active.isEntrySetupBlocked() || active.isProtectionOnly());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void invalidExtensionEntryConfigStillRequiresManagementAdmissionOnRestart() throws Exception {
+        Fixture f = fixture();
+        try {
+            var plugin = mock(org.dromara.quant.strategy.spi.StrategyRuntimeExtension.class);
+            coldStartFixture(f, plugin);
+            var extensions = f.dependencies.get(StrategyRuntimeExtensionCoordinator.class);
+            when(extensions.isRuntimeExtension(plugin)).thenReturn(true);
+            doThrow(new IllegalArgumentException("invalid angle")).when(extensions).validateRuntimeExtension(eq(plugin), anyMap());
+            var management = new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(false, true);
+            when(plugin.inspectRuntimeAdmission(1L, false)).thenReturn(java.util.Optional.of(management));
+            f.service.supervise();
+            verify(extensions).recoverBeforeAdmission(eq(plugin), any(), any(), anyMap());
+            verify(plugin).inspectRuntimeAdmission(1L, false);
+            verify(extensions).ensureRuntime(eq(plugin), any(), any(), anyMap(), eq(management), any());
         } finally {
             f.service.destroy();
         }
@@ -3799,7 +3947,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(System.currentTimeMillis());
             ReflectionTestUtils.setField(((ActiveRuntime) f.runtime).decision, "marketStreamReady", true);
             var hub = f.dependencies.get(StrategySlopeTelemetryHub.class);
-            var now = Instant.now();
+            // Anchor the next forming candle and both trades in the past so a fast
+            // test cannot send trade events before the forming candle opens.
+            var now = Instant.now().minusMillis(100);
             var candle = new ExchangeGateway.Kline(now.minusSeconds(60), now, new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100"),
                 BigDecimal.ONE, true);
             ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, now));
@@ -3814,9 +3964,10 @@ class StrategyRuntimeSafetyTest {
                 ReflectionTestUtils.setField(market, field, new BigDecimal("100"));
             }
             clearInvocations(hub);
+            long eventOffset = 2;
             for (String price : List.of("101", "102")) {
                 ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeDecisionService.class), "onMarketEvent", f.callbacks(), f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal(price), null,
-                    Instant.now()));
+                    now.plusMillis(eventOffset++)));
             }
             var updates = org.mockito.ArgumentCaptor.forClass(StrategySlopeTelemetry.class);
             verify(hub, times(2)).publish(updates.capture());
@@ -4744,6 +4895,28 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void extremaAndProtectionReuseOnlyTheCurrentDecisionParameters() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            ReflectionTestUtils.setField(runtime, "plugin", new KlineSlopeRateStrategy());
+            runtime.state.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":3}");
+            runtime.state.setMaximumReturnRate(BigDecimal.TEN);
+            var contexts = org.mockito.Mockito.spy(f.dependencies.get(StrategyRuntimeContextService.class));
+            var market = new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.TEN, null, Instant.now());
+            var frozen = contexts.frozenParams(runtime);
+            contexts.buildPositionContext(runtime, market.price(), market, frozen);
+            contexts.usesMarkPricePeak(runtime, frozen);
+            verify(contexts, times(1)).parseParams(anyString());
+            runtime.state.setStrategyParamsSnapshot("{\"_quantProtectionPolicyVersion\":2}");
+            contexts.buildContext(runtime, market.price(), market);
+            verify(contexts, times(2)).parseParams(anyString());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void v3UsesMarkForFirstTakeProfitWithoutConvertingItToAFullClose() throws Exception {
         Fixture f = fixture();
         try {
@@ -5455,6 +5628,50 @@ class StrategyRuntimeSafetyTest {
             assertTrue(state.getRecoveryRequired());
             verify(f.protection, never()).cancelActiveProtectionOrders(any(), any(), anyBoolean());
         } finally {
+            f.service.destroy();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource(value = {"1.1618,1.1618%", "0,0%", "NULL,N/A"}, nullValues = "NULL")
+    void successfulProtectedExitLogsAlreadyPercentScaledMaximumReturnRate(String peak, String expected) throws Exception {
+        Fixture f = fixture();
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(StrategyRuntimeExecutionService.class);
+        var originalLevel = logger.getLevel();
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.setLevel(ch.qos.logback.classic.Level.INFO);
+        logger.addAppender(appender);
+        try {
+            var runtime = (ActiveRuntime) f.runtime;
+            runtime.credential.setRunMode("PAPER");
+            runtime.state.setMaximumReturnRate(peak == null ? null : new BigDecimal(peak));
+            var context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("99"), null, null,
+                Instant.parse("2026-10-20T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.TEN, 10, null, null, false);
+            var execution = f.dependencies.get(org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability.class);
+            when(execution.closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "FILLED", 56L, "paper-exit"));
+            var paper = f.dependencies.get(org.dromara.quant.paper.PaperTradingService.class);
+            when(paper.settlePaperExecution(any(), any(), any(), any(), any(), any())).thenReturn(
+                new org.dromara.quant.paper.PaperTradingService.PaperCloseSettlement(null, BigDecimal.TEN,
+                    BigDecimal.ONE.negate(), BigDecimal.ONE, context.currentPrice(), Instant.now()));
+            when(f.protection.cancelActiveProtectionOrders(3L, 4L, false)).thenReturn(true);
+
+            ReflectionTestUtils.invokeMethod(f.dependencies.get(StrategyRuntimeExecutionService.class), "executeProtectedExit",
+                f.callbacks(), runtime, context, new java.util.concurrent.atomic.AtomicBoolean(true),
+                new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false), null);
+
+            verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"),
+                argThat(q -> q.compareTo(BigDecimal.ONE) == 0), any(), any(), any(), eq(4L));
+            assertNull(runtime.position);
+            var loggedPeaks = appender.list.stream().map(event -> event.getFormattedMessage())
+                .filter(message -> message.contains("maximumReturnRate=")).toList();
+            assertEquals(1, loggedPeaks.size());
+            assertTrue(loggedPeaks.getFirst().contains("maximumReturnRate=" + expected + " reason="), loggedPeaks.getFirst());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+            logger.setLevel(originalLevel);
             f.service.destroy();
         }
     }
@@ -7442,6 +7659,155 @@ class StrategyRuntimeSafetyTest {
             assertEquals("HARD_STOP_LOSS", protection.protectionExits(runtime, context).getFirst().type());
         } finally {
             f.service.destroy();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="QUANT_TIMING_MYSQL_URL", matches="jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/aq_timing_fixture.*")
+    void isolatedSingleRecoveryVerifiesFillAndCommitsOriginalStateTransactionAfterCasFailure() throws Exception {
+        String url=System.getenv("QUANT_TIMING_MYSQL_URL");
+        assertFalse(url.contains(":3306/"),"Timing integration must never connect to the application database");
+        var source=new org.springframework.jdbc.datasource.DriverManagerDataSource();
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        source.setUrl(url);source.setUsername(System.getenv("QUANT_TIMING_MYSQL_USER"));
+        source.setPassword(System.getenv("QUANT_TIMING_MYSQL_PASSWORD"));
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(source);
+        assertTrue(jdbc.queryForObject("SELECT @@datadir",String.class).contains("isolated-mysql-"));
+        assertTrue(jdbc.queryForObject("SELECT DATABASE()",String.class).startsWith("aq_timing_fixture"));
+        final long stateId=998877665544398001L;
+        final String client="timing-single-recovery-fixture";
+        final String cycle="cycle-single-timing";
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?",stateId);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state
+                (id,instance_id,leg_key,position_cycle_key,status,direction,entry_price,position_qty,
+                 initial_position_qty,initial_margin,frozen_leverage,frozen_stop_loss_ratio,
+                 first_take_profit_target_qty,first_take_profit_executed_qty,first_take_profit_local_executed_qty,
+                 pending_action,pending_idempotency_key,pending_client_order_id,pending_order_id,pending_order_time,
+                 updated_at,version)
+            VALUES (?,1,'SINGLE',?,'OPEN_PENDING','LONG',100,1,1,10,10,0.1,0.5,0,0,
+                    'OPEN','timing-single-key',?,55,1765274400000,UTC_TIMESTAMP(3),0)
+            """,stateId,cycle,client);
+        var configuration=new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        configuration.addMapper(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        configuration.setEnvironment(new org.apache.ibatis.mapping.Environment("timing-mysql-test",
+            new org.mybatis.spring.transaction.SpringManagedTransactionFactory(),source));
+        var interceptor=new com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor();
+        interceptor.addInnerInterceptor(new com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor());
+        configuration.addInterceptor(interceptor);
+        var resource=new org.springframework.core.io.ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml");
+        try(var input=resource.getInputStream()) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input,configuration,resource.toString(),
+                configuration.getSqlFragments()).parse();
+        }
+        var session=new org.mybatis.spring.SqlSessionTemplate(new org.apache.ibatis.session.SqlSessionFactoryBuilder().build(configuration));
+        var real=new StrategyPositionStateService(session.getMapper(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class));
+        var factory=new org.springframework.aop.framework.ProxyFactory(real);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(source),
+            new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        var transactional=(StrategyPositionStateService)factory.getProxy();
+        Fixture f=fixture();
+        var runtime=(ActiveRuntime)f.runtime;
+        runtime.credential.setRunMode("TESTNET");
+        var mapper=f.dependencies.get(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),"timing-fixture"),QuantPosition.class);
+        when(mapper.selectList(any())).thenReturn(List.of(runtime.position));
+        var snapshots=List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT","LONG",BigDecimal.ONE,
+            new BigDecimal("100"),new BigDecimal("101"),BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.TEN,10,null,null));
+        var recovery=f.dependencies.get(StrategyRuntimeExecutionRecoveryService.class);
+        ReflectionTestUtils.setField(recovery,"stateService",transactional);
+        var order=new ExchangeGateway.OrderSnapshot("BTCUSDT",55L,client,"BUY","MARKET","FILLED",
+            new BigDecimal("100"),BigDecimal.ONE,BigDecimal.ONE,Instant.now(),new BigDecimal("100"),"LONG",false,Instant.now());
+        var logger=(ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.dromara.quant.execution.TradeTimingTelemetry.class);
+        var events=new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        var appender=new ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                String msg=event.getFormattedMessage();
+                if(msg.contains("clientKey="+org.dromara.quant.execution.TradeTimingTelemetry.key(client))) events.add(msg);
+            }
+        };
+        appender.start();logger.addAppender(appender);
+        try {
+            var stale=transactional.findByInstance(1L,"SINGLE");
+            assertNotNull(stale);stale.setVersion(99);
+            ReflectionTestUtils.setField(runtime,"state",stale);
+            assertThrows(RuntimeException.class,()->ReflectionTestUtils.invokeMethod(recovery,
+                "applyPendingExecution",f.callbacks(),runtime,null,order,snapshots));
+            assertEquals("OPEN_PENDING",jdbc.queryForObject("SELECT status FROM quant_strategy_position_state WHERE id=?",String.class,stateId));
+            var reloaded=transactional.findByInstance(1L,"SINGLE");
+            ReflectionTestUtils.setField(runtime,"state",reloaded);
+            assertEquals(Boolean.TRUE,ReflectionTestUtils.invokeMethod(recovery,"reconcileFilledOpenOrderWithPosition",
+                f.callbacks(),runtime,null,order,"timing-single-key"));
+            assertEquals("OPEN",jdbc.queryForObject("SELECT status FROM quant_strategy_position_state WHERE id=?",String.class,stateId));
+            assertEquals(4L,jdbc.queryForObject("SELECT position_id FROM quant_strategy_position_state WHERE id=?",Long.class,stateId));
+            assertNull(jdbc.queryForObject("SELECT pending_action FROM quant_strategy_position_state WHERE id=?",String.class,stateId));
+            assertEquals(Boolean.FALSE,ReflectionTestUtils.invokeMethod(recovery,"applyPendingExecution",
+                f.callbacks(),runtime,null,order,snapshots),"A duplicate wake after clearing pending must not re-adopt the opening");
+            if(org.dromara.quant.execution.TradeTimingTelemetry.enabled("TESTNET")) {
+                long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                while(events.stream().noneMatch(x->x.contains("stage=OPEN_POSITION_LINK_COMMITTED")) && System.nanoTime()<until) Thread.sleep(10);
+                assertEquals(1,events.stream().filter(x->x.contains("stage=OPEN_POSITION_LINK_COMMITTED")).count());
+                assertTrue(events.stream().anyMatch(x->x.contains("stage=OPEN_FILLED_RECOVERY_VERIFIED")&&x.contains("orderId=55 ")));
+                assertTrue(events.stream().anyMatch(x->x.contains("stage=OPEN_POSITION_LINK_COMMITTED")&&x.contains("positionId=4 ")
+                    &&x.contains("cycleKey="+org.dromara.quant.execution.TradeTimingTelemetry.key(cycle)+" ")));
+            } else assertTrue(events.isEmpty());
+        } finally {
+            logger.detachAppender(appender);appender.stop();f.service.destroy();
+            jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?",stateId);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="QUANT_TIMING_MYSQL_URL", matches="jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/aq_timing_fixture.*")
+    void isolatedLadderWriteCountDoesNotProveThatThisWriterAdvancedTheStep() throws Exception {
+        var source=new org.springframework.jdbc.datasource.DriverManagerDataSource();
+        String url=System.getenv("QUANT_TIMING_MYSQL_URL");
+        assertFalse(url.contains(":3306/"));
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");source.setUrl(url);
+        source.setUsername(System.getenv("QUANT_TIMING_MYSQL_USER"));source.setPassword(System.getenv("QUANT_TIMING_MYSQL_PASSWORD"));
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(source);
+        assertTrue(jdbc.queryForObject("SELECT @@datadir",String.class).contains("isolated-mysql-"));
+        assertTrue(jdbc.queryForObject("SELECT DATABASE()",String.class).startsWith("aq_timing_fixture"));
+        long id=998877665544398002L;
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?",id);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state
+                (id,instance_id,position_id,position_cycle_key,leg_key,status,direction,position_qty,
+                 highest_step,maximum_return_rate,highest_price_since_entry,updated_at,version)
+            VALUES (?,2,4,'timing-ladder-cycle','LONG','OPEN','LONG',1,1,0.1,100,UTC_TIMESTAMP(3),0)
+            """,id);
+        var configuration=new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        configuration.addMapper(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        configuration.setEnvironment(new org.apache.ibatis.mapping.Environment("timing-mysql-test",
+            new org.mybatis.spring.transaction.SpringManagedTransactionFactory(),source));
+        var resource=new org.springframework.core.io.ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml");
+        try(var input=resource.getInputStream()) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input,configuration,resource.toString(),
+                configuration.getSqlFragments()).parse();
+        }
+        var session=new org.mybatis.spring.SqlSessionTemplate(new org.apache.ibatis.session.SqlSessionFactoryBuilder().build(configuration));
+        var states=new StrategyPositionStateService(session.getMapper(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class));
+        try {
+            var stale=states.findByInstance(2L,"LONG");
+            assertEquals(1,stale.getHighestStep());
+            var tx=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
+            tx.executeWithoutResult(status -> {
+                assertEquals(1,states.updateHedgeLadderState(stale,new BigDecimal("110"),new BigDecimal("0.3"),3));
+                status.setRollbackOnly();
+            });
+            assertEquals(1,jdbc.queryForObject("SELECT highest_step FROM quant_strategy_position_state WHERE id=?",Integer.class,id));
+            assertEquals(1,states.updateHedgeLadderState(stale,new BigDecimal("110"),new BigDecimal("0.3"),3));
+            assertEquals(3,jdbc.queryForObject("SELECT highest_step FROM quant_strategy_position_state WHERE id=?",Integer.class,id));
+            // A stale writer may match because its other monotone extrema/ROI became newer.
+            // Affected row count=1 is not evidence that writer committed the supplied step 2.
+            assertEquals(1,states.updateHedgeLadderState(stale,new BigDecimal("120"),new BigDecimal("0.4"),2));
+            assertEquals(3,jdbc.queryForObject("SELECT highest_step FROM quant_strategy_position_state WHERE id=?",Integer.class,id));
+            assertEquals(3,states.findByInstance(2L,"LONG").getHighestStep());
+        } finally {
+            jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?",id);
         }
     }
 

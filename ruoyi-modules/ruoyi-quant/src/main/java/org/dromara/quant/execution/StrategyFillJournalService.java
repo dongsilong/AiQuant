@@ -51,6 +51,12 @@ public class StrategyFillJournalService {
         if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())) {
             return CONFLICT;
         }
+        if ("EXTERNAL_CLOSE".equals(record.getAttributionStatus())) {
+            if (order != null && (order.getStrategyId() != null || order.getStrategyInstanceId() != null)) {
+                return updateStatus(record, CONFLICT, "External manual close later claimed by strategy");
+            }
+            return "EXTERNAL_CLOSE";
+        }
         if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
             // A capture-only pass must not regress a previously attributed raw fill.
             if (ATTRIBUTED.equals(record.getAttributionStatus())) {

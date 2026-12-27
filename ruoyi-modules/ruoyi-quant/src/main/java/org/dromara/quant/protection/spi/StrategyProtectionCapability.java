@@ -24,6 +24,10 @@ public interface StrategyProtectionCapability {
     /** Local evidence only: no protection order prepared and no non-pristine/owned target or active dispatch. */
     default boolean provesPristineHedgeProtection(Long credentialId, Long positionId, String cycleKey, String symbol, String side) { return false; }
 
+    /** No competing native reduction; at most the exact, retained native whole-leg hard stop. */
+    default boolean provesIndependentFirstProfitSafe(Long credentialId, Long instanceId, Long positionId, String cycleKey,
+                                                       String symbol, String side, BigDecimal currentQuantity) { return false; }
+
     /** Strict read-only fresh MARK for the exceptional recovery of a never-dispatched hard-stop close. */
     default CloseDecisionMark freshHedgeRecoveryMark(String runMode, String symbol) { return null; }
 
@@ -76,6 +80,9 @@ public interface StrategyProtectionCapability {
     boolean hasUnresolvedOrdersForInstances(Set<Long> instanceIds);
 
     boolean recoverDispatchBeforeStrategyStart(Long credentialId, String symbol);
+    /** Read-only exchange proof for obsolete TESTNET native close-all intents, never sends an order. */
+    default void recoverRetiredNativeWholeLegStops() { }
+
 
     boolean prepareEntryProtectionCleanup(Long credentialId, String symbol, boolean live);
 

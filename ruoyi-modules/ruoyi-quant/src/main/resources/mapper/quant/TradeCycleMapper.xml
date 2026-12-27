@@ -296,8 +296,9 @@ LIMIT 1
               AND t.symbol=#{symbol}
         ]]>
         <if test="lastTradeTime != null">
-            AND (t.trade_time,t.exchange_trade_id,t.id)
-                > (#{lastTradeTime},#{lastExchangeTradeId},#{lastId})
+            AND (t.trade_time > #{lastTradeTime}
+                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id > #{lastExchangeTradeId})
+                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id = #{lastExchangeTradeId} AND t.id > #{lastId}))
         </if>
         <![CDATA[
             ORDER BY t.trade_time,t.exchange_trade_id,t.id
@@ -377,6 +378,7 @@ ON DUPLICATE KEY UPDATE
             ON s.credential_id=c.credential_id
             AND s.symbol=c.symbol
             AND s.active_projection_generation=c.projection_generation
+        <include refid="openingOwnershipFilterJoin"/>
         WHERE c.credential_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         <if test="symbol != null">AND c.symbol=#{symbol}</if>
@@ -384,6 +386,7 @@ ON DUPLICATE KEY UPDATE
             (SELECT qc.effective_time FROM quant_credential qc WHERE qc.id=c.credential_id), c.opened_at))
         <if test="from != null">AND c.opened_at&gt;=#{from}</if>
         <if test="to != null">AND c.opened_at&lt;#{to}</if>
+        <include refid="unknownOpeningOwnershipOnly"/>
     </select>
 
     <select id="selectCycles" resultType="map" timeout="5">
@@ -423,6 +426,7 @@ ON DUPLICATE KEY UPDATE
             DATE_FORMAT(ce.account_update_transaction_time, '%Y-%m-%dT%H:%i:%sZ') AS accountUpdateTransactionTime,
             DATE_FORMAT(c.closed_at, '%Y-%m-%dT%H:%i:%sZ') AS closedAt,
             c.fill_count AS fillCount
+            <if test="openingStrategy != null">, COALESCE(opening_owner.strategyName,'待核实') AS strategyName</if>
         FROM quant_trade_cycle c
         INNER JOIN quant_trade_cycle_scope s
             ON s.credential_id=c.credential_id
@@ -443,12 +447,14 @@ ON DUPLICATE KEY UPDATE
             ON ce.credential_id=c.credential_id
             AND ce.symbol=c.symbol
             AND ce.exchange_order_id=last_close_fill.exchange_order_id
+        <include refid="openingOwnershipFilterJoin"/>
         WHERE c.credential_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         <if test="symbol != null">AND c.symbol=#{symbol}</if>
         AND (c.opened_at IS NOT NULL AND c.opened_at &gt;= COALESCE(q.effective_time,c.opened_at))
         <if test="from != null">AND c.opened_at&gt;=#{from}</if>
         <if test="to != null">AND c.opened_at&lt;#{to}</if>
+        <include refid="unknownOpeningOwnershipOnly"/>
         ORDER BY
         <choose>
             <when test="sortField == 'closedAt'">
@@ -461,6 +467,134 @@ ON DUPLICATE KEY UPDATE
             </otherwise>
         </choose>
         LIMIT #{offset},#{pageSize}
+    </select>
+
+    <sql id="openingStrategyVerified">
+        SUM(p.allocatedQuantity)=MAX(p.openingQuantity)
+                         AND COUNT(*)=COUNT(p.strategyId) AND COUNT(*)=COUNT(st.strategy_name)
+                         AND COUNT(DISTINCT p.strategyId)=1 AND COUNT(DISTINCT p.instanceId)=1
+                         AND COUNT(DISTINCT p.ownerCycle)=1
+    </sql>
+    <sql id="manualOpeningVerified">
+        SUM(p.allocatedQuantity)=MAX(p.openingQuantity) AND MIN(p.manualOpen)=1
+    </sql>
+    <!-- Matches Java String.isBlank() used by existing page enrichment. Hex literal is SQL-mode independent. -->
+    <sql id="openingStrategyNamePresent">
+        NOT REGEXP_LIKE(MAX(st.strategy_name), CONVERT(0x5e5b5c787b303030397d2d5c787b303030447d5c787b303031437d2d5c787b303032307d5c787b313638307d5c787b323030307d2d5c787b323030367d5c787b323030387d2d5c787b323030417d5c787b323032387d5c787b323032397d5c787b323035467d5c787b333030307d5d2a24 USING utf8mb4), 'c')
+    </sql>
+    <sql id="openingProofColumns">
+            SELECT c.id AS cycleId,c.opening_quantity AS openingQuantity,f.allocated_quantity AS allocatedQuantity,
+                   IF(e.validOwner,COALESCE(a.strategy_id,i.strategy_id),NULL) AS strategyId,
+                   IF(e.validOwner,COALESCE(a.strategy_instance_id,i.strategy_instance_id),NULL) AS instanceId,
+                   IF(e.validOwner,COALESCE(CAST(a.position_cycle_key AS BINARY),CAST(i.position_cycle_key AS BINARY)),NULL) AS ownerCycle,
+                   IF(a.id IS NULL AND i.exchange_order_id IS NULL AND o.exchange_order_id IS NOT NULL
+                      AND o.strategy_id IS NULL AND o.strategy_instance_id IS NULL
+                      AND CAST(o.client_order_id AS BINARY)=CAST(o.idempotency_key AS BINARY)
+                      AND LEFT(CAST(o.client_order_id AS BINARY),9)=CAST('terminal:' AS BINARY)
+                      AND o.reduce_only='0' AND COALESCE(o.close_position,'0')='0'
+                      AND o.position_side=f.position_side
+                      AND o.side=CASE WHEN f.position_side='LONG' THEN 'BUY' ELSE 'SELL' END,1,0) AS manualOpen
+    </sql>
+    <sql id="openingProofJoins">
+            STRAIGHT_JOIN quant_trade_cycle_scope sc ON sc.credential_id=c.credential_id AND sc.symbol=c.symbol
+                AND sc.active_projection_generation=c.projection_generation
+            INNER JOIN quant_trade_cycle_fill f ON f.cycle_id=c.id AND f.projection_generation=c.projection_generation
+                AND f.credential_id=c.credential_id AND f.symbol=c.symbol AND f.fill_role='OPEN'
+                AND f.position_side=c.position_side
+            LEFT JOIN quant_strategy_fill_allocation a ON a.credential_id=f.credential_id AND a.symbol=f.symbol
+                AND a.exchange_trade_id=f.exchange_trade_id
+            LEFT JOIN quant_strategy_order_intent i ON i.credential_id=f.credential_id AND i.symbol=f.symbol
+                AND i.exchange_order_id=f.exchange_order_id
+            LEFT JOIN quant_order o ON o.credential_id=f.credential_id AND o.symbol=f.symbol
+                AND o.exchange_order_id=f.exchange_order_id
+            JOIN LATERAL (
+                SELECT ((a.id IS NOT NULL OR i.exchange_order_id IS NOT NULL)
+                    AND (a.id IS NULL OR (a.exchange_order_id=f.exchange_order_id AND a.fill_role='OPEN'
+                        AND a.position_side=f.position_side AND a.allocated_qty=f.allocated_quantity
+                        AND a.side=CASE WHEN f.position_side='LONG' THEN 'BUY' ELSE 'SELL' END
+                        AND a.strategy_id&gt;0 AND a.strategy_instance_id&gt;0 AND a.position_cycle_key IS NOT NULL
+                        AND a.position_cycle_key&lt;&gt;''))
+                    AND (i.exchange_order_id IS NULL OR (i.fill_role='OPEN' AND i.position_side=f.position_side
+                        AND i.exchange_side=CASE WHEN f.position_side='LONG' THEN 'BUY' ELSE 'SELL' END
+                        AND i.strategy_id&gt;0 AND i.strategy_instance_id&gt;0 AND i.position_cycle_key IS NOT NULL
+                        AND i.position_cycle_key&lt;&gt;''))
+                    AND (a.id IS NULL OR i.exchange_order_id IS NULL OR
+                        (a.strategy_id=i.strategy_id AND a.strategy_instance_id=i.strategy_instance_id
+                         AND BINARY a.position_cycle_key=BINARY i.position_cycle_key))
+                    AND (o.exchange_order_id IS NULL OR (COALESCE(o.reduce_only,'0')='0' AND COALESCE(o.close_position,'0')='0'
+                        AND (i.exchange_order_id IS NULL OR BINARY o.client_order_id=BINARY i.client_order_id)))
+                    AND (o.strategy_id IS NULL OR o.strategy_id=COALESCE(a.strategy_id,i.strategy_id))
+                    AND (o.strategy_instance_id IS NULL OR o.strategy_instance_id=COALESCE(a.strategy_instance_id,i.strategy_instance_id))) AS validOwner
+            ) e ON TRUE
+    </sql>
+    <!-- Filtering is opt-in; restrict proof candidates by the exact same authorized/date/symbol scope.
+         Group by the unique cycle ID before joining, so multiple opening fills never duplicate a page row. -->
+    <sql id="openingOwnershipFilterJoin">
+        <if test="openingStrategy != null">
+            <choose>
+                <when test="openingStrategy == 'UNKNOWN'">LEFT JOIN</when>
+                <otherwise>INNER JOIN</otherwise>
+            </choose>
+            (
+                SELECT p.cycleId,
+                       CASE WHEN <include refid="openingStrategyVerified"/> THEN MAX(st.strategy_name)
+                            ELSE '人工操作' END AS strategyName
+                FROM (
+                    <include refid="openingProofColumns"/>
+                    FROM quant_trade_cycle c
+                    <include refid="openingProofJoins"/>
+                    INNER JOIN quant_credential qc ON qc.id=c.credential_id
+                    WHERE c.credential_id IN
+                    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                    AND c.reconstruction_source='EXCHANGE' AND c.reconciliation_status='VERIFIED'
+                    AND (c.opened_at IS NOT NULL AND c.opened_at &gt;= COALESCE(qc.effective_time,c.opened_at))
+                    <if test="symbol != null">AND c.symbol=#{symbol}</if>
+                    <if test="from != null">AND c.opened_at&gt;=#{from}</if>
+                    <if test="to != null">AND c.opened_at&lt;#{to}</if>
+                ) p
+                LEFT JOIN quant_strategy st ON st.id=p.strategyId
+                GROUP BY p.cycleId
+                HAVING
+                <choose>
+                    <when test="openingStrategy == 'UNKNOWN'">
+                        ((<include refid="openingStrategyVerified"/> AND <include refid="openingStrategyNamePresent"/>)
+                          OR (<include refid="manualOpeningVerified"/>))
+                    </when>
+                    <when test="openingStrategy == 'MANUAL'">
+                        <include refid="manualOpeningVerified"/>
+                    </when>
+                    <otherwise>
+                        <include refid="openingStrategyVerified"/> AND <include refid="openingStrategyNamePresent"/>
+                        AND MAX(p.strategyId)=CAST(#{openingStrategy} AS SIGNED)
+                    </otherwise>
+                </choose>
+            ) opening_owner ON opening_owner.cycleId=c.id
+        </if>
+    </sql>
+    <sql id="unknownOpeningOwnershipOnly">
+        <if test="openingStrategy == 'UNKNOWN'">AND opening_owner.cycleId IS NULL</if>
+    </sql>
+
+    <!-- Only the selected generation and opening allocations of the already-authorized page. -->
+    <select id="selectOpeningStrategyNames" resultType="map" timeout="1">
+        SELECT CAST(p.cycleId AS CHAR) AS cycleId,
+               CASE WHEN <include refid="openingStrategyVerified"/>
+                    THEN MAX(st.strategy_name)
+                    WHEN <include refid="manualOpeningVerified"/>
+                    THEN '人工操作'
+                    ELSE '待核实' END AS strategyName
+        FROM (
+            <include refid="openingProofColumns"/>
+            FROM quant_trade_cycle c FORCE INDEX (PRIMARY)
+            <include refid="openingProofJoins"/>
+            WHERE c.id IN
+            <foreach collection="cycleIds" item="cycleId" open="(" separator="," close=")">#{cycleId}</foreach>
+            AND c.credential_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            AND c.reconstruction_source='EXCHANGE' AND c.reconciliation_status='VERIFIED'
+        ) p
+        LEFT JOIN quant_strategy st ON st.id=p.strategyId
+        GROUP BY p.cycleId
     </select>
 
     <select id="countIncompleteScopes" resultType="int" timeout="5">

@@ -5,6 +5,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.core.utils.StreamUtils;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
@@ -317,10 +318,11 @@ public class StrategyRuntimeService {
         managed.addAll(unresolvedExtensions);
         instances.sort(java.util.Comparator.comparing(instance -> !managed.contains(instance.getId())));
         log.debug("策略运行时监督任务发现运行/持仓保护实例数量={}", instances.size());
+        var inputs = supervisionInputs(instances);
         Set<Long> activeIds = new HashSet<>();
         for (QuantStrategyInstance instance : instances) {
             try {
-                if (ensureRuntime(instance)) {
+                if (ensureRuntime(instance, inputs)) {
                     activeIds.add(instance.getId());
                 }
             } catch (TradingReconciliationService.SnapshotSupersededException ex) {
@@ -565,24 +567,44 @@ public class StrategyRuntimeService {
         entryMarketDataService.onEntryMaMarketEvent(runtime, event, runtimeToEvaluate -> decisionService.scheduleEntryMaRecoveryEvaluation(callbacks, runtimeToEvaluate));
     }
 
-    private boolean ensureRuntime(QuantStrategyInstance instance) {
-        Long strategySymbolId = instance.getStrategySymbolId();
-        if (strategySymbolId == null) return ensureRuntimeLocked(instance);
-        Object symbolLock = strategySymbolLocks.computeIfAbsent(strategySymbolId, ignored -> new Object());
-        synchronized (symbolLock) {
-            return ensureRuntimeLocked(instance);
+    private record SupervisionInputs(Map<Long, QuantStrategy> strategies, Map<Long, QuantStrategySymbol> bindings,
+                                     Map<Long, QuantCredential> credentials, Map<Long, QuantSymbol> symbols) { }
+
+    private SupervisionInputs supervisionInputs(List<QuantStrategyInstance> instances) {
+        if (instances.size() < 2 || instances.stream().anyMatch(i -> i.getStrategyId() == null
+            || i.getStrategySymbolId() == null || i.getCredentialId() == null)) return null;
+        try {
+            var bindings = strategySymbolMapper.selectByIds(instances.stream().map(QuantStrategyInstance::getStrategySymbolId).distinct().toList());
+            var symbolIds = bindings.stream().map(QuantStrategySymbol::getSymbolId).filter(Objects::nonNull).distinct().toList();
+            var strategies = strategyMapper.selectByIds(instances.stream().map(QuantStrategyInstance::getStrategyId).distinct().toList());
+            var credentials = credentialMapper.selectByIds(instances.stream().map(QuantStrategyInstance::getCredentialId).distinct().toList());
+            return new SupervisionInputs(StreamUtils.toIdentityMap(strategies, QuantStrategy::getId),
+                StreamUtils.toIdentityMap(bindings, QuantStrategySymbol::getId), StreamUtils.toIdentityMap(credentials, QuantCredential::getId),
+                symbolIds.isEmpty() ? Map.of() : StreamUtils.toIdentityMap(symbolMapper.selectByIds(symbolIds), QuantSymbol::getId));
+        } catch (RuntimeException unavailable) {
+            log.warn("监督基础配置批量读取失败，本轮按实例读取", unavailable);
+            return null;
         }
     }
 
-    private boolean ensureRuntimeLocked(QuantStrategyInstance instance) {
-        QuantStrategy strategy = strategyMapper.selectById(instance.getStrategyId());
-        QuantStrategySymbol strategySymbol = strategySymbolMapper.selectById(instance.getStrategySymbolId());
-        QuantCredential credential = credentialMapper.selectById(instance.getCredentialId());
+    private boolean ensureRuntime(QuantStrategyInstance instance, SupervisionInputs inputs) {
+        Long strategySymbolId = instance.getStrategySymbolId();
+        if (strategySymbolId == null) return ensureRuntimeLocked(instance, inputs);
+        Object symbolLock = strategySymbolLocks.computeIfAbsent(strategySymbolId, ignored -> new Object());
+        synchronized (symbolLock) {
+            return ensureRuntimeLocked(instance, inputs);
+        }
+    }
+
+    private boolean ensureRuntimeLocked(QuantStrategyInstance instance, SupervisionInputs inputs) {
+        QuantStrategy strategy = inputs == null ? strategyMapper.selectById(instance.getStrategyId()) : inputs.strategies().get(instance.getStrategyId());
+        QuantStrategySymbol strategySymbol = inputs == null ? strategySymbolMapper.selectById(instance.getStrategySymbolId()) : inputs.bindings().get(instance.getStrategySymbolId());
+        QuantCredential credential = inputs == null ? credentialMapper.selectById(instance.getCredentialId()) : inputs.credentials().get(instance.getCredentialId());
         if (strategy == null || strategySymbol == null || credential == null) {
             stopInactiveRuntime(instance.getId());
             return false;
         }
-        QuantSymbol symbol = symbolMapper.selectById(strategySymbol.getSymbolId());
+        QuantSymbol symbol = inputs == null ? symbolMapper.selectById(strategySymbol.getSymbolId()) : inputs.symbols().get(strategySymbol.getSymbolId());
         if (symbol == null) {
             stopInactiveRuntime(instance.getId());
             return false;
@@ -596,12 +618,20 @@ public class StrategyRuntimeService {
                 && (!"PAPER".equalsIgnoreCase(credential.getRunMode()) || properties.getPaper().isEnabled());
 
         if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
-            Map<String, Object> params = mergedParams(strategy, strategySymbol);
+            Map<String, Object> params;
+            try {
+                params = mergedParams(strategy, strategySymbol);
+                runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
+            } catch (IllegalArgumentException invalid) {
+                // Recovery uses the persisted round and leg facts. Never approve entries with defaults.
+                tradingAllowed = false;
+                params = Map.of();
+                log.warn("Invalid entry configuration, management admission only instanceId={}", instance.getId());
+            }
             StrategyRuntimeInstanceSnapshot instanceSnapshot = new StrategyRuntimeInstanceSnapshot(
                 instance.getId(), instance.getStrategyId(), instance.getStrategySymbolId(), instance.getCredentialId());
             StrategyRuntimeDefinitionSnapshot strategySnapshot = new StrategyRuntimeDefinitionSnapshot(
                 strategy.getId(), strategy.getPluginCode(), strategy.getDefaultLeverage(), strategy.getDefaultMarginMode());
-            runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
             StrategyRuntimeExtension.RuntimeAdmission admission =
                 new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true);
             if (!runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
@@ -721,10 +751,26 @@ public class StrategyRuntimeService {
             if (leaseSnapshot == null) return false;
         }
 
-        Map<String, Object> params = mergedParams(strategy, strategySymbol);
-        plugin.validateConfig(params);
-        validateProtectionRatios(strategy, strategySymbol);
         var persistedState = stateService.findByInstance(instance.getId());
+        Map<String, Object> params;
+        boolean frozenOnly = false;
+        try {
+            params = mergedParams(strategy, strategySymbol);
+            plugin.validateConfig(params);
+            validateProtectionRatios(strategy, strategySymbol);
+        } catch (IllegalArgumentException invalid) {
+            if (!(plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy)
+                || !hasPositionManagementFacts(persistedState) || persistedState.getStrategyParamsSnapshot() == null
+                || persistedState.getStrategyParamsSnapshot().isBlank() || persistedState.getFrozenStopLossRatio() == null
+                || persistedState.getFrozenStopLossRatio().signum() <= 0
+                || persistedState.getFrozenStopLossRatio().compareTo(BigDecimal.ONE) >= 0) throw invalid;
+            params = contextService.parseParams(persistedState.getStrategyParamsSnapshot());
+            plugin.validateConfig(params);
+            StrategyRuntimeContextService.positionLifecyclePolicy(plugin).protectionPolicyVersion(params);
+            frozenOnly = true;
+            protectionOnly = true;
+            log.warn("Using frozen position parameters until entry configuration recovers instanceId={}", instance.getId());
+        }
         if (plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy
             && cleanUnstartedAdmissionState(persistedState)) {
             // A clean, flat instance cannot own a nonzero position of this symbol. Avoid warming
@@ -747,12 +793,26 @@ public class StrategyRuntimeService {
             marketParams = new HashMap<>(params);
             marketParams.put("historyLimit", Math.max(wanted, positiveInt(params.get("historyLimit"), 50)));
         }
-        MarketRuntime initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), marketParams,
-            StrategyRuntimeContextService.referenceKlineLookbackBars(plugin, params),
-            plugin instanceof RealtimeCrossoverPolicy policy ? policy : null);
+        int lookback = StrategyRuntimeContextService.referenceKlineLookbackBars(plugin, params);
+        MarketRuntime initialMarket;
+        boolean awaitingReference = false;
+        try {
+            initialMarket = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(),
+                marketParams, lookback, plugin instanceof RealtimeCrossoverPolicy policy ? policy : null);
+        } catch (RuntimeException unavailable) {
+            if (lookback != 1 || plugin instanceof RealtimeCrossoverPolicy
+                || !(plugin instanceof org.dromara.quant.strategy.spi.ExclusiveSymbolStrategy)
+                || !hasPositionManagementFacts(persistedState)) throw unavailable;
+            // The independent MARK feed can protect an existing position during Kline warm-up.
+            initialMarket = new MarketRuntime();
+            awaitingReference = true;
+            log.warn("Entry reference unavailable, waiting for contiguous bars instanceId={} errorType={}",
+                instance.getId(), unavailable.getClass().getSimpleName());
+        }
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params,
             initialMarket);
         runtime.setProtectionOnly(protectionOnly);
+        if (awaitingReference) runtime.awaitReferenceBar();
         runtime.updateLeaseSnapshot(leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
             tradingRuleCache.get(credential.getRunMode(), ExchangeCredentialFactory.from(credential), symbol.getSymbol());
@@ -775,6 +835,10 @@ public class StrategyRuntimeService {
             }
             // 未确认的开仓只能由原订单的成交证据恢复归属。
             runtime.position = null;
+        }
+        if ((frozenOnly || awaitingReference) && (runtime.position == null || !contextService.hasFrozenProtectionFacts(runtime)
+            || !instance.getId().equals(runtime.state.getInstanceId()))) {
+            throw new IllegalStateException("Cannot start degraded protection without verified position and frozen facts");
         }
         runtime.markPositionFactsVerified();
         recoveryService.schedulePositionFactsRefresh(callbacks, runtime, runtime.positionFactsVerifiedAt());
@@ -900,7 +964,7 @@ public class StrategyRuntimeService {
      */
     private void prepareTrading(ActiveRuntime runtime) {
         // FIXED: 保护模式不准备新交易设置。
-        if (runtime.isProtectionOnly()) {
+        if (runtime.isProtectionOnly() || runtime.isAwaitingReferenceBar()) {
             return;
         }
         if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {

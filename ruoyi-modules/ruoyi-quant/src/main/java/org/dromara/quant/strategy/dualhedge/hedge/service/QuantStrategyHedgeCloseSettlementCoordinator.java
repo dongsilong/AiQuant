@@ -94,8 +94,10 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
             || Boolean.TRUE.equals(state.getOtherRecoveryRequired())
             || Boolean.TRUE.equals(state.getRecoveryRequired())
-                && (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
-                    || execution.getTargetQuantity().compareTo(state.getPositionQty()) != 0)
+                && (!DualHedgeIndependentFirstProfitIntent.matches(state, execution)
+                    && (!DualHedgeStopCloseIntent.isProtectionRecovery(state)
+                        || execution.getTargetQuantity().compareTo(state.getPositionQty()) != 0))
+            || DualHedgeIndependentFirstProfitIntent.pending(state) && !DualHedgeIndependentFirstProfitIntent.matches(state, execution)
             || execution.getTargetQuantity().compareTo(state.getPositionQty()) > 0
             // For a possible competing venue close, never reopen the leg from a failed row alone.
             || ExecutionRecordService.requiresProtectionRecheck(execution)

@@ -83,6 +83,158 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void openingStrategyNamesRespectExactOpeningOwnershipAndPageGeneration() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("ALTER TABLE quant_order ADD strategy_id BIGINT NULL, ADD idempotency_key VARCHAR(128) NULL");
+        jdbc.execute("ALTER TABLE quant_strategy_order_intent ADD client_order_id VARCHAR(80) NULL");
+        jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY,strategy_name VARCHAR(100) NOT NULL)");
+        jdbc.execute("CREATE TABLE quant_strategy_fill_allocation (id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL, side VARCHAR(8), position_side VARCHAR(8), fill_role VARCHAR(8), position_cycle_key VARCHAR(64), allocated_qty DECIMAL(20,10), UNIQUE KEY uk_strategy_exchange_fill(credential_id,symbol,exchange_trade_id))");
+        jdbc.update("INSERT INTO quant_strategy VALUES (1,'MA'),(2,'HEDGE')");
+        jdbc.update("INSERT INTO quant_trade_cycle_scope(credential_id,symbol,active_projection_generation) VALUES(10,'BTCUSDT',2),(20,'BTCUSDT',2)");
+        for (int cycle=1;cycle<=9;cycle++) {
+            jdbc.update("INSERT INTO quant_trade_cycle(id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opening_quantity,opening_notional,closing_quantity,closing_notional,remaining_quantity,commission_display,commission_by_asset,fill_count,created_at,updated_at) VALUES(?,?,?,'BTCUSDT',?,'LONG','CLOSED',?,'VERIFIED',2,200,2,200,0,'0','{}',2,NOW(),NOW())",cycle,"cycle"+cycle,cycle==9?20:10,cycle==8?1:2,cycle==7?"INFERRED":"EXCHANGE");
+            for (int j=0;j<2;j++) {
+                int trade=cycle*10+j;
+                jdbc.update("INSERT INTO quant_trade_cycle_fill(id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time,created_at) VALUES(?,?,?,'BTCUSDT',?,?,?,0,'OPEN','LONG',1,100,NOW(),NOW())",trade,cycle,cycle==9?20:10,cycle==8?1:2,trade,cycle*100+j);
+                if(cycle==5) {
+                    jdbc.update("INSERT INTO quant_order(credential_id,symbol,exchange_order_id,client_order_id,idempotency_key,side,position_side,reduce_only,close_position) VALUES(10,'BTCUSDT',?, ?,?,'BUY','LONG','0','0')",cycle*100+j,"terminal:manual"+trade,"terminal:manual"+trade);
+                } else if(cycle!=4 && !(cycle==6 && j==1)) {
+                    int strategy=cycle==3&&j==1?2:1;
+                    jdbc.update("INSERT INTO quant_strategy_order_intent(credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,position_cycle_key,client_order_id) VALUES(?,'BTCUSDT',?,?,?,'LONG','OPEN','BUY',?,?)",cycle==9?20:10,cycle*100+j,strategy,strategy+100,"source-"+cycle,"OPEN"+trade);
+                    if(cycle!=2) jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES(?,?,'BTCUSDT',?,?,?,?, 'BUY','LONG','OPEN',?,1)",trade,cycle==9?20:10,trade,cycle*100+j,cycle==6?2:strategy,strategy+100,"source-"+cycle);
+                }
+            }
+        }
+        // A manual close must never change the opening strategy name.
+        jdbc.update("INSERT INTO quant_trade_cycle_fill(id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time,created_at) VALUES(999,1,10,'BTCUSDT',2,999,999,0,'CLOSE','LONG',2,100,NOW(),NOW())");
+        jdbc.update("INSERT INTO quant_order(credential_id,symbol,exchange_order_id,client_order_id,idempotency_key,side,position_side,reduce_only,close_position) VALUES(10,'BTCUSDT',999,'terminal:close','terminal:close','SELL','LONG','1','0')");
+        var mapper=sqlSession.getMapper(TradeCycleMapper.class);
+        var names=new java.util.HashMap<String,String>();
+        for(var row:mapper.selectOpeningStrategyNames(List.of(1L,2L,3L,4L,5L,6L,7L,8L,9L),List.of(10L))) names.put(row.get("cycleId").toString(),row.get("strategyName").toString());
+        assertEquals(Map.of("1","MA","2","MA","3","待核实","4","待核实","5","人工操作","6","待核实"),names);
+        assertEquals(1,mapper.selectOpeningStrategyNames(List.of(1L),List.of(10L)).size());
+        // MySQL's default collation is case-insensitive; the terminal protocol is not.
+        jdbc.update("UPDATE quant_order SET client_order_id='Terminal:manual50',idempotency_key='Terminal:manual50' WHERE credential_id=10 AND exchange_order_id=500");
+        assertEquals("待核实",mapper.selectOpeningStrategyNames(List.of(5L),List.of(10L)).getFirst().get("strategyName"));
+        jdbc.update("UPDATE quant_order SET client_order_id='terminal:manual50',idempotency_key='terminal:MANUAL50' WHERE credential_id=10 AND exchange_order_id=500");
+        assertEquals("待核实",mapper.selectOpeningStrategyNames(List.of(5L),List.of(10L)).getFirst().get("strategyName"));
+        jdbc.update("UPDATE quant_order SET client_order_id='terminal:manual50',idempotency_key='terminal:manual50' WHERE credential_id=10 AND exchange_order_id=500");
+        assertEquals("人工操作",mapper.selectOpeningStrategyNames(List.of(5L),List.of(10L)).getFirst().get("strategyName"));
+
+        // The page/filter must match the previously deployed display proof, including unknown complement.
+        jdbc.update("INSERT INTO quant_credential VALUES(10,'account A','2026-01-01'),(20,'account B','2026-01-01')");
+        jdbc.update("UPDATE quant_trade_cycle SET opened_at=DATE_ADD('2026-01-02', INTERVAL id SECOND)");
+        assertOpeningFilter(mapper,"1",List.of("2","1"),"MA");
+        assertOpeningFilter(mapper,"MANUAL",List.of("5"),"人工操作");
+        assertOpeningFilter(mapper,"UNKNOWN",List.of("7","6","4","3"),"待核实");
+        assertOpeningFilter(mapper,"2",List.of(),"HEDGE");
+        assertEquals(7,mapper.countCycles(List.of(10L),"BTCUSDT",null,null,null));
+        // Same exchange IDs in a different account, with a different owner, remain isolated.
+        jdbc.update("UPDATE quant_trade_cycle_fill SET exchange_trade_id=exchange_trade_id-80,exchange_order_id=exchange_order_id-800 WHERE credential_id=20");
+        jdbc.update("UPDATE quant_strategy_order_intent SET exchange_order_id=exchange_order_id-800,strategy_id=2,strategy_instance_id=102 WHERE credential_id=20");
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET exchange_trade_id=exchange_trade_id-80,exchange_order_id=exchange_order_id-800,strategy_id=2,strategy_instance_id=102 WHERE credential_id=20");
+        assertEquals(0,mapper.countCycles(List.of(20L),"BTCUSDT",null,null,"1"));
+        assertEquals(1,mapper.countCycles(List.of(20L),"BTCUSDT",null,null,"2"));
+        assertEquals("9",mapper.selectCycles(List.of(20L),"BTCUSDT",null,null,"openedAt","DESC",0,10,"2").getFirst().get("id"));
+        assertOpeningFilter(mapper,"1",List.of("2","1"),"MA");
+        // Renaming a strategy does not change its ID filter. Deleted historical ownership becomes UNKNOWN.
+        jdbc.update("UPDATE quant_strategy SET strategy_name='RENAMED' WHERE id=1");
+        assertOpeningFilter(mapper,"1",List.of("2","1"),"RENAMED");
+        jdbc.update("DELETE FROM quant_strategy WHERE id=1");
+        assertOpeningFilter(mapper,"1",List.of(),"RENAMED");
+        assertOpeningFilter(mapper,"UNKNOWN",List.of("7","6","4","3","2","1"),"待核实");
+        jdbc.update("INSERT INTO quant_strategy VALUES(1,'MA'),(9007199254740993,'MA'),(4,?),(5,?)", "\t\u2003", "\u00a0");
+        // Same display name at a different snowflake ID must not be merged; invalid whitespace and absent fills stay unknown.
+        for(int cycle=10;cycle<=18;cycle++) {
+            jdbc.update("INSERT INTO quant_trade_cycle(id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opening_quantity,opening_notional,closing_quantity,closing_notional,remaining_quantity,commission_display,commission_by_asset,fill_count,opened_at,created_at,updated_at) VALUES(?,? ,10,'BTCUSDT',2,'LONG','CLOSED','EXCHANGE','VERIFIED',2,200,2,200,0,'0','{}',2,DATE_ADD('2026-01-02', INTERVAL ? SECOND),NOW(),NOW())",cycle,"extra-"+cycle,cycle);
+            if(cycle==10) continue; // no opening allocations
+            for(int part=0;part<2;part++) {
+                int trade=cycle*10+part, order=cycle*100+part;
+                long strategy=cycle==11?9007199254740993L:cycle==12?3L:cycle==13?4L:cycle==18?5L:1L;
+                if(cycle==14 && part==1) {
+                    jdbc.update("INSERT INTO quant_order(credential_id,symbol,exchange_order_id,client_order_id,idempotency_key,side,position_side,reduce_only,close_position) VALUES(10,'BTCUSDT',?, ?,?,'BUY','LONG','0','0')",order,"terminal:mixed"+trade,"terminal:mixed"+trade);
+                } else {
+                    jdbc.update("INSERT INTO quant_strategy_order_intent(credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,position_cycle_key,client_order_id) VALUES(10,'BTCUSDT',?,?,?,'LONG','OPEN','BUY',?,?)",order,strategy,cycle==16&&part==1?102:101,"extra-"+cycle,"extra-"+trade);
+                }
+                jdbc.update("INSERT INTO quant_trade_cycle_fill(id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time,created_at) VALUES(?,?,10,'BTCUSDT',2,?,?,0,'OPEN','LONG',?,100,NOW(),NOW())",trade,cycle,trade,order,cycle==17?new java.math.BigDecimal("0.5"):java.math.BigDecimal.ONE);
+            }
+        }
+        jdbc.update("UPDATE quant_trade_cycle SET opened_at='2025-01-01' WHERE id=15");
+        assertOpeningFilter(mapper,"1",List.of("2","1"),"MA");
+        assertOpeningFilter(mapper,"9007199254740993",List.of("11"),"MA");
+        assertOpeningFilter(mapper,"5",List.of("18"),"\u00a0");
+        assertOpeningFilter(mapper,"4",List.of(),"\t\u2003");
+        assertOpeningFilter(mapper,"MANUAL",List.of("5"),"人工操作");
+        assertOpeningFilter(mapper,"UNKNOWN",List.of("17","16","14","13","12","10","7","6","4","3"),"待核实");
+        assertEquals(0,mapper.countCycles(List.of(10L),"ETHUSDT",null,null,"1"));
+        assertEquals(0,mapper.countCycles(List.of(10L),"BTCUSDT",LocalDateTime.parse("2026-01-03T00:00:00"),null,"1"));
+        assertEquals(1,mapper.countCycles(List.of(10L),"BTCUSDT",LocalDateTime.parse("2026-01-02T00:00:02"),LocalDateTime.parse("2026-01-02T00:00:03"),"1"));
+
+        // Match the production fill/active account indexes and add unrelated history in this isolated test schema.
+        jdbc.execute("ALTER TABLE quant_trade_cycle ADD KEY idx_quant_trade_cycle_account_time(credential_id,opened_at,id), ADD KEY idx_quant_trade_cycle_active_opened(credential_id,symbol,projection_generation,opened_at,id)");
+        jdbc.execute("ALTER TABLE quant_trade_cycle_fill ADD KEY idx_quant_trade_cycle_fill_generation_cycle(cycle_id,projection_generation,fill_role,trade_time,id)");
+        jdbc.execute("CREATE TABLE column_plan_numbers AS SELECT a.n+10*b.n+100*c.n+1000*d.n AS n FROM (SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) a CROSS JOIN (SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) b CROSS JOIN (SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) c CROSS JOIN (SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) d");
+        jdbc.update("INSERT INTO quant_trade_cycle(id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opening_quantity,opening_notional,closing_quantity,closing_notional,remaining_quantity,commission_display,commission_by_asset,fill_count,created_at,updated_at) SELECT n+10000,CONCAT('synthetic-',n),10,'BTCUSDT',2,'LONG','CLOSED','EXCHANGE','VERIFIED',1,100,1,100,0,'0','{}',1,NOW(),NOW() FROM column_plan_numbers");
+        jdbc.update("INSERT INTO quant_trade_cycle_fill(id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time,created_at) SELECT n+10000,n+10000,10,'BTCUSDT',2,n+10000,n+10000,0,'OPEN','LONG',1,100,NOW(),NOW() FROM column_plan_numbers");
+        jdbc.update("INSERT INTO quant_strategy_order_intent(credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,position_cycle_key,client_order_id) SELECT 10,'BTCUSDT',n+10000,1,101,'LONG','OPEN','BUY',CONCAT('synthetic-',n),CONCAT('OPEN-',n) FROM column_plan_numbers");
+        jdbc.update("INSERT INTO quant_strategy_fill_allocation SELECT n+10000,10,'BTCUSDT',n+10000,n+10000,1,101,'BUY','LONG','OPEN',CONCAT('synthetic-',n),1 FROM column_plan_numbers");
+        jdbc.update("INSERT INTO quant_order(credential_id,symbol,exchange_order_id,client_order_id,idempotency_key,side,position_side,reduce_only,close_position) SELECT 10,'BTCUSDT',n+10000,CONCAT('OPEN-',n),CONCAT('OPEN-',n),'BUY','LONG','0','0' FROM column_plan_numbers");
+        jdbc.queryForList("ANALYZE TABLE quant_trade_cycle, quant_trade_cycle_fill, quant_strategy_order_intent, quant_strategy_fill_allocation, quant_order");
+        for (int pageSize : List.of(10,100)) {
+            List<Long> ids = java.util.stream.LongStream.range(10000,10000+pageSize).boxed().toList();
+            var params = Map.of("cycleIds", ids, "ids",List.of(10L));
+            var bound = sqlSession.getSqlSessionFactory().getConfiguration()
+                .getMappedStatement("org.dromara.quant.account.mapper.TradeCycleMapper.selectOpeningStrategyNames").getBoundSql(params);
+            Object[] args = bound.getParameterMappings().stream().map(mapping -> bound.hasAdditionalParameter(mapping.getProperty())
+                ? bound.getAdditionalParameter(mapping.getProperty()) : params.get(mapping.getProperty())).toArray();
+            var plan = jdbc.queryForList("EXPLAIN "+bound.getSql(),args);
+            System.out.println("OPENING_STRATEGY_PLAN pageSize="+pageSize+" "+plan);
+            var cyclePlan=plan.stream().filter(row -> "c".equals(row.get("table"))).findFirst().orElseThrow();
+            var fillPlan=plan.stream().filter(row -> "f".equals(row.get("table"))).findFirst().orElseThrow();
+            assertEquals("PRIMARY",cyclePlan.get("key"),plan.toString());
+            assertEquals("idx_quant_trade_cycle_fill_generation_cycle",fillPlan.get("key"),plan.toString());
+            assertTrue(((Number)cyclePlan.get("rows")).longValue() <= pageSize * 2L,plan.toString());
+            for(String alias:List.of("a","i","o")) {
+                var join=plan.stream().filter(row -> alias.equals(row.get("table"))).findFirst().orElseThrow();
+                assertTrue(join.get("key") != null,plan.toString());
+                assertTrue(List.of("eq_ref","ref").contains(join.get("type")),plan.toString());
+            }
+            assertEquals(pageSize,mapper.selectOpeningStrategyNames(ids,List.of(10L)).size());
+        }
+        jdbc.update("UPDATE quant_trade_cycle SET opened_at='2026-01-04' WHERE id>=10000");
+        jdbc.queryForList("ANALYZE TABLE quant_trade_cycle, quant_trade_cycle_fill, quant_strategy_order_intent, quant_strategy_fill_allocation, quant_order");
+        for(String filter:java.util.Arrays.asList(null,"1","MANUAL","UNKNOWN","9007199254740993")) {
+            long expected=filter==null?10015:"1".equals(filter)?10002:"UNKNOWN".equals(filter)?10:1;
+            assertEquals(expected,mapper.countCycles(List.of(10L),"BTCUSDT",null,null,filter));
+            for(int pageSize:List.of(10,100)) {
+                var params=new java.util.HashMap<String,Object>();
+                params.put("ids",List.of(10L));params.put("symbol","BTCUSDT");params.put("from",null);params.put("to",null);
+                params.put("sortField","openedAt");params.put("sortOrder","DESC");params.put("offset",0L);params.put("pageSize",pageSize);params.put("openingStrategy",filter);
+                for(String method:List.of("countCycles","selectCycles")) {
+                    var bound=sqlSession.getSqlSessionFactory().getConfiguration().getMappedStatement("org.dromara.quant.account.mapper.TradeCycleMapper."+method).getBoundSql(params);
+                    Object[] args=bound.getParameterMappings().stream().map(mapping->bound.hasAdditionalParameter(mapping.getProperty())?bound.getAdditionalParameter(mapping.getProperty()):params.get(mapping.getProperty())).toArray();
+                    var plan=jdbc.queryForList("EXPLAIN ANALYZE "+bound.getSql(),args);
+                    System.out.println("OPENING_FILTER_PLAN filter="+filter+" pageSize="+pageSize+" method="+method+" "+plan);
+                }
+                long started=System.nanoTime();
+                var page=mapper.selectCycles(List.of(10L),"BTCUSDT",null,null,"openedAt","DESC",0,pageSize,filter);
+                assertEquals(Math.min(expected,pageSize),page.size());
+                assertEquals(page.size(),page.stream().map(row->row.get("id")).distinct().count());
+                System.out.println("OPENING_FILTER_PAGE filter="+filter+" pageSize="+pageSize+" ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+            }
+        }
+    }
+
+    private void assertOpeningFilter(TradeCycleMapper mapper,String filter,List<String> expected,String name) {
+        assertEquals(expected.size(),mapper.countCycles(List.of(10L),"BTCUSDT",null,null,filter),filter);
+        var rows=mapper.selectCycles(List.of(10L),"BTCUSDT",null,null,"openedAt","DESC",0,100,filter);
+        assertEquals(expected,rows.stream().map(row->row.get("id").toString()).toList(),filter);
+        assertTrue(rows.stream().allMatch(row->name.equals(row.get("strategyName"))),rows.toString());
+        for(int i=0;i<expected.size();i++) assertEquals(expected.get(i),mapper.selectCycles(List.of(10L),"BTCUSDT",null,null,"openedAt","DESC",i,1,filter).getFirst().get("id"));
+        assertTrue(mapper.selectCycles(List.of(10L),"BTCUSDT",null,null,"openedAt","DESC",expected.size(),1,filter).isEmpty());
+    }
+
+    @Test
     void mysqlProjectionRebuildsFromImmutableFillsAndAdvancesScopeVersion() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         String cycleKey = "cycle-20261207-00000000000001";
@@ -218,7 +370,44 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
-    void generationProjectionStreamsLargeAccountAcrossManyKeysetPages() {
+    void sourceFillKeysetRetainsAllTieBreakersAndScope() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        // The integration fixture intentionally permits a duplicate exchange trade ID to exercise the full
+        // lexicographic tie-breaker; the formal schema is stricter within an account/symbol.
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES
+                (11,10,'BTCUSDT',101,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:00'),
+                (12,10,'BTCUSDT',101,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:00'),
+                (13,10,'BTCUSDT',102,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:00'),
+                (14,10,'BTCUSDT',100,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:01'),
+                (21,11,'BTCUSDT',101,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:00'),
+                (22,10,'ETHUSDT',101,3001,'BUY','BOTH',5001,1,100,0.01,'USDT',0,'2026-12-07 00:00:00')
+            """);
+        var first = mapper.selectSourceFillsPage(10L, "BTCUSDT", null, null, null, 1);
+        assertEquals(List.of(11L), first.stream().map(fill -> fill.getId()).toList());
+        var cursor = first.getLast();
+        var second = mapper.selectSourceFillsPage(10L, "BTCUSDT",
+            cursor.getTradeTime(), cursor.getExchangeTradeId(), cursor.getId(), 2);
+        assertEquals(List.of(12L, 13L), second.stream().map(fill -> fill.getId()).toList());
+        cursor = second.getLast();
+        var third = mapper.selectSourceFillsPage(10L, "BTCUSDT",
+            cursor.getTradeTime(), cursor.getExchangeTradeId(), cursor.getId(), 2);
+        assertEquals(List.of(14L), third.stream().map(fill -> fill.getId()).toList());
+        cursor = third.getLast();
+        assertTrue(mapper.selectSourceFillsPage(10L, "BTCUSDT",
+            cursor.getTradeTime(), cursor.getExchangeTradeId(), cursor.getId(), 2).isEmpty());
+        assertEquals(List.of(21L), mapper.selectSourceFillsPage(11L, "BTCUSDT", null, null, null, 2)
+            .stream().map(fill -> fill.getId()).toList());
+        assertEquals(List.of(22L), mapper.selectSourceFillsPage(10L, "ETHUSDT", null, null, null, 2)
+            .stream().map(fill -> fill.getId()).toList());
+    }
+
+    @Test
+    void generationProjectionStreamsLargeAccountAcrossManyKeysetPages() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
         String cycleKey = "large-page-20261207-000000000001";
@@ -270,6 +459,25 @@ class TradeCycleProjectionMySqlIntegrationTest {
             .filter(row -> "t".equals(row.get("table")))
             .findFirst().orElseThrow();
         assertEquals("idx_quant_trade_cycle_scope", sourcePlan.get("key"));
+        assertEquals("range", sourcePlan.get("type"), "deep page must range-seek from the full cursor: " + explainRows);
+        String deepPlanJson = jdbc.queryForObject("EXPLAIN FORMAT=JSON " + pageBoundSql.getSql(),
+            String.class, explainArguments);
+        var nodes = new java.util.ArrayDeque<com.fasterxml.jackson.databind.JsonNode>();
+        nodes.add(new com.fasterxml.jackson.databind.ObjectMapper().readTree(deepPlanJson));
+        com.fasterxml.jackson.databind.JsonNode sourceJson = null;
+        while (!nodes.isEmpty()) {
+            var node = nodes.removeFirst();
+            if ("idx_quant_trade_cycle_scope".equals(node.path("key").asText())) {
+                sourceJson = node;
+                break;
+            }
+            node.elements().forEachRemaining(nodes::addLast);
+        }
+        assertTrue(sourceJson != null, "source index absent from JSON plan: " + deepPlanJson);
+        var keyParts = sourceJson.path("used_key_parts");
+        assertTrue(keyParts.toString().contains("\"trade_time\"") && keyParts.toString().contains("\"exchange_trade_id\""),
+            "deep page must bound the index by the cursor, not just the account and symbol: " + sourceJson);
+
         assertTrue(!String.valueOf(sourcePlan.get("Extra")).contains("Using filesort"),
             "真实成交分页 Mapper 的主表扫描不应退化为 filesort: " + explainRows);
 
@@ -676,11 +884,11 @@ class TradeCycleProjectionMySqlIntegrationTest {
         insertProjectedCloseFill(jdbc, 911L, 901L, 2L, 700L, LocalDateTime.of(2026, 12, 7, 0, 0));
         insertProjectedCloseFill(jdbc, 912L, 902L, 3L, 700L, LocalDateTime.of(2026, 12, 7, 2, 0));
 
-        assertEquals(1L, mapper.countCycles(List.of(10L), "BTCUSDT", null, null));
+        assertEquals(1L, mapper.countCycles(List.of(10L), "BTCUSDT", null, null, null));
         assertEquals(1, mapper.countInferredCycles(List.of(10L), "BTCUSDT", null, null));
 
         var rows = mapper.selectCycles(List.of(10L), "BTCUSDT", null, null,
-            "closedAt", "DESC", 0L, 10);
+            "closedAt", "DESC", 0L, 10, null);
         assertEquals(1, rows.size());
         assertEquals("901", rows.getFirst().get("id"));
         assertEquals("2026-12-07T00:00:00Z", rows.getFirst().get("closeEventTime"));

@@ -489,8 +489,10 @@ public class StrategyRuntimeProtectionService {
                                     if (current == null || current.signum() <= 0) {
                                         throw new IllegalStateException("缺少有效行情价格，不能确认策略止盈止损目标");
                                     }
-                                    signals = protectionSignals(runtime, contextService.buildContext(runtime, current, new ExchangeGateway.MarketEvent("PROTECTION_SYNC",
-                                     runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())), contextService.frozenParams(runtime));
+                                    var event = new ExchangeGateway.MarketEvent("PROTECTION_SYNC", runtime.symbol.getSymbol(),
+                                        runtime.strategySymbol.getIntervalCode(), current, null, Instant.now());
+                                    var context = contextService.buildPositionContext(runtime, current, event, protectionParams);
+                                    signals = protectionSignals(runtime, context, protectionParams);
                                 }
                             } catch (RuntimeException ex) {
                                 // 目标计算失败不能阻断硬止损，也不能以空目标撤掉已有动态保护。
@@ -689,6 +691,8 @@ public class StrategyRuntimeProtectionService {
                                 }
                             }
                             // 先确认交易所确实空仓，再撤保护单；本地持仓过期不能作为撤单依据。
+                            QuantStrategyPositionState cleanupProofState = cleanupState == null ? null
+                                : stateService.findByInstance(runtime.instance.getId());
                             StrategyRuntimeProtectionCleanupService.ProtectionCleanupResult cleanup = protectionCleanupService.cleanupProtectionIfExchangeFlat(runtime, work.position().getId(), work.position().getProtectionCycleKey(),
                              work.live(), "迟到保护清理");
                             boolean exchangeFlat = cleanup.exchangeFlat();
@@ -702,7 +706,13 @@ public class StrategyRuntimeProtectionService {
                                     stateService.markClosedPreservingRecovery(cleanupState);
                                     if (cleaned) {
                                         // 仅清除本次已完成的保护恢复来源，不能连带清除普通成交/持仓核实门禁。
-                                        if (!stateService.clearProtectionRecoveryStateIfUnchanged(cleanupState)) {
+                                        QuantStrategyPositionState confirmedCleanupState = stateService.findByInstance(runtime.instance.getId());
+                                        if (cleanupProofState == null || confirmedCleanupState == null
+                                            || !java.util.Objects.equals(cleanupProofState.getId(), confirmedCleanupState.getId())
+                                            || !java.util.Objects.equals(cleanupProofState.getPositionId(), confirmedCleanupState.getPositionId())
+                                            || !java.util.Objects.equals(cleanupProofState.getPositionCycleKey(), confirmedCleanupState.getPositionCycleKey())
+                                            || !java.util.Objects.equals(cleanupProofState.getProtectionRecoveryRevision(), confirmedCleanupState.getProtectionRecoveryRevision())
+                                            || !stateService.clearProtectionRecoveryStateIfUnchanged(confirmedCleanupState)) {
                                             log.warn("迟到保护单已清理，但保护恢复来源 CAS 未命中，继续保留恢复门禁 instanceId={} positionId={}",
                                                 runtime.instance.getId(), work.position().getId());
                                         }

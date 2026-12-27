@@ -14,6 +14,10 @@ import java.time.LocalDateTime;
 @Mapper
 public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutionRecord, QuantExecutionRecord> {
 
+    /** Exact read for recovery decisions that require the opt-in close trigger facts. */
+    QuantExecutionRecord findWithCloseTriggerFacts(@Param("credentialId") Long credentialId,
+                                                    @Param("idempotencyKey") String idempotencyKey);
+
     /** 在调用方事务内锁定精确执行意图，供策略恢复核验使用。 */
     QuantExecutionRecord findForUpdate(@Param("credentialId") Long credentialId,
                                        @Param("idempotencyKey") String idempotencyKey);
@@ -151,6 +155,27 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
      * selects exact matching active tickets, NOT all historical recovered orders.
      */
     java.util.List<QuantExecutionRecord> strandedRecoveredDispatches();
+
+    /** UNKNOWN TESTNET OPEN only: both immutable intents and complete order ledger already agree. */
+    java.util.List<QuantExecutionRecord> strandedRecoveredTestnetOpenTickets();
+
+    /** Refresh the terminal venue proof, then recheck the same persisted facts atomically. */
+    int recoverUnknownTestnetOpenTicket(@Param("record") QuantExecutionRecord record,
+        @Param("runtimeVersion") Long runtimeVersion, @Param("side") String side,
+        @Param("positionSide") String positionSide, @Param("orderType") String orderType,
+        @Param("quantity") java.math.BigDecimal quantity, @Param("averagePrice") java.math.BigDecimal averagePrice);
+
+    /** UNKNOWN TESTNET CLOSE only: fully attributed, exact-cycle market close. */
+    java.util.List<QuantExecutionRecord> strandedRecoveredTestnetCloseTickets();
+
+    /** The fresh FILLED venue window also bounds the journal-conflict check. */
+    int recoverUnknownTestnetCloseTicket(@Param("record") QuantExecutionRecord record,
+        @Param("runtimeVersion") Long runtimeVersion, @Param("side") String side,
+        @Param("positionSide") String positionSide, @Param("quantity") java.math.BigDecimal quantity,
+        @Param("averagePrice") java.math.BigDecimal averagePrice, @Param("exchangeCreatedAt") LocalDateTime exchangeCreatedAt,
+        @Param("exchangeUpdatedAt") LocalDateTime exchangeUpdatedAt);
+
+
 
     /** Exact completed OPEN absence proof with a still-held dispatch ticket. */
     java.util.List<QuantExecutionRecord> strandedVerifiedOpenAbsences(@Param("reason") String reason);

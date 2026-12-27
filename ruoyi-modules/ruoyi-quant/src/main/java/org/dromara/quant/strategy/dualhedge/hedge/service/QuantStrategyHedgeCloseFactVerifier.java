@@ -83,13 +83,14 @@ public class QuantStrategyHedgeCloseFactVerifier {
                 + ", statePositionId=" + position.getPositionId());
         }
         boolean stopCloseRecovery = DualHedgeStopCloseIntent.isProtectionRecovery(position);
+        boolean independentFirstProfit = DualHedgeIndependentFirstProfitIntent.pending(position);
         if (!"EXIT_PENDING".equals(position.getStatus())
             || position.getPendingAction() == null
             || !Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(position.getPendingAction())
             || position.getPendingIdempotencyKey() == null || position.getPendingIdempotencyKey().isBlank()
             || position.getPendingClientOrderId() == null || position.getPendingClientOrderId().isBlank()
             || position.getPositionQty() == null || position.getPositionQty().signum() <= 0
-            || Boolean.TRUE.equals(position.getRecoveryRequired()) && !stopCloseRecovery
+            || Boolean.TRUE.equals(position.getRecoveryRequired()) && !stopCloseRecovery && !independentFirstProfit
             || Boolean.TRUE.equals(position.getUnsafeRecovery())
             || Boolean.TRUE.equals(position.getProtectionUnsafeRecovery())
             || Boolean.TRUE.equals(position.getOtherUnsafeRecovery())
@@ -114,7 +115,8 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !Objects.equals(execution.getClientOrderId(), clientOrderId)
             || !Set.of("CONFIRMED", "RECOVERED").contains(upper(execution.getExecutionStatus()))
             || !TERMINAL_ORDER_STATUSES.contains(upper(execution.getExchangeOrderStatus()))
-            || execution.getExchangeOrderId() == null || execution.getExchangeOrderId() <= 0) {
+            || execution.getExchangeOrderId() == null || execution.getExchangeOrderId() <= 0
+            || independentFirstProfit && !DualHedgeIndependentFirstProfitIntent.matches(position, execution)) {
             throw conflict("执行账本尚未终结或与持仓周期身份不一致");
         }
 

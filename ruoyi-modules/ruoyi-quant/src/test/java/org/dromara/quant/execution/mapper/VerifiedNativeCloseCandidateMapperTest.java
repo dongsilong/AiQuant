@@ -18,11 +18,11 @@ class VerifiedNativeCloseCandidateMapperTest {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1","sa","");
         var db=new JdbcTemplate(ds);
         db.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY,run_mode VARCHAR(20))");
-        db.execute("CREATE TABLE quant_protection_order (id BIGINT PRIMARY KEY,credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,position_id BIGINT,position_cycle_key VARCHAR,position_side VARCHAR,protection_type VARCHAR,order_type VARCHAR,status VARCHAR,exchange_order_id BIGINT,client_order_id VARCHAR,quantity DECIMAL,executed_quantity DECIMAL)");
+        db.execute("CREATE TABLE quant_protection_order (id BIGINT PRIMARY KEY,credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,position_id BIGINT,position_cycle_key VARCHAR,position_side VARCHAR,protection_type VARCHAR,order_type VARCHAR,status VARCHAR,exchange_order_id BIGINT,client_order_id VARCHAR,quantity DECIMAL,executed_quantity DECIMAL,close_position BOOLEAN)");
         db.execute("CREATE TABLE quant_order(id BIGINT PRIMARY KEY,credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,idempotency_key VARCHAR,exchange_order_id BIGINT,client_order_id VARCHAR,exchange_created_at TIMESTAMP,status VARCHAR,order_type VARCHAR,side VARCHAR,position_side VARCHAR,reduce_only BOOLEAN,close_position BOOLEAN,original_quantity DECIMAL,executed_quantity DECIMAL)");
         db.execute("CREATE TABLE quant_strategy_fill_allocation(credential_id BIGINT,strategy_id BIGINT,strategy_instance_id BIGINT,symbol VARCHAR,position_side VARCHAR,position_cycle_key VARCHAR,fill_role VARCHAR,exchange_order_id BIGINT,allocated_qty DECIMAL)");
         db.update("INSERT INTO quant_credential VALUES(1,'TESTNET')");
-        db.update("INSERT INTO quant_protection_order VALUES(5,1,2,3,'FRAXUSDT',4,'cycle','LONG','HARD_STOP','STOP_MARKET','FINISHED',500,'native',18260,18260)");
+        db.update("INSERT INTO quant_protection_order VALUES(5,1,2,3,'FRAXUSDT',4,'cycle','LONG','HARD_STOP','STOP_MARKET','FINISHED',500,'native',18260,18260,NULL)");
         db.update("INSERT INTO quant_order VALUES(6,1,2,3,'FRAXUSDT','PROTECTION_CHILD:5:277646799',277646799,'child','2026-12-21 11:34:00','FILLED','MARKET','SELL','LONG',FALSE,FALSE,18260,18260)");
         db.update("INSERT INTO quant_strategy_fill_allocation VALUES(1,2,3,'FRAXUSDT','LONG','cycle','OPEN',277646198,9260),(1,2,3,'FRAXUSDT','LONG','cycle','OPEN',277646198,9000),(1,2,3,'FRAXUSDT','SHORT','cycle','CLOSE',277647429,18260)");
         var cfg=new Configuration();cfg.setMapUnderscoreToCamelCase(true);cfg.addMapper(StrategyFillAllocationMapper.class);
@@ -78,7 +78,7 @@ class VerifiedNativeCloseCandidateMapperTest {
         db.update("UPDATE quant_strategy_fill_journal SET quantity=9260 WHERE exchange_trade_id=13");
         assertTrue(mapper.findFullyAllocatedNativeCloseForRecovery(s).isEmpty());
         assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty(), "partial take profit cannot release capacity");
-        db.update("INSERT INTO quant_protection_order VALUES(7,1,2,3,'FRAXUSDT',4,'cycle','LONG','STEP_TP','STOP_MARKET','FINISHED',501,'native-step',9000,9000)");
+        db.update("INSERT INTO quant_protection_order VALUES(7,1,2,3,'FRAXUSDT',4,'cycle','LONG','STEP_TP','STOP_MARKET','FINISHED',501,'native-step',9000,9000,NULL)");
         db.update("INSERT INTO quant_order VALUES(8,1,2,3,'FRAXUSDT','PROTECTION_CHILD:7:277646800',277646800,'step-child','2026-12-21 11:35:00','FILLED','MARKET','SELL','LONG',TRUE,FALSE,9000,9000,100)");
         db.update("INSERT INTO quant_strategy_order_intent VALUES(1,'FRAXUSDT',277646800,'step-child',2,3,'cycle','LONG','CLOSE','SELL')");
         db.update("INSERT INTO quant_strategy_fill_allocation VALUES(1,2,3,'FRAXUSDT','LONG','cycle','CLOSE',277646800,9000,14,'SELL',100)");
@@ -98,6 +98,25 @@ class VerifiedNativeCloseCandidateMapperTest {
         db.update("UPDATE quant_order SET exchange_created_at='2026-12-21 11:35:00' WHERE id=8");
         db.update("UPDATE quant_protection_order SET protection_type='HARD_STOP' WHERE id=7");
         assertEquals(277646800L,mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).getFirst().getExchangeOrderId());
+        // Exact whole-leg parent retained through the first partial take profit.
+        db.update("UPDATE quant_credential SET run_mode='TESTNET'");
+        db.update("UPDATE quant_protection_order SET quantity=18260,close_position=TRUE WHERE id=7");
+        db.update("UPDATE quant_order SET close_position=TRUE WHERE id=8");
+        assertEquals(277646800L,mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).getFirst().getExchangeOrderId());
+        db.update("UPDATE quant_protection_order SET protection_type='DUAL_HEDGE_STEP_SL' WHERE id=7");
+        assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty(), "staircase must be armed for the remaining quantity, not the opening quantity");
+        db.update("UPDATE quant_protection_order SET quantity=9000 WHERE id=7");
+        assertEquals(277646800L,mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).getFirst().getExchangeOrderId());
+        db.update("UPDATE quant_strategy_order_intent SET position_cycle_key='previous' WHERE exchange_order_id=277646800");
+        assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty());
+        db.update("UPDATE quant_strategy_order_intent SET position_cycle_key='cycle' WHERE exchange_order_id=277646800");
+        db.update("UPDATE quant_credential SET run_mode='LIVE'");
+        assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty());
+        db.update("UPDATE quant_credential SET run_mode='TESTNET'");
+        db.update("UPDATE quant_protection_order SET close_position=NULL WHERE id=7");
+        assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty());
+        db.update("UPDATE quant_protection_order SET protection_type='HARD_STOP',quantity=9000,close_position=NULL WHERE id=7");
+        db.update("UPDATE quant_order SET close_position=FALSE WHERE id=8");
         db.update("INSERT INTO quant_strategy_fill_allocation VALUES(1,2,3,'FRAXUSDT','LONG','cycle','CLOSE',82,1,15,'SELL',100)");
         assertTrue(mapper.findFullyAllocatedNativeSplitCloseForRecovery(s).isEmpty(), "independent close cannot be hidden");
         db.update("DELETE FROM quant_strategy_fill_allocation WHERE exchange_order_id=82");

@@ -158,6 +158,27 @@ class DualHedgeProtectionPositionResolverTest {
     }
 
     @Test
+    void unsettledReductionOnlyRequestsExactEvidenceAfterIdentityChecks() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        var state = state("LONG", 101L, "long-cycle");
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        var reduced = position("LONG"); reduced.setQuantity(new BigDecimal("0.5"));
+        when(positionMapper.selectById(101L)).thenReturn(reduced);
+        var pending = assertThrows(DualHedgeProtectionPositionResolver.UnsettledReductionException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+        assertEquals("long-cycle", pending.positionCycleKey());
+        assertEquals(101L, pending.positionId());
+        assertThrowsExactly(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPosition(1L, "LONG"));
+        reduced.setCredentialId(999L);
+        assertThrowsExactly(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+        reduced.setCredentialId(3L); reduced.setQuantity(new BigDecimal("2"));
+        assertThrowsExactly(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+    }
+
+    @Test
     void rejectsProtectionWhenLocalPositionQuantityHasNotCaughtUpWithSettledLegQuantity() {
         when(roundMapper.selectById(1L)).thenReturn(round());
         when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "long-cycle"));

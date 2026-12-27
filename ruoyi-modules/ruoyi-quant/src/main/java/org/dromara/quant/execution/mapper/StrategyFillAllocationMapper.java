@@ -23,6 +23,9 @@ public interface StrategyFillAllocationMapper {
     /** Exact first-profit plus terminal native stop/step, with all original cycle fills attributed. */
     List<QuantOrder> findFullyAllocatedNativeSplitCloseForRecovery(@Param("s") Scope scope);
 
+    List<Map<String, Object>> getAllocations(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                             @Param("tradeIds") java.util.Collection<Long> tradeIds);
+
     Map<String, Object> getAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
     /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */

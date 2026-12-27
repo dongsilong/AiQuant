@@ -20,6 +20,8 @@ public class DualHedgePrivateFillWake {
     private final QuantStrategyHedgeRoundMapper rounds;
     private final DualHedgeRuntimeRecoveryCoordinator recovery;
     private final TaskExecutor executor;
+    private final java.util.concurrent.ScheduledExecutorService wakeScheduler;
+    private final java.util.concurrent.atomic.AtomicBoolean wakeQueued = new java.util.concurrent.atomic.AtomicBoolean();
     private record Key(Long credentialId, String mode, String symbol, String leg, Long orderId) { }
     private static final class Pending {
         final PrivateReductionFillHint hint;
@@ -33,18 +35,36 @@ public class DualHedgePrivateFillWake {
     private final Map<Key,Pending> pending = new LinkedHashMap<>();
 
     public DualHedgePrivateFillWake(QuantStrategyHedgeRoundMapper rounds, DualHedgeRuntimeRecoveryCoordinator recovery,
-            @Qualifier("quantHedgeProtectionExecutor") TaskExecutor executor) {
+            @Qualifier("quantHedgeProtectionExecutor") TaskExecutor executor,
+            @Qualifier("quantScheduledExecutorService") java.util.concurrent.ScheduledExecutorService wakeScheduler) {
         this.rounds = rounds;
         this.recovery = recovery;
         this.executor = executor;
+        this.wakeScheduler = wakeScheduler;
     }
 
     @EventListener
-    public synchronized void accept(PrivateReductionFillHint hint) {
+    public void accept(PrivateReductionFillHint hint) {
         if (hint == null || hint.at() == null || hint.credentialId() == null || hint.orderId() == null
             || hint.symbol() == null || !("LONG".equals(hint.leg()) || "SHORT".equals(hint.leg()))
             || !("TESTNET".equals(hint.mode()) || "LIVE".equals(hint.mode()))) return;
-        if (pending.size() < 256) pending.putIfAbsent(new Key(hint.credentialId(), hint.mode(), hint.symbol(), hint.leg(), hint.orderId()), new Pending(hint));
+        boolean inserted;
+        synchronized (this) {
+            inserted = pending.size() < 256 && pending.putIfAbsent(
+                new Key(hint.credentialId(), hint.mode(), hint.symbol(), hint.leg(), hint.orderId()), new Pending(hint)) == null;
+        }
+        // Never perform database or exchange work on the private-stream callback.
+        // The existing bounded drain and scheduled retry remain authoritative.
+        if (inserted && wakeQueued.compareAndSet(false, true)) {
+            try {
+                wakeScheduler.execute(() -> {
+                    wakeQueued.set(false);
+                    drain();
+                });
+            } catch (java.util.concurrent.RejectedExecutionException unavailable) {
+                wakeQueued.set(false);
+            }
+        }
     }
 
     @Scheduled(fixedDelay = 500, initialDelay = 1000)

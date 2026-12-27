@@ -241,7 +241,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND idempotency_key=#{k
    AND EXISTS (
      SELECT 1 FROM quant_protection_order p
      WHERE p.credential_id=#{credentialId} AND p.symbol=#{symbol} AND p.client_order_id=#{clientOrderId}
-       AND p.status='SUPERSEDED' AND p.exchange_order_id IS NULL AND p.executed_quantity=0 AND p.position_cycle_key IS NOT NULL
+       AND p.status IN ('SUPERSEDED','ABSENT_CONFIRMED') AND p.exchange_order_id IS NULL AND p.executed_quantity=0 AND p.position_cycle_key IS NOT NULL
    )]]></update>
     <update id="notSent" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='FAILED_NOT_SENT', updated_at=UTC_TIMESTAMP()

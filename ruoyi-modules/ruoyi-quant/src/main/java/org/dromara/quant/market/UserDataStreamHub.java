@@ -62,6 +62,8 @@ public class UserDataStreamHub {
     @Autowired(required = false)
     private org.dromara.quant.reconcile.LivePositionEventCoordinator positionEvents;
     @Autowired(required = false)
+    private org.dromara.quant.reconcile.TestnetOpeningReadFence testnetOpeningReadFence;
+    @Autowired(required = false)
     private QuantTradeNotificationService tradeNotifications;
     @Autowired(required = false)
     private org.dromara.quant.execution.StrategyTradeFillLifecycleService tradeFillLifecycle;
@@ -286,6 +288,7 @@ public class UserDataStreamHub {
             }
             try {
                 long attempt = ++generation;
+                testnetOpeningConnection(false);
                 ExchangeGateway.Credential exchangeCredential = executionService.toCredential(credential);
                 positionCache.begin(credential.getId(), exchangeCredential, () -> {
                     ExchangeGateway.UserDataStreamSession currentSession = session;
@@ -334,6 +337,7 @@ public class UserDataStreamHub {
                         log.warn("用户数据流启动失败后的连接关闭异常 credentialId={}", credential.getId(), closeError);
                     }
                 }
+                testnetOpeningConnection(false);
                 positionCache.disconnect(credential.getId());
                 balanceCache.disconnect(credential.getId());
                 preparationService.invalidate(credential.getId());
@@ -359,6 +363,7 @@ public class UserDataStreamHub {
             if (closed) {
                 return;
             }
+            testnetOpeningConnection(false);
             positionCache.disconnect(credential.getId());
             balanceCache.disconnect(credential.getId());
             preparationService.invalidate(credential.getId());
@@ -368,6 +373,7 @@ public class UserDataStreamHub {
 
         private synchronized void handleConsumerOverflow() {
             if (!closed) {
+                testnetOpeningConnection(false);
                 scheduleConsumerDisconnectEvent();
             }
         }
@@ -384,6 +390,12 @@ public class UserDataStreamHub {
             });
         }
 
+        private void testnetOpeningConnection(boolean connected) {
+            if (testnetOpeningReadFence != null && "TESTNET".equalsIgnoreCase(credential.getRunMode())) {
+                testnetOpeningReadFence.connection(credential.getId(), connected);
+            }
+        }
+
         private void onEvent(ExchangeGateway.UserDataEvent event) {
             if (event == null || event.eventType() == null) {
                 return;
@@ -396,6 +408,7 @@ public class UserDataStreamHub {
                 }
                 connectedGeneration = generation;
                 disconnectedGeneration = -1L;
+                testnetOpeningConnection(true);
                 startRetryNotBeforeNanos = 0L;
                 if (startRetryTask != null) {
                     startRetryTask.cancel(false);
@@ -413,11 +426,17 @@ public class UserDataStreamHub {
                     return;
                 }
                 disconnectedGeneration = generation;
+                testnetOpeningConnection(false);
                 lastKeepaliveSuccessAt = null;
                 log.warn("账户私有WebSocket连接断开 credentialId={} runMode={} eventType={} generation={}",
                     credential.getId(), credential.getRunMode(), eventType, generation);
             }
 
+            // Invalidate only the optional post-FILLED pre-read before any other consumer can delay the event.
+            if (testnetOpeningReadFence != null && "TESTNET".equalsIgnoreCase(credential.getRunMode())
+                && ("ORDER_TRADE_UPDATE".equalsIgnoreCase(eventType) || "ACCOUNT_UPDATE".equalsIgnoreCase(eventType))) {
+                testnetOpeningReadFence.changed(credential.getId());
+            }
             // 快照触发必须先于持仓协调、决策日志和缓存处理，避免这些同步步骤推迟平仓资金采样。
             if (tradeNotifications != null
                 && ("ORDER_TRADE_UPDATE".equals(eventType) || "ACCOUNT_UPDATE".equals(eventType)
@@ -574,6 +593,7 @@ public class UserDataStreamHub {
         }
 
         private synchronized void restart() {
+            testnetOpeningConnection(false);
             positionCache.disconnect(credential.getId());
             balanceCache.disconnect(credential.getId());
             preparationService.invalidate(credential.getId());
@@ -611,6 +631,7 @@ public class UserDataStreamHub {
                 return;
             }
             closed = true;
+            testnetOpeningConnection(false);
             positionCache.remove(credential.getId());
             balanceCache.remove(credential.getId());
             preparationService.remove(credential.getId());

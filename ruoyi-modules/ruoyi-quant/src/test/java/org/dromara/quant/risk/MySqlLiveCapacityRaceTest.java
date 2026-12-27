@@ -47,6 +47,7 @@ class MySqlLiveCapacityRaceTest {
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(ds);
         bean.setConfiguration(config);
+        bean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/OpenCapacityMapper.xml"));
         var mapper = new SqlSessionTemplate(java.util.Objects.requireNonNull(bean.getObject())).getMapper(OpenCapacityMapper.class);
         return new OpenCapacityService(mapper, new DataSourceTransactionManager(ds), risk, java.util.List.of());
     }
@@ -75,7 +76,7 @@ class MySqlLiveCapacityRaceTest {
             jdbc.execute("CREATE TABLE quant_credential (id BIGINT PRIMARY KEY) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_risk_config (credential_id BIGINT, max_open_positions INT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy (id BIGINT PRIMARY KEY, max_open_count INT, plugin_code VARCHAR(64)) ENGINE=InnoDB");
-            jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16)) ENGINE=InnoDB");
+            jdbc.execute("CREATE TABLE quant_position (credential_id BIGINT, symbol VARCHAR(32), position_side VARCHAR(8), quantity DECIMAL(30,16), id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT, strategy_id BIGINT, credential_id BIGINT, strategy_symbol_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
             jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
@@ -88,6 +89,8 @@ class MySqlLiveCapacityRaceTest {
             jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
                 "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at DATETIME, updated_at DATETIME, PRIMARY KEY(credential_id," +
                 "idempotency_key)) ENGINE=InnoDB");
+            jdbc.execute("CREATE TABLE quant_protection_order (id BIGINT, credential_id BIGINT, symbol VARCHAR(32), close_position TINYINT, status VARCHAR(20), exchange_order_id BIGINT, executed_quantity DECIMAL(20,8), position_cycle_key VARCHAR(36), client_order_id VARCHAR(128), position_id BIGINT, position_side VARCHAR(8), protection_type VARCHAR(32), order_type VARCHAR(32), working_type VARCHAR(16), quantity DECIMAL(20,8)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE quant_order_dispatch_ticket (credential_id BIGINT, symbol VARCHAR(32), client_order_id VARCHAR(80), operation_type VARCHAR(16), idempotency_key VARCHAR(160), dispatch_status VARCHAR(32), exchange_order_id BIGINT) ENGINE=InnoDB");
             jdbc.update("INSERT INTO quant_credential VALUES (1)");
             jdbc.update("INSERT INTO quant_risk_config VALUES (1,1)");
             jdbc.update("INSERT INTO quant_strategy (id,max_open_count) VALUES (10,1)");

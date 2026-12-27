@@ -63,6 +63,19 @@ public class DualHedgeProtectionPositionResolver {
         }
     }
 
+    /** Account projection shows a reduction before the strategy's first-profit allocation is settled. */
+    static final class UnsettledReductionException extends PositionConflictException {
+        private final String positionCycleKey;
+
+        UnsettledReductionException(Long roundId, String legKey, Long credentialId, Long positionId,
+                                    String symbol, String positionCycleKey) {
+            super(roundId, legKey, credentialId, positionId, symbol, "Unsettled reduction requires exact native close evidence");
+            this.positionCycleKey = positionCycleKey;
+        }
+
+        String positionCycleKey() { return positionCycleKey; }
+    }
+
     static final class RemainingQuantityNotConfirmedException extends PositionConflictException {
         private final String positionCycleKey;
         private final BigDecimal expectedQuantity;
@@ -177,6 +190,13 @@ public class DualHedgeProtectionPositionResolver {
                 round.getSymbol(), "本地持仓与轮次凭证、交易对或方向不匹配");
         }
         if (position.getQuantity() == null || state.getPositionQty().compareTo(position.getQuantity()) != 0) {
+            // Lower account quantity is not proof of a fill. Only request exact scoped native-child reconciliation.
+            if (allowProtectionRecovery && !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+                && state.getPendingAction() == null && position.getQuantity() != null
+                && position.getQuantity().signum() >= 0 && position.getQuantity().compareTo(state.getPositionQty()) < 0) {
+                throw new UnsettledReductionException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                    round.getSymbol(), state.getPositionCycleKey());
+            }
             // Only an already-settled first TP allows a targeted snapshot refresh, never an identity relaxation.
             if (allowProtectionRecovery && Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
                 && state.getPendingAction() == null) {
@@ -191,6 +211,11 @@ public class DualHedgeProtectionPositionResolver {
                 round.getSymbol(), "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
         }
 
+        if (DualHedgeWholeLegHardStopPolicy.frozen(round.getStrategyParamsSnapshot(), "TESTNET")
+            != DualHedgeWholeLegHardStopPolicy.frozen(state.getStrategyParamsSnapshot(), "TESTNET")) {
+            throw new PositionConflictException(roundId, legKey, round.getCredentialId(), roundPositionId,
+                round.getSymbol(), "Frozen whole-leg hard-stop mode disagrees with round");
+        }
         position.setProtectionCycleKey(state.getPositionCycleKey());
         // 双向退出 ROI 使用 MARK_PRICE 和开仓冻结杠杆，硬止损必须采用相同价格口径。
         position.setProtectionPolicyVersion(3);

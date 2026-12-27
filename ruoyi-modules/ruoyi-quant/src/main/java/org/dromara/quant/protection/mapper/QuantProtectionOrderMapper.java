@@ -18,9 +18,26 @@ public interface QuantProtectionOrderMapper extends BaseMapperPlus<QuantProtecti
     int bindCycleOwner(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("cycleKey") String cycleKey,
                        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId);
 
+    List<QuantProtectionOrder> findRetiredNativeWholeLegStops(@Param("afterId") long afterId);
+
+    Long testnetCredentialVersion(@Param("credentialId") Long credentialId);
+
+    int markVerifiedAbsentNativeWholeLegStop(@Param("p") QuantProtectionOrder protection,
+        @Param("credentialVersion") Long credentialVersion);
+
     String ownerPlugin(@Param("id") Long id);
 
     int countOpenDualHedgeOwner(@Param("id") Long id);
+
+    int countOpenWholeLegHardStopOwner(@Param("id") Long id);
+    int countSealedNeverSentWholeLegHardStop(@Param("credentialId") Long credentialId, @Param("positionId") Long positionId,
+        @Param("cycleKey") String cycleKey, @Param("symbol") String symbol, @Param("side") String side);
+
+    /** A fully filled and allocated native FIRST_TP child, by exact current parent identity. */
+    int verifiedSettledFirstProfit(@Param("p") QuantProtectionOrder parent);
+
+    java.math.BigDecimal verifiedPriorNativeReduction(@Param("parent") QuantProtectionOrder parent,
+        @Param("createdAt") java.time.LocalDateTime createdAt, @Param("cutoff") java.time.LocalDateTime cutoff);
 
     /** 按精确持仓周期追溯尚未绑定来源的历史保护单，不使用交易对猜测归属。 */
     long countUnresolvedLegacyOrdersForInstances(@Param("instanceIds") java.util.Set<Long> instanceIds,

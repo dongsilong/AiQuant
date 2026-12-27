@@ -99,6 +99,7 @@ public class StrategyClosedProtectionCleanupRecoveryService {
                         if (confirmed == null || !Objects.equals(confirmed.getId(), latest.getId())
                             || !Objects.equals(confirmed.getPositionId(), latest.getPositionId())
                             || !Objects.equals(confirmed.getPositionCycleKey(), latest.getPositionCycleKey())
+                            || !Objects.equals(confirmed.getProtectionRecoveryRevision(), latest.getProtectionRecoveryRevision())
                             || !"CLOSED".equals(confirmed.getStatus())
                             || confirmed.getPositionQty() == null || confirmed.getPositionQty().signum() != 0
                             || confirmed.getPendingAction() != null) {

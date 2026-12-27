@@ -69,6 +69,136 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"TESTNET,true,true","TESTNET,false,false","LIVE,true,false"})
+    void selectsOnlyFrozenTestnetModeAtRealCoordinatorEntry(String mode, boolean frozen, boolean expected) {
+        var pos=position(11L,"LONG");pos.setProtectionPolicyVersion(3);pos.setQuantity(BigDecimal.ONE);
+        var state=new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setStrategyParamsSnapshot(frozen ? "{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}" : "{}");
+        state.setPositionCycleKey(pos.getProtectionCycleKey());
+        when(resolver.requireProtectionPositionForRecovery(1L,"LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L,pos,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential(mode));
+        when(protectionService.ensureMarginHardStop(eq(3L),same(pos),any(),eq(true))).thenAnswer(call -> {
+            assertEquals(expected,pos.isNativeWholeLegHardStop());
+            var stop=new org.dromara.quant.protection.domain.QuantProtectionOrder();
+            stop.setStatus("WORKING");stop.setProtectionType("HARD_STOP");stop.setOrderType("STOP_MARKET");stop.setWorkingType("MARK_PRICE");
+            stop.setExchangeOrderId(123L);stop.setClientOrderId("QHARD_frozen");stop.setPositionCycleKey(pos.getProtectionCycleKey());
+            stop.setCredentialId(pos.getCredentialId());stop.setPositionId(pos.getId());stop.setSymbol(pos.getSymbol());stop.setPositionSide(pos.getPositionSide());
+            stop.setQuantity(expected ? new BigDecimal("2") : BigDecimal.ONE);stop.setStopPrice(BigDecimal.ONE);
+            stop.setClosePosition(expected);return stop;
+        });
+        assertTrue(coordinator.ensureEntryHardStopOnly(1L,"LONG"));
+        verify(protectionService,never()).isHardStopWorking(any(),any());
+        if (expected) verify(hedgeCloseService).hasExistingReservedFullClose(1L,"LONG",11L,"long-cycle");
+        else verifyNoInteractions(hedgeCloseService);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true,true,false","false,true,true","false,false,true"})
+    void nativeHardStopRaceOnlyYieldsToAnExactReservedFullClose(boolean alreadyReserved, boolean verified, boolean attemptsNative) {
+        var pos = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionCycleKey(pos.getProtectionCycleKey());
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L,pos,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        if (alreadyReserved) {
+            when(hedgeCloseService.hasExistingReservedFullClose(1L,"SHORT",12L,"short-cycle")).thenReturn(true);
+        } else {
+            when(hedgeCloseService.hasExistingReservedFullClose(1L,"SHORT",12L,"short-cycle")).thenReturn(false, verified);
+            when(protectionService.ensureMarginHardStop(eq(3L),same(pos),any(),eq(true))).thenThrow(
+                new org.dromara.quant.protection.ProtectionOrderService.WholeLegHardStopOwnerNotVerifiedException());
+        }
+        if (verified) {
+            assertFalse(coordinator.ensureEntryHardStopOnly(1L,"SHORT"));
+            verifyNoInteractions(tradeNotifications);
+        } else {
+            assertThrows(org.dromara.quant.protection.ProtectionOrderService.WholeLegHardStopOwnerNotVerifiedException.class,
+                () -> coordinator.ensureEntryHardStopOnly(1L,"SHORT"));
+            verify(tradeNotifications).notifyProtectionFailure(eq(3L),eq(12L),eq(1L),eq("SHORT"),eq("BTCUSDT"),anyString());
+        }
+        verify(protectionService,times(attemptsNative ? 1 : 0)).ensureMarginHardStop(eq(3L),same(pos),any(),eq(true));
+        verify(stateService,times(attemptsNative ? 1 : 0)).updateHedgeProtectionRecoveryByCycle(22L,12L,"short-cycle",true);
+        verify(hedgeCloseService,never()).beginLegClose(anyLong(),anyString(),anyLong(),anyString(),any(),anyString(),anyString(),anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"native","quantity","suppressed","live"})
+    void explicitNativeNoPositionRejectionRequestsExactCloseRecoveryRatherThanAnotherOrder(String scenario) {
+        var pos = position(12L,"SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionCycleKey(pos.getProtectionCycleKey());
+        state.setStrategyParamsSnapshot("quantity".equals(scenario) ? "{}" :
+            "{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(resolver.requireProtectionPositionForRecovery(1L,"SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L,pos,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("live".equals(scenario) ? "LIVE" : "TESTNET"));
+        var failure = new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-4509,"no open position");
+        if ("suppressed".equals(scenario)) failure.addSuppressed(new IllegalStateException("ticket finalization failed"));
+        when(protectionService.ensureMarginHardStop(eq(3L),same(pos),any(),eq(true))).thenThrow(failure);
+        var actual = assertThrows(RuntimeException.class,()->coordinator.ensureHardStop(1L,"SHORT"));
+        if ("native".equals(scenario)) {
+            assertInstanceOf(org.dromara.quant.protection.ProtectionExecutionPendingException.class,actual);
+            assertSame(failure,actual.getCause());
+        } else {
+            assertSame(failure,actual);
+        }
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(22L,12L,"short-cycle",true);
+        verify(hedgeCloseService,never()).beginLegClose(anyLong(),anyString(),anyLong(),anyString(),any(),anyString(),anyString(),anyString());
+        verify(tradeNotifications).notifyProtectionFailure(eq(3L),eq(12L),eq(1L),eq("SHORT"),eq("BTCUSDT"),anyString());
+    }
+
+    @Test
+    void nativeHardStopRaceWithUnresolvedDispatchCleanupRemainsAnError() {
+        var pos = position(12L, "SHORT");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionCycleKey(pos.getProtectionCycleKey());
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(resolver.requireProtectionPositionForRecovery(1L,"SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L,pos,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(hedgeCloseService.hasExistingReservedFullClose(1L,"SHORT",12L,"short-cycle")).thenReturn(false);
+        var failure = new org.dromara.quant.protection.ProtectionOrderService.WholeLegHardStopOwnerNotVerifiedException();
+        failure.addSuppressed(new IllegalStateException("dispatch ticket finalization failed"));
+        when(protectionService.ensureMarginHardStop(eq(3L),same(pos),any(),eq(true))).thenThrow(failure);
+        assertSame(failure,assertThrows(RuntimeException.class,()->coordinator.ensureEntryHardStopOnly(1L,"SHORT")));
+        verify(hedgeCloseService,times(1)).hasExistingReservedFullClose(1L,"SHORT",12L,"short-cycle");
+        verify(tradeNotifications).notifyProtectionFailure(eq(3L),eq(12L),eq(1L),eq("SHORT"),eq("BTCUSDT"),anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"safe","no-proof","below","no-mark","too-large","live","unsafe"})
+    void independentLocalFirstProfitCanReserveWithoutConfirmedNativeHardStop(String scenario) {
+        var pos = position(11L,"LONG");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(7L);state.setLegKey("LONG");state.setDirection("LONG");state.setPositionId(11L);
+        state.setPositionCycleKey(pos.getProtectionCycleKey());state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ONE);state.setInitialPositionQty(BigDecimal.ONE);
+        state.setEntryPrice(pos.getEntryPrice());state.setFrozenLeverage(10);
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        state.setProtectionRecoveryRequired(true);state.setRecoveryRequired(true);
+        state.setOtherUnsafeRecovery("unsafe".equals(scenario));
+        state.setStrategyParamsSnapshot("{\"_executionSnapshot\":{\"nativeWholeLegHardStopVersion\":1}}");
+        when(resolver.requireProtectionPositionForRecovery(1L,"LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L,pos,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("live".equals(scenario)?"LIVE":"TESTNET"));
+        var failure = new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("native stop not sent");
+        when(protectionService.ensureMarginHardStop(eq(3L),same(pos),any(),eq(true))).thenThrow(failure);
+        if (!"no-mark".equals(scenario)) when(protectionService.freshHedgeRecoveryMark("TESTNET","BTCUSDT")).thenReturn(
+            new StrategyProtectionCapability.CloseDecisionMark(new BigDecimal("below".equals(scenario)?"60001":"60500"),java.time.Instant.now()));
+        when(protectionService.provesIndependentFirstProfitSafe(3L,7L,11L,"long-cycle","BTCUSDT","LONG",BigDecimal.ONE))
+            .thenReturn(!"no-proof".equals(scenario));
+        when(protectionService.executableFirstProfitFallbackQuantity(eq(3L),same(pos),eq(BigDecimal.ONE),eq(BigDecimal.ZERO),eq(new BigDecimal("0.5"))))
+            .thenReturn(new BigDecimal("too-large".equals(scenario)?"0.6":"0.5"));
+        if ("safe".equals(scenario)) assertFalse(coordinator.ensureHardStop(1L,"LONG"));
+        else assertSame(failure,assertThrows(RuntimeException.class,()->coordinator.ensureHardStop(1L,"LONG")));
+        verify(hedgeCloseService,times("safe".equals(scenario)?1:0)).beginLegClose(eq(1L),eq("LONG"),eq(11L),eq("long-cycle"),
+            eq(new BigDecimal("0.5")),startsWith("dh-first-tp-local:"),startsWith("QHFP"),eq("FIRST_TAKE_PROFIT"),any());
+        verify(protectionService,never()).syncStrategyProtections(any(),any(),any(),anyList(),any(),any(),anyBoolean(),anyBoolean());
+    }
+
     @Test
     void managesOnlyTheRemainingOpenLegOfADegradedRound() {
         var shortPosition = position(12L, "SHORT");
@@ -609,6 +739,24 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(org.dromara.quant.protection.ProtectionExecutionPendingException.class, () -> coordinator.ensureHardStop(1L, "LONG"));
         verify(stateService).updateHedgeProtectionRecoveryByCycle(21L, 11L, "long-cycle", true);
         verify(tradeNotifications, times(ageMillis==500L ? 0 : 1)).notifyProtectionFailure(any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(hedgeCloseService);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs={500L, 20000L, -1000L, 0L})
+    void onlyRecentExactFullProtectionFillGetsSettlementGraceWithoutDroppingRecoveryFence(long ageMillis) {
+        var position = position(11L, "LONG");
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setPositionCycleKey("long-cycle");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L,position,new BigDecimal("0.03"),state));
+        when(executionService.requireRuntimeCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.ensureMarginHardStop(3L,position,new BigDecimal("0.03"),true)).thenThrow(
+            new org.dromara.quant.protection.ProtectionOrderService.ConfirmedFullProtectionSettlementPendingException(
+                ageMillis == 0L ? 0L : System.currentTimeMillis()-ageMillis));
+        assertThrows(org.dromara.quant.protection.ProtectionExecutionPendingException.class, () -> coordinator.ensureHardStop(1L,"LONG"));
+        verify(stateService).updateHedgeProtectionRecoveryByCycle(21L,11L,"long-cycle",true);
+        verify(tradeNotifications,times(ageMillis==500L ? 0 : 1)).notifyProtectionFailure(any(),any(),any(),any(),any(),any());
         verifyNoInteractions(hedgeCloseService);
     }
 

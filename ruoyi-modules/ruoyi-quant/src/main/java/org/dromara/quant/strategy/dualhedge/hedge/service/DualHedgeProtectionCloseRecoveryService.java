@@ -154,8 +154,8 @@ public class DualHedgeProtectionCloseRecoveryService {
             return;
         }
         for (QuantStrategyHedgeRound round : candidates) {
-            if (exactLeg == null || "LONG".equals(exactLeg)) reconcileLeg(round, "LONG", snapshots);
-            if (exactLeg == null || "SHORT".equals(exactLeg)) reconcileLeg(round, "SHORT", snapshots);
+            if (exactLeg == null || "LONG".equals(exactLeg)) reconcileLeg(round, "LONG", snapshots, credential.runMode());
+            if (exactLeg == null || "SHORT".equals(exactLeg)) reconcileLeg(round, "SHORT", snapshots, credential.runMode());
         }
     }
 
@@ -164,9 +164,9 @@ public class DualHedgeProtectionCloseRecoveryService {
     }
 
     private void reconcileLeg(QuantStrategyHedgeRound round, String legKey,
-                              List<ExchangeGateway.PositionSnapshot> snapshots) {
+                              List<ExchangeGateway.PositionSnapshot> snapshots, String runMode) {
         try {
-            Candidate candidate = inspect(round, legKey, snapshots);
+            Candidate candidate = inspect(round, legKey, snapshots, runMode);
             if (candidate == null) {
                 return;
             }
@@ -183,6 +183,21 @@ public class DualHedgeProtectionCloseRecoveryService {
             log.warn("双向策略已按保护子订单成交事实恢复持仓腿 instanceId={} roundId={} symbol={} legKey={} remainingQuantity={} protectionOrderIds={}",
                 candidate.instanceId(), candidate.roundId(), candidate.symbol(), legKey,
                 candidate.remainingQuantity(), candidate.fill().orderIds());
+            // The position/round is already committed. A native whole-leg stop still protects
+            // the remainder, but its strict reduction proof needs attributed child fills.
+            // Read only the canonical children just established by recoverConfirmedFillSince;
+            // never replace missing fills with inferred amounts, or wait for periodic history.
+            if (candidate.expediteNativeReduction()) {
+                for (Long child : new java.util.LinkedHashSet<>(candidate.fill().orderIds())) {
+                    if (child == null || child <= 0) continue;
+                    try {
+                        executionService.reconcileOrderFillsForRuntime(candidate.credentialId(), candidate.symbol(), child);
+                    } catch (RuntimeException ex) {
+                        log.warn("双向整腿首盈子单成交暂待精确补采，保留原保护与周期恢复 roundId={} legKey={} orderId={}",
+                            candidate.roundId(), candidate.legKey(), child, ex);
+                    }
+                }
+            }
             if (protectionEvents != null && candidate.remainingQuantity().signum() > 0) {
                 protectionEvents.publishEvent(new DualHedgeRuntimeRecoveryCoordinator.ProtectionRefreshRequested(
                     candidate.instanceId(), candidate.roundId(), candidate.legKey()));
@@ -206,14 +221,14 @@ public class DualHedgeProtectionCloseRecoveryService {
         if (credential == null || !hint.mode().equalsIgnoreCase(credential.runMode())) return true;
         var snapshots = executionService.queryClosePositionsForRuntime(hint.credentialId(), hint.symbol());
         if (snapshots == null) return false;
-        var candidate = inspect(round, hint.leg(), snapshots);
+        var candidate = inspect(round, hint.leg(), snapshots, credential.runMode());
         return candidate != null && target.cycleKey().equals(candidate.cycleKey())
             && target.positionId().equals(candidate.positionId()) && candidate.fill().orderIds().contains(hint.orderId())
             && commitVerified(candidate, round, hint.leg());
     }
 
     private Candidate inspect(QuantStrategyHedgeRound round, String legKey,
-                              List<ExchangeGateway.PositionSnapshot> snapshots) {
+                              List<ExchangeGateway.PositionSnapshot> snapshots, String runMode) {
         Long positionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
         String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!linkedLeg(positionId, legStatus)
@@ -337,13 +352,23 @@ public class DualHedgeProtectionCloseRecoveryService {
             return null;
         }
 
+        // Only the frozen TESTNET hybrid needs this additional exact-child wake.
+        // Malformed legacy configuration must not prevent recovery of a real closing fill.
+        boolean expediteNativeReduction = false;
+        if (remainingQuantity.signum() > 0 && fill.firstTakeProfitQuantity().signum() > 0) {
+            try {
+                expediteNativeReduction = DualHedgeWholeLegHardStopPolicy.frozen(state.getStrategyParamsSnapshot(), runMode);
+            } catch (IllegalArgumentException ex) {
+                log.warn("双向保护成交已核实，但冻结参数不可读，继续原恢复流程 roundId={} legKey={}", round.getId(), legKey);
+            }
+        }
         return new Candidate(round.getId(), round.getInstanceId(), round.getCredentialId(),
             round.getStrategyId(), round.getSymbol(), legKey, positionId, state.getPositionCycleKey(),
             state.getVersion(), state.getStatus(), state.getPositionQty(), position.getQuantity(),
             state.getPendingAction(),
             state.getPendingIdempotencyKey(), state.getPendingClientOrderId(), remainingQuantity,
             fill, state.getOpenedAt(), state.getEntryPrice() != null && state.getEntryPrice().signum() > 0
-                ? state.getEntryPrice() : position.getEntryPrice());
+                ? state.getEntryPrice() : position.getEntryPrice(), expediteNativeReduction);
     }
 
     private boolean hasAllocatedLocalTakeProfit(QuantStrategyHedgeRound round, String legKey,
@@ -567,6 +592,7 @@ public class DualHedgeProtectionCloseRecoveryService {
                              String symbol, String legKey, Long positionId, String cycleKey,
                              Integer stateVersion, String stateStatus, BigDecimal statePositionQty,
                              BigDecimal localPositionQty, String pendingAction, String pendingIdempotencyKey, String pendingClientOrderId,
-                             BigDecimal remainingQuantity, ConfirmedProtectionFill fill, LocalDateTime openedAt, BigDecimal entryPrice) {
+                             BigDecimal remainingQuantity, ConfirmedProtectionFill fill, LocalDateTime openedAt, BigDecimal entryPrice,
+                             boolean expediteNativeReduction) {
     }
 }

@@ -86,6 +86,141 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void testnetPreparationWaitsForInFlightPositionSnapshotAndRechecks() throws Exception {
+        ready();
+        var refresh = new java.util.concurrent.CompletableFuture<Void>();
+        when(positions.requirePositions(1L))
+            .thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"))
+            .thenReturn(List.of());
+        when(positions.refresh(1L)).thenReturn(refresh);
+        var preparation = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
+        verify(positions, timeout(1000)).refresh(1L);
+        assertFalse(preparation.isDone());
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway, never()).queryPositionMode(any());
+        verify(gateway, never()).setMarginType(any(), anyString(), anyString());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+        refresh.complete(null);
+        preparation.get(2, TimeUnit.SECONDS);
+        assertNotNull(service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(positions, times(1)).refresh(1L);
+        verify(gateway, never()).setMarginType(any(), anyString(), anyString());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+    }
+
+    @Test
+    void testnetPreparationStillBlocksWhenPositionRefreshCannotProduceTrustedSnapshot() throws Exception {
+        ready();
+        when(positions.requirePositions(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
+        when(positions.refresh(1L)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        var failure = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(failure.getMessage().contains("lastFailureStage=POSITION_SNAPSHOT"));
+        assertTrue(failure.getMessage().contains("lastFailureDetail=账户持仓流未就绪"));
+        verify(positions, times(1)).refresh(1L);
+        verify(gateway, never()).queryPositionMode(any());
+        verify(gateway, never()).querySymbolTradingSettings(any(), anyString());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+    }
+
+    @Test
+    void livePreparationKeepsExistingFailClosedPositionSnapshotPath() throws Exception {
+        ready();
+        var live = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(positions.requirePositions(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
+        service.request(1L, live, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(positions, never()).refresh(1L);
+        verify(gateway, never()).queryPositionMode(any());
+    }
+
+    @Test
+    void invalidationWhileWaitingForPositionSnapshotCannotPublishPreparationOrWriteSettings() throws Exception {
+        ready();
+        var refresh = new java.util.concurrent.CompletableFuture<Void>();
+        when(positions.requirePositions(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"))
+            .thenReturn(List.of());
+        when(positions.refresh(1L)).thenReturn(refresh);
+        var preparation = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
+        verify(positions, timeout(1000)).refresh(1L);
+        service.invalidate(1L);
+        refresh.complete(null);
+        preparation.get(2, TimeUnit.SECONDS);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        verify(gateway, never()).setMarginType(any(), anyString(), anyString());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+    }
+
+    @Test
+    void positionPreparationTimeoutDoesNotCancelSharedRefreshOrPublishToken() throws Exception {
+        ready();
+        var refresh = new java.util.concurrent.CompletableFuture<Void>();
+        when(positions.requirePositions(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
+        when(positions.refresh(1L)).thenReturn(refresh);
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(7, TimeUnit.SECONDS);
+        assertFalse(refresh.isDone());
+        var failure = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(failure.getMessage().contains("lastFailureStage=POSITION_SNAPSHOT"));
+        verify(gateway, never()).queryPositionMode(any());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+        refresh.complete(null);
+    }
+
+    @Test
+    void positionPreparationRefreshFailureKeepsOriginalGateAndDoesNotDispatch() throws Exception {
+        ready();
+        when(positions.requirePositions(1L)).thenThrow(new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
+        when(positions.refresh(1L)).thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("simulated refresh failure")));
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        var failure = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(failure.getMessage().contains("lastFailureDetail=账户持仓流未就绪"));
+        verify(gateway, never()).queryPositionMode(any());
+        verify(gateway, never()).querySymbolTradingSettings(any(), anyString());
+    }
+
+    @Test
+    void twoTestnetSymbolsWaitingForPositionBootstrapShareOneActualRestAndBothRecheck() throws Exception {
+        ready();
+        var cache = spy(new AccountPositionCache(new org.dromara.quant.exchange.AccountPositionSnapshotQuery(gateway)));
+        cache.begin(1L, testnet, () -> true);
+        var preparationService = new TradingPreparationService(gateway, gate, cache, balances);
+        var queryStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseQuery = new java.util.concurrent.CountDownLatch(1);
+        when(gateway.queryPositions(testnet, null)).thenAnswer(call -> {
+            queryStarted.countDown();
+            assertTrue(releaseQuery.await(4, TimeUnit.SECONDS));
+            return List.of();
+        });
+        when(gateway.querySymbolTradingSettings(any(), eq("ETHUSDT"))).thenReturn(
+            new ExchangeAccountPort.SymbolTradingSettings("ETHUSDT", "ISOLATED", 10));
+        var first = preparationService.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
+        assertTrue(queryStarted.await(2, TimeUnit.SECONDS));
+        var second = preparationService.request(1L, testnet, "ETHUSDT", 10, "ISOLATED", null);
+        try {
+            verify(cache, timeout(1500).times(2)).refresh(1L);
+            verify(gateway, times(1)).queryPositions(testnet, null);
+            assertFalse(first.isDone());
+            assertFalse(second.isDone());
+            verify(gateway, never()).querySymbolTradingSettings(any(), anyString());
+        } finally {
+            releaseQuery.countDown();
+        }
+        first.get(2, TimeUnit.SECONDS);
+        second.get(2, TimeUnit.SECONDS);
+        assertNotNull(preparationService.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertNotNull(preparationService.requireReady(1L, "ETHUSDT", 10, "ISOLATED"));
+        verify(gateway, times(1)).queryPositions(testnet, null);
+        verify(gateway, never()).setMarginType(any(), anyString(), anyString());
+        verify(gateway, never()).setLeverage(any(), anyString(), anyInt());
+    }
+
+    @Test
     void finalPreparationWaitsForBalanceInvalidatedDuringRuleQuery() throws Exception {
         ready();
         var snapshot = new AccountBalanceSnapshot(1L, BigDecimal.TEN, Set.of(),

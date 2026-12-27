@@ -629,7 +629,7 @@ public class TradingReconciliationService {
                 // a fresh runtime cache entry or release the LIVE entry gate.
                 throw new SnapshotSupersededException("持仓快照在新鲜度校验前发生变化");
             }
-            runtimePositionSnapshots.put(credential.getId(), new CachedPositionSnapshot(eventGeneration, runtimeGeneration, Instant.now(), account, positions, accountReadKey(credential)));
+            runtimePositionSnapshots.put(credential.getId(), new CachedPositionSnapshot(eventGeneration, runtimeGeneration, Instant.now(), account, positions, accountReadKey(credential), fetchStartedAt));
         } finally {
             accountLock.unlock();
         }
@@ -698,6 +698,115 @@ public class TradingReconciliationService {
                 if (!second.credentialObsolete()) schedulePositionSnapshotRetry(credential, "open-recovery:superseded", 1_000L);
                 throw second;
             }
+        }
+    }
+
+    /**
+     * One-shot read-ahead after the exact TESTNET FILLED order was verified. It is not an account
+     * display cache and never writes positions or releases any ticket on its reader thread.
+     */
+    public static final class PreparedTestnetOpenPositions {
+        private final AccountReadKey identity;
+        private final long generation, runtimeGeneration, finishedNanos;
+        private final Long privateGeneration;
+        private final LocalDateTime fetchStartedAt;
+        private final ExchangeGateway.AccountSnapshot account;
+        private final List<ExchangeGateway.PositionSnapshot> positions;
+        private final java.util.concurrent.atomic.AtomicBoolean used = new java.util.concurrent.atomic.AtomicBoolean();
+        private PreparedTestnetOpenPositions(AccountReadKey identity, long generation, long runtimeGeneration, Long privateGeneration,
+                LocalDateTime fetchStartedAt, ExchangeGateway.AccountSnapshot account, List<ExchangeGateway.PositionSnapshot> positions) {
+            this.identity = identity; this.generation = generation; this.runtimeGeneration = runtimeGeneration;
+            this.privateGeneration = privateGeneration;
+            this.fetchStartedAt = fetchStartedAt; this.account = account; this.positions = List.copyOf(positions);
+            this.finishedNanos = System.nanoTime();
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TestnetOpeningReadFence testnetOpeningReadFence;
+
+    private final ConcurrentHashMap<AccountReadKey, CompletableFuture<PreparedTestnetOpenPositions>> openingPositionReads =
+        new ConcurrentHashMap<>();
+
+    public PreparedTestnetOpenPositions prepareTestnetOpenPositions(QuantCredential credential) {
+        if (credential == null || credential.getId() == null || credential.getCredentialRuntimeVersion() == null
+            || !"TESTNET".equalsIgnoreCase(credential.getRunMode()) || TransactionSynchronizationManager.isActualTransactionActive()) return null;
+        if (testnetOpeningReadFence == null) return null;
+        Long privateGeneration = testnetOpeningReadFence.capture(credential.getId());
+        if (privateGeneration == null) return null;
+        AccountReadKey identity = accountReadKey(credential);
+        var future = new CompletableFuture<PreparedTestnetOpenPositions>();
+        var previous = openingPositionReads.putIfAbsent(identity, future);
+        if (previous != null) {
+            try { return org.dromara.quant.execution.TradeTimingTelemetry.observeRead(credential.getRunMode(),"OPENING_POSITION_SHARED_WAIT",
+                "SHARED_WAIT", String.valueOf(credential.getId()), null, () -> awaitRead(previous)); }
+            catch (RuntimeException unavailable) { return null; }
+        }
+        try {
+            long generation = positionGeneration(credential.getId());
+            long runtimeGeneration = runtimeSnapshotGeneration(credential.getId());
+            LocalDateTime started = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
+            var reads = readAccountPositions(identity, true, true);
+            var proof = new PreparedTestnetOpenPositions(identity, generation, runtimeGeneration, privateGeneration, started,
+                reads.account().value(), reads.positions().value());
+            future.complete(proof);
+            return proof;
+        } catch (RuntimeException unavailable) {
+            future.completeExceptionally(unavailable);
+            return null; // The original strict recovery read remains the fallback.
+        } catch (Error fatal) {
+            future.completeExceptionally(fatal);
+            throw fatal;
+        } finally {
+            openingPositionReads.remove(identity, future);
+        }
+    }
+
+    /** Only a matching non-flat position after the exact full fill can enter the original commit fence. */
+    public List<ExchangeGateway.PositionSnapshot> tryCommitTestnetOpenPositions(QuantCredential credential,
+            PreparedTestnetOpenPositions proof, ExchangeGateway.OrderSnapshot exact, String leg, Integer leverage) {
+        if (credential == null || proof == null || exact == null || leverage == null || leverage <= 0
+            || testnetOpeningReadFence == null || !java.util.Objects.equals(proof.privateGeneration, testnetOpeningReadFence.capture(credential.getId()))
+            || !"TESTNET".equalsIgnoreCase(credential.getRunMode()) || credential.getCredentialRuntimeVersion() == null
+            || !proof.identity.equals(accountReadKey(credential))
+            || System.nanoTime() - proof.finishedNanos > TimeUnit.SECONDS.toNanos(1)
+            || Duration.between(proof.fetchStartedAt, LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))).isNegative()
+            || Duration.between(proof.fetchStartedAt, LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))).compareTo(Duration.ofSeconds(5)) > 0
+            || positionGeneration(credential.getId()) != proof.generation
+            || runtimeSnapshotGeneration(credential.getId()) != proof.runtimeGeneration
+            || !("LONG".equals(leg) || "SHORT".equals(leg)) || !leg.equals(exact.positionSide())
+            || !("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(exact.side())
+            || !"FILLED".equalsIgnoreCase(exact.status()) || !"MARKET".equalsIgnoreCase(exact.type())
+            || Boolean.TRUE.equals(exact.reduceOnly()) || Boolean.TRUE.equals(exact.closePosition())
+            || exact.orderId() == null || exact.orderId() <= 0 || exact.clientOrderId() == null || exact.symbol() == null
+            || exact.originalQuantity() == null || exact.executedQuantity() == null || exact.executedQuantity().signum() <= 0
+            || exact.originalQuantity().compareTo(exact.executedQuantity()) != 0
+            || exact.averagePrice() == null || exact.averagePrice().signum() <= 0 || exact.updateTime() == null) return null;
+        var matching = proof.positions.stream().filter(p -> exact.symbol().equalsIgnoreCase(p.symbol()) && leg.equals(p.side())).toList();
+        if (matching.size() != 1) return null;
+        var position = matching.getFirst();
+        if (position.quantity() == null || ("LONG".equals(leg) ? position.quantity().signum() <= 0 : position.quantity().signum() >= 0)
+            || position.quantity().abs().compareTo(exact.executedQuantity()) != 0
+            || position.entryPrice() == null || position.entryPrice().compareTo(exact.averagePrice()) != 0
+            || !leverage.equals(position.leverage()) || position.updateTime() == null || position.updateTime().isBefore(exact.updateTime())
+            || !proof.used.compareAndSet(false, true)) return null;
+        try {
+            // Same lock, credential version, private-event generation and cross-node persisted watermark
+            // as a direct fresh recovery. Never infer flatness from the pre-read.
+            var accountLock = positionLock(credential.getId());
+            accountLock.lock();
+            try {
+                // Do not hold the private-event fence while waiting for another account writer.
+                if (System.nanoTime() - proof.finishedNanos > TimeUnit.SECONDS.toNanos(1)
+                    || !testnetOpeningReadFence.runIfCurrent(credential.getId(), proof.privateGeneration, () ->
+                        commitPositionSnapshot(credential, proof.account, proof.positions, proof.fetchStartedAt,
+                            proof.generation, proof.runtimeGeneration, "open-recovery:overlapped"))) return null;
+            } finally { accountLock.unlock(); }
+            log.info("双向精确开仓成交与持仓查询并行核验成功 credentialId={} symbol={} leg={} orderId={}",
+                credential.getId(), exact.symbol(), leg, exact.orderId());
+            return proof.positions;
+        } catch (SnapshotSupersededException stale) {
+            return null;
         }
     }
 
@@ -816,11 +925,16 @@ public class TradingReconciliationService {
             }
             LocalDateTime fetchStartedAt = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
             long snapshotStartedAt = System.nanoTime();
-            // Exact post-FILLED recovery retains its original request order. Routine snapshots
-            // can overlap independent authenticated reads, but still commit neither unless both succeed.
-            boolean routine = ("runtime-reconcile".equals(trigger) || "full-reconcile".equals(trigger)
-                || "scheduled-or-event".equals(trigger)) && !TransactionSynchronizationManager.isActualTransactionActive();
-            AccountPositionReads reads = readAccountPositions(identity, routine);
+            // TESTNET post-FILLED recovery can overlap the two independent authenticated reads.
+            // Keep the same generation, credential and watermark fences and commit neither on failure.
+            // LIVE recovery keeps its previously validated request order.
+            boolean parallel = ("runtime-reconcile".equals(trigger) || "full-reconcile".equals(trigger)
+                || "scheduled-or-event".equals(trigger) || "TESTNET".equalsIgnoreCase(credential.getRunMode())
+                    && ("open-recovery".equals(trigger) || "open-recovery:retry".equals(trigger)))
+                && !TransactionSynchronizationManager.isActualTransactionActive();
+            boolean openingProtection = parallel && "TESTNET".equalsIgnoreCase(credential.getRunMode())
+                && ("open-recovery".equals(trigger) || "open-recovery:retry".equals(trigger));
+            AccountPositionReads reads = readAccountPositions(identity, parallel, openingProtection);
             var account = reads.account().value();
             var snapshots = reads.positions().value();
             long accountQueryMs = reads.account().elapsedMs();
@@ -885,11 +999,21 @@ public class TradingReconciliationService {
     }
 
     private AccountPositionReads readAccountPositions(AccountReadKey identity,
-                                                     boolean parallel) {
+                                                     boolean parallel, boolean openingProtection) {
+        // Use a distinct lane only for authenticated TESTNET opening recovery. The outer
+        // opening/refresh single-flight and the original commit fences remain unchanged.
         java.util.function.Supplier<TimedRead<ExchangeGateway.AccountSnapshot>> account =
-            () -> timedRead(() -> queryAccountSnapshotShared(identity));
+            () -> timedRead(() -> openingProtection ? java.util.Objects.requireNonNull(
+                org.dromara.quant.execution.TradeTimingTelemetry.observeRead(identity.exchangeCredential().runMode(),"OPENING_ACCOUNT", "REQUEST",
+                    String.valueOf(identity.credentialId()), null, () -> gateway.queryAccountForOpeningProtection(identity.exchangeCredential())),
+                "Binance account snapshot missing")
+                : queryAccountSnapshotShared(identity));
         java.util.function.Supplier<TimedRead<List<ExchangeGateway.PositionSnapshot>>> positions =
-            () -> timedRead(() -> positionSnapshotQuery.query(identity.credentialId(), identity.exchangeCredential()));
+            () -> timedRead(() -> openingProtection ? List.copyOf(java.util.Objects.requireNonNull(
+                org.dromara.quant.execution.TradeTimingTelemetry.observeRead(identity.exchangeCredential().runMode(),"OPENING_POSITIONS", "REQUEST",
+                    String.valueOf(identity.credentialId()), null, () -> gateway.queryPositionsForOpeningProtection(identity.exchangeCredential())),
+                "Binance full position snapshot missing"))
+                : positionSnapshotQuery.query(identity.credentialId(), identity.exchangeCredential()));
         if (!parallel) return new AccountPositionReads(account.get(), positions.get());
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var accountFuture = CompletableFuture.supplyAsync(account, executor);
@@ -1150,11 +1274,88 @@ public class TradingReconciliationService {
      * Query Binance outside of a transaction; persist complete facts independently per symbol.
      * A failed symbol must not roll back completed history windows for other symbols.
      */
+    private void releaseClosedTestnetHedgeCapacity(QuantCredential credential, AccountPositionSnapshot snapshot,
+            LocalDateTime readNotBefore, Long privateGeneration) {
+        if (!"TESTNET".equalsIgnoreCase(credential.getRunMode()) || !"0".equals(credential.getStatus())
+            || credential.getCredentialRuntimeVersion() == null || openCapacityMapper == null || snapshotFence == null
+            || testnetOpeningReadFence == null || privateGeneration == null || readNotBefore == null) return;
+        Long id = credential.getId();
+        CachedPositionSnapshot cached = runtimePositionSnapshots.get(id);
+        // The existing TESTNET runtime listener is not installed on a fully stopped strategy.
+        // Do not infer private-event freshness from a cached position snapshot or disconnected stream.
+        if (!currentCapacitySnapshot(credential, snapshot, cached) || cached.fetchStartedAt().isBefore(readNotBefore)
+            || !Objects.equals(privateGeneration, testnetOpeningReadFence.capture(id))) return;
+        try {
+            Set<Map<String, Object>> candidates = flatHedgeCapacitySlots(id, cached);
+            if (candidates.isEmpty()) return;
+            var lock = positionLock(id);
+            if (!lock.tryLock()) return; // Never wait behind a protection/position refresh.
+            try {
+                Runnable release = () -> {
+                    long started = System.nanoTime();
+                    Integer changed = transaction.execute(status -> {
+                        if (!currentCapacitySnapshot(credential, snapshot, cached)
+                            || !Objects.equals(credential.getCredentialRuntimeVersion(), openCapacityMapper.lockCredentialRuntimeVersion(id))) return 0;
+                        LocalDateTime watermark = snapshotFence.lockAndRead(id);
+                        if (!Objects.equals(watermark, cached.fetchStartedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
+                            || !currentCapacitySnapshot(credential, snapshot, cached)) return 0;
+                        Set<Map<String, Object>> current = flatHedgeCapacitySlots(id, cached);
+                        current.retainAll(candidates);
+                        int count = 0;
+                        for (var candidate : current) {
+                            count += openCapacityMapper.release(id, (String) candidate.get("idempotency_key"));
+                        }
+                        if (!currentCapacitySnapshot(credential, snapshot, cached)) throw new SnapshotSupersededException();
+                        return count;
+                    });
+                    if (changed != null && changed > 0) log.info("Closed TESTNET hedge capacity recovered credentialId={} count={} transactionMs={}",
+                        id, changed, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                };
+                testnetOpeningReadFence.runIfCurrent(id, privateGeneration, () -> {
+                    if (positionFreshness == null) release.run();
+                    else positionFreshness.runIfGenerationUnchanged(id, cached.positionGeneration(), release);
+                });
+            } finally {
+                lock.unlock();
+            }
+        } catch (RuntimeException unavailable) {
+            log.warn("Closed TESTNET hedge capacity recovery deferred credentialId={} errorType={}", id, unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private boolean currentCapacitySnapshot(QuantCredential credential, AccountPositionSnapshot snapshot, CachedPositionSnapshot cached) {
+        if (cached == null || cached.fetchStartedAt() == null || snapshot.positions() == null || cached.positions() == null) return false;
+        Long id = credential.getId();
+        Duration age = Duration.between(cached.fetchedAt(), Instant.now());
+        return !age.isNegative() && age.compareTo(RUNTIME_POSITION_CACHE_AGE) <= 0
+            && cached.identity().equals(snapshot.identity()) && cached.identity().equals(accountReadKey(credential))
+            && cached.positionGeneration() == snapshot.positionGeneration() && cached.runtimeGeneration() == snapshot.runtimeGeneration()
+            && positionGeneration(id) == cached.positionGeneration() && runtimeSnapshotGeneration(id) == cached.runtimeGeneration()
+            && runtimePositionSnapshots.get(id) == cached && cached.positions().equals(snapshot.positions())
+            && cached.positions().stream().allMatch(p -> p != null && p.symbol() != null && !p.symbol().isBlank() && p.quantity() != null);
+    }
+
+    private Set<Map<String, Object>> flatHedgeCapacitySlots(Long id, CachedPositionSnapshot cached) {
+        Set<Map<String, Object>> result = new HashSet<>();
+        for (var slot : openCapacityMapper.closedTestnetHedgeCapacitySlots(id)) {
+            if (!(slot.get("idempotency_key") instanceof String key) || key.isBlank()
+                || !(slot.get("symbol") instanceof String symbol) || symbol.isBlank()) continue;
+            if (cached.positions().stream().noneMatch(p -> symbol.equalsIgnoreCase(p.symbol()) && p.quantity().signum() != 0)) {
+                result.add(Map.of("idempotency_key", key, "symbol", symbol));
+            }
+        }
+        return result;
+    }
+
     public void reconcileCredential(QuantCredential credential, int historyHours) {
         try {
             ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(),
                 credential.getSignatureType(), credential.getRunMode());
+            Long capacityPrivateGeneration = "TESTNET".equalsIgnoreCase(credential.getRunMode()) && testnetOpeningReadFence != null
+                ? testnetOpeningReadFence.capture(credential.getId()) : null;
+            LocalDateTime capacityReadNotBefore = capacityPrivateGeneration == null ? null : LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
             AccountPositionSnapshot snapshot = loadAccountPositionSnapshot(credential, "full-reconcile", true, true);
+            releaseClosedTestnetHedgeCapacity(credential, snapshot, capacityReadNotBefore, capacityPrivateGeneration);
             Instant now = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
             ExchangeGateway.TimeRange range = new ExchangeGateway.TimeRange(now.minus(Duration.ofHours(Math.max(1, historyHours))), now);
 
@@ -1315,8 +1516,29 @@ public class TradingReconciliationService {
         return !createdAt.isBefore(now.minusMinutes(1)) && !createdAt.isAfter(now.plusSeconds(5));
     }
 
+    /** Exact recent native close children unblock remaining-position protection; historical replay stays background. */
+    static boolean recentNativeProtectionCloseNeedsVerification(QuantOrder order, LocalDateTime now) {
+        if (order == null || !NativeProtectionFillRefetchGuard.isBoundFullChild(order)
+            || order.getStrategyInstanceId() == null || order.getExchangeOrderId() == null
+            || !order.getIdempotencyKey().endsWith(":" + order.getExchangeOrderId())
+            || !"MARKET".equalsIgnoreCase(order.getOrderType())
+            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
+            || !("LONG".equalsIgnoreCase(order.getPositionSide()) && "SELL".equalsIgnoreCase(order.getSide())
+                || "SHORT".equalsIgnoreCase(order.getPositionSide()) && "BUY".equalsIgnoreCase(order.getSide()))
+            || order.getOriginalQuantity() == null || order.getExecutedQuantity() == null
+            || order.getExecutedQuantity().signum() <= 0 || order.getOriginalQuantity().compareTo(order.getExecutedQuantity()) != 0
+            || order.getCreatedAt() == null || order.getExchangeCreatedAt() == null) return false;
+        return !order.getCreatedAt().isBefore(now.minusMinutes(1)) && !order.getCreatedAt().isAfter(now.plusSeconds(5))
+            && !order.getExchangeCreatedAt().isBefore(now.minusMinutes(1)) && !order.getExchangeCreatedAt().isAfter(now.plusSeconds(5));
+    }
+
     private static boolean reusableFilledOpenFact(QuantOrder local, String symbol, Long orderId, String clientOrderId,
                                                    ExchangeGateway.OrderSnapshot exact) {
+        return reusableFilledOpenFact(local, symbol, orderId, clientOrderId, exact, false);
+    }
+
+    private static boolean reusableFilledOpenFact(QuantOrder local, String symbol, Long orderId, String clientOrderId,
+                                                   ExchangeGateway.OrderSnapshot exact, boolean allowMissingAcknowledgementFields) {
         return exact != null && clientOrderId != null && orderId.equals(exact.orderId()) && symbol.equalsIgnoreCase(exact.symbol())
             && clientOrderId.equals(exact.clientOrderId()) && "FILLED".equalsIgnoreCase(exact.status())
             && "FILLED".equalsIgnoreCase(local.getStatus()) && "MARKET".equalsIgnoreCase(exact.type())
@@ -1329,10 +1551,23 @@ public class TradingReconciliationService {
             && exact.originalQuantity().compareTo(local.getOriginalQuantity()) == 0
             && exact.executedQuantity().compareTo(local.getExecutedQuantity()) == 0
             && exact.averagePrice() != null && exact.averagePrice().signum() > 0
-            && local.getAveragePrice() != null && exact.averagePrice().compareTo(local.getAveragePrice()) == 0
-            && exact.createTime() != null && local.getExchangeCreatedAt() != null
-            && exact.createTime().equals(local.getExchangeCreatedAt().toInstant(ZoneOffset.UTC))
+            && (local.getAveragePrice() == null ? allowMissingAcknowledgementFields : exact.averagePrice().compareTo(local.getAveragePrice()) == 0)
+            && exact.createTime() != null
+            && (local.getExchangeCreatedAt() == null ? allowMissingAcknowledgementFields
+                : exact.createTime().equals(local.getExchangeCreatedAt().toInstant(ZoneOffset.UTC)))
             && exact.updateTime() != null && !exact.updateTime().isBefore(exact.createTime());
+    }
+
+    /** A TESTNET acceptance row may lack only fields not returned by OrderResult; no known value may disagree. */
+    private static boolean matchesTestnetOpeningAcknowledgement(QuantOrder local, String symbol, Long orderId,
+                                                                String clientOrderId, ExchangeGateway.OrderSnapshot exact,
+                                                                LocalDateTime now) {
+        return local != null && recentStrategyEntryNeedsProtection(local, now)
+            && exact != null && exact.createTime() != null
+            && Objects.equals(clientOrderId, local.getClientOrderId())
+            && !exact.createTime().isBefore(now.minusMinutes(1).toInstant(ZoneOffset.UTC))
+            && !exact.createTime().isAfter(now.plusSeconds(5).toInstant(ZoneOffset.UTC))
+            && reusableFilledOpenFact(local, symbol, orderId, clientOrderId, exact, true);
     }
 
     public int reconcileOrderFills(QuantCredential credential, String symbol, Long exchangeOrderId) {
@@ -1352,16 +1587,18 @@ public class TradingReconciliationService {
         private final ExchangeGateway.OrderSnapshot exchangeOrder;
         private final ExchangeGateway.OrderSnapshot orderFact;
         private final List<ExchangeGateway.TradeSnapshot> fills;
+        private final boolean acknowledgementEnrichment;
 
         private PreparedOpeningFills(AccountReadKey identity, String symbol, Long exchangeOrderId,
                                      ExchangeGateway.OrderSnapshot exchangeOrder, ExchangeGateway.OrderSnapshot orderFact,
-                                     List<ExchangeGateway.TradeSnapshot> fills) {
+                                     List<ExchangeGateway.TradeSnapshot> fills, boolean acknowledgementEnrichment) {
             this.identity = identity;
             this.symbol = symbol;
             this.exchangeOrderId = exchangeOrderId;
             this.exchangeOrder = exchangeOrder;
             this.orderFact = orderFact;
             this.fills = List.copyOf(fills);
+            this.acknowledgementEnrichment = acknowledgementEnrichment;
         }
     }
 
@@ -1372,10 +1609,12 @@ public class TradingReconciliationService {
         QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
             .eq(QuantOrder::getCredentialId, credential.getId()).eq(QuantOrder::getSymbol, symbol)
             .eq(QuantOrder::getExchangeOrderId, exchangeOrderId));
+        boolean testnet = "TESTNET".equalsIgnoreCase(credential.getRunMode());
         return recentStrategyEntryNeedsProtection(order, LocalDateTime.now(ZoneOffset.UTC))
             && "FILLED".equalsIgnoreCase(order.getStatus()) && "MARKET".equalsIgnoreCase(order.getOrderType())
             && order.getClientOrderId() != null && !order.getClientOrderId().startsWith("EXCHANGE:")
-            && order.getExchangeCreatedAt() != null && order.getAveragePrice() != null && order.getAveragePrice().signum() > 0
+            && (order.getAveragePrice() == null ? testnet : order.getAveragePrice().signum() > 0)
+            && (testnet || order.getExchangeCreatedAt() != null)
             && order.getOriginalQuantity() != null && order.getExecutedQuantity() != null && order.getExecutedQuantity().signum() > 0
             && order.getOriginalQuantity().compareTo(order.getExecutedQuantity()) == 0;
     }
@@ -1414,12 +1653,26 @@ public class TradingReconciliationService {
         if (requestedClientOrderId != null && requestedClientOrderId.startsWith("EXCHANGE:")) {
             requestedClientOrderId = null;
         }
-        boolean protectionCritical = recentStrategyEntryNeedsProtection(order, LocalDateTime.now(ZoneOffset.UTC));
-        boolean reuseVerifiedOpen = protectionCritical && reusableFilledOpenFact(order, symbol, exchangeOrderId, requestedClientOrderId, verifiedOpeningOrder);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        boolean recentEntry = recentStrategyEntryNeedsProtection(order, now);
+        boolean protectionCritical = recentEntry || ("TESTNET".equalsIgnoreCase(credential.getRunMode())
+            && recentNativeProtectionCloseNeedsVerification(order, now));
+        boolean acknowledgementEnrichment = requireExactOpening && "TESTNET".equalsIgnoreCase(credential.getRunMode())
+            && (order.getAveragePrice() == null || order.getExchangeCreatedAt() == null)
+            && matchesTestnetOpeningAcknowledgement(order, symbol, exchangeOrderId, requestedClientOrderId, verifiedOpeningOrder, now);
+        boolean reuseVerifiedOpen = acknowledgementEnrichment
+            || recentEntry && reusableFilledOpenFact(order, symbol, exchangeOrderId, requestedClientOrderId, verifiedOpeningOrder);
         if (requireExactOpening && !reuseVerifiedOpen) return null;
-        ExchangeGateway.OrderSnapshot exchangeOrder = reuseVerifiedOpen ? verifiedOpeningOrder : protectionCritical
-            ? gateway.queryOrderForProtection(exchangeCredential, symbol, exchangeOrderId, requestedClientOrderId)
-            : gateway.queryOrder(exchangeCredential, symbol, exchangeOrderId, requestedClientOrderId);
+        long orderReadStarted = System.nanoTime();
+        String timingClientOrderId = requestedClientOrderId;
+        ExchangeGateway.OrderSnapshot exchangeOrder = reuseVerifiedOpen
+            ? org.dromara.quant.execution.TradeTimingTelemetry.observeRead(credential.getRunMode(),"EXACT_ORDER", "REUSED", timingClientOrderId,
+                exchangeOrderId, () -> verifiedOpeningOrder)
+            : protectionCritical
+                ? org.dromara.quant.execution.TradeTimingTelemetry.observeRead(credential.getRunMode(),"EXACT_ORDER", "REQUEST", timingClientOrderId,
+                    exchangeOrderId, () -> gateway.queryOrderForProtection(exchangeCredential, symbol, exchangeOrderId, timingClientOrderId))
+                : gateway.queryOrder(exchangeCredential, symbol, exchangeOrderId, requestedClientOrderId);
+        long orderReadMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderReadStarted);
         if (reuseVerifiedOpen) {
             log.debug("复用同轮精确开仓终态，仍核对完整成交明细 credentialId={} symbol={} orderId={}", credential.getId(), symbol, exchangeOrderId);
         }
@@ -1441,7 +1694,9 @@ public class TradingReconciliationService {
         boolean terminalProtectionChild = NativeProtectionFillRefetchGuard.isBoundFullChild(order);
         if (terminalProtectionChild) NativeProtectionFillRefetchGuard.verifyOrder(order,exchangeOrder);
         Instant from = exchangeOrder.createTime();
+        long clockStarted = System.nanoTime();
         Instant to = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+        long clockMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - clockStarted);
         Duration lifecycle = Duration.between(from, to);
         Instant earliestRetainedFillTime = to.atZone(ZoneOffset.UTC).minusMonths(3).toInstant();
         if (from.isAfter(to) || from.isBefore(earliestRetainedFillTime)) {
@@ -1462,8 +1717,15 @@ public class TradingReconciliationService {
             exchangeOrder.price(), exchangeOrder.originalQuantity(), exchangeOrder.executedQuantity(), orderUpdatedAt,
             exchangeOrder.averagePrice(), exchangeOrder.positionSide(), exchangeOrder.reduceOnly(), from, exchangeOrder.closePosition());
         // Old ledger recovery and bulk scans retain ordinary/background scheduling priority.
-        List<ExchangeGateway.TradeSnapshot> fills = tradeCollector.collectByOrders(exchangeCredential, symbol,
-            List.of(orderFact), from, to, protectionCritical);
+        long tradeReadStarted = System.nanoTime();
+        Instant verifiedTradeFrom = from;
+        Instant verifiedTradeTo = to;
+        List<ExchangeGateway.TradeSnapshot> fills = protectionCritical
+            ? org.dromara.quant.execution.TradeTimingTelemetry.observeRead(credential.getRunMode(),"EXACT_TRADES", "REQUEST", timingClientOrderId,
+                exchangeOrderId, () -> tradeCollector.collectByOrders(exchangeCredential, symbol,
+                    List.of(orderFact), verifiedTradeFrom, verifiedTradeTo, protectionCritical))
+            : tradeCollector.collectByOrders(exchangeCredential, symbol, List.of(orderFact), from, to, false);
+        long tradeReadMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tradeReadStarted);
         BigDecimal total = BigDecimal.ZERO;
         if (terminalProtectionChild) NativeProtectionFillRefetchGuard.verifyTrades(exchangeOrder,fills);
         for (ExchangeGateway.TradeSnapshot fill : fills) {
@@ -1479,7 +1741,11 @@ public class TradingReconciliationService {
         if (total.compareTo(exchangeOrder.executedQuantity()) > 0) {
             throw new IllegalStateException("交易所成交明细合计与 Binance 精确订单累计成交数量不一致");
         }
-        return new PreparedOpeningFills(accountReadKey(credential), symbol, exchangeOrderId, exchangeOrder, orderFact, fills);
+        if (protectionCritical) {
+            log.info("保护关键成交核验耗时 credentialId={} symbol={} orderId={} recentEntry={} preparedRead={} reusedOrder={} orderReadMs={} clockMs={} tradeReadMs={} fillCount={}",
+                credential.getId(), symbol, exchangeOrderId, recentEntry, requireExactOpening, reuseVerifiedOpen, orderReadMs, clockMs, tradeReadMs, fills.size());
+        }
+        return new PreparedOpeningFills(accountReadKey(credential), symbol, exchangeOrderId, exchangeOrder, orderFact, fills, acknowledgementEnrichment);
     }
 
     private int commitOrderFills(QuantCredential credential, PreparedOpeningFills prepared, boolean fenceCredential, Runnable restoreExactOpening) {
@@ -1493,6 +1759,16 @@ public class TradingReconciliationService {
                 credential.getCredentialRuntimeVersion())) {
                 throw new SnapshotSupersededException("开仓成交核验凭证版本变化，拒绝提交预读事实", true);
             }
+            if (prepared.acknowledgementEnrichment) {
+                QuantOrder current = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+                    .eq(QuantOrder::getCredentialId, credential.getId()).eq(QuantOrder::getSymbol, symbol)
+                    .eq(QuantOrder::getExchangeOrderId, exchangeOrderId).last("FOR UPDATE"));
+                if (!"TESTNET".equalsIgnoreCase(credential.getRunMode())
+                    || !matchesTestnetOpeningAcknowledgement(current, symbol, exchangeOrderId, exchangeOrder.clientOrderId(),
+                        exchangeOrder, LocalDateTime.now(ZoneOffset.UTC))) {
+                    throw new IllegalStateException("开仓回执预读事实已变化，拒绝提交");
+                }
+            }
             if (restoreExactOpening != null) restoreExactOpening.run();
             syncOrders(credential, List.of(orderFact));
             QuantOrder refreshedOrder = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
@@ -1504,7 +1780,9 @@ public class TradingReconciliationService {
                 || !Objects.equals(exchangeOrder.clientOrderId(), refreshedOrder.getClientOrderId())
                 || refreshedOrder.getExecutedQuantity() == null
                 || refreshedOrder.getExecutedQuantity().compareTo(exchangeOrder.executedQuantity()) != 0
-                || !Objects.equals(exchangeOrder.status(), refreshedOrder.getStatus())) {
+                || !Objects.equals(exchangeOrder.status(), refreshedOrder.getStatus())
+                || prepared.acknowledgementEnrichment
+                    && !reusableFilledOpenFact(refreshedOrder, symbol, exchangeOrderId, exchangeOrder.clientOrderId(), exchangeOrder)) {
                 throw new IllegalStateException("Binance 精确订单事实未能单调合并到本地订单账本，暂缓成交归属 orderId="
                     + exchangeOrderId + " localStatus=" + (refreshedOrder == null ? null : refreshedOrder.getStatus())
                     + " exchangeStatus=" + exchangeOrder.status()
@@ -1742,15 +2020,27 @@ public class TradingReconciliationService {
      */
     private void syncPositions(QuantCredential credential, List<ExchangeGateway.PositionSnapshot> snapshots, String scopedSymbol) {
         Set<String> activeKeys = new HashSet<>();
+        var symbols = snapshots.stream().filter(s -> s.quantity() != null && s.quantity().signum() != 0)
+            .map(ExchangeGateway.PositionSnapshot::symbol).toList();
+        Map<String, QuantPosition> indexed = new HashMap<>();
+        if (symbols.size() > 1) {
+            var rows = positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>()
+                .eq(QuantPosition::getCredentialId, credential.getId()).in(QuantPosition::getSymbol, new HashSet<>(symbols)));
+            for (var row : rows) {
+                String key = row.getSymbol().toUpperCase(Locale.ROOT) + ":" + row.getPositionSide().toUpperCase(Locale.ROOT);
+                if (indexed.put(key, row) != null) throw new IllegalStateException("持仓账本存在重复方向记录 " + key);
+            }
+        }
         for (ExchangeGateway.PositionSnapshot s : snapshots) {
             if (s.quantity() == null || s.quantity().signum() == 0) {
                 continue;
             }
-            String direction = "BOTH".equalsIgnoreCase(s.side()) ? (s.quantity().signum() >= 0 ? "LONG" : "SHORT") : s.side().toUpperCase();
-            String key = s.symbol().toUpperCase() + ":" + direction;
-            activeKeys.add(key);
-            QuantPosition entity =
-                positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credential.getId()).eq(QuantPosition::getSymbol, s.symbol()).eq(QuantPosition::getPositionSide, direction));
+            String direction = "BOTH".equalsIgnoreCase(s.side()) ? (s.quantity().signum() >= 0 ? "LONG" : "SHORT") : s.side().toUpperCase(Locale.ROOT);
+            String key = s.symbol().toUpperCase(Locale.ROOT) + ":" + direction;
+            boolean first = activeKeys.add(key);
+            QuantPosition entity = symbols.size() > 1 && first ? indexed.get(key) :
+                positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credential.getId())
+                    .eq(QuantPosition::getSymbol, s.symbol()).eq(QuantPosition::getPositionSide, direction));
             if (entity == null) {
                 entity = new QuantPosition();
                 entity.setCredentialId(credential.getId());
@@ -1780,7 +2070,7 @@ public class TradingReconciliationService {
         }
         List<QuantPosition> locals = positionMapper.selectList(localQuery);
         for (QuantPosition local : locals) {
-            String key = local.getSymbol().toUpperCase() + ":" + local.getPositionSide().toUpperCase();
+            String key = local.getSymbol().toUpperCase(Locale.ROOT) + ":" + local.getPositionSide().toUpperCase(Locale.ROOT);
             if (!activeKeys.contains(key)) {
                 BigDecimal previousQuantity = local.getQuantity();
                 if (previousQuantity != null && previousQuantity.signum() > 0) {
@@ -2022,10 +2312,47 @@ public class TradingReconciliationService {
     /**
      * 同步交易所成交事实。已落库的交易所事实不可被重放覆盖；仅允许补齐此前缺失且可证明的策略归属。
      */
+    private record TradePage(Map<Long, QuantOrder> orders, Map<Long, QuantTrade> trades,
+                             Map<Long, List<QuantTrade>> byOrder) { }
+
+    /** 仅合并同交易对、成交身份唯一的页。重复成交仍按输入顺序读取前一笔写入的结果。 */
+    private TradePage loadTradePage(Long credentialId, List<ExchangeGateway.TradeSnapshot> snapshots) {
+        if (snapshots.size() < 2 || snapshots.getFirst() == null) return null;
+        String symbol = snapshots.getFirst().symbol();
+        Set<Long> tradeIds = new HashSet<>();
+        Set<Long> orderIds = new HashSet<>();
+        for (var fill : snapshots) {
+            if (fill == null || symbol == null || !symbol.equals(fill.symbol()) || fill.tradeId() == null
+                || !tradeIds.add(fill.tradeId())) return null;
+            if (fill.orderId() != null) orderIds.add(fill.orderId());
+        }
+        Map<Long, QuantOrder> orders = new HashMap<>();
+        if (!orderIds.isEmpty()) {
+            for (var row : orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId).eq(QuantOrder::getSymbol, symbol).in(QuantOrder::getExchangeOrderId, orderIds))) {
+                if (orders.put(row.getExchangeOrderId(), row) != null) throw new IllegalStateException("成交关联的订单身份不唯一");
+            }
+        }
+        Map<Long, QuantTrade> trades = new HashMap<>();
+        Map<Long, List<QuantTrade>> byOrder = new HashMap<>();
+        var query = new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId).eq(QuantTrade::getSymbol, symbol);
+        if (tradeFillLifecycle != null && !orderIds.isEmpty()) {
+            query.and(w -> w.in(QuantTrade::getExchangeTradeId, tradeIds).or().in(QuantTrade::getExchangeOrderId, orderIds));
+        } else {
+            query.in(QuantTrade::getExchangeTradeId, tradeIds);
+        }
+        for (var row : tradeMapper.selectList(query)) {
+            if (trades.put(row.getExchangeTradeId(), row) != null) throw new IllegalStateException("成交账本身份不唯一");
+            if (tradeFillLifecycle != null) byOrder.computeIfAbsent(row.getExchangeOrderId(), ignored -> new ArrayList<>()).add(row);
+        }
+        return new TradePage(orders, trades, byOrder);
+    }
+
     private int syncTrades(QuantCredential credential, List<ExchangeGateway.TradeSnapshot> snapshots) {
+        var page = loadTradePage(credential.getId(), snapshots);
         Map<Long, RecentFilledOrder> recentFilledOrders = new LinkedHashMap<>();
         Map<FillIdentity, java.math.BigDecimal> cumulativeFillQuantities = tradeFillLifecycle == null
-            ? Map.of() : cumulativeFillQuantities(credential, snapshots);
+            ? Map.of() : cumulativeFillQuantities(credential, snapshots, page);
         int acceptedTradeCount = 0;
         Instant postFillBalanceCutoff = Instant.now().minus(POST_FILL_BALANCE_CAPTURE_WINDOW);
         boolean live = "LIVE".equalsIgnoreCase(credential.getRunMode());
@@ -2036,7 +2363,7 @@ public class TradingReconciliationService {
             if (s == null || s.symbol() == null || s.symbol().isBlank() || s.tradeId() == null || s.tradeId() <= 0 || s.time() == null) {
                 throw new IllegalStateException("Binance 成交缺少稳定的交易对/成交/时间标识，拒绝推进历史游标");
             }
-            QuantOrder sourceOrder = s.orderId() == null ? null : orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            QuantOrder sourceOrder = s.orderId() == null ? null : page != null ? page.orders().get(s.orderId()) : orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, credential.getId())
                 .eq(QuantOrder::getSymbol, s.symbol())
                 .eq(QuantOrder::getExchangeOrderId, s.orderId()));
@@ -2081,10 +2408,18 @@ public class TradingReconciliationService {
                     continue;
                 }
             }
-            QuantTrade entity = tradeMapper.selectOne(new LambdaQueryWrapper<QuantTrade>()
-                .eq(QuantTrade::getCredentialId, credential.getId())
-                .eq(QuantTrade::getSymbol, s.symbol())
-                .eq(QuantTrade::getExchangeTradeId, s.tradeId()));
+            QuantTrade entity = page == null ? null : page.trades().get(s.tradeId());
+            // Existing rows that may be enriched must use the current locked facts, never a stale page image.
+            if (page == null || entity != null && (entity.getCommissionAsset() == null
+                || s.positionSide() != null && (entity.getPositionSide() == null || entity.getPositionSide().isBlank())
+                || !live && sourceOrder != null && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null
+                    && (entity.getStrategyId() == null || entity.getStrategyInstanceId() == null))) {
+                entity = tradeMapper.selectOne(new LambdaQueryWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, credential.getId())
+                    .eq(QuantTrade::getSymbol, s.symbol())
+                    .eq(QuantTrade::getExchangeTradeId, s.tradeId())
+                    .last(page != null, "FOR UPDATE"));
+            }
 
             if (entity == null) {
                 entity = new QuantTrade();
@@ -2251,7 +2586,7 @@ public class TradingReconciliationService {
 
     /** Compute the order cumulative quantity at each historical fill, excluding replayed ledger rows. */
     private Map<FillIdentity, BigDecimal> cumulativeFillQuantities(QuantCredential credential,
-                                                                   List<ExchangeGateway.TradeSnapshot> snapshots) {
+                                                                   List<ExchangeGateway.TradeSnapshot> snapshots, TradePage page) {
         Map<String, List<ExchangeGateway.TradeSnapshot>> byOrder = new LinkedHashMap<>();
         for (ExchangeGateway.TradeSnapshot snapshot : snapshots) {
             if (snapshot != null && snapshot.symbol() != null && snapshot.orderId() != null && snapshot.tradeId() != null
@@ -2266,11 +2601,12 @@ public class TradingReconciliationService {
             Map<Long, ExchangeGateway.TradeSnapshot> incoming = new HashMap<>();
             orderFills.forEach(fill -> incoming.put(fill.tradeId(), fill));
             List<FillQuantityPoint> orderedFills = new ArrayList<>();
-            tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+            var storedFills = page != null ? page.byOrder().getOrDefault(first.orderId(), List.of())
+                : tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
                     .eq(QuantTrade::getCredentialId, credential.getId())
                     .eq(QuantTrade::getSymbol, first.symbol())
-                    .eq(QuantTrade::getExchangeOrderId, first.orderId()))
-                .stream().filter(stored -> !incoming.containsKey(stored.getExchangeTradeId())
+                    .eq(QuantTrade::getExchangeOrderId, first.orderId()));
+            storedFills.stream().filter(stored -> !incoming.containsKey(stored.getExchangeTradeId())
                     && stored.getQuantity() != null && stored.getTradeTime() != null)
                 .map(stored -> new FillQuantityPoint(stored.getExchangeTradeId(), stored.getQuantity(),
                     stored.getTradeTime().toInstant(ZoneOffset.UTC), false)).forEach(orderedFills::add);
@@ -2710,7 +3046,7 @@ public class TradingReconciliationService {
 
     private record CachedPositionSnapshot(long positionGeneration, long runtimeGeneration, Instant fetchedAt,
                                           ExchangeGateway.AccountSnapshot account, List<ExchangeGateway.PositionSnapshot> positions,
-                                          AccountReadKey identity) {
+                                          AccountReadKey identity, LocalDateTime fetchStartedAt) {
     }
 
     private record RecentFilledOrder(QuantOrder order, Instant fillTime) {

@@ -36,6 +36,29 @@ class QuantCredentialSingleUserTest {
         assertThrows(ServiceException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "validateCredential", credential));
     }
 
+    // MapstructUtils caches the converter; reuse the existing test context rather than closing
+    // a second context that would poison its cached converter for the update test.
+    private static void assertCredentialAddEntryPointSurfacesPermissionConflictWithoutSaving() {
+        var mapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var gateway = mock(org.dromara.quant.exchange.ExchangeGateway.class);
+        var runtime = mock(org.dromara.quant.runtime.StrategyRuntimeService.class);
+        var properties = new org.dromara.quant.config.QuantProperties();
+        var bo = new org.dromara.quant.credential.domain.bo.QuantCredentialBo();
+        bo.setUserId(123L);
+        bo.setRunMode("TESTNET");
+        bo.setApiKey("test-key");
+        bo.setSecretKey("test-secret");
+        bo.setSignatureType("HMAC");
+        String diagnostic = "accountConfig.canTrade=false，account V2.canTrade=true，两个接口结果不一致";
+        when(gateway.validateCredential(any())).thenReturn(new org.dromara.quant.exchange.ExchangeGateway.ConnectivityResult(
+            false, diagnostic, false, true, java.time.Instant.now()));
+        var service = new QuantCredentialServiceImpl(mapper, gateway, runtime, properties);
+        var controller = new org.dromara.quant.credential.controller.QuantCredentialController(service);
+        var exception = assertThrows(ServiceException.class, () -> controller.add(bo));
+        assertTrue(exception.getMessage().contains(diagnostic));
+        verifyNoInteractions(mapper, runtime);
+    }
+
     @Test
     void singleCredentialOwnerIsRequired() {
         assertDoesNotThrow(() -> QuantCredentialServiceImpl.validateSingleBoundUser(12L));
@@ -44,7 +67,7 @@ class QuantCredentialSingleUserTest {
     }
 
     @Test
-    void updateKeepsPersistedOwnerInsteadOfRequestOwner() {
+    void updateKeepsPersistedOwnerAndAddRejectsPermissionConflictWithoutSaving() {
         var mapper = org.mockito.Mockito.mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
         var gateway = org.mockito.Mockito.mock(org.dromara.quant.exchange.ExchangeGateway.class);
         var runtime = org.mockito.Mockito.mock(org.dromara.quant.runtime.StrategyRuntimeService.class);
@@ -80,6 +103,7 @@ class QuantCredentialSingleUserTest {
                 verify(mapper).updateById(updated.capture());
                 assertEquals(123L, updated.getValue().getUserId());
                 verify(runtime, never()).invalidateCredentialAcrossNodes(1L);
+                assertCredentialAddEntryPointSurfacesPermissionConflictWithoutSaving();
             }
         }
     }

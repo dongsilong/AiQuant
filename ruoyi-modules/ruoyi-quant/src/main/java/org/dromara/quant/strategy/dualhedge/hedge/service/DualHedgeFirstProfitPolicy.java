@@ -28,7 +28,11 @@ final class DualHedgeFirstProfitPolicy {
     }
 
     private static Map<?, ?> executionSnapshot(String json) {
-        Object raw = QuantJsonMapper.readMapOrThrow(json).get("_executionSnapshot");
+        return executionSnapshot(QuantJsonMapper.readMapOrThrow(json));
+    }
+
+    private static Map<?, ?> executionSnapshot(Map<?, ?> params) {
+        Object raw = params.get("_executionSnapshot");
         if (!(raw instanceof Map<?, ?> fields) || !fields.containsKey(VERSION)) return null;
         BigDecimal version = decimal(fields.get(VERSION));
         if (version.compareTo(BigDecimal.ONE) != 0 && version.compareTo(BigDecimal.valueOf(2)) != 0) {
@@ -54,16 +58,18 @@ final class DualHedgeFirstProfitPolicy {
 
     static boolean wholePositionLadder(QuantStrategyPositionState state) {
         if (state == null || state.getPositionCycleKey() == null || state.getFirstTakeProfitTargetQty() == null
-            || state.getFirstTakeProfitTargetQty().signum() != 0 || !enabled(state.getStrategyParamsSnapshot())) return false;
-        return state.getPositionCycleKey().equals(QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()).get(WHOLE_POSITION_CYCLE));
+            || state.getFirstTakeProfitTargetQty().signum() != 0) return false;
+        var params = QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot());
+        return executionSnapshot(params) != null && state.getPositionCycleKey().equals(params.get(WHOLE_POSITION_CYCLE));
     }
 
     /** Persist the decision only alongside the exact newly initialized zero target. */
     static void freezeWholePositionDecision(QuantStrategyPositionState state) {
-        if (state == null || state.getPositionCycleKey() == null || !enabled(state.getStrategyParamsSnapshot())) {
+        var snapshot = state == null || state.getPositionCycleKey() == null ? null : QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot());
+        if (snapshot == null || executionSnapshot(snapshot) == null) {
             throw new IllegalArgumentException("Missing exact small-position cycle policy");
         }
-        var params = new java.util.LinkedHashMap<>(QuantJsonMapper.readMapOrThrow(state.getStrategyParamsSnapshot()));
+        var params = new java.util.LinkedHashMap<>(snapshot);
         params.put(WHOLE_POSITION_CYCLE, state.getPositionCycleKey());
         try {
             state.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(params));
