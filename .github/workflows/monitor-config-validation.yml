@@ -1,0 +1,57 @@
+name: Monitor Configuration Validation
+
+on:
+  pull_request:
+    paths:
+      - "ruoyi-extend/ruoyi-monitor-admin/**"
+      - ".github/workflows/monitor-config-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-admin-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Compile monitor admin
+        env:
+          DB_USERNAME: ci
+          DB_PASSWORD: ci-only-not-a-secret
+          MONITOR_USERNAME: ci-monitor
+          MONITOR_PASSWORD: ci-only-not-a-secret
+        run: >
+          bash ./mvnw -B
+          -pl ruoyi-extend/ruoyi-monitor-admin
+          -am
+          -DskipTests
+          package
+
+      - name: Validate packaged monitor security configuration
+        run: |
+          set -euo pipefail
+          config="ruoyi-extend/ruoyi-monitor-admin/target/classes/application.yml"
+          test -f "$config"
+          test "$(grep -Fc '${MONITOR_USERNAME}' "$config")" -ge 2
+          test "$(grep -Fc '${MONITOR_PASSWORD}' "$config")" -ge 2
+          if grep -nF -e '@monitor.username@' -e '@monitor.password@' "$config"; then
+            echo "Unresolved monitor credential placeholder found"
+            exit 1
+          fi
+          if grep -niE -e '^[[:space:]]*include:.*[*]' -e '^[[:space:]]*show-details:[[:space:]]*always' "$config"; then
+            echo "Unsafe Actuator exposure found"
+            exit 1
+          fi
+          grep -Fq 'include: health,info' "$config"
+          grep -Fq 'show-details: never' "$config"
