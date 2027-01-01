@@ -1,0 +1,175 @@
+name: Security Configuration Validation
+
+on:
+  pull_request:
+    paths:
+      - "ruoyi-extend/ruoyi-monitor-admin/**"
+      - "ruoyi-extend/ruoyi-snailai-server/**"
+      - "ruoyi-extend/ruoyi-snailjob-server/**"
+      - "pom.xml"
+      - "script/docker/docker-compose.yml"
+      - "script/docker/redis/conf/redis.conf"
+      - "script/docker/database.yml"
+      - "docs/SECURITY-SECRET-CONFIGURATION.md"
+      - ".github/workflows/security-config-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-module-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Compile security-related services
+        env:
+          DB_USERNAME: ci
+          DB_PASSWORD: ci-only-not-a-secret
+          SNAILAI_DB_USERNAME: ci
+          SNAILAI_DB_PASSWORD: ci-only-not-a-secret
+          SNAILJOB_DB_USERNAME: ci
+          SNAILJOB_DB_PASSWORD: ci-only-not-a-secret
+          MONITOR_USERNAME: ci-monitor
+          MONITOR_PASSWORD: ci-only-not-a-secret
+        run: >
+          bash ./mvnw -B
+          -pl ruoyi-extend/ruoyi-monitor-admin,ruoyi-extend/ruoyi-snailai-server,ruoyi-extend/ruoyi-snailjob-server
+          -am
+          -DskipTests
+          package
+
+      - name: Validate packaged auxiliary service configuration
+        run: |
+          set -euo pipefail
+          for module in ruoyi-extend/ruoyi-snailai-server ruoyi-extend/ruoyi-snailjob-server; do
+            test -f "$module/target/classes/application-dev.yml"
+            test -f "$module/target/classes/application-prod.yml"
+            if grep -nF -e '@monitor.username@' -e '@monitor.password@' -e 'username: root' -e 'password: root' -e 'access-key: minioadmin' -e 'secret-key: minioadmin' -e '0123456789abcdef' -e 'fedcba9876543210' "$module"/target/classes/application*.yml; then
+              echo "Unsafe default or unresolved Maven credential placeholder found in $module"
+              exit 1
+            fi
+            grep -Fq '${MONITOR_USERNAME}' "$module/target/classes/application-dev.yml"
+            grep -Fq '${MONITOR_PASSWORD}' "$module/target/classes/application-dev.yml"
+            if grep -niE -e '^[[:space:]]*include:.*[*]' -e '^[[:space:]]*show-details:[[:space:]]*always' "$module"/target/classes/application*.yml; then
+              echo "Unsafe Actuator exposure found in $module"
+              exit 1
+            fi
+            grep -Fq 'include: health,info' "$module/target/classes/application.yml"
+            grep -Fq 'show-details: never' "$module/target/classes/application.yml"
+          done
+
+  docker-compose-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate deployment security documentation
+        run: |
+          set -euo pipefail
+          doc=docs/SECURITY-SECRET-CONFIGURATION.md
+          for variable in DB_USERNAME DB_PASSWORD REDIS_PASSWORD MYBATIS_ENCRYPTOR_PASSWORD QUANT_SECURITY_SECRET_KEY SA_TOKEN_JWT_SECRET_KEY MONITOR_USERNAME MONITOR_PASSWORD SNAILAI_DB_USERNAME SNAILAI_DB_PASSWORD SNAILJOB_DB_USERNAME SNAILJOB_DB_PASSWORD SNAIL_AI_CRYPTO_KEY SNAIL_AI_CRYPTO_IV SNAIL_AI_MINIO_ACCESS_KEY SNAIL_AI_MINIO_SECRET_KEY MYSQL_ROOT_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD SQLSERVER_SA_PASSWORD POSTGRES_PASSWORD POSTGRES13_PASSWORD; do
+            grep -Fq "\`$variable\`" "$doc"
+          done
+          grep -Fq 'storage-type: LOCAL' "$doc"
+          grep -Fq '127.0.0.1:9001' "$doc"
+          grep -Fq '127.0.0.1:1521' "$doc"
+          grep -Fq 'API_DECRYPT_RESPONSE_ENABLED' "$doc"
+          if grep -Fq 'API_DECRYPT_RESPONSE_PUBLIC_KEY' "$doc"; then
+            echo "Obsolete static response public-key configuration must not be documented"
+            exit 1
+          fi
+
+      - name: Validate required Compose configuration
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-not-a-secret
+          MINIO_ROOT_USER: ci-minio-root
+          MINIO_ROOT_PASSWORD: ci-only-not-a-secret
+          SQLSERVER_SA_PASSWORD: ci-only-not-a-secret
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES13_PASSWORD: ci-only-not-a-secret
+          DB_USERNAME: ci
+          DB_PASSWORD: ci-only-not-a-secret
+          REDIS_PASSWORD: ci-only-not-a-secret
+          MYBATIS_ENCRYPTOR_PASSWORD: ci-only-not-a-secret
+          QUANT_SECURITY_SECRET_KEY: ci-only-not-a-secret
+          SA_TOKEN_JWT_SECRET_KEY: ci-only-not-a-secret
+          SNAIL_AI_CRYPTO_KEY: 0123456789abcdef0123456789abcdef
+          SNAIL_AI_CRYPTO_IV: fedcba9876543210fedcba9876543210
+          SNAIL_AI_MINIO_ACCESS_KEY: ci-minio
+          SNAIL_AI_MINIO_SECRET_KEY: ci-only-not-a-secret
+          MONITOR_USERNAME: ci-monitor
+          MONITOR_PASSWORD: ci-only-not-a-secret
+          SNAILAI_DB_USERNAME: ci
+          SNAILAI_DB_PASSWORD: ci-only-not-a-secret
+          SNAILJOB_DB_USERNAME: ci
+          SNAILJOB_DB_PASSWORD: ci-only-not-a-secret
+        run: |
+          docker compose -f script/docker/docker-compose.yml config --quiet
+          docker compose -f script/docker/database.yml config --quiet
+          docker compose -f script/docker/docker-compose.yml config --format json > /tmp/aiquant-compose.json
+          python3 -c 'import json; services=json.load(open("/tmp/aiquant-compose.json"))["services"]; invalid=[name for name,service in services.items() if service.get("network_mode") == "host" and service.get("ports")]; assert not invalid, f"Host-network services must not declare ineffective ports mappings: {invalid}"'
+          if grep -nE '^[[:space:]]*privileged:[[:space:]]*true' script/docker/docker-compose.yml script/docker/database.yml; then
+            echo "Privileged containers are not allowed in the Compose definitions"
+            exit 1
+          fi
+          if grep -nE '^[[:space:]]*requirepass[[:space:]]+' script/docker/redis/conf/redis.conf; then
+            echo "Redis credentials must not be stored in the tracked configuration file"
+            exit 1
+          fi
+          grep -Fxq 'bind 127.0.0.1' script/docker/redis/conf/redis.conf
+          grep -Fxq 'protected-mode yes' script/docker/redis/conf/redis.conf
+          grep -Fq -- '--bind-address=127.0.0.1' script/docker/docker-compose.yml
+          for service in ruoyi-server1 ruoyi-server2; do
+            if ! awk -v service="$service" '$0 == "  " service ":" { in_service=1; next } in_service && /^  [^ ]/ { in_service=0 } in_service && /SERVER_ADDRESS: 127[.]0[.]0[.]1/ { found=1 } END { exit !found }' script/docker/docker-compose.yml; then
+              echo "HTTP service must bind to loopback: $service"
+              exit 1
+            fi
+          done
+          grep -Fq -- '${REDIS_PASSWORD:?REDIS_PASSWORD must be set}' script/docker/docker-compose.yml
+          grep -Fq -- '${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}' script/docker/docker-compose.yml
+          grep -Fq -- "--console-address '127.0.0.1:9001'" script/docker/docker-compose.yml
+          if grep -Fq -- '--console-address' script/docker/docker-compose.yml && ! grep -Fq -- "--console-address '127.0.0.1:9001'" script/docker/docker-compose.yml; then
+            echo "MinIO console must bind to loopback only"
+            exit 1
+          fi
+          if grep -A8 -n '^  minio:' script/docker/docker-compose.yml | grep -q '9001:9001'; then
+            echo "MinIO console must not publish a public port mapping"
+            exit 1
+          fi
+          for mount in '/docker/mysql/conf/:/etc/mysql/conf.d/:ro' '/docker/nginx/cert:/etc/nginx/cert:ro' '/docker/nginx/conf/nginx.conf:/etc/nginx/nginx.conf:ro' '/docker/nginx/html:/usr/share/nginx/html:ro' '/docker/redis/conf:/redis/config:ro'; do
+            if ! grep -Fq -- "$mount" script/docker/docker-compose.yml; then
+              echo "Read-only bind mount is required: $mount"
+              exit 1
+            fi
+          done
+          if grep -nF 'docker.sock' script/docker/docker-compose.yml script/docker/database.yml; then
+            echo "Docker socket mounts are not allowed in application Compose files"
+            exit 1
+          fi
+          if grep -nF 'MINIO_ROOT_USER: ruoyi' script/docker/docker-compose.yml; then
+            echo "MinIO root username must be supplied by deployment configuration"
+            exit 1
+          fi
+          if grep -nF 'network_mode: "host"' script/docker/database.yml; then
+            echo "Auxiliary database containers must not use host networking"
+            exit 1
+          fi
+          for binding in '127.0.0.1:1521:1521' '127.0.0.1:1433:1433' '127.0.0.1:5432:5432' '127.0.0.1:5433:5432'; do
+            if ! grep -Fq -- "- \"$binding\"" script/docker/database.yml; then
+              echo "Auxiliary database port must be bound to loopback: $binding"
+              exit 1
+            fi
+          done
